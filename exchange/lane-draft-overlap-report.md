@@ -4,7 +4,10 @@ Branch `lane-draft-overlap`, not merged. Prereg `bench/q4x-draft-overlap-prereg.
 Instrument commit 1989f50 (`-D Q4X_LOG_DRAFT_EXPERTS=1`, default off). Receipt `exchange/receipts/draft-overlap/receipt.txt`.
 A COUNT, not a timing: valid on the 2.5 GT/s link, no speed is claimed (the instrument adds a host sync per draft pass).
 
-## Verdict: **KILL** (both lines, both K). Do not build the prefetch.
+## Verdict: **KILL** (both lines, both K). Do not build the prefetch. STOPPED by Boss.
+
+Pooled over all 40 arms (K=2 and K=4, summed from the receipt, matches Codex and Boss): overlap 7.36%, verify miss bytes
+saved 7.33%, against the kill lines 50% and 10%.
 
 Run: one gpu-wait job, 20 prompts, NG 64, `Q4X_TMAX=16384` (`kv 16384` read back on all 40 log runs), K = 2 and 4,
 `Q4X_SPEC_P` 0.5, Strata Q2_0 pack + MTP Q8_0, warm list r3a-warm-l01. Identity PASS: log-engine ids equal the
