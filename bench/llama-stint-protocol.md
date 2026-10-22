@@ -1,0 +1,62 @@
+# Same-stint decode bar against llama.cpp (2026-10-12)
+
+Preregistered before any run. Script `bench/llama-stint.sh`.
+
+## Why
+The README's "1.19x ahead" (130.7 vs 110.0, 2026-09-06) is the last same-stint ratio. Our dense champion has since
+moved to 148.80 tok/s_gen (`c5034a4`, 2026-10-12) and llama.cpp has moved five weeks; 148.80 / 110.0 is not a receipt.
+
+## Arms (one gpu-wait job, bench/clock-probe.sh around it)
+- **ours**: `serve/engine.mojo` at HEAD (`-D BARO_MODEL` default qwen35; the only engine change since `c5034a4` is
+  the grammar sampling path), pack `.work/engine-pack-q4` (built from the GGUF below, checked through its
+  identity.json), `BARO_SPEC=0`, megakernel default, GEN_N 64, one process per prompt, KV f32 (the dense default).
+- **llama1**: llama.cpp master `08ffba21e` (2026-10-12), built HIP gfx1100 with the flags of the existing build
+  (ROCWMMA_FATTN, HIP_GRAPHS, NO_VMM, Release).
+- **llama2**: llama.cpp `1744c6bde` (2026-09-08), the existing `~/llama.cpp-master` build: whether llama.cpp itself
+  moved since the 110.0 bar.
+- Both llama arms: `llama-server` fast config `-ngl 99 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -t 8 -np 1`, the
+  same token ids (`bench/mtp-prompts/p*.tokens`, 20 prompts) through `/completion`, n_predict 64 with
+  `ignore_eos` (added after run 1: llama2 stopped at 48 on an EOS; ours always decodes 64), temperature 0,
+  top_k 1, cache_prompt false, tok/s = `timings.predicted_per_second`, one untimed request first.
+- Weights: `Qwythos-9B-Claude-Mythos-5-1M-MTP-Q4_0-pure.gguf` (Q4_0 both sides).
+- Order: ours (20), llama1 (20), llama2 (20), ours-tail (first 5 prompts again, drift control).
+- Read-back: power cap, vddgfx, load; engine sha; each server's build line, offloaded layers, flash_attn, KV type.
+
+## Frozen predictions
+- ours median: **146 - 151** tok/s_gen.
+- llama1 median: **108 - 128** tok/s.
+- llama2 median: **106 - 114** tok/s.
+- ours / llama1: **1.15 - 1.38**.
+- Drift control: ours-tail / ours on the same prompts **0.98 - 1.02**.
+
+## Reading
+- The headline is ours / llama1, same stint, 20-prompt medians; it replaces the README's 1.19x row.
+- Drift control outside 0.98 - 1.02: the ratio is reported UNVERIFIED with the drift beside it, no rerun to clean up.
+- Same-64-ids counts are printed for information only (greedy 64-token equality is not a valid identity gate:
+  CLAUDE.md, llama.cpp f16 KV fails its own f32 reference).
+- Not measured here: speculative decode (llama.cpp's MTP read 169.5 vs our 129.3 on 2026-09-06; our k=2 is 150.96
+  since), prefill, other weights (q8, Q4_K_M).
+
+## Run 1 (script faults, no result)
+Stopped by its own checks: llama2 predicted 48 of 64 tokens on one prompt (EOS, no ignore_eos), the llama read-back
+lines were NOT READ (this llama.cpp logs load lines only at -lv 4) and the clock probe sampled nothing (rocm-smi
+not on the job's PATH). Fixed in the script; the full run is repeated, no arm number from run 1 is quoted.
+
+## Result (run 2, 2026-10-12 09:44, job mv4y4omkak44, receipts `exchange/receipts/llama-stint/`)
+Read-back: power cap 290 W, vddgfx -120 mV, load 4.90 at start; engine sha 7d262e53dbd1c5fa, pack from the Q4_0-pure
+GGUF; both servers offloaded 34/34, flash_attn enabled, K/V f16; sclk median 3005 MHz over 123 busy samples.
+
+| arm | median | spread | prediction | |
+|---|---|---|---|---|
+| ours | 148.89 tok/s_gen | 1.4% | 146 - 151 | HIT |
+| llama1 `08ffba21e` | 111.34 tok/s | 28.5% | 108 - 128 | HIT (low end) |
+| llama2 `1744c6bde` | 112.04 tok/s | 2.4% | 106 - 114 | HIT |
+| ours / llama1 | **1.337** | | 1.15 - 1.38 | HIT, ours faster 20/20 |
+| drift (ours-tail / ours) | 0.9977 | | 0.98 - 1.02 | HIT |
+
+- llama1's spread is two consecutive prompts, p14 89.02 and p15 80.48 (every other prompt 110.4-112.5). The queue
+  held only this job then; the cause is outside the queue and unknown. Medians do not depend on them (llama1 and
+  llama2 agree within 0.6%).
+- llama.cpp did not get faster between 1744c6bde and today's master on this model and config; the move from 1.19x
+  (2026-09-06) to 1.34x is our engine (130.7 -> 148.89).
+- Same 64 ids: 5/20 for both builds, information only.
