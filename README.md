@@ -91,8 +91,8 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
 | Qwythos-9B (reference model) | Q4_0, BF16 | `qwen35`, engine.mojo | PPL and task PASS | 148.89 (spec off), 150.96 (MTP k=2) | 2026-10-12 |
 | Qwythos-9B-v2-MTP | Q6_K | `qwen35`, engine.mojo | 99.2 median | | 2026-09-16 |
 | Ornith-1.5-9B | Q4_K_M | `qwen35`, engine.mojo | 98.4 | 80.8 | 2026-09 |
-| OrcaSAQ-2-Cyber-27B | IQ4_XS mix | `qwen35`, engine.mojo | 81.25 / 93.75 | | 2026-10-17 |
-| Qwen3.8-27B-OBLITERATED | Q4_K_M | `qwen35`, engine.mojo | 79.69 / 91.41 (control 81.25 / 93.75) | | 2026-10-18 |
+| OrcaSAQ-2-Cyber-27B | IQ4_XS mix | `qwen35`, engine.mojo | 81.25 / 93.75 | 46.03 (spec off), 69 to 70 (MTP k=2), 20-prompt medians | 2026-10-17 |
+| Qwen3.8-27B-OBLITERATED | Q4_K_M | `qwen35`, engine.mojo | 79.69 / 91.41 (control 81.25 / 93.75) | 39.3 (spec off), 63.6 (MTP k=2), 3-prompt medians | 2026-10-22 |
 | RegesCore-1.0-35B | UD-Q4_K_S | `qwen35moe`, engine.mojo | 83.1 mean; PPL and task PASS | 111.89 | 2026-09-15 |
 | Qwen3.8-Flash-Next (74.5 GB, 512 experts) | UD-IQ1_M | `qwen4exp`, q4x.mojo | 97.66 (llama.cpp CPU control 97.34) | 17 to 20 ms/token (50 to 59 tok/s) | 2026-10-21 |
 | Qwen2.5-7B-Instruct | Q4_K_M | `qwen2`, spark.mojo | 95.3 / 99.4 | 130.0 to 132.8 | 2026-10-21 |
