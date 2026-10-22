@@ -1,6 +1,6 @@
 # mojo-baro capabilities
 
-What this repo is and what it can actually do, as of 2026-09-27 on `main` at `db2dd44`.
+Every row carries its own date and check. The newest rows (2026-10-21) are first; older rows were not re-measured unless they say so. The current model list with dates is in the README "What runs" table.
 
 ## Claims status (rewritten 2026-10-09)
 

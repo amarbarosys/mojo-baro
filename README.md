@@ -27,9 +27,9 @@ Same box, same GGUF, greedy, no speculation on either side.
 | model, weights | llama.cpp tok/s | mojo-baro tok/s | ratio |
 |---|---|---|---|
 | **Qwythos-9B, Q4_0 both sides, 20-prompt median, 2026-10-12** | **111.34** | **148.89** | **1.34x** |
-| Qwythos-9B, q8 | 74.1 | 68.8 | 0.94x |
-| Ornith-1.5-9B, packed from Q4_K_M | 88.8 | 80.8 | 0.91x |
-| Qwen2.5-7B Q4_K_M, native K-quant path (3-prompt quick run) | 121.2 | 132.8 | 1.10x |
+| Qwythos-9B, q8 (2026-09-04) | 74.1 | 68.8 | 0.94x |
+| Ornith-1.5-9B, packed from Q4_K_M (2026-09, before the native K-quant path) | 88.8 | 80.8 | 0.91x |
+| Qwen2.5-7B Q4_K_M, native K-quant path (3-prompt quick run, 2026-10-21) | 121.2 | 132.8 | 1.10x |
 | RegesCore-35B MoE (different stints) | 109.92 | 111.89 | 1.02x |
 
 The Q4_0 row is one same-stint job ([`bench/llama-stint-protocol.md`](bench/llama-stint-protocol.md)):
@@ -82,12 +82,38 @@ the same binary read anywhere from 91k to 99k GFLOP/s.
 
 ## What runs
 
-| model | architecture | engine |
-|---|---|---|
-| Qwythos-9B, Ornith-1.5-9B | `qwen35` (hybrid SSM + attention, MTP head) | `serve/engine.mojo`: chat server, speculative decode, prefix checkpoints, 32k context |
-| RegesCore-35B | `qwen35moe` (256 experts, top 8) | `serve/engine.mojo`; routed experts can live in host RAM (expert tier) |
-| Qwen3.8-Flash-Next | `qwen4exp` (512 experts, 74.5 GB, larger than RAM and VRAM) | `serve/q4x.mojo`, weights read in place from the GGUF shards |
-| Llama-3.2-1B, Qwen2.5-7B, granite-4.2-3b, lily-7b, Spark-X2.5-4B | `llama`, `qwen2`, `granite`, `spark2_5` | `serve/spark.mojo`, generated from the GGUF's own header |
+Fifteen models across six architectures. Agreement is teacher-forced, over
+20 prompts, against llama.cpp on the same GGUF unless the row says otherwise
+(min / mean, in percent). The date is when that row was last measured.
+
+| model | quant | arch, engine | agreement (min / mean) | decode tok/s | date |
+|---|---|---|---|---|---|
+| Qwythos-9B (reference model) | Q4_0, BF16 | `qwen35`, engine.mojo | PPL and task PASS | 148.89 (spec off), 150.96 (MTP k=2) | 2026-10-12 |
+| Qwythos-9B-v2-MTP | Q6_K | `qwen35`, engine.mojo | 99.2 median | | 2026-09-16 |
+| Ornith-1.5-9B | Q4_K_M | `qwen35`, engine.mojo | 98.4 | 80.8 | 2026-09 |
+| OrcaSAQ-2-Cyber-27B | IQ4_XS mix | `qwen35`, engine.mojo | 81.25 / 93.75 | | 2026-10-17 |
+| Qwen3.8-27B-OBLITERATED | Q4_K_M | `qwen35`, engine.mojo | 79.69 / 91.41 (control 81.25 / 93.75) | | 2026-10-18 |
+| RegesCore-1.0-35B | UD-Q4_K_S | `qwen35moe`, engine.mojo | 83.1 mean; PPL and task PASS | 111.89 | 2026-09-15 |
+| Qwen3.8-Flash-Next (74.5 GB, 512 experts) | UD-IQ1_M | `qwen4exp`, q4x.mojo | 97.66 (llama.cpp CPU control 97.34) | 17 to 20 ms/token (50 to 59 tok/s) | 2026-10-21 |
+| Qwen2.5-7B-Instruct | Q4_K_M | `qwen2`, spark.mojo | 95.3 / 99.4 | 130.0 to 132.8 | 2026-10-21 |
+| Qwen2.5-Coder-7B-Instruct | Q4_K_M | `qwen2`, spark.mojo | task PASS | | 2026-09-16 |
+| MiniCPM5-2B | Q4_K_M | `llama`, spark.mojo | 92.2 / 98.0 | 233.3 | 2026-10-19 |
+| vibethinker-1.5B | Q4_K_M | `qwen2`, spark.mojo | 100 / 100 against an f64 forward of the same GGUF | 385.8 | 2026-10-19 |
+| Llama-3.2-1B-Instruct | Q4_K_M | `llama`, spark.mojo | 95.3 min (range 95.3 to 100) | 451 to 458 | 2026-09 |
+| lily-cybersecurity-7b | Q6_K | `llama` (Mistral), spark.mojo | 96.9 min (range 96.9 to 100) | 94.1 to 95.0 | 2026-09 |
+| granite-4.2-3b | BF16 | `granite`, spark.mojo | 98.4 min (range 98.4 to 100) | 164.5 to 169.0 | 2026-09 |
+| Spark-X2.5-4B | Q8_0 | `spark2_5`, spark.mojo | no agreement run on record | | |
+| Qwen2.5-0.5B-Instruct | Q4_K_M | `qwen2`, spark.mojo | 68.8 / 85.0, UNVERIFIED | | 2026-09-17 |
+
+- vibethinker is gated against the exact model, not llama.cpp: llama.cpp's
+  CPU run disagrees with an f64 forward of the same file on 12 of 64 tokens of
+  one prompt, so a llama.cpp bar is unreachable for it.
+- Qwen2.5-0.5B (H=896) stays below the bar; llama.cpp's own Q4_K_M reads
+  82.8 / 91.4 against its bf16 on the same prompts.
+- The 27B models fit in 24 GB with the embedding table in host RAM (17.0 GB
+  peak VRAM); context stays at 1088 to 2176 tokens.
+- Rows dated 2026-09 have not been re-measured since; `bench/quick-speed.sh`
+  on 2026-10-21 put the dense Q4_0 arm at the same 1.34x ratio.
 
 Identity against llama.cpp is checked by **teacher-forced agreement**: both
 engines are fed the same token ids and the top-1 predictions are compared, over
