@@ -13,7 +13,7 @@ from max.gpu.host import DeviceContext
 
 comptime N = 1000
 comptime REPS = 5
-comptime ASYNCRT = ".venv/lib/python3.14/site-packages/modular/lib/libAsyncRTMojoBindings.so"
+comptime ASYNCRT = ".venv/lib/python3.12/site-packages/modular/lib/libAsyncRTMojoBindings.so"
 
 
 def add_one(p: UnsafePointer[Int32, MutAnyOrigin]):
