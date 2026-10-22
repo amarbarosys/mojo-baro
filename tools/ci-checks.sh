@@ -12,8 +12,12 @@ fails=0
 step() { printf '\n== %s\n' "$1"; }
 ok()   { echo "  OK  $1"; }
 bad()  { echo "  FAIL $1"; fails=$((fails + 1)); }
+skip() { echo "  SKIP $1"; }
 
 MOJO=./.venv/bin/mojo; [ -x "$MOJO" ] || MOJO=mojo
+# Hosts without MAX (the CI runner) cannot build anything importing max.*; those checks skip.
+mkdir -p .work; printf 'from max.gpu.host import DeviceContext\ndef main():\n    pass\n' > .work/ci-max-probe.mojo
+hasmax=1; "$MOJO" build .work/ci-max-probe.mojo -o .work/ci-max-probe >/dev/null 2>&1 || hasmax=0
 # cached NAME CMD...: a slow step reruns only when a file outside bench/gate-scope.tsv's `none` rows
 # changed (key = those files' sha256 + NAME + Mojo version); CI_CACHE=0 reruns everything.
 codetree=$( { "$MOJO" --version 2>&1; git ls-files -co --exclude-standard | sort | while IFS= read -r f; do
@@ -81,8 +85,10 @@ if [ -z "$missing" ]; then ok "P1-P$PROTOCOL_RULES_N all present"
 else bad "PROTOCOL-RULES.md lost rules:$missing"; fi
 
 step "tools/itools links resolve (iTools the repo calls, linked so they are tracked here)"
+if [ -n "${CI:-}" ]; then skip "tools/itools links: ~/iTools absent on CI runners"; else
 dang=""; for l in tools/itools/*; do [ "$(basename "$l")" = README.md ] && continue; [ -x "$l" ] || dang="$dang $(basename "$l")"; done
 if [ -z "$dang" ]; then ok "$(ls tools/itools | grep -vc README.md) links, every target executable"; else bad "dangling tools/itools links:$dang (repair with itools-doctor)"; fi
+fi
 
 step "vendored tools/gguf_reader.mojo matches its upstream"
 UP=~/iTools/lib/mojo/gguf-reader.mojo
@@ -191,19 +197,21 @@ for f in bench/*.mojo bench/e11b/e11b_harness.mojo; do
   benchn=$((benchn + 1))
   echo "$MOJO build ${accel[*]} ${emit[*]} $f -o .work/ci-bench-bin -I . -I kernels -I serve -I bench ${link[*]}"
 done > .work/ci-bench-cmds.txt
+if [ "$hasmax" = 0 ]; then skip "bench builds: no MAX on this host"; benchbad=1; else
 tools/build-many.sh ci-bench < .work/ci-bench-cmds.txt > .work/ci-bench-build.log 2>&1 || { bad "bench builds: $(tail -1 .work/ci-bench-build.log)"; grep '  FAIL' .work/ci-bench-build.log | head -5; benchbad=1; }
+fi
 [ "$benchbad" = 0 ] && ok "$benchn bench sources build"
 [ -n "$benchskip" ] && echo "  skip ('# ci-checks: needs' marker, extra link flags):$benchskip"
 
 step "LatentOS standalone reference lifecycle"
-if cached latentos-standalone latentos/tests/standalone.sh --backend reference; then ok "reference lifecycle, router, AEAD chunks and relay fixture"; else bad "latentos standalone reference gate"; fi
+if [ "$hasmax" = 0 ]; then skip "latentos-standalone: no MAX on this host"; elif cached latentos-standalone latentos/tests/standalone.sh --backend reference; then ok "reference lifecycle, router, AEAD chunks and relay fixture"; else bad "latentos standalone reference gate"; fi
 step "rectangular semantic binding export parity"
-if cached latent-binding bench/latent-binding-check.sh .work/ci-latent-binding; then ok "CPU exporter/runtime parity and malformed-input negatives"; else bad "latent binding parity gate"; fi
+if [ "$hasmax" = 0 ]; then skip "latent-binding: no MAX on this host"; elif cached latent-binding bench/latent-binding-check.sh .work/ci-latent-binding; then ok "CPU exporter/runtime parity and malformed-input negatives"; else bad "latent binding parity gate"; fi
 step "semantic binding loader"
-if "$MOJO" build serve/test_semantic_latent.mojo -I . -I serve -o .work/ci-semantic-loader >/dev/null 2>&1 && .work/ci-semantic-loader latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 3 2 >/dev/null; then ok "semantic manifest/loader contract"; else bad "semantic binding loader"; fi
+if [ "$hasmax" = 0 ]; then skip "serve/test_semantic_latent: no MAX on this host"; elif "$MOJO" build serve/test_semantic_latent.mojo -I . -I serve -o .work/ci-semantic-loader >/dev/null 2>&1 && .work/ci-semantic-loader latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 3 2 >/dev/null; then ok "semantic manifest/loader contract"; else bad "semantic binding loader"; fi
 
 step "prefill tune table parser"
-if "$MOJO" build serve/test_latent_ipc.mojo -I . -I serve -I kernels -o .work/ci-latent-ipc >/dev/null 2>&1 && .work/ci-latent-ipc >/dev/null 2>&1; then ok "T3b IPC header: wrong pack/prefix refused before HIP"; else bad "serve/test_latent_ipc.mojo"; fi
+if [ "$hasmax" = 0 ]; then skip "serve/test_latent_ipc: no MAX on this host"; elif "$MOJO" build serve/test_latent_ipc.mojo -I . -I serve -I kernels -o .work/ci-latent-ipc >/dev/null 2>&1 && .work/ci-latent-ipc >/dev/null 2>&1; then ok "T3b IPC header: wrong pack/prefix refused before HIP"; else bad "serve/test_latent_ipc.mojo"; fi
 if "$MOJO" build serve/test_tune.mojo -I . -I serve -o .work/ci-tune >/dev/null 2>&1 && .work/ci-tune >/dev/null 2>&1; then ok "buckets, fallthrough, malformed rows raise"; else bad "serve/test_tune.mojo"; fi
 
 step "VRAM pool size default check"
