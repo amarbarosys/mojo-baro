@@ -6,8 +6,9 @@ HTTP API on one RX 7900 XTX.
 
 On matched Q4_0 weights it decodes the dense Qwythos-9B **1.34x faster than
 llama.cpp** (148.89 against 111.34 tok/s, 20-prompt median, same job). On the
-35B MoE it is level with llama.cpp. On q8 it is 1.07x ahead (same stint, 2026-10-26); on packs built from Q4_K_M it
-is still behind. Every number here has a preregistered protocol in `bench/`
+35B MoE it is level with llama.cpp. On q8 it is 1.07x ahead (same stint, 2026-10-26). From a Q4_K_M file it is
+behind on a q8 pack (0.86x) and ahead on a requantized q4 pack (1.58x, agreement
+not measured). Every number here has a preregistered protocol in `bench/`
 and a check you can run.
 
 The project is about the kernels. Consumer RDNA3 cards are where most people
@@ -28,7 +29,8 @@ Same box, same GGUF, greedy, no speculation on either side.
 |---|---|---|---|
 | **Qwythos-9B, Q4_0 both sides, 20-prompt median, 2026-10-12** | **111.34** | **148.89** | **1.34x** |
 | Qwythos-9B, Q8_0 both sides, 20-prompt median, same stint, 2026-10-26 | 75.46 | 80.38 | 1.07x |
-| Ornith-1.5-9B, packed from Q4_K_M (2026-09, before the native K-quant path) | 88.8 | 80.8 | 0.91x |
+| Ornith-1.5-9B Q4_K_M, our q8 pack (2x llama.cpp's weight bytes), same stint, 2026-10-26 | 93.40 | 80.48 | 0.86x |
+| Ornith-1.5-9B Q4_K_M, our q4 pack (requantized, agreement not measured), same stint, 2026-10-26 | 93.07 | 146.93 | 1.58x |
 | Qwen2.5-7B Q4_K_M, native K-quant path (3-prompt quick run, 2026-10-21) | 121.2 | 132.8 | 1.10x |
 | RegesCore-35B MoE (different stints) | 109.92 | 111.89 | 1.02x |
 

@@ -99,3 +99,17 @@ Why: the README's Ornith row (80.8 vs 88.8, 0.91x, 2026-09) is the last row llam
 - Frozen predictions: 4a ours **76 - 86**, llama1 **84 - 100**, ratio **0.78 - 0.98**; 4b ours **138 - 154**,
   llama1 **84 - 100**, ratio **1.40 - 1.75**; drift **0.98 - 1.02** in both.
 - 4b is a requantization (Q4_K/Q6_K -> q4_0 rules): its speed is a claim, its output quality is not measured here.
+
+### Result (run 4, 2026-10-26, receipts `exchange/receipts/llama-stint-ornith/`)
+Same engine (sha 24482b43143aecb2) and read-backs as run 3: TMAX 16384 in every engine log, llama.cpp 34/34
+offloaded, flash_attn on, K/V f16, 16384 cells; load 3.65 (4a) and 6.33 (4b) at start, sclk median 2992 / 2994 MHz.
+
+| arm | ours | llama1 | ours / llama1 | drift | predictions |
+|---|---|---|---|---|---|
+| 4a q8 pack | 80.48 (spread 7.6%) | 93.40 (1.0%) | **0.862**, faster 0/20 | 0.9976 | all HIT |
+| 4b q4 pack | 146.93 (spread 17.5%) | 93.07 (1.1%) | **1.579**, faster 20/20 | 0.9987 | all HIT |
+
+- Both spreads come from p01, the first run of each job (74.81 and 121.96); the other prompts sit within 1%.
+- 4a: llama.cpp moved 88.8 -> 93.40 since 2026-09 and our q8 arm stayed at 80.5: the old row's gap is wider, 0.91x -> 0.86x.
+  It reads twice the weight bytes; the same-bytes arm is 4b.
+- 4b requantizes Q4_K/Q6_K to q4_0: speed only. Same 64 ids 0/20 (4a 3/20); its agreement is not measured here.
