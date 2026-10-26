@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # llama.cpp against itself (flash attention off vs on) on the prompts where wavegroup and llama.cpp ids diverge: is the split a near-tie?
 set -euo pipefail
-cd ~/Projects/AMD/wavegroup
+cd "$(dirname "$0")/.."
 srv=$HOME/Projects/imports/llama.cpp/build/bin/llama-server; M=$HOME/Models/llama-3.2-1b-instruct-q4_K_M/Llama-3.2-1B-Instruct-Q4_K_M.gguf
 for fa in off on; do
   port=$((20000 + RANDOM % 20000))

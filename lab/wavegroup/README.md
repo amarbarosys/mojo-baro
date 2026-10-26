@@ -4,7 +4,7 @@ Llama inference in Mojo on the 7900 XTX (gfx1100) that decodes 1.37x faster than
 prompts) and gives the same greedy ids on 13/21 prompts for all 64 tokens; on 6 of the other 8, llama.cpp itself splits
 between its own configs at similar tokens (`docs/m4.md`).
 Mojo is the compiler; wavegroup is the model wiring, one planned memory arena and the launch order, on top of our own
-kernels and mojo-baro's (imported by include path, never copied). CLI name: `wg`.
+kernels and mojo-baro's, this repo two levels up (`lab/wavegroup/`, merged 2026-10-26, history kept). CLI name: `wg`.
 
 ## Llama 3.2 1B Instruct Q4_K_M, measured 2026-10-26
 
@@ -29,7 +29,7 @@ fused gate/up GEMV, split-K QKV GEMV, batched prefill, rope_freqs. Same stint af
 ## Run
 
 ```
-tools/setup.sh                                              # .venv: Mojo 1.3.0 + MAX 26.8.0, nightly 2026102505
+tools/setup.sh                                              # own .venv (not the repo root one): Mojo 1.3.0 + MAX 26.8.0, nightly 2026102505
 tools/mojo.sh -D WMMA_TB=1 -D WMMA_C_F16=0 -o .work/decode kernels/llama/decode.mojo
 gpu-wait run --timeout 300 -- .work/decode MODEL.gguf "The capital of France is" 24 [noprefill][mega]
 ```

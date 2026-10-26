@@ -4,6 +4,7 @@
 # prints the generated ids comma separated, then decode_tok_s. Needs BARO_ENGINE and BARO_PACK set.
 set -euo pipefail
 [ "$3" = 64 ] || { echo "FAIL baro_arm: N must be 64"; exit 1; }
+mkdir -p "$(dirname "$0")/../.work/baro-arm"
 d=$(mktemp -d "$(dirname "$0")/../.work/baro-arm/p.XXXX")
 trap 'rm -rf "$d"' EXIT
 echo "$2" | tr ',' ' ' > "$d/prompt.tokens"

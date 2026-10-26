@@ -117,7 +117,7 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
   `~/Models`; fused gate/up and split-K QKV GEMVs (+4.2%, +2.5% decode on Llama 1B); `rope_freqs` is applied
   (Llama 3.x was rotating at the wrong frequencies): Llama 1B greedy ids now equal wavegroup's on 21/21 prompts
   and llama.cpp's on 13/21. Agreement for the Llama row has not been re-run since that fix. Receipts:
-  wavegroup `docs/receipts/2026-10-26-*`.
+  `lab/wavegroup/docs/receipts/2026-10-26-*`.
 - Rows dated 2026-09 have not been re-measured since; `bench/quick-speed.sh`
   on 2026-10-21 put the dense Q4_0 arm at the same 1.34x ratio.
 
