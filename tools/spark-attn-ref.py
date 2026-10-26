@@ -43,7 +43,7 @@ def main():
         q = load(f("q"), np.float32, (R * nqh, hd)).astype(np.float64)
         kd = load(f("kd"), np.float32, (nkvh, TT, hd)).astype(np.float64)
         vd = load(f("vd"), np.float32, (nkvh, TT, hd)).astype(np.float64)
-        g = load(f("gate"), np.float32, (nqh,)).astype(np.float64)
+        g = load(f("gate"), np.float32, (R * nqh,)).astype(np.float64)  # one gate per query row
         app = load(f("kvapp"), np.float32, (2, nkvh, hd)).astype(np.float64)
         nrot, half = hd, hd // 2
         j = np.arange(half, dtype=np.float64)
@@ -70,7 +70,7 @@ def main():
                     kv = h // grp
                     sc = kd[kv, lo:t] @ q[r * nqh + h] / np.sqrt(hd)
                     p = np.exp(sc - sc.max())
-                    ref[r * nqh + h] = (p @ vd[kv, lo:t]) / p.sum() * sig[h]
+                    ref[r * nqh + h] = (p @ vd[kv, lo:t]) / p.sum() * sig[r * nqh + h]
             err = np.abs(got - ref)
             viol = int((err > 2.0 ** -8 * np.abs(ref) + 1e-5).sum())
             exact = float((got == rne_bf16(ref)).mean())

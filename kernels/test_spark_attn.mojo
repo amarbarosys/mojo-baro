@@ -43,7 +43,7 @@ def run_case[HD_: Int, NQH_: Int, NKVH_: Int](ctx: DeviceContext, odir: String) 
     comptime q_l = row_major[R * NQH_, HD_]()
     comptime kv_l = row_major[NKVH_, HD_]()
     comptime c_l = row_major[POOL]()
-    comptime g_l = row_major[NQH_]()
+    comptime g_l = row_major[R * NQH_]()  # one gate per query row, as the engine passes them since 2c936ea
     comptime k_app = amar_rope_kv_append[NROT_, NAT, type_of(c_l), type_of(kv_l), HD_, NKVH_]
     comptime k_att = amar_attn_decode_swa_gated[type_of(q_l), type_of(c_l), type_of(g_l), type_of(q_l), NAT, HD_, NQH_, NKVH_]
 
@@ -52,7 +52,7 @@ def run_case[HD_: Int, NQH_: Int, NKVH_: Int](ctx: DeviceContext, odir: String) 
     var vd_h = ctx.enqueue_create_host_buffer[f32](ND)
     var kn_h = ctx.enqueue_create_host_buffer[f32](NKV)
     var vn_h = ctx.enqueue_create_host_buffer[f32](NKV)
-    var g_h = ctx.enqueue_create_host_buffer[f32](NQH_)
+    var g_h = ctx.enqueue_create_host_buffer[f32](R * NQH_)
     var kp_h = ctx.enqueue_create_host_buffer[KVT](POOL)
     var vp_h = ctx.enqueue_create_host_buffer[KVT](POOL)
     var o_h = ctx.enqueue_create_host_buffer[bf16](NQ)
@@ -79,13 +79,13 @@ def run_case[HD_: Int, NQH_: Int, NKVH_: Int](ctx: DeviceContext, odir: String) 
                     var o = kv_off[NAT, HD_, NKVH_](t, ATT_I, h) + d
                     kp_h[o] = k.cast[KVT]()
                     vp_h[o] = v.cast[KVT]()
-    for h in range(NQH_):
+    for h in range(R * NQH_):
         g_h[h] = lcg(st) * 3
 
     var q_d = ctx.enqueue_create_buffer[f32](NQ)
     var kn_d = ctx.enqueue_create_buffer[f32](NKV)
     var vn_d = ctx.enqueue_create_buffer[f32](NKV)
-    var g_d = ctx.enqueue_create_buffer[f32](NQH_)
+    var g_d = ctx.enqueue_create_buffer[f32](R * NQH_)
     var kp_d = ctx.enqueue_create_buffer[KVT](POOL)
     var vp_d = ctx.enqueue_create_buffer[KVT](POOL)
     var o_d = ctx.enqueue_create_buffer[bf16](NQ)
@@ -134,7 +134,7 @@ def run_case[HD_: Int, NQH_: Int, NKVH_: Int](ctx: DeviceContext, odir: String) 
     dump(pre + "q.bin", q_h.unsafe_ptr().unsafe_bitcast[UInt8](), NQ * 4)
     dump(pre + "kd.bin", kd_h.unsafe_ptr().unsafe_bitcast[UInt8](), ND * 4)
     dump(pre + "vd.bin", vd_h.unsafe_ptr().unsafe_bitcast[UInt8](), ND * 4)
-    dump(pre + "gate.bin", g_h.unsafe_ptr().unsafe_bitcast[UInt8](), NQH_ * 4)
+    dump(pre + "gate.bin", g_h.unsafe_ptr().unsafe_bitcast[UInt8](), R * NQH_ * 4)
     dump(pre + "kvapp.bin", ka_h.unsafe_ptr().unsafe_bitcast[UInt8](), 2 * NKV * 4)
     print("KATT dump HD", HD_, "NQH", NQH_, "NKVH", NKVH_, "pool", POOL, "->", pre + "*.bin")
 
