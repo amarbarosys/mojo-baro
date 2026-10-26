@@ -143,3 +143,19 @@ than requantize.
   min >= 85.0). Prediction: candidate median **96 - 100%**, min **88 - 100%**.
 - **Speed:** `bench/llama-stint.sh` with the kq pack. Prediction: ours **70 - 110** tok/s_gen, llama1 **88 - 98**,
   ratio **0.75 - 1.15**.
+
+### Result (run 6, 2026-10-26, receipts `exchange/receipts/llama-stint-ornith/kq/`)
+Engine sha a3b03a30b4ad94a3 (`715b6f0`). Load 37.25 (agreement) and 12.27 (stint) at start, another lane on the CPU.
+
+| check | measured | prediction | |
+|---|---|---|---|
+| R regression | ids equal 20/20 | 20/20 | PASS |
+| agreement candidate (kq) | median 98.44%, min 90.62% | 96 - 100, 88 - 100 | HIT, **gate PASS** |
+| agreement control (q8) | median 97.66% | gate valid >= 95 | valid |
+| ours (kq pack) | 96.64 tok/s_gen, spread 1.1% | 70 - 110 | HIT |
+| llama1 | 93.25 tok/s | 88 - 98 | HIT |
+| ours / llama1 | **1.036**, faster 20/20 | 0.75 - 1.15 | HIT |
+| drift | 1.0036 | 0.98 - 1.02 | HIT |
+
+The native K-quant pack agrees with llama.cpp better than our q8 pack does (same bytes as llama.cpp's side) and runs
+1.036x llama.cpp on the launch path alone, megakernel off. The megakernel K-quant dot is the next lever.

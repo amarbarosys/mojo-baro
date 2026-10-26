@@ -7,8 +7,8 @@ HTTP API on one RX 7900 XTX.
 On matched Q4_0 weights it decodes the dense Qwythos-9B **1.34x faster than
 llama.cpp** (148.89 against 111.34 tok/s, 20-prompt median, same job). On the
 35B MoE it is level with llama.cpp. On q8 it is 1.07x ahead (same stint, 2026-10-26). From a Q4_K_M file it is
-behind (0.86x on a q8 pack; a requantized q4 pack runs 1.58x but fails the
-agreement gate). Every number here has a preregistered protocol in `bench/`
+1.04x ahead on a native K-quant pack (agreement 98.44%, launch path, no
+megakernel yet). Every number here has a preregistered protocol in `bench/`
 and a check you can run.
 
 The project is about the kernels. Consumer RDNA3 cards are where most people
@@ -31,6 +31,7 @@ Same box, same GGUF, greedy, no speculation on either side.
 | Qwythos-9B, Q8_0 both sides, 20-prompt median, same stint, 2026-10-26 | 75.46 | 80.38 | 1.07x |
 | Ornith-1.5-9B Q4_K_M, our q8 pack (2x llama.cpp's weight bytes), same stint, 2026-10-26 | 93.40 | 80.48 | 0.86x |
 | Ornith-1.5-9B Q4_K_M, our q4 pack (requantized; FAILS agreement, 92.97% median), same stint, 2026-10-26 | 93.07 | 146.93 | 1.58x, not a claim |
+| **Ornith-1.5-9B Q4_K_M, native K-quant pack (`--kq`, launch path), agreement 98.44% median, same stint, 2026-10-26** | **93.25** | **96.64** | **1.04x** |
 | Qwen2.5-7B Q4_K_M, native K-quant path (3-prompt quick run, 2026-10-21) | 121.2 | 132.8 | 1.10x |
 | RegesCore-35B MoE (different stints) | 109.92 | 111.89 | 1.02x |
 
@@ -92,7 +93,7 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
 |---|---|---|---|---|---|
 | Qwythos-9B (reference model) | Q4_0, BF16 | `qwen35`, engine.mojo | PPL and task PASS | 148.89 (spec off), 150.96 (MTP k=2) | 2026-10-12 |
 | Qwythos-9B-v2-MTP | Q6_K | `qwen35`, engine.mojo | 99.2 median | | 2026-09-16 |
-| Ornith-1.5-9B | Q4_K_M | `qwen35`, engine.mojo | 98.4 | 80.8 | 2026-09 |
+| Ornith-1.5-9B | Q4_K_M | `qwen35`, engine.mojo, `--kq` pack | 98.44 median against llama.cpp (teacher-forced, 20 prompts) | 96.64 | 2026-10-26 |
 | OrcaSAQ-2-Cyber-27B | IQ4_XS mix | `qwen35`, engine.mojo | 81.25 / 93.75 | 46.03 (spec off), 69 to 70 (MTP k=2), 20-prompt medians | 2026-10-17 |
 | Qwen3.8-27B-OBLITERATED | Q4_K_M | `qwen35`, engine.mojo | 79.69 / 91.41 (control 81.25 / 93.75) | 39.3 (spec off), 63.6 (MTP k=2), 3-prompt medians | 2026-10-22 |
 | RegesCore-1.0-35B | UD-Q4_K_S | `qwen35moe`, engine.mojo | 83.1 mean; PPL and task PASS | 111.89 | 2026-09-15 |
