@@ -14,6 +14,7 @@ Build:  ./.venv/bin/mojo build tools/gen-profile.mojo -I tools -o .work/gen-prof
 (tools/gguf_reader.mojo is a symlink to ~/iTools/lib/mojo/gguf-reader.mojo)
 """
 from std.math import sqrt
+from std.collections import Dict
 from std.sys import argv
 from gguf_reader import GGUFModel
 
@@ -64,6 +65,53 @@ def find_swa_period(pattern: List[Int]) raises -> Tuple[Int, Int]:
     raise Error("sliding_window_pattern is not periodic in [1,8]; gen-profile only supports a period/phase SWA rule")
 
 
+comptime SUPPORTED_OPS = "GET_ROWS RMS_NORM MUL MUL_MAT ADD RESHAPE VIEW PERMUTE CONT TRANSPOSE CPY SET_ROWS ROPE FLASH_ATTN_EXT SOFT_MAX SWIGLU GEGLU SILU GELU SCALE"
+comptime UNSUPPORTED_NAMES = "post_norm q_norm k_norm Qcur_normed Kcur_normed"
+
+
+def read_recipe(path: String) raises -> Tuple[Dict[String, String], Bool]:
+    """Ops of a llama-eval-callback log: {op: first tensor name}, and False after printing FAIL coverage lines."""
+    var ops = Dict[String, String]()
+    var names = Dict[String, String]()
+    var text: String
+    with open(path, "r") as f:
+        text = f.read()
+    for line in text.splitlines():
+        var l = String(line)
+        if "common_debug_cb_eval:" not in l or " = (" not in l:
+            continue
+        var head = l.split(" = (", 1)
+        var hp = String(head[0]).split(":")
+        var name = String(hp[len(hp) - 1].strip())
+        var rest = String(head[1]).split(")", 1)
+        if len(rest) < 2:
+            continue
+        var op = String(String(String(rest[1]).strip()).split("(")[0])
+        if op not in ops:
+            ops[op] = name
+        var stem = name
+        var dash = name.rfind("-")
+        if dash > 0:
+            try:
+                _ = atol(String(name[byte=dash + 1 :]))
+                stem = String(name[byte=:dash])
+            except:
+                pass
+        names[stem] = op
+    var ok = True
+    for e in ops.items():
+        if (" " + e.key + " ") not in String(" " + SUPPORTED_OPS + " "):
+            print("FAIL coverage: op " + e.key + " (" + e.value + ") has no spark template")
+            ok = False
+    for n in names.keys():
+        for u in UNSUPPORTED_NAMES.split(" "):
+            if u in n:
+                print("FAIL coverage: tensor " + n + " (" + names[n] + ") needs a " + u + " template")
+                ok = False
+                break
+    return (ops^, ok)
+
+
 def mojo_bool(b: Bool) -> String:
     return "True" if b else "False"
 
@@ -71,17 +119,30 @@ def mojo_bool(b: Bool) -> String:
 def main() raises:
     var args = argv()
     if len(args) < 3:
-        print("usage: gen-profile MODEL.gguf OUT.mojo [--tmax N]")
+        print("usage: gen-profile MODEL.gguf OUT.mojo [--tmax N] [--recipe EVALCB.log]")
         return
     var model_path = String(args[1])
     var out_path = String(args[2])
     var tmax = 4096
+    var recipe = String("")
     for i in range(3, len(args)):
         if String(args[i]) == "--tmax" and i + 1 < len(args):
             tmax = atol(String(args[i + 1]))
+        if String(args[i]) == "--recipe" and i + 1 < len(args):
+            recipe = String(args[i + 1])
 
     var m = GGUFModel(model_path)
     var arch = m.arch
+    var rops = Dict[String, String]()
+    if recipe != "":
+        var r = read_recipe(recipe)
+        if "SCALE" in r[0] and arch != "granite":
+            print("FAIL coverage: op SCALE (" + r[0]["SCALE"] + ") outside granite's metadata multipliers")
+        if not r[1]:
+            raise Error("coverage: " + arch + " needs ops spark does not implement (FAIL lines above)")
+        rops = r[0].copy()
+        if "SCALE" in rops and arch != "granite":
+            raise Error("coverage: " + arch + " needs ops spark does not implement (FAIL lines above)")
 
     var h = m.akv_int("embedding_length", 0)
     var ffn = m.akv_int("feed_forward_length", 0)
@@ -132,7 +193,17 @@ def main() raises:
         raise Error("unknown architecture " + arch + ": add it to is_rope_neox_arch or is_rope_norm_arch in tools/gen-profile.mojo after reading llama.cpp's llm_arch_rope_type for it")
 
     var activation_gelu: Bool
-    if is_gelu_arch(arch):
+    var table_act = is_gelu_arch(arch) or is_silu_arch(arch)
+    if recipe != "":
+        var gelu = "GEGLU" in rops or "GELU" in rops
+        var silu = "SWIGLU" in rops or "SILU" in rops
+        if gelu == silu:
+            raise Error("recipe: activation unknown (gelu " + String(gelu) + ", silu " + String(silu) + ")")
+        activation_gelu = gelu
+        if table_act and activation_gelu != is_gelu_arch(arch):
+            print("WARN recipe != table: activation_gelu", activation_gelu)
+        print("recipe: activation from ops (" + ("gelu" if gelu else "silu") + "), rope from table, coverage PASS")
+    elif is_gelu_arch(arch):
         activation_gelu = True
     elif is_silu_arch(arch):
         activation_gelu = False
