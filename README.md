@@ -7,8 +7,8 @@ HTTP API on one RX 7900 XTX.
 On matched Q4_0 weights it decodes the dense Qwythos-9B **1.34x faster than
 llama.cpp** (148.89 against 111.34 tok/s, 20-prompt median, same job). On the
 35B MoE it is level with llama.cpp. On q8 it is 1.07x ahead (same stint, 2026-10-26). From a Q4_K_M file it is
-1.04x ahead on a native K-quant pack (agreement 98.44%, launch path, no
-megakernel yet). Every number here has a preregistered protocol in `bench/`
+1.06x ahead on a native K-quant pack (agreement 98.44%, megakernel, same
+stint, 2026-10-26). Every number here has a preregistered protocol in `bench/`
 and a check you can run.
 
 The project is about the kernels. Consumer RDNA3 cards are where most people
