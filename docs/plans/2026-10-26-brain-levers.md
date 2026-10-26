@@ -30,3 +30,10 @@ JITBEAM=2, also 64/64 (`tools/tinygrad_decode.py`). llama.cpp tg64 441 tok/s.
 - Memory clock steps up after ~1 s of load: GEMV numbers need >= 1 s warm-up (ours: 2000 launches, about 10 ms: too short).
 - Interleaving variants per weight copy lets later variants read from the 96 MB Infinity Cache.
 - Kernel-name hash order is not launch order in traces: map by start time.
+
+## Measured after the launch cuts (2026-10-26, wavegroup 61f72c2)
+
+- GEMV kernels are near bandwidth: gate+up 23.85 us for 18.9 MB = 82% of 960 GB/s. Cheaper unpack has little left to win.
+- The default path is idle 31% of the span (dispatch gaps, ~148 dispatches/token); rmsnorm is 33 x 4.3 us per token.
+- Folding the ffn norm into gateup (every one of 1024 blocks recomputes the rms scale): 549-552 tok/s vs 555-560 without,
+  400 tokens, 64/64 both ways. Rejected: the redundant x reads cost more than the launch they save.
