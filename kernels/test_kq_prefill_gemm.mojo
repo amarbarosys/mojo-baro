@@ -1,6 +1,7 @@
-"""Kq batched prefill GEMM (kernels/prefill_rows.mojo kq_dequant + kq_gemm, the path serve/window.mojo gemm_pw_kq launches)
-on real Ornith Q4_K / Q6_K rows: dequant + WMMA at m = 1, 17, 128, 1024 next to the m=1 GEMV per row (amar_gemv_kq as
-window.gemm_kq launches it). Every arm is dumped for tools/kq-prefill-ref.py, the fp64 numpy oracle over the same
+"""Kq batched prefill GEMM on real Ornith Q4_K / Q6_K rows at m = 1, 17, 128, 1024: run 9's dequant + WMMA (kernels/prefill_rows.mojo
+kq_dequant + kq_gemm), run 10's in-staging decode (kq_gemm_lds -> kernels/matmul_prefill_kq.mojo, the path serve/window.mojo
+gemm_pw_kq launches), next to the m=1 GEMV per row (amar_gemv_kq as window.gemm_kq launches it). The ACC=True instance of the
+lds kernel must double its own output bit for bit. Every arm is dumped for tools/kq-prefill-ref.py, the fp64 numpy oracle over the same
 dequantised bytes (bar |err| <= 2^-8 |ref| + 2^-19 sum|a w|, see the oracle); this binary fails only on a NaN or a missing tensor.
 
 usage: test_kq_prefill_gemm PACKDIR OUTDIR   (PACKDIR: an engine-pack --kq of a Q4_K_M qwen35 dense file)
@@ -11,7 +12,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, row_major
 from gemv_kq import amar_gemv_kq, kq_bytes, GT_Q4K, GT_Q6K
 from matmul_skinny import ROW_WAVES, ROW_THREADS
-from prefill_rows import kq_dequant, kq_gemm
+from prefill_rows import kq_dequant, kq_gemm, kq_gemm_lds
 from q4x_kernels import UP
 
 comptime bf16 = DType.bfloat16
@@ -56,6 +57,9 @@ def run_case[N: Int, K: Int, GT: Int](ctx: DeviceContext, pack: String, idx: Str
     var c_h = ctx.enqueue_create_host_buffer[f32](MP * N)
     var g_d = ctx.enqueue_create_buffer[f32](MP * N)
     var g_h = ctx.enqueue_create_host_buffer[f32](MP * N)
+    var l_d = ctx.enqueue_create_buffer[f32](MP * N)
+    var l_h = ctx.enqueue_create_host_buffer[f32](MP * N)
+    var l2_h = ctx.enqueue_create_host_buffer[f32](MP * N)
     ctx.synchronize()
     with open(pack + "/pack.bin", "r") as f:
         _ = f.seek(t[1])
@@ -79,8 +83,15 @@ def run_case[N: Int, K: Int, GT: Int](ctx: DeviceContext, pack: String, idx: Str
     comptime c_l = row_major[N]()
     comptime b_l = row_major[1]()
     var ob = TileTensor(DeviceBuffer[bf16](ctx, a_d.unsafe_ptr(), 1, owning=False), b_l)
+    var At = rebind[TileTensor[bf16, type_of(row_major[MP, K]()), MutAnyOrigin]](TileTensor(a_d, row_major[MP, K]()))
+    var Lt = rebind[TileTensor[f32, type_of(row_major[MP, N]()), MutAnyOrigin]](TileTensor(l_d, row_major[MP, N]()))
     for m in [1, 17, 128, 1024]:
         kq_gemm[N, K, MP, bf16](ctx, Int(a_d.unsafe_ptr()), Int(x16_d.unsafe_ptr()), Int(ws_d.unsafe_ptr()), Int(c_d.unsafe_ptr()), m)
+        l_d.enqueue_fill(0)
+        kq_gemm_lds[N, K, False](ctx, At, Int(w_d.unsafe_ptr()), GT, Lt, m)
+        ctx.enqueue_copy(dst_buf=l_h, src_buf=l_d)
+        kq_gemm_lds[N, K, True](ctx, At, Int(w_d.unsafe_ptr()), GT, Lt, m)
+        ctx.enqueue_copy(dst_buf=l2_h, src_buf=l_d)
         for r in range(m):
             var a = TileTensor(DeviceBuffer[bf16](ctx, a_d.unsafe_ptr().unsafe_offset(r * K), K, owning=False), a_l)
             var c = TileTensor(DeviceBuffer[f32](ctx, g_d.unsafe_ptr().unsafe_offset(r * N), N, owning=False), c_l)
@@ -90,19 +101,27 @@ def run_case[N: Int, K: Int, GT: Int](ctx: DeviceContext, pack: String, idx: Str
         ctx.enqueue_copy(dst_buf=g_h, src_buf=g_d)
         ctx.synchronize()
         var dmax = Float32(0)
+        var lmax = Float32(0)
         var gmax = Float32(0)
         var nan = 0
+        var acc_bad = 0
         for i in range(m * N):
             var d = abs(c_h[i] - g_h[i])
-            if d != d or c_h[i] != c_h[i]:
+            if d != d or c_h[i] != c_h[i] or l_h[i] != l_h[i]:
                 nan += 1
             dmax = max(dmax, d)
+            lmax = max(lmax, abs(l_h[i] - g_h[i]))
             gmax = max(gmax, abs(g_h[i]))
+            if l2_h[i] != 2 * l_h[i]:
+                acc_bad += 1
         dump(odir + "/" + tag + ".m" + String(m) + ".wmma.f32", Int(c_h.unsafe_ptr()), m * N * 4)
         dump(odir + "/" + tag + ".m" + String(m) + ".gemv.f32", Int(g_h.unsafe_ptr()), m * N * 4)
-        print(tag, name, "kind", GT, "N", N, "K", K, "m", m, " max|wmma-gemv|", dmax, " max|gemv|", gmax, " nan", nan)
+        dump(odir + "/" + tag + ".m" + String(m) + ".lds.f32", Int(l_h.unsafe_ptr()), m * N * 4)
+        print(tag, name, "kind", GT, "N", N, "K", K, "m", m, " max|wmma-gemv|", dmax, " max|lds-gemv|", lmax, " max|gemv|", gmax, " nan", nan, " acc!=2x", acc_bad)
         if nan != 0:
-            raise Error("FAIL " + tag + " m " + String(m) + ": NaN in the WMMA output")
+            raise Error("FAIL " + tag + " m " + String(m) + ": NaN in a GEMM output")
+        if acc_bad != 0:
+            raise Error("FAIL " + tag + " m " + String(m) + ": ACC instance is not 2x the plain lds output on " + String(acc_bad) + " elements")
     with open(odir + "/" + tag + ".meta", "w") as f:
         f.write(String(GT) + " " + String(N) + " " + String(K) + " " + String(MP) + " 1 17 128 1024\n")
 

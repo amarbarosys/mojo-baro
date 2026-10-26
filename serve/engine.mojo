@@ -1353,7 +1353,7 @@ def main() raises:
     print("pack q4 trunk:", pack_q4)
     # engine-pack --kq keeps the file's Q4_K / Q6_K rows: the launch path (window.gemm_kq) and the m=1 megakernel read them.
     var pack_kq = pack.pack_kq and not IS_MOE
-    print("pack kq trunk:", pack_kq)
+    print("pack kq trunk:", pack_kq, " kq prefill route:", "mmq" if getenv("BARO_KQ_MMQ", "1") == "1" else "dequant")
     if pack_kq and pack.kq_mixed and mega:
         # window.mojo picks amar_mega_token[KQ=True] from off[2]'s kind; it would decode a q8 trunk weight as Q4_K.
         print("kq pack carries q8 trunk weights: BARO_MEGA forced off (the kq megakernel reads Q4_K / Q6_K only)")

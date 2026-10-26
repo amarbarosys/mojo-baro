@@ -47,7 +47,7 @@ from dattn import dattn_nsplit
 from mega import DATT_NLD
 from cert_hook import CertHook
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
-from prefill_rows import kq_dequant, kq_gemm, pf_add
+from prefill_rows import kq_dequant, kq_gemm, kq_gemm_lds, pf_add
 
 
 def is_attn(i: Int) -> Bool:
@@ -431,6 +431,8 @@ struct KqPf(Copyable, Movable):
     var x16: Int
     var ct: Int
     var deq_ns: Int
+    # BARO_KQ_MMQ=1 (default): K-quant decode inside the LDS GEMM's B staging (run 10); 0: run 9's f16 scratch round trip.
+    var mmq: Bool
 
 
 def gemm_pw_kq[
@@ -449,6 +451,9 @@ def gemm_pw_kq[
         gemm_kq[N, K](ctx, A, wbuf, o, kind, C, m)
     else:
         comptime assert N * K <= FFN * H and K <= FFN and (not ACC or N == H), "kq prefill scratch is sized for the trunk GEMMs"
+        if kq.mmq:
+            kq_gemm_lds[N, K, ACC](ctx, A, Int(wbuf.unsafe_ptr()) + o, kind, C, m)
+            return
         var t0 = 0
         if prof:
             ctx.synchronize()
@@ -965,7 +970,7 @@ def moe_gemm_pf[
 ) raises:
     if wmma:
         var ns = 0
-        var kq = KqPf(0, 0, 0, 0)
+        var kq = KqPf(0, 0, 0, 0, False)
         gemm_pw[N, K, ADD](ctx, A, b.wbuf, o, 0, kq, O, m, False, ns, b.tune)
     else:
         moe_gemm_rows[ADD=ADD](ctx, b, A, o, O, N, K, m)
@@ -1310,7 +1315,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         comptime if IS_MOE:
             moe_prefill_forward(ctx, b, mc, st.pos, st.ring, cfg.prof, cfg.n_prompt, cfg.mrope, cfg.inject)
         else:
-            var kq = KqPf(Int(b.kq_ws_d.unsafe_ptr()), Int(b.kq_x16_d.unsafe_ptr()), Int(b.kq_ct_d.unsafe_ptr()), 0)
+            var kq = KqPf(Int(b.kq_ws_d.unsafe_ptr()), Int(b.kq_x16_d.unsafe_ptr()), Int(b.kq_ct_d.unsafe_ptr()), 0, getenv("BARO_KQ_MMQ", "1") == "1")
             prefill_forward(ctx, b.wbuf, b.off, b.kind, kq, mc, st.pos, st.ring, cfg.prof, b.toks_d, b.convstate_d, b.sstate_d, b.kc_d, b.vc_d, b.kvtab_d,
                 b.xp_d, b.curbp_d, b.qkvp_d, b.zp_d, b.arp_d, b.brp_d, b.egp_d, b.betap_d, b.convp_d, b.sop_d, b.resbp_d, b.qfp_d,
                 b.qp_d, b.gatep_d, b.kp_d, b.vp_d, b.aop_d, b.gp_d, b.up_d, b.fgbp_d, st.pfx, b.tune)
