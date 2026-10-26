@@ -308,6 +308,14 @@ group = "serving"
 
 # ---------------------------------------------------------------- speed paths
 
+[settings.BARO_PREFILL_ROWS]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "spark batched prompt prefill: rows 0..n-3 in 128-row chunks (dequant + WMMA GEMM), the last two token-by-token. Llama 1B 217 rows 329 -> 26 ms. 0 = token-by-token prefill and no prefill arena (50.9 MB Llama 1B, 173.9 MB Qwen2.5-7B)."
+models = ["spark"]
+group = "speed"
+
 [settings.BARO_MEGA]
 kind = "env"
 type = "bool"

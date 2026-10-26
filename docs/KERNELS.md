@@ -38,6 +38,8 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_tok_copy` | `elementwise.mojo` | `SLayout: TensorLayout, DLayout: TensorLayout` | tokcp_k, tokcp_b | serve/registry.mojo, serve/spark.mojo, bench/mspec_gaps.mojo |
 | `amar_tok_remap` | `elementwise.mojo` | `MLayout: TensorLayout, DLayout: TensorLayout` | remap_d | serve/registry.mojo |
 | `amar_gemv_kq` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo, bench/gemv-kq-att.mojo, bench/gemv-kq-rows.mojo, kernels/test_gemv_kq.mojo |
+| `amar_gemv_kq_gateup` | `gemv_kq.mojo` | `GT: Int, GELU: Bool, ALayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo |
+| `amar_gemv_kq_splitk` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, S: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo |
 | `amar_matmul_naive` | `matmul.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
 | `amar_matmul_regtile` | `matmul.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
 | `amar_matmul_tiled` | `matmul.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
@@ -70,7 +72,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_matmul_skinny_tq2row` | `matmul_ternary.mojo` | `MR: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout` |  | serve/registry.mojo, bench/bench_coldcache_ternary.mojo, kernels/test_ternary_gemm.mojo |
 | `amar_matmul_vec4` | `matmul_vec4.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
 | `amar_matmul_wmma_lds` | `matmul_wmma_lds.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench_fp16.mojo |
-| `amar_matmul_wmma_pipe` | `matmul_wmma_pipe.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout, WM: Int = WARPS_M, WN: Int = WARPS_N, TM: Int = WTILE_M, TN: Int = WTILE_N,` |  | bench/bench_fp16_pipe.mojo |
+| `amar_matmul_wmma_pipe` | `matmul_wmma_pipe.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout, WM: Int = WARPS_M, WN: Int = WARPS_N, TM: Int = WTILE_M, TN: Int = WTILE_N,` |  | serve/spark.mojo, bench/bench_fp16_pipe.mojo |
 | `amar_mega_token` | `mega.mojo` | `MR: Int, RELOAD: Bool, Q4: Bool, XL: TensorLayout, CBL: TensorLayout, ZL: TensorLayout, RBL: TensorLayout, QkvL: TensorLayout, G32mL: TensorLayout, ConvL: TensorLayout, OmL: TensorLayout, CsL: TensorLayout, SsL: TensorLayout, QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout, GfL: TensorLayout, PfL: TensorLayout, FbL: TensorLayout, OffL: TensorLayout, CtrL: TensorLayout, TkL: TensorLayout, DkL: TensorLayout, NL: Int, NAT: Int,` | mega_token_k, mega_token_q4_k | serve/registry.mojo, kernels/test_mega_block.mojo |
 | `amar_mega_window` | `mega.mojo` | `MR: Int, RELOAD: Bool, Q4: Bool, XL: TensorLayout, CBL: TensorLayout, ZL: TensorLayout, RBL: TensorLayout, QkvL: TensorLayout, G32mL: TensorLayout, ConvL: TensorLayout, OmL: TensorLayout, CsL: TensorLayout, SsL: TensorLayout, QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout, GfL: TensorLayout, PfL: TensorLayout, FbL: TensorLayout, OffL: TensorLayout, CtrL: TensorLayout, TkL: TensorLayout, DkL: TensorLayout, NL: Int, NAT: Int,` | mega_win_k, mega_win_q4_k | serve/registry.mojo, kernels/test_mega_block.mojo |
 | `amar_mega_moe_token` | `mega_moe.mojo` | `CsL: TensorLayout, SsL: TensorLayout, NL: Int, NAT: Int,` | mega_moe_k | serve/registry.mojo |
@@ -129,8 +131,8 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_bias_add` | `spark_kernels.mojo` | `XLayout: TensorLayout, BLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_embed_lookup_f32` | `spark_kernels.mojo` | `TLayout: TensorLayout, OLayout: TensorLayout, KLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_gemv_q8` | `spark_kernels.mojo` | `EPI: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = DType.bfloat16` |  | serve/spark.mojo |
-| `amar_rope_kv_append` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True` |  | serve/spark.mojo, kernels/test_spark_attn.mojo |
-| `amar_rope_plain` | `spark_kernels.mojo` | `NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True` |  | serve/spark.mojo |
+| `amar_rope_kv_append` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo, kernels/test_spark_attn.mojo |
+| `amar_rope_plain` | `spark_kernels.mojo` | `NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo |
 | `amar_trace_sum` | `spark_kernels.mojo` | `` |  | serve/spark.mojo |
 | `amar_cast_bf16` | `ssm.mojo` | `XLayout: TensorLayout, OLayout: TensorLayout` | cast_m, cast_1 | serve/registry.mojo, kernels/test_attn_block.mojo, kernels/test_moe_block.mojo, kernels/test_ssm_block.mojo |
 | `amar_residual_add` | `ssm.mojo` | `XLayout: TensorLayout, YLayout: TensorLayout` |  | kernels/test_attn_block.mojo, kernels/test_ssm_block.mojo |
