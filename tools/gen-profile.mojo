@@ -98,6 +98,7 @@ def main() raises:
         raise Error("token_embd.weight: expected 2 dims, got " + String(len(embd_dims)))
     var vocab = embd_dims[1]
     var tie_embed = not m.tensor_present("output.weight")
+    var rope_freqs = m.tensor_present("rope_freqs.weight")
     var qkv_bias = m.tensor_present("blk.0.attn_q.bias")
     var has_gate = m.tensor_present("blk.0.attn_gate.weight")
 
@@ -169,6 +170,7 @@ def main() raises:
     out += "comptime QKV_BIAS = " + mojo_bool(qkv_bias) + "\n"
     out += "comptime HAS_GATE = " + mojo_bool(has_gate) + "\n"
     out += "comptime TIE_EMBED = " + mojo_bool(tie_embed) + "\n"
+    out += "comptime ROPE_FREQS = " + mojo_bool(rope_freqs) + "  # rope_freqs.weight: last pack entry, divides full-rope theta\n"
     out += "comptime ACTIVATION_GELU = " + mojo_bool(activation_gelu) + "\n"
     out += "comptime GRANITE_MULT = " + mojo_bool(granite_mult) + "\n"
     out += "comptime ATTN_SCALE = Float32(" + String(attn_scale) + ")\n"

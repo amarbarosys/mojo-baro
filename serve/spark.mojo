@@ -31,7 +31,7 @@ from spark_kernels import (
 from profile import (
     H, FFN, VOCAB, N_LAYERS, NQH, NKVH, HD, NORM_EPS, NROT_FULL, BASE_FULL, NROT_SWA, BASE_SWA,
     SWA_WIN, SWA_PERIOD, SWA_FULL_PHASE, ROPE_NEOX, QKV_BIAS, HAS_GATE, ATTN_SCALE,
-    ACTIVATION_GELU, TMAX,
+    ACTIVATION_GELU, TMAX, ROPE_FREQS,
 )
 from gguf_reader import GGUFModel
 
@@ -119,9 +119,9 @@ comptime PF_N = max(QKV, max(FFN, H))
 comptime PF_WS = max(QKV * H, max(FFN * H, H * QDIM))
 comptime k_emb_p = amar_embed_lookup_f32[type_of(emb_l), type_of(px_l), type_of(toks_l)]
 comptime k_rms_p = amar_rmsnorm_cast[type_of(px_l), type_of(h_l), type_of(px_l), ADT]
-comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX]
+comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_rope_swa_p = amar_rope_plain[NROT_SWA, type_of(pq_l), NEOX=ROPE_NEOX]
-comptime k_kv_full_p = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX]
+comptime k_kv_full_p = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_kv_swa_p = amar_rope_kv_append[NROT_SWA, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX]
 comptime k_att_p = amar_attn_decode_swa_gated[type_of(pq_l), type_of(cache_l), type_of(pg_l), type_of(pq_l), N_LAYERS, HD, NQH, NKVH, HAS_GATE=HAS_GATE, ODT=ADT]
 
@@ -129,9 +129,9 @@ comptime k_emb = amar_embed_lookup_f32[type_of(emb_l), type_of(x_l), type_of(tok
 comptime k_rms = amar_rmsnorm_cast[type_of(x_l), type_of(h_l), type_of(xb_l), ADT]
 comptime k_rms_f32 = amar_rmsnorm[type_of(x_l), type_of(h_l), type_of(hf_l)]
 comptime k_bias = amar_bias_add[type_of(qkv1_l), type_of(qkv1_l)]
-comptime k_rope_full = amar_rope_plain[NROT_FULL, type_of(q_l), NEOX=ROPE_NEOX]
+comptime k_rope_full = amar_rope_plain[NROT_FULL, type_of(q_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_rope_swa = amar_rope_plain[NROT_SWA, type_of(q_l), NEOX=ROPE_NEOX]
-comptime k_kv_full = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX]
+comptime k_kv_full = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_kv_swa = amar_rope_kv_append[NROT_SWA, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX]
 comptime k_att = amar_attn_decode_swa_gated[type_of(q_l), type_of(cache_l), type_of(gate_l), type_of(aob2_l), N_LAYERS, HD, NQH, NKVH, HAS_GATE=HAS_GATE, ODT=ADT]
 comptime k_argmax = amar_argmax_part[AM_NB, type_of(v1_l), type_of(amv_l), type_of(amv_l)]
@@ -365,6 +365,13 @@ def pf_linear[N: Int, K: Int](
 comptime P = Pointer[Float32, MutAnyOrigin]
 
 
+def rope_ff(wbuf: DeviceBuffer[DType.uint8], off: List[Int]) -> P:
+    """rope_freqs on the device (the pack's last entry) when the profile has it, else any valid address (unused)."""
+    comptime if ROPE_FREQS:
+        return P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[3 + LSTRIDE * N_LAYERS])
+    return P(unsafe_from_address=Int(wbuf.unsafe_ptr()))
+
+
 def pf_t32[L: TensorLayout](ctx: DeviceContext, a: Int, l: L) -> TileTensor[f32, L, MutAnyOrigin]:
     var b = DeviceBuffer[f32](ctx, P(unsafe_from_address=a), l.size(), owning=False)
     return rebind[TileTensor[f32, L, MutAnyOrigin]](TileTensor(b, l))
@@ -400,6 +407,7 @@ def prefill_rows(
     var Vp = pf_t32(ctx, vp, pkv_l)
     var Gp = pf_t32(ctx, gp, pg_l)
     var tp = MutPointer[Scalar[DType.int32], MutAnyOrigin](unsafe_from_address=tab)
+    var ffp = rope_ff(wbuf, off)
     var Aop = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PT * QDIM, owning=False), pq_l)
     var c0 = 0
     while c0 < n:
@@ -414,11 +422,11 @@ def prefill_rows(
             ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
                 P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(T), grid_dim=ceildiv(T * QKV, 256), block_dim=256)
             if swa:
-                ctx.enqueue_function[k_rope_swa_p](Qp, Int32(c0), Int32(NQH), BASE_SWA, grid_dim=(NQH, T), block_dim=NROT_SWA // 2)
-                ctx.enqueue_function[k_kv_swa_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_SWA, Int32(i), grid_dim=(NKVH, 2, T), block_dim=HD)
+                ctx.enqueue_function[k_rope_swa_p](Qp, Int32(c0), Int32(NQH), BASE_SWA, ffp, grid_dim=(NQH, T), block_dim=NROT_SWA // 2)
+                ctx.enqueue_function[k_kv_swa_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_SWA, Int32(i), ffp, grid_dim=(NKVH, 2, T), block_dim=HD)
             else:
-                ctx.enqueue_function[k_rope_full_p](Qp, Int32(c0), Int32(NQH), BASE_FULL, grid_dim=(NQH, T), block_dim=NROT_FULL // 2)
-                ctx.enqueue_function[k_kv_full_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_FULL, Int32(i), grid_dim=(NKVH, 2, T), block_dim=HD)
+                ctx.enqueue_function[k_rope_full_p](Qp, Int32(c0), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, T), block_dim=NROT_FULL // 2)
+                ctx.enqueue_function[k_kv_full_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_FULL, Int32(i), ffp, grid_dim=(NKVH, 2, T), block_dim=HD)
             comptime if HAS_GATE: # NQH columns: below the WMMA tile, so the decode GEMV per row
                 for r in range(T):
                     gemv[0](ctx, pf_tadt(ctx, xbp + r * H * A, xb_l), wbuf, off, kq, e + OFF_GATE, NQH, H, q_gate, s_gate, pf_t32(ctx, gp + r * NQH * 4, gate_l), pf_tadt(ctx, tmp, dummy_l))
@@ -654,6 +662,7 @@ def main() raises:
     var row_h = ctx.enqueue_create_host_buffer[f32](VOCAB)
     var dump_dir = getenv("BARO_DUMP_LOGITS_DIR", "")
     var OutNorm = wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l)
+    var ffp = rope_ff(wbuf, off)
     var grt: Optional[GrammarRuntime] = None
 
     if serve:
@@ -864,11 +873,11 @@ def main() raises:
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](qkv_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(QKV), Int32(pos * TRACE_STRIDE + 3 * i), grid_dim=1, block_dim=1)
                 if swa:
-                    ctx.enqueue_function[k_rope_swa](Q, Int32(pos), Int32(NQH), BASE_SWA, grid_dim=(NQH, 1), block_dim=NROT_SWA // 2)
-                    ctx.enqueue_function[k_kv_swa](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_SWA, Int32(i), grid_dim=(NKVH, 2), block_dim=HD)
+                    ctx.enqueue_function[k_rope_swa](Q, Int32(pos), Int32(NQH), BASE_SWA, ffp, grid_dim=(NQH, 1), block_dim=NROT_SWA // 2)
+                    ctx.enqueue_function[k_kv_swa](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_SWA, Int32(i), ffp, grid_dim=(NKVH, 2), block_dim=HD)
                 else:
-                    ctx.enqueue_function[k_rope_full](Q, Int32(pos), Int32(NQH), BASE_FULL, grid_dim=(NQH, 1), block_dim=NROT_FULL // 2)
-                    ctx.enqueue_function[k_kv_full](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), grid_dim=(NKVH, 2), block_dim=HD)
+                    ctx.enqueue_function[k_rope_full](Q, Int32(pos), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, 1), block_dim=NROT_FULL // 2)
+                    ctx.enqueue_function[k_kv_full](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), ffp, grid_dim=(NKVH, 2), block_dim=HD)
                 comptime if HAS_GATE:
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_GATE, NQH, H, q_gate, s_gate, Gate, Dummy)
                 ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(SWA_WIN if swa else 0), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)

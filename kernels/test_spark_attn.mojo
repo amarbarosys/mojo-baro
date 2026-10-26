@@ -108,7 +108,7 @@ def run_case[HD_: Int, NQH_: Int, NKVH_: Int](ctx: DeviceContext, odir: String) 
     var Vc = TileTensor(vp_d, c_l)
     var O = TileTensor(o_d, q_l)
     ctx.enqueue_function[k_app](
-        Kc, Vc, Kn, Vn, tab_d.unsafe_ptr(), Int32(POS), BASE, Int32(ATT_I), grid_dim=(NKVH_, 2), block_dim=HD_
+        Kc, Vc, Kn, Vn, tab_d.unsafe_ptr(), Int32(POS), BASE, Int32(ATT_I), Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(tab_d.unsafe_ptr())), grid_dim=(NKVH_, 2), block_dim=HD_
     )
     var scale = Float32(1) / sqrt(Float32(HD_))
     var pre = odir + "/hd" + String(HD_) + "_"

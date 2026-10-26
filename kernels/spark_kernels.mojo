@@ -31,12 +31,13 @@ def amar_embed_lookup_f32[
 
 
 def amar_rope_plain[
-    NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True
+    NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False
 ](
     X: TileTensor[f32, XLayout, MutAnyOrigin],
     pos: Int32,
     nh: Int32,
     freq_base: Float32,
+    ff: Pointer[Float32, MutAnyOrigin],
 ):
     comptime assert X.flat_rank == 2
     var h = block_idx.x
@@ -45,6 +46,8 @@ def amar_rope_plain[
     var theta = Float32(Int(pos) + r) * exp(
         Float32(-2 * j) / Float32(NROT_) * log(freq_base)
     )
+    comptime if FF: # rope_freqs (Llama 3 long-context scaling): theta / ff[j], as llama.cpp's freq_factors
+        theta = theta / ff[Int(j)]
     var c = cos(theta)
     var s = sin(theta)
     var row = r * Int(nh) + h
@@ -114,7 +117,7 @@ def amar_gemv_q8[
 
 
 def amar_rope_kv_append[
-    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True
+    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False
 ](
     Kc: TileTensor[KVT, CLayout, MutAnyOrigin],
     Vc: TileTensor[KVT, CLayout, MutAnyOrigin],
@@ -124,6 +127,7 @@ def amar_rope_kv_append[
     pos: Int32,
     freq_base: Float32,
     att_i: Int32,
+    ff: Pointer[Float32, MutAnyOrigin],
 ):
     comptime assert Kc.flat_rank == 1 and K.flat_rank == 2
     var h = block_idx.x
@@ -144,6 +148,8 @@ def amar_rope_kv_append[
             var theta = Float32(p) * exp(
                 Float32(-2 * j) / Float32(NROT_) * log(freq_base)
             )
+            comptime if FF:
+                theta = theta / ff[j]
             var c = cos(theta)
             var s = sin(theta)
             var x0 = rebind[Scalar[f32]](K[kr, j])
@@ -154,6 +160,8 @@ def amar_rope_kv_append[
             var theta = Float32(p) * exp(
                 Float32(-2 * j) / Float32(NROT_) * log(freq_base)
             )
+            comptime if FF:
+                theta = theta / ff[j]
             var c = cos(theta)
             var s = sin(theta)
             var x0 = rebind[Scalar[f32]](K[kr, 2 * j])

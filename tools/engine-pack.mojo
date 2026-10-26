@@ -392,6 +392,10 @@ def pack_dense(idx: ShardIndex, mut o: Out) raises -> String:
     ne = emit_f32(o, [idx["output_norm.weight"]])
     lines += line("output_norm.weight", "f32", off, ne)
     emit_mat(o, "output.weight", [idx["token_embd.weight" if tied else "output.weight"]], lines)
+    if "rope_freqs.weight" in idx.t: # Llama 3 rope scaling factors, last so every earlier index stays put
+        off = o.n
+        ne = emit_f32(o, [idx["rope_freqs.weight"]])
+        lines += line("rope_freqs.weight", "f32", off, ne)
     print("packed " + arch + ", " + String(n_layers) + " layers, bias=" + py_bool(has_bias) + ", gate="
           + py_bool(has_gate) + ", tied=" + py_bool(tied) + ", " + gib(o.n) + " GiB")
     return lines^
