@@ -9,6 +9,7 @@ from layout import TileTensor, TensorLayout, row_major
 from bexp import exp
 from elementwise import amar_rmsnorm_cast, EW_THREADS
 from gemv_kq import amar_gemv_kq, kq_lane16, kq_bytes
+from gemv_split import wg_gemv_kq
 from attn import amar_kv_append2, amar_attn_decode_gqa, KVT
 from moe import q6k_value, Q6K_BYTES
 from q4x_kernels import UP
@@ -65,17 +66,20 @@ struct Pass[TP: Int](Movable):
     def __init__(out self, ctx: DeviceContext) raises:
         comptime F = 4
         comptime MM = Self.TP > 1 # the GEMM path's f16 input, f16 weight scratch and f32 output
-        var steps: List[List[String]] = [["x"], ["x", "xn"], ["xn", "q", "x16", "ws", "tmp"], ["xn", "k", "x16", "ws", "tmp"],
-            ["xn", "v", "x16", "ws", "tmp"], ["q", "k", "v"], ["q", "att"], ["att", "x", "x16", "ws", "tmp"], ["x", "xn"],
+        var steps: List[List[String]] = [["x"], ["x", "xn"], ["xn", "qkv", "x16", "ws", "tmp"], ["xn", "qkv", "x16", "ws", "tmp"],
+            ["xn", "qkv", "x16", "ws", "tmp"], ["qkv"], ["qkv", "att"], ["att", "x", "x16", "ws", "tmp"], ["x", "xn"],
             ["xn", "g", "x16", "ws", "tmp"], ["xn", "g", "act", "x16", "ws", "tmp"], ["act", "x", "x16", "ws", "tmp"], ["x", "xn"],
             ["xn", "logits"]]
-        var b = from_steps({"x": Self.TP * H * F, "xn": Self.TP * H * F, "q": Self.TP * QF * F, "k": Self.TP * KV * F, "v": Self.TP * KV * F,
+        var b = from_steps({"x": Self.TP * H * F, "xn": Self.TP * H * F, "qkv": Self.TP * (QF + 2 * KV) * F,
             "att": Self.TP * QF * F, "g": Self.TP * FFN * F, "act": Self.TP * FFN * F, "logits": VOCAB * F, "x16": Self.TP * FFN * 2 if MM else 256,
             "ws": FFN * H * 2 if MM else 256, "tmp": Self.TP * FFN * F if MM else 256}, steps)
         self.arena = ctx.enqueue_create_buffer[DType.uint8](plan(b))
         self.o = Dict[String, Int]()
         for x in b:
             self.o[x.name] = Int(self.arena.unsafe_ptr()) + x.off
+        self.o["q"] = self.o["qkv"] # q, k, v back to back: one GEMV fills all three at TP == 1
+        self.o["k"] = self.o["qkv"] + Self.TP * QF * F
+        self.o["v"] = self.o["k"] + Self.TP * KV * F
 
 def gemm[M: Int, N: Int, K: Int](ctx: DeviceContext, a: Int, b: Int, c: Int) raises:
     comptime B128 = ceildiv(N, 128) * ceildiv(M, 128)
@@ -116,6 +120,22 @@ def linear[EPI: Int, N: Int, K: Int, TP: Int](ctx: DeviceContext, w: Weights, p:
             ctx.enqueue_function[epi[EPI]](P32(unsafe_from_address=p.o["tmp"]), P32(unsafe_from_address=p.o[c]), P32(unsafe_from_address=p.o[o]),
                 Int32(T * N), grid_dim=ceildiv(T * N, 256), block_dim=256)
 
+def qkv(ctx: DeviceContext, w: Weights, p: Pass[1], b: String) raises:
+    """q, k, v in one split-K GEMV (S=4) over the three tensors; v may be q6_K."""
+    var t = [w.ref(b + n + ".weight").gtype for n in ["attn_q", "attn_k", "attn_v"]]
+    if t[0] != 12 or t[1] != 12 or (t[2] != 12 and t[2] != 14):
+        raise Error("qkv: types " + String(t[0]) + " " + String(t[1]) + " " + String(t[2]))
+    var X = tv[f32](ctx, p.o["xn"], row_major[1, H]())
+    var C = tv[f32](ctx, p.o["qkv"], row_major[QF + 2 * KV]())
+    var W = [UP(unsafe_from_address=w.addr(b + n + ".weight")) for n in ["attn_q", "attn_k", "attn_v"]]
+    comptime XL = type_of(X).LayoutType
+    comptime CL = type_of(C).LayoutType
+    comptime G = ((QF + 2 * KV) * 4 + 7) // 8
+    if t[2] == 12:
+        ctx.enqueue_function[wg_gemv_kq[12, 12, 12, 4, 0, f32, XL, CL, CL]](X, W[0], W[1], W[2], C, C, Int32(QF), Int32(KV), Int32(QF + 2 * KV), Int32(H), grid_dim=G, block_dim=256)
+    else:
+        ctx.enqueue_function[wg_gemv_kq[12, 12, 14, 4, 0, f32, XL, CL, CL]](X, W[0], W[1], W[2], C, C, Int32(QF), Int32(KV), Int32(QF + 2 * KV), Int32(H), grid_dim=G, block_dim=256)
+
 def norm[TP: Int](ctx: DeviceContext, w: Weights, p: Pass[TP], name: String, T: Int, eps: Float32) raises:
     var X = tv[f32](ctx, p.o["x"], row_major[TP, H]())
     var O = tv[f32](ctx, p.o["xn"], row_major[TP, H]())
@@ -136,9 +156,12 @@ def forward[TP: Int, CL: TensorLayout](ctx: DeviceContext, w: Weights, p: Pass[T
     for l in range(N_LAYERS):
         var b = "blk." + String(l) + "."
         norm(ctx, w, p, b + "attn_norm.weight", T, eps)
-        linear[0, QF, H](ctx, w, p, b + "attn_q.weight", T, "xn", "q", "q")
-        linear[0, KV, H](ctx, w, p, b + "attn_k.weight", T, "xn", "k", "k")
-        linear[0, KV, H](ctx, w, p, b + "attn_v.weight", T, "xn", "v", "v")
+        comptime if TP == 1:
+            qkv(ctx, w, rebind[Pass[1]](p), b)
+        else:
+            linear[0, QF, H](ctx, w, p, b + "attn_q.weight", T, "xn", "q", "q")
+            linear[0, KV, H](ctx, w, p, b + "attn_k.weight", T, "xn", "k", "k")
+            linear[0, KV, H](ctx, w, p, b + "attn_v.weight", T, "xn", "v", "v")
         ctx.enqueue_function[wg_rope_norm[QL, type_of(FF).LayoutType]](Q, FF, Int32(pos0), Int32(NQH), grid_dim=(NQH, T), block_dim=HD // 2)
         ctx.enqueue_function[wg_rope_norm[KL, type_of(FF).LayoutType]](K, FF, Int32(pos0), Int32(NKVH), grid_dim=(NKVH, T), block_dim=HD // 2)
         ctx.enqueue_function[amar_kv_append2[CL, KL, N_LAYERS]](Kc, Vc, K, V, tab, Int32(pos0), Int32(l), grid_dim=(NKVH, T, 2), block_dim=HD)

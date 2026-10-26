@@ -43,14 +43,14 @@ def main() raises:
     var R = TileTensor(r, row_major[N]())
     var O = TileTensor(o, row_major[N]())
     comptime ref_k = amar_gemv_kq[GT, GT, 0, type_of(X).LayoutType, type_of(C).LayoutType, type_of(O).LayoutType, DType.float32]
-    comptime wg_k = wg_gemv_kq[GT, max(S, 1), 0, DType.float32, type_of(X).LayoutType, type_of(C).LayoutType, type_of(O).LayoutType]
+    comptime wg_k = wg_gemv_kq[GT, GT, GT, max(S, 1), 0, DType.float32, type_of(X).LayoutType, type_of(C).LayoutType, type_of(O).LayoutType]
 
     def launch(i: Int) raises {ctx, w, X, C, O}:
         var wp = w.unsafe_ptr() + (i % COPIES) * WB
         comptime if S == 0:
             ctx.enqueue_function[ref_k](X, wp, C, O, Int32(N), Int32(K), Int32(N), Int32(0), grid_dim=(N + ROW_WAVES - 1) // ROW_WAVES, block_dim=ROW_THREADS)
         else:
-            ctx.enqueue_function[wg_k](X, wp, C, O, Int32(N), Int32(K), grid_dim=(N * S + 7) // 8, block_dim=256)
+            ctx.enqueue_function[wg_k](X, wp, wp, wp, C, O, Int32(N), Int32(0), Int32(N), Int32(K), grid_dim=(N * S + 7) // 8, block_dim=256)
 
     ctx.enqueue_function[ref_k](X, w.unsafe_ptr(), R, O, Int32(N), Int32(K), Int32(N), Int32(0), grid_dim=(N + ROW_WAVES - 1) // ROW_WAVES, block_dim=ROW_THREADS)
     launch(0)
