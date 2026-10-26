@@ -202,3 +202,14 @@ Engine sha 59abf5b0f9edabbc, llama-bench sha 12ce6210edc0d895, load 0.80 at star
 
 Baseline for the batched K-quant GEMM round. Per prompt row: ~7.4 ms at 1K and ~7.6 ms at 16K, flat, so attention growth is
 not the cost; the m=1 weight pass per row is.
+
+## Run 9: kq batched prefill on dequant + WMMA (preregistered 2026-10-26, before any code or run)
+Plan: prefill on kq packs through `pf_dequant_kq` (f16 scratch) + `amar_matmul_wmma_pipe` (Spark's path, `2c936ea`), the
+m=1 GEMV for outputs below the WMMA tile. Not bit-exact with the replay (WMMA summation order), so:
+- **Agreement gate** (fail-closed, before any timing): `bench/ornith-agree.sh` with PREFIX = `bench/prefill-prompts/p1024.tokens`
+  on every one of the 20 prompts. Control = the same kq pack with `BARO_PREFILL=0` (replay); candidate = prefill on.
+  PASS iff **candidate median >= control median - 1.0 pt AND candidate min >= 85%**. Read back: `prefill rows` > 0 on the
+  candidate, `replay rows` = N-1 on the control.
+- **Speed:** `bench/kq-prefill-stint.sh` at 1024 and 16384, same pack, gguf and llama-bench as run 8. Prediction: ours
+  1K **0.4 - 1.2 s**, 16K **6 - 11 s**, ours/llama time **1.0 - 2.0x** at both lengths.
+- **Decode unchanged:** generated ids equal 20/20 on mtp-prompts against main 59abf5b0; run 7 median within 1%.
