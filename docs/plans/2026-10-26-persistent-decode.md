@@ -35,3 +35,11 @@ residency floor at <= 256 VGPRs), `rocdl.flat_work_group_size` 256, every run th
   fewer waves than the launch-path GEMVs, qkv lost its S=4 split, and attention uses 32 of 192 blocks.
 - Next inside the kernel: phase timestamps (s.sendmsg.rtn 131), attention split across all blocks (skill: 3.3-3.7x on
   that phase), a fallback to the launch path for the rest of the run when the fail word is set.
+
+## Round 2: split attention inside the kernel (2026-10-26)
+
+Attention as (q head, 32-token span) tasks over all 192 blocks + one merge phase (99 -> 115 barriers per token).
+ref_story 64/64, 132 VGPRs, no spills. 400 tokens, interleaved: mega 519.6 / 521.5 tok/s, launch path 555.0 / 559.6.
+The launch path (now with split attention and gate+up in one GEMV) stays faster by ~7%; the persistent kernel stays
+opt-in. Without phase timestamps the cause is open (candidates: 2 waves per SIMD in the GEMV phases, barrier count,
+q/k/v without split-K).

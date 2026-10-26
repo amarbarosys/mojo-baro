@@ -91,7 +91,7 @@ def main() raises:
         for pos in range(start, len(prompt) + n_gen - 1):
             ctx.enqueue_function[wg_decode_token[type_of(Kc).LayoutType]](
                 Pointer[Int64, MutAnyOrigin](unsafe_from_address=Int(wt.unsafe_ptr())), Pointer[Int32, MutAnyOrigin](unsafe_from_address=Int(ty.unsafe_ptr())),
-                f32p("x"), f32p("qkv"), f32p("att"), f32p("act"), Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(hv.unsafe_ptr())),
+                f32p("x"), f32p("qkv"), f32p("att"), f32p("act"), f32p("pg"), Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(hv.unsafe_ptr())),
                 Pointer[Int32, MutAnyOrigin](unsafe_from_address=Int(hi.unsafe_ptr())), Pointer[Scalar[DType.uint32], MutAnyOrigin](unsafe_from_address=Int(cw.unsafe_ptr())),
                 toks, Kc, Vc, tab, Int32(pos), Int32(len(prompt)), eps, grid_dim=MG, block_dim=MT)
         ctx.enqueue_copy(dst_buf=tok_h, src_buf=tok_d)

@@ -1,7 +1,7 @@
 # Persistent decode: one dispatch per token. G=96 blocks x 256 threads walk every layer with bounded grid barriers between
 # phases (skill persistent-kernel-gfx11). Every block recomputes the rms scale (same order as amar_rmsnorm_cast) and each
 # GEMV wave applies x * scale * gamma while it streams its row, so no normed vector is shared; rows are wave-strided;
-# attention runs one q head per block (attn_head_body); gate and up of a row share a wave; the lm head ends in a per-block
+# attention is split over (q head, 32-token span) tasks plus a merge; gate and up of a row share a wave; the lm head ends in a per-block
 # argmax that block 0 reduces into the token array.
 from std.atomic import Atomic, Ordering
 from std.math import fma
@@ -14,7 +14,8 @@ from max.gpu.sync import barrier
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from bexp import exp, rsqrt
 from gemv_kq import kq_lane16, kq_bytes, kq_tree16, kq_wave_sum
-from attn import attn_head_body, kv_tab_off, KVT
+from attn import attn_head_span, kv_tab_off, KVT
+from attn_split import CH, NSMAX, PS
 from moe import q6k_value, Q6K_BYTES
 from q4x_kernels import UP
 from rope import rot
@@ -96,7 +97,7 @@ def dot[K: Int, NORM: Bool](x: P32, g: P32, scale: Float32, w: Int, gt: Int32, r
 
 @__llvm_metadata(`rocdl.flat_work_group_size`=StaticTuple[Int32, 1](Int32(MT)))
 def wg_decode_token[CL: TensorLayout](
-    wt: Pointer[Int64, MutAnyOrigin], wty: Pointer[Int32, MutAnyOrigin], x: P32, qkv: P32, att: P32, act: P32,
+    wt: Pointer[Int64, MutAnyOrigin], wty: Pointer[Int32, MutAnyOrigin], x: P32, qkv: P32, att: P32, act: P32, pg: P32,
     hval: P32, hidx: Pointer[Int32, MutAnyOrigin], c: PU, toks: Pointer[Int32, MutAnyOrigin],
     Kc: TileTensor[KVT, CL, MutAnyOrigin], Vc: TileTensor[KVT, CL, MutAnyOrigin], tab: Pointer[Int32, MutAnyOrigin],
     pos32: Int32, n_prompt: Int32, eps: Float32,
@@ -121,7 +122,6 @@ def wg_decode_token[CL: TensorLayout](
     var Kt = TileTensor(qkv + QF, row_major[NKVH, HD]())
     var Vt = TileTensor(qkv + QF + KV, row_major[NKVH, HD]())
     var FF = TileTensor(P32(unsafe_from_address=Int(wt[TAIL + 2])), row_major[HD // 2]())
-    var A = TileTensor(att, row_major[NQH, HD]())
     var qs = stack_allocation[f32, address_space=AddressSpace.SHARED](row_major[HD]())
     var scores = stack_allocation[f32, address_space=AddressSpace.SHARED](row_major[HD]())
     var red = stack_allocation[f32, address_space=AddressSpace.SHARED](row_major[HD // WARP_SIZE]())
@@ -159,11 +159,35 @@ def wg_decode_token[CL: TensorLayout](
                 Vc.ptr[off + 1] = rebind[Scalar[KVT]](rebind[Float32](Vt[kh, 2 * tid + 1]))
         if not grid_barrier(ctr, gen, fail):
             return
-        # 3: attention, one q head per block
-        if bid < NQH:
-            var A_ = A
-            attn_head_body[NAT=N_LAYERS](Q, Kc, Vc, rebind[MutPointer[Scalar[DType.int32], MutAnyOrigin]](tab), A_, qs, scores, red,
-                bid, bid // (NQH // NKVH), pos + 1, tid, lane, Float32(0.125), l)
+        # 3: attention split over (q head, 32-token span) tasks across all blocks, then a merge per head
+        var ns = (pos + CH) // CH
+        var task = bid
+        while task < NQH * ns:
+            var h = task // ns
+            var sp = task % ns
+            var r = attn_head_span[NAT=N_LAYERS](Q, Kc, Vc, rebind[MutPointer[Scalar[DType.int32], MutAnyOrigin]](tab), qs, scores, red, h,
+                h // (NQH // NKVH), sp * CH, min(pos + 1, sp * CH + CH), tid, lane, Float32(0.125), l)
+            var pp = (h * NSMAX + sp) * PS
+            if tid == 0:
+                pg[pp] = r[0]
+                pg[pp + 1] = r[1]
+            if tid < HD:
+                pg[pp + 2 + tid] = r[2]
+            task += MG
+        if not grid_barrier(ctr, gen, fail):
+            return
+        if bid < NQH and tid < HD:
+            var m = Float32(-3.4e38)
+            for sp in range(ns):
+                m = max(m, pg[(bid * NSMAX + sp) * PS])
+            var lsum: Float32 = 0
+            var o: Float32 = 0
+            for sp in range(ns):
+                var pp = (bid * NSMAX + sp) * PS
+                var a = exp(pg[pp] - m)
+                lsum += a * pg[pp + 1]
+                o += a * pg[pp + 2 + tid]
+            att[bid * HD + tid] = o / lsum
         if not grid_barrier(ctr, gen, fail):
             return
         # 4: o, added into x
