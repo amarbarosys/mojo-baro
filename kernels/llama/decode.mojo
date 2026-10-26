@@ -3,15 +3,13 @@
 # usage: decode MODEL.gguf IDS_CSV N   -> prints the N generated ids, comma separated
 from std.sys import argv
 from std.time import perf_counter_ns
-from max.gpu import global_idx
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
-from elementwise import amar_rmsnorm, EW_THREADS
 from gemv_kq import amar_gemv_kq
 from attn import amar_kv_append2, amar_attn_decode_gqa, KVT, KVPAGE, KVHSTR
-from moe import q6k_value, Q6K_BYTES
 from q4x_kernels import UP
 from rope import wg_rope_norm
+from common import tv, norm, embed_rows
 from weights import Weights
 from plan import Buf, plan
 from prefill import prefill
@@ -20,15 +18,6 @@ from model import H, FFN, VOCAB, HD, NQH, NKVH, N_LAYERS, QF, KV
 comptime f32 = DType.float32
 comptime TMAX = 512
 comptime PAGES = TMAX // KVPAGE
-
-def wg_embed_q6k[OL: TensorLayout](W: UP, O: TileTensor[f32, OL, MutAnyOrigin], token: Int32):
-    var i = Int(global_idx.x)
-    if i < H:
-        O[0, i] = rebind[O.ElementType](q6k_value(W, Int(token) * (H // 256) * Q6K_BYTES, i))
-
-def tt[L: TensorLayout](ctx: DeviceContext, addr: Int, l: L) -> TileTensor[f32, L, MutAnyOrigin]:
-    var b = DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=addr), l.size(), owning=False)
-    return rebind[TileTensor[f32, L, MutAnyOrigin]](TileTensor(b, l))
 
 def gemv[EPI: Int, XL: TensorLayout, CL: TensorLayout, OL: TensorLayout](ctx: DeviceContext, w: Weights, name: String,
         X: TileTensor[f32, XL, MutAnyOrigin], C: TileTensor[f32, CL, MutAnyOrigin], O: TileTensor[f32, OL, MutAnyOrigin]) raises:
@@ -42,11 +31,6 @@ def gemv[EPI: Int, XL: TensorLayout, CL: TensorLayout, OL: TensorLayout](ctx: De
         ctx.enqueue_function[amar_gemv_kq[14, 14, EPI, XL, CL, OL, f32]](X, wp, C, O, Int32(n), Int32(r.dims[0]), Int32(n), Int32(0), grid_dim=g, block_dim=256)
     else:
         raise Error("gemv: quant type " + String(r.gtype) + " for " + name)
-
-def norm[XL: TensorLayout](ctx: DeviceContext, w: Weights, name: String, X: TileTensor[f32, XL, MutAnyOrigin],
-        O: TileTensor[f32, XL, MutAnyOrigin], eps: Float32) raises:
-    var G = tt(ctx, w.addr(name), row_major[H]())
-    ctx.enqueue_function[amar_rmsnorm[XL, type_of(G).LayoutType, XL]](X, G, O, Int32(H), eps, grid_dim=1, block_dim=EW_THREADS)
 
 def main() raises:
     var args = argv()
@@ -64,22 +48,22 @@ def main() raises:
         Buf("g", FFN * F, 6, 7, 0), Buf("act", FFN * F, 7, 8, 0), Buf("logits", VOCAB * F, 8, 9, 0)]
     var arena = ctx.enqueue_create_buffer[f32](plan(b) // F)
     var a0 = Int(arena.unsafe_ptr())
-    var X = tt(ctx, a0 + b[0].off, row_major[1, H]())
-    var XN = tt(ctx, a0 + b[1].off, row_major[1, H]())
-    var Q = tt(ctx, a0 + b[2].off, row_major[NQH, HD]())
-    var Qv = tt(ctx, a0 + b[2].off, row_major[QF]())
-    var K = tt(ctx, a0 + b[2].off + QF * F, row_major[NKVH, HD]())
-    var Kv = tt(ctx, a0 + b[2].off + QF * F, row_major[KV]())
-    var V = tt(ctx, a0 + b[2].off + (QF + KV) * F, row_major[NKVH, HD]())
-    var Vv = tt(ctx, a0 + b[2].off + (QF + KV) * F, row_major[KV]())
-    var ATT = tt(ctx, a0 + b[3].off, row_major[NQH, HD]())
-    var ATTx = tt(ctx, a0 + b[3].off, row_major[1, QF]())
-    var Gv = tt(ctx, a0 + b[4].off, row_major[FFN]())
-    var ACT = tt(ctx, a0 + b[5].off, row_major[1, FFN]())
-    var ACTv = tt(ctx, a0 + b[5].off, row_major[FFN]())
-    var Xv = tt(ctx, a0 + b[0].off, row_major[H]())
-    var LOG = tt(ctx, a0 + b[6].off, row_major[VOCAB]())
-    var FF = tt(ctx, w.addr("rope_freqs.weight"), row_major[HD // 2]())
+    var X = tv[f32](ctx, a0 + b[0].off, row_major[1, H]())
+    var XN = tv[f32](ctx, a0 + b[1].off, row_major[1, H]())
+    var Q = tv[f32](ctx, a0 + b[2].off, row_major[NQH, HD]())
+    var Qv = tv[f32](ctx, a0 + b[2].off, row_major[QF]())
+    var K = tv[f32](ctx, a0 + b[2].off + QF * F, row_major[NKVH, HD]())
+    var Kv = tv[f32](ctx, a0 + b[2].off + QF * F, row_major[KV]())
+    var V = tv[f32](ctx, a0 + b[2].off + (QF + KV) * F, row_major[NKVH, HD]())
+    var Vv = tv[f32](ctx, a0 + b[2].off + (QF + KV) * F, row_major[KV]())
+    var ATT = tv[f32](ctx, a0 + b[3].off, row_major[NQH, HD]())
+    var ATTx = tv[f32](ctx, a0 + b[3].off, row_major[1, QF]())
+    var Gv = tv[f32](ctx, a0 + b[4].off, row_major[FFN]())
+    var ACT = tv[f32](ctx, a0 + b[5].off, row_major[1, FFN]())
+    var ACTv = tv[f32](ctx, a0 + b[5].off, row_major[FFN]())
+    var Xv = tv[f32](ctx, a0 + b[0].off, row_major[H]())
+    var LOG = tv[f32](ctx, a0 + b[6].off, row_major[VOCAB]())
+    var FF = tv[f32](ctx, w.addr("rope_freqs.weight"), row_major[HD // 2]())
 
     comptime NKVE = PAGES * N_LAYERS * NKVH * KVHSTR
     comptime cache_l = row_major[NKVE]()
@@ -95,6 +79,12 @@ def main() raises:
     var Kc = TileTensor(kc, cache_l)
     var Vc = TileTensor(vc, cache_l)
     var emb = UP(unsafe_from_address=w.addr("token_embd.weight"))
+    var tok_d = ctx.enqueue_create_buffer[DType.int32](TMAX) # one slot per position: no host buffer is rewritten in flight
+    var tok_h = ctx.enqueue_create_host_buffer[DType.int32](TMAX)
+    ctx.synchronize()
+    for i in range(len(prompt)):
+        tok_h[i] = Int32(prompt[i])
+    ctx.enqueue_copy(dst_buf=tok_d, src_buf=tok_h)
 
     var out = List[Int]()
     var t0 = perf_counter_ns()
@@ -110,15 +100,14 @@ def main() raises:
             prefill[TMAX](ctx, w, head, Kc, Vc, tp, eps)
         start = len(head)
     var prefill_ms = Float64(perf_counter_ns() - t0) / 1e6
-    var tok = prompt[start]
     var t_first = 0
     for pos in range(start, len(prompt) + n_gen - 1):
         if pos >= TMAX:
             raise Error("decode: context over " + String(TMAX))
-        ctx.enqueue_function[wg_embed_q6k[type_of(X).LayoutType]](emb, X, Int32(tok), grid_dim=H // 256, block_dim=256)
+        ctx.enqueue_function[embed_rows](emb, Pointer[Float32, MutAnyOrigin](unsafe_from_address=a0 + b[0].off), tok_d.unsafe_ptr() + pos, grid_dim=(H // 256, 1), block_dim=256)
         for l in range(N_LAYERS):
             var p = "blk." + String(l) + "."
-            norm(ctx, w, p + "attn_norm.weight", X, XN, eps)
+            norm(ctx, w, p + "attn_norm.weight", X, XN, eps, 1)
             gemv[0](ctx, w, p + "attn_q.weight", XN, Qv, Qv)
             gemv[0](ctx, w, p + "attn_k.weight", XN, Kv, Kv)
             gemv[0](ctx, w, p + "attn_v.weight", XN, Vv, Vv)
@@ -129,14 +118,13 @@ def main() raises:
             ctx.enqueue_function[amar_attn_decode_gqa[type_of(Q).LayoutType, type_of(cache_l), type_of(Q).LayoutType, N_LAYERS]](
                 Q, Kc, Vc, ATT, tab.unsafe_ptr(), Int32(pos + 1), Float32(0.125), Int32(l), grid_dim=(NKVH, 1), block_dim=HD)
             gemv[1](ctx, w, p + "attn_output.weight", ATTx, Xv, Xv)
-            norm(ctx, w, p + "ffn_norm.weight", X, XN, eps)
+            norm(ctx, w, p + "ffn_norm.weight", X, XN, eps, 1)
             gemv[0](ctx, w, p + "ffn_gate.weight", XN, Gv, Gv)
             gemv[3](ctx, w, p + "ffn_up.weight", XN, Gv, ACTv)
             gemv[1](ctx, w, p + "ffn_down.weight", ACT, Xv, Xv)
         if pos + 1 < len(prompt):
-            tok = prompt[pos + 1]
             continue
-        norm(ctx, w, "output_norm.weight", X, XN, eps)
+        norm(ctx, w, "output_norm.weight", X, XN, eps, 1)
         gemv[0](ctx, w, "token_embd.weight", XN, LOG, LOG)
         ctx.enqueue_copy(dst_buf=lh, src_buf=arena.create_sub_buffer[f32](b[6].off // F, VOCAB))
         ctx.synchronize()
@@ -146,8 +134,10 @@ def main() raises:
         for i in range(VOCAB):
             if lh[i] > lh[best]:
                 best = i
-        tok = best
-        out.append(tok)
+        out.append(best)
+        if pos + 1 < TMAX:
+            tok_h[pos + 1] = Int32(best)
+            ctx.enqueue_copy(dst_buf=tok_d.create_sub_buffer[DType.int32](pos + 1, 1), src_buf=tok_h.create_sub_buffer[DType.int32](pos + 1, 1))
     var s = String()
     for i in range(len(out)):
         s += (String(",") if i else String()) + String(out[i])
