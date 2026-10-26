@@ -40,7 +40,8 @@ lb=$HOME/Projects/imports/llama.cpp/build/bin/llama-bench
 gpu-wait run --vram 22 --timeout 600 -- "$lb" -m "$gguf" -p 0 -n 64 -ngl 99 -fa 1 -r 3 -o csv > "$out/llama-bench.csv" 2> "$out/llama-bench.err" \
   || fail llama-bench "$(tail -1 "$out/llama-bench.err")"
 ours=$(awk '$3 ~ /^[0-9.]+$/ { print $3 }' "$out/dense/results.txt" | sort -g | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
-theirs=$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i ~ /avg_ts/) c = i; next } c { gsub(/"/, "", $c); print $c }' "$out/llama-bench.csv" | tail -1)
+theirs=$(awk -F, '!c && /avg_ts/ { for (i = 1; i <= NF; i++) if ($i == "avg_ts") c = i; next } c && NF > 20 { gsub(/"/, "", $c); print $c }' "$out/llama-bench.csv" | tail -1)
+[ -n "$theirs" ] && [ -n "$ours" ] || fail speed "no number (ours '$ours', llama-bench '$theirs')"
 echo "SPEED ours median $ours tok/s_gen (20 prompts) vs llama-bench tg64 $theirs = $(awk -v a="$ours" -v b="$theirs" 'BEGIN { printf "%.3fx", a / b }')" | tee -a "$out/SUMMARY.txt"
 if [ -n "${EXPLORE:-}" ]; then echo "UNVERIFIED: EXPLORE=1" | tee -a "$out/SUMMARY.txt"; exit 3; fi
 echo "PASS family-gate: $gguf" | tee -a "$out/SUMMARY.txt"
