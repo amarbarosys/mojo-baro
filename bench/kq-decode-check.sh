@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # usage: bench/kq-decode-check.sh MAIN_ENGINE NEW_ENGINE KQ_PACK OUTDIR
-# Run 9 decode check (bench/llama-stint-protocol.md): the kq batched prefill leaves decode untouched. One gpu-wait job, the
-# 20 mtp prompts, three arms interleaved per prompt: main (replays the prompt: main forces prefill off on kq packs), new with
-# BARO_PREFILL=0 (same path, ids must equal main 20/20, tok/s_gen median within 1%), new with prefill on (reported: ids equal
-# count and tok/s_gen median; prompts under 17 tokens replay anyway). Read-back per log: TMAX, pack kq trunk, prefill rows.
+# Run 9 / run 10 decode check (bench/llama-stint-protocol.md): the kq batched prefill leaves decode untouched. One gpu-wait
+# job, the 20 mtp prompts, three arms interleaved per prompt: main with BARO_PREFILL=0 (replays the prompt; since run 9 main
+# prefills kq packs too, so the knob is explicit), new with BARO_PREFILL=0 (same path, ids must equal main 20/20, tok/s_gen
+# median within 1%), new with prefill on (reported: ids equal count and tok/s_gen median; prompts under 17 tokens replay
+# anyway). Read-back per log: TMAX, pack kq trunk, prefill rows.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 main=$1 new=$2 pack=$3 out=$4
@@ -24,7 +25,7 @@ run() { # engine prompt log pfrows [env...]
 : > "$out/ids.txt"; : > "$out/ts.txt"
 for tf in bench/mtp-prompts/p*.tokens; do
   p=$(basename "$tf" .tokens); n=$(wc -w < "$tf")
-  run "$main" "$tf" "$out/$p.main.log" 0 BARO_NOOP=1
+  run "$main" "$tf" "$out/$p.main.log" 0 BARO_PREFILL=0
   run "$new" "$tf" "$out/$p.replay.log" 0 BARO_PREFILL=0
   want=any; [ "$((n - 1))" -lt 16 ] && want=0
   run "$new" "$tf" "$out/$p.prefill.log" "$want" BARO_NOOP=1
