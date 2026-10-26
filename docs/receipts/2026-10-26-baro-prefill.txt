@@ -37,3 +37,11 @@ three-arm decode stint (.work/stint-final):
 ours median 571.1 tok/s, llama.cpp median 411.9, ratio median 1.388 (min 1.371, max 1.406), faster 21/21, drift 0.9967
 alt median 558.3 tok/s, ours/alt ratio median 1.027, alt/llama.cpp 1.356
 ids equal to llama.cpp: 13/21 prompts all 64; matching prefix per prompt [64, 3, 64, 64, 64, 64, 64, 64, 6, 64, 64, 45, 49, 64, 64, 64, 29, 27, 42, 28, 64]
+
+long prompt (292 words, 3 chunks of 128), generated ids rows=1 vs rows=0, same binary:
+vibe15 n=349 prefill r1 0.063833593 r0 0.871635192 ids identical
+granite3 n=353 prefill r1 0.141172625 r0 2.257796864 ids identical
+spark4 n=361 prefill r1 0.17861258 r0 1.946323891 ids identical
+qwen7 n=349 prefill r1 0.248410934 r0 2.436922737 ids identical
+qwen05 n=349 prefill r1 0.037552006 r0 0.610120028 ids identical
+Spark SWA window 512 not crossed (361 rows): sliding-window prefill past the window UNVERIFIED
