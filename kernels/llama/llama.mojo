@@ -3,6 +3,7 @@
 # (build -D WMMA_TB=1 -D WMMA_C_F16=0). Attention is mojo-baro's GQA decode kernel, causal over rows (row r sees
 # pos0 + r + 1 keys); its amar_attn_prefill assumes 256-wide heads. Buffers share one arena, lifetimes from the steps.
 from std.math import ceildiv, fma
+from std.sys import get_defined_int
 from max.gpu import global_idx, block_idx
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
@@ -15,6 +16,7 @@ from moe import q6k_value, Q6K_BYTES
 from q4x_kernels import UP
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
 from rope import wg_rope_kv
+from attn_split import wg_attn_split, wg_attn_merge, CH, NSMAX, PS
 from weights import Weights
 from plan import plan, from_steps
 from model import H, FFN, VOCAB, HD, NQH, NKVH, N_LAYERS, QF, KV
@@ -22,6 +24,7 @@ from model import H, FFN, VOCAB, HD, NQH, NKVH, N_LAYERS, QF, KV
 comptime f32 = DType.float32
 comptime f16 = DType.float16
 comptime P32 = Pointer[Float32, MutAnyOrigin]
+comptime ATT_SPLIT = get_defined_int["WG_ATT_SPLIT", 1]() == 1
 comptime P16 = Pointer[Float16, MutAnyOrigin]
 
 def tv[dt: DType, L: TensorLayout](ctx: DeviceContext, addr: Int, l: L) -> TileTensor[dt, L, MutAnyOrigin]:
@@ -67,10 +70,10 @@ struct Pass[TP: Int](Movable):
         comptime F = 4
         comptime MM = Self.TP > 1 # the GEMM path's f16 input, f16 weight scratch and f32 output
         var steps: List[List[String]] = [["x"], ["x", "xn"], ["xn", "qkv", "x16", "ws", "tmp"], ["xn", "qkv", "x16", "ws", "tmp"],
-            ["xn", "qkv", "x16", "ws", "tmp"], ["qkv"], ["qkv", "att"], ["att", "x", "x16", "ws", "tmp"], ["x", "xn"],
+            ["xn", "qkv", "x16", "ws", "tmp"], ["qkv"], ["qkv", "att", "pg"], ["att", "x", "x16", "ws", "tmp"], ["x", "xn"],
             ["xn", "g", "x16", "ws", "tmp"], ["xn", "g", "act", "x16", "ws", "tmp"], ["act", "x", "x16", "ws", "tmp"], ["x", "xn"],
             ["xn", "logits"]]
-        var b = from_steps({"x": Self.TP * H * F, "xn": Self.TP * H * F, "qkv": Self.TP * (QF + 2 * KV) * F,
+        var b = from_steps({"x": Self.TP * H * F, "xn": Self.TP * H * F, "qkv": Self.TP * (QF + 2 * KV) * F, "pg": NQH * NSMAX * PS * F,
             "att": Self.TP * QF * F, "g": Self.TP * FFN * F, "act": Self.TP * FFN * F, "logits": VOCAB * F, "x16": Self.TP * FFN * 2 if MM else 256,
             "ws": FFN * H * 2 if MM else 256, "tmp": Self.TP * FFN * F if MM else 256}, steps)
         self.arena = ctx.enqueue_create_buffer[DType.uint8](plan(b))
@@ -164,7 +167,13 @@ def forward[TP: Int, CL: TensorLayout](ctx: DeviceContext, w: Weights, p: Pass[T
             linear[0, KV, H](ctx, w, p, b + "attn_v.weight", T, "xn", "v", "v")
         ctx.enqueue_function[wg_rope_kv[N_LAYERS, QL, KL, type_of(FF).LayoutType]](Q, K, V, FF, Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(Kc.ptr)),
             Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(Vc.ptr)), tab, Int32(pos0), Int32(l), grid_dim=(NQH + NKVH, T), block_dim=HD // 2)
-        ctx.enqueue_function[amar_attn_decode_gqa[QL, CL, QL, N_LAYERS]](Q, Kc, Vc, ATT, tab, Int32(pos0 + 1), Float32(0.125), Int32(l), grid_dim=(NKVH, T), block_dim=HD)
+        comptime if TP == 1 and ATT_SPLIT: # split over the context; one block per head leaves the GPU idle at decode
+            var ns = (pos0 + 1 + CH - 1) // CH
+            var pg = P32(unsafe_from_address=p.o["pg"])
+            ctx.enqueue_function[wg_attn_split[N_LAYERS, QL, CL]](Q, Kc, Vc, tab, pg, Int32(pos0 + 1), Float32(0.125), Int32(l), grid_dim=(NQH, ns), block_dim=HD)
+            ctx.enqueue_function[wg_attn_merge[QL]](pg, ATT, Int32(ns), grid_dim=NQH, block_dim=HD)
+        else:
+            ctx.enqueue_function[amar_attn_decode_gqa[QL, CL, QL, N_LAYERS]](Q, Kc, Vc, ATT, tab, Int32(pos0 + 1), Float32(0.125), Int32(l), grid_dim=(NKVH, T), block_dim=HD)
         linear[1, H, QF](ctx, w, p, b + "attn_output.weight", T, "att", "x", "x")
         norm(ctx, w, p, b + "ffn_norm.weight", T, eps)
         linear[0, FFN, H](ctx, w, p, b + "ffn_gate.weight", T, "xn", "g", "g")
