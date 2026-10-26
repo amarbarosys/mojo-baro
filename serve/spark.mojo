@@ -619,7 +619,8 @@ def main() raises:
     var trace_d = ctx.enqueue_create_buffer[DType.uint32](trace_n)
     var trace_h = ctx.enqueue_create_host_buffer[DType.uint32](trace_n)
     var trace_dir = getenv("BARO_TRACE_SUM_DIR", "")
-    var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes())
+    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0"
+    var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes() if pf_on else 1)
     ctx.synchronize()
 
     var Emb = wf(ctx, wbuf, off[0], VOCAB * H, emb_l)
@@ -837,7 +838,7 @@ def main() raises:
         ctx.synchronize()
         var t_pf_start = perf_counter_ns()
         var start = 0
-        if n_prompt > 3 and not semantic_input.active and not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0":
+        if n_prompt > 3 and not semantic_input.active and pf_on:
             # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
             prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena)
