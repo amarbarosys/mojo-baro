@@ -10,3 +10,6 @@ per layer GEMV, decode tail mean (us):           wavegroup        mojo-baro HEAD
   gate+up (2x8192)                             23.99 fused       27.66 (2 x 13.83)
   attn_output + ffn_down (2048 rows)           23.52             24.02
   sum                                          55.26             62.74   -> 7.5 us/layer, ~120 us/token
+
+lever 1 ported (mojo-baro 'perf(spark): fused FFN gate+up'): same-job A/B, 21 prompts x 64, base vs fused
+  ids identical 21/21; tok/s 534.95 -> 557.95 median, ratio median 1.0417 (min 1.0338, max 1.0522)
