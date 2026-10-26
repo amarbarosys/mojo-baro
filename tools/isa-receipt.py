@@ -33,23 +33,33 @@ def main():
     ap.add_argument("binary")
     ap.add_argument("--hist", type=int, default=25)
     ap.add_argument("--dump", help="keep .co files and .s here")
+    ap.add_argument("--summary", metavar="SUBSTR", help="one line per kernel whose name contains SUBSTR: vgpr, spills, lds, wg size; exit 1 on a spill")
     a = ap.parse_args()
     out = a.dump or tempfile.mkdtemp(prefix="isa-")
     os.makedirs(out, exist_ok=True)
     n = 0
+    rows = []
     for blob in code_objects(a.binary):
         p = os.path.join(out, f"co{n}.co")
         open(p, "wb").write(blob)
         notes = subprocess.run([f"{LLVM}/llvm-readelf", "--notes", p],
                                capture_output=True, text=True).stdout
         name = None
+        vals = {}
         for line in notes.splitlines():
             s = line.strip()
             if s.startswith(".name:"):
                 name = s.split(":", 1)[1].strip()
             for k in KEYS:
                 if s.startswith(k + ":"):
-                    print(f"co{n} {name} {k[1:]}={s.split(':',1)[1].strip()}")
+                    vals[k[1:]] = s.split(":", 1)[1].strip()
+                    if not a.summary:
+                        print(f"co{n} {name} {k[1:]}={vals[k[1:]]}")
+        if a.summary:
+            if name and a.summary in name:
+                rows.append((name, vals))
+            n += 1
+            continue
         asm = subprocess.run([f"{LLVM}/llvm-objdump", "-d", "--mcpu=gfx1100", p],
                              capture_output=True, text=True).stdout
         if a.dump:
@@ -67,6 +77,16 @@ def main():
     if n == 0:
         print("no AMDGPU code objects found", file=sys.stderr)
         sys.exit(1)
+    if a.summary:
+        spilled = 0
+        for name, v in rows:
+            sp = int(v.get("vgpr_spill_count", "0")) + int(v.get("sgpr_spill_count", "0"))
+            spilled += sp > 0
+            print(f"{name[-40:]:40s} vgpr {v.get('vgpr_count', '?'):>3s} sgpr {v.get('sgpr_count', '?'):>3s} spill {sp:3d} "
+                  f"lds {int(v.get('group_segment_fixed_size', '0')) // 1024:3d}K wg {v.get('max_flat_workgroup_size', '?')}")
+        print(f"{len(rows)} instances match '{a.summary}', {spilled} with spills")
+        if spilled:
+            sys.exit(1)
     if a.dump:
         print(f"dumped to {out}")
 
