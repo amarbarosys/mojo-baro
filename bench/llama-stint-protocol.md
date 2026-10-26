@@ -89,3 +89,13 @@ flash_attn enabled, K/V f16, 16384 cells; sclk median 3006 MHz.
 
 - The README's 0.94x (2026-09-04) is replaced: q8 moved 68.8 -> 80.38 on our side, 74.1 -> 75.46 on llama.cpp's.
 - Same 64 ids 6/20, information only.
+
+## Run 4: Ornith-1.5-9B from Q4_K_M (preregistered 2026-10-26, before any run)
+Why: the README's Ornith row (80.8 vs 88.8, 0.91x, 2026-09) is the last row llama.cpp wins, from an older engine.
+- Weights: `~/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf` (Q4_K 223, Q6_K 35, MTP block present); llama.cpp
+  reads it as is.
+- Two jobs, one per pack, each with its own llama1 arm: **4a** `engine-pack --q8` (the old row's arm, about 2x the
+  weight bytes of llama.cpp's side), **4b** `engine-pack --q4` (closest bytes). Same engine binary, settings as run 3.
+- Frozen predictions: 4a ours **76 - 86**, llama1 **84 - 100**, ratio **0.78 - 0.98**; 4b ours **138 - 154**,
+  llama1 **84 - 100**, ratio **1.40 - 1.75**; drift **0.98 - 1.02** in both.
+- 4b is a requantization (Q4_K/Q6_K -> q4_0 rules): its speed is a claim, its output quality is not measured here.
