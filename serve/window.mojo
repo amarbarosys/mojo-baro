@@ -46,6 +46,7 @@ comptime rmsc2_k = amar_rmsnorm_cast2[type_of(xm_layout), type_of(h_layout), typ
 from dattn import dattn_nsplit
 from mega import DATT_NLD
 from cert_hook import CertHook
+from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
 
 
 def is_attn(i: Int) -> Bool:
@@ -226,7 +227,7 @@ def blk32_forward(
     var Wehq = tens_q8q(ctx, wbuf, off[e + 11], EH * H, q_eh_h)
     var Wehs = tens_q8s(ctx, wbuf, off[e + 11], EH * H, s_eh_h)
     var PhEh = TileTensor(p_h_d, p_h)
-    gemm_w[H, EH](ctx, CcM, wbuf, off[e + 11], pack_q4, PhEh, m)
+    gemm_w[H, EH](ctx, CcM, wbuf, off[e + 11], 1 if pack_q4 else 0, PhEh, m)
     ctx.enqueue_function[r_h](PhEh, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
 
     var AttNorm32 = tens_f32(ctx, wbuf, off[e + 0], H, h_layout)
@@ -257,11 +258,11 @@ def blk32_forward(
     var Aoflat = TileTensor(ao_d, attflat_layout)
     var AoB = TileTensor(resb_d, attflat_layout)
     var AoBm = TileTensor(resb_d, attm_layout)
-    gemm_w[QF, H](ctx, CurBm, wbuf, off[e + 1], pack_q4, Pqf, m)
+    gemm_w[QF, H](ctx, CurBm, wbuf, off[e + 1], 1 if pack_q4 else 0, Pqf, m)
     ctx.enqueue_function[r_qf](Pqf, Qfm, Int32(m), Int32(QF), grid_dim=ceildiv(m * QF, 256), block_dim=256)
-    gemm_w[KV, H](ctx, CurBm, wbuf, off[e + 2], pack_q4, Pkv, m)
+    gemm_w[KV, H](ctx, CurBm, wbuf, off[e + 2], 1 if pack_q4 else 0, Pkv, m)
     ctx.enqueue_function[r_kv](Pkv, Kflat, Int32(m), Int32(KV), grid_dim=ceildiv(m * KV, 256), block_dim=256)
-    gemm_w[KV, H](ctx, CurBm, wbuf, off[e + 3], pack_q4, Pkv, m)
+    gemm_w[KV, H](ctx, CurBm, wbuf, off[e + 3], 1 if pack_q4 else 0, Pkv, m)
     ctx.enqueue_function[r_kv](Pkv, Vflat, Int32(m), Int32(KV), grid_dim=ceildiv(m * KV, 256), block_dim=256)
     ctx.enqueue_function[split_k](Qfm, Q, Gate, grid_dim=(NQH, m), block_dim=HD)
     ctx.enqueue_function[hrms_q](Q, Qn, Float32(1e-6), grid_dim=m * NQH, block_dim=HD)
@@ -272,7 +273,7 @@ def blk32_forward(
     ctx.enqueue_function[append_1](Vc, Vhd, kvtab_d.unsafe_ptr(), Int32(pos), Int32(0), grid_dim=(NKVH, m), block_dim=HD)
     ctx.enqueue_function[att_1](Q, Kc, Vc, Ao, kvtab_d.unsafe_ptr(), Int32(pos + 1), Float32(0.0625), Int32(0), grid_dim=(NQH, m), block_dim=HD)
     ctx.enqueue_function[gmul_k](Aoflat, Gate, AoB, Int32(m * ATT), grid_dim=ceildiv(m * ATT, 256), block_dim=256)
-    gemm_w[H, ATT](ctx, AoBm, wbuf, off[e + 6], pack_q4, Ph, m)
+    gemm_w[H, ATT](ctx, AoBm, wbuf, off[e + 6], 1 if pack_q4 else 0, Ph, m)
     ctx.enqueue_function[r_add](Ph, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
 
     var PostAttnNorm = tens_f32(ctx, wbuf, off[e + 7], H, h_layout)
@@ -287,10 +288,10 @@ def blk32_forward(
     var Pu = TileTensor(p_ffn2_d, p_ffn)
     var Ph2 = TileTensor(p_h_d, p_h)
     var FgBm = TileTensor(fgb_d, ffnm_layout)
-    gemm_w[FFN, H](ctx, CurBm, wbuf, off[e + 8], pack_q4, Pg, m)
-    gemm_w[FFN, H](ctx, CurBm, wbuf, off[e + 9], pack_q4, Pu, m)
+    gemm_w[FFN, H](ctx, CurBm, wbuf, off[e + 8], 1 if pack_q4 else 0, Pg, m)
+    gemm_w[FFN, H](ctx, CurBm, wbuf, off[e + 9], 1 if pack_q4 else 0, Pu, m)
     ctx.enqueue_function[r_swiglu](Pg, Pu, FgBm, Int32(m), Int32(FFN), grid_dim=ceildiv(m * FFN, 256), block_dim=256)
-    gemm_w[H, FFN](ctx, FgBm, wbuf, off[e + 10], pack_q4, Ph2, m)
+    gemm_w[H, FFN](ctx, FgBm, wbuf, off[e + 10], 1 if pack_q4 else 0, Ph2, m)
     ctx.enqueue_function[r_add](Ph2, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
 
     var SharedHeadNorm = tens_f32(ctx, wbuf, off[e + 14], H, h_layout)
@@ -317,7 +318,7 @@ def blk32_forward(
         else:
             var Wheadq = tens_q8q(ctx, wbuf, off[e - 1], H * VOCAB, q_h_v)
             var Wheads = tens_q8s(ctx, wbuf, off[e - 1], H * VOCAB, s_h_v)
-            gemm_w[VOCAB, H](ctx, CurBm, wbuf, off[e - 1], pack_q4, Pv, m)
+            gemm_w[VOCAB, H](ctx, CurBm, wbuf, off[e - 1], 1 if pack_q4 else 0, Pv, m)
         ctx.enqueue_function[r_head](Pv, Logitsm, Int32(m), Int32(nv), grid_dim=ceildiv(m * nv, 256), block_dim=256)
         if prof3:
             ctx.synchronize()
@@ -366,15 +367,43 @@ def gemm_w[
 ](
     ctx: DeviceContext,
     A: TileTensor[bf16, AL, MutAnyOrigin],
-    wbuf: DeviceBuffer[DType.uint8], o: Int, q4: Bool,
+    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int,
     P: TileTensor[f32, PL, MutAnyOrigin],
     m: Int,
 ) raises:
-    if q4:
+    if kind == GT_Q4K or kind == GT_Q6K:
+        gemm_kq[N, K](ctx, A, wbuf, o, kind, P, m)
+    elif kind == 1:
         gemm_q4(ctx, A, tens_q4q(ctx, wbuf, o, N * K, row_major[N, K // 2]()), tens_q4s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
     else:
         gemm_q8(ctx, A, tens_q8q(ctx, wbuf, o, N * K, row_major[N, K]()), tens_q8s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
 
+
+
+def gemm_kq[
+    N: Int, K: Int, AL: TensorLayout, PL: TensorLayout
+](
+    ctx: DeviceContext,
+    A: TileTensor[bf16, AL, MutAnyOrigin],
+    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int,
+    P: TileTensor[f32, PL, MutAnyOrigin],
+    m: Int,
+) raises:
+    # Raw ggml Q4_K / Q6_K rows (engine-pack --kq), one m=1 GEMV per row of A; P[0, r, :] is r * N floats in.
+    comptime a_l = row_major[1, K]()
+    comptime c_l = row_major[N]()
+    comptime b_l = row_major[1]()
+    var w = wbuf.unsafe_ptr().unsafe_offset(o)
+    var ob = TileTensor(DeviceBuffer[bf16](ctx, UnsafePointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(A.ptr)), 1, owning=False), b_l)
+    for r in range(m):
+        var a = TileTensor(DeviceBuffer[bf16](ctx, UnsafePointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(A.ptr) + r * K * 2), K, owning=False), a_l)
+        var c = TileTensor(DeviceBuffer[f32](ctx, UnsafePointer[Scalar[f32], MutAnyOrigin](unsafe_from_address=Int(P.ptr) + r * N * 4), N, owning=False), c_l)
+        if kind == GT_Q4K:
+            ctx.enqueue_function[amar_gemv_kq[GT_Q4K, GT_Q4K, 0, type_of(a_l), type_of(c_l), type_of(b_l)]](
+                a, w, c, ob, Int32(N), Int32(K), Int32(N), Int32(0), grid_dim=ceildiv(N, ROW_WAVES), block_dim=ROW_THREADS)
+        else:
+            ctx.enqueue_function[amar_gemv_kq[GT_Q6K, GT_Q6K, 0, type_of(a_l), type_of(c_l), type_of(b_l)]](
+                a, w, c, ob, Int32(N), Int32(K), Int32(N), Int32(0), grid_dim=ceildiv(N, ROW_WAVES), block_dim=ROW_THREADS)
 
 
 def tok_line(id: Int, tok: Int) -> String:
@@ -547,6 +576,7 @@ struct WindowBufs(Copyable, Movable):
     var cert: CertHook
     var wbuf: DeviceBuffer[DType.uint8]
     var off: List[Int]
+    var kind: List[Int]
     var dtok_h: HostBuffer[DType.int32]
     var win_h: HostBuffer[DType.int32]
     var x_d: DeviceBuffer[f32]
@@ -1504,7 +1534,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var AoBm = TileTensor(b.resb_d, attm_layout)
 
                     comptime if MEGA_ALLOWED:
-                        gemm_w[QF, H](ctx, CurBm, b.wbuf, b.off[w + 1], cfg.pack_q4, Pqf, m)
+                        gemm_w[QF, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pqf, m)
                         b.cert.tap(ctx, layer, m, 0, b.curb_d, b.p_qf_d)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1x[type_of(xm_layout)]](
@@ -1520,13 +1550,13 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         # slots 8-11: llama Qcur_full-N, the fused q+gate projection
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.dbg_d.unsafe_ptr().unsafe_offset(8 * H), QF, owning=False), src_buf=DeviceBuffer[f32](ctx, b.qf_d.unsafe_ptr(), QF, owning=False))
                     comptime if MEGA_ALLOWED:
-                        gemm_w[KV, H](ctx, CurBm, b.wbuf, b.off[w + 2], cfg.pack_q4, Pkv, m)
+                        gemm_w[KV, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], Pkv, m)
                         b.cert.tap(ctx, layer, m, 1, b.curb_d, b.p_kv_d)
 
                     comptime if MEGA_ALLOWED:
                         ctx.enqueue_function[r_kv](Pkv, Kflat, Int32(m), Int32(KV), grid_dim=ceildiv(m * KV, 256), block_dim=256)
                     comptime if MEGA_ALLOWED:
-                        gemm_w[KV, H](ctx, CurBm, b.wbuf, b.off[w + 3], cfg.pack_q4, Pkv, m)
+                        gemm_w[KV, H](ctx, CurBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Pkv, m)
                         b.cert.tap(ctx, layer, m, 2, b.curb_d, b.p_kv_d)
 
                     comptime if MEGA_ALLOWED:
@@ -1584,7 +1614,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     ctx.enqueue_function[gmul_k](Aoflat, Gate, AoB, Int32(m * ATT), grid_dim=ceildiv(m * ATT, 256), block_dim=256)
                     trace_rows[bf16](ctx, np_on, "aob", layer, Int(b.resb_d.unsafe_ptr()), m, ATT, ATT)
                     comptime if MEGA_ALLOWED:
-                        gemm_w[H, ATT](ctx, AoBm, b.wbuf, b.off[w + 6], cfg.pack_q4, Ph, m)
+                        gemm_w[H, ATT](ctx, AoBm, b.wbuf, b.off[w + 6], b.kind[w + 6], Ph, m)
                         b.cert.tap(ctx, layer, m, 3, b.resb_d, b.p_h_d)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1_add[type_of(h_layout), type_of(attm_layout), type_of(h_layout)]](
@@ -1632,10 +1662,10 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var ResBmOld = TileTensor(b.resb_d, xmi_layout)
 
                     comptime if MEGA_ALLOWED:
-                        gemm_w[CONV, H](ctx, CurBm, b.wbuf, b.off[w + 1], cfg.pack_q4, Pq, m)
-                        gemm_w[INNER, H](ctx, CurBm, b.wbuf, b.off[w + 2], cfg.pack_q4, TileTensor(b.p_h_d, p_hi), m)
-                        gemm_w[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 3], cfg.pack_q4, Pab, m)
-                        gemm_w[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 4], cfg.pack_q4, Pab2, m)
+                        gemm_w[CONV, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pq, m)
+                        gemm_w[INNER, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], TileTensor(b.p_h_d, p_hi), m)
+                        gemm_w[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Pab, m)
+                        gemm_w[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 4], b.kind[w + 4], Pab2, m)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1x[type_of(xm_layout)]](
                             CurBm, b.wbuf.unsafe_ptr(), Int64(b.off[moe_base + 1]), b.qkv_d.unsafe_ptr(), Int32(CONV),
@@ -1738,7 +1768,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         if lp_trace:
                             print("lp trace: pc", 5, " done, layer", layer)
                     comptime if MEGA_ALLOWED:
-                        gemm_w[H, INNER](ctx, ResBmOld, b.wbuf, b.off[w + 9], cfg.pack_q4, Ph, m)
+                        gemm_w[H, INNER](ctx, ResBmOld, b.wbuf, b.off[w + 9], b.kind[w + 9], Ph, m)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1_add[type_of(h_layout), type_of(moe_inner_m_layout), type_of(h_layout)]](
                             ResBm, b.wbuf.unsafe_ptr().unsafe_offset(b.off[decode_base + 9]), row_f32(ctx, b.p_h_d, 0, H, h_layout), row_f32(ctx, b.x_d, token_row * H, H, h_layout), Int32(H), Int32(NH_V * SSTATE), Int32(H * NH_V * SSTATE),
@@ -1829,7 +1859,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     gemm_q8dot(ctx, AqH, AsH, Wfgq, Wfgs, Pg, m, FFN, H)
                 else:
                     comptime if MEGA_ALLOWED:
-                        gemm_w[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 1], cfg.pack_q4, Pg, m)
+                        gemm_w[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pg, m)
                         b.cert.tap(ctx, layer, m, 4, b.curb_d, b.p_ffn_d)
                 if cfg.pf4:
                     ctx.synchronize()
@@ -1840,7 +1870,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     gemm_q8dot(ctx, AqH, AsH, Wfuq, Wfus, Pu, m, FFN, H)
                 else:
                     comptime if MEGA_ALLOWED:
-                        gemm_w[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 2], cfg.pack_q4, Pu, m)
+                        gemm_w[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], Pu, m)
                         b.cert.tap(ctx, layer, m, 5, b.curb_d, b.p_ffn2_d)
                 if cfg.pf4:
                     ctx.synchronize()
@@ -1862,7 +1892,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     gemm_q8dot(ctx, AqF, AsF, Wfdq, Wfds, Ph2, m, H, FFN)
                 else:
                     comptime if MEGA_ALLOWED:
-                        gemm_w[H, FFN](ctx, FgBm, b.wbuf, b.off[w + 3], cfg.pack_q4, Ph2, m)
+                        gemm_w[H, FFN](ctx, FgBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Ph2, m)
                         b.cert.tap(ctx, layer, m, 6, b.fgb_d, b.p_h_d)
                 if cfg.pf4:
                     ctx.synchronize()
@@ -1947,7 +1977,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                 )
                 var Wheadq = tens_q8q(ctx, b.wbuf, b.off[w + 1], H * VOCAB, q_h_v)
                 var Wheads = tens_q8s(ctx, b.wbuf, b.off[w + 1], H * VOCAB, s_h_v)
-                gemm_w[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], cfg.pack_q4, Pv, m)
+                gemm_w[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pv, m)
                 ctx.enqueue_function[r_head](Pv, Logitsm, Int32(m), Int32(VOCAB), grid_dim=ceildiv(m * VOCAB, 256), block_dim=256)
             if head_folded:
                 pass
@@ -2260,7 +2290,7 @@ def step_pair(
             xm0, tens_f32(ctx, b0.wbuf, b0.off[w], H, h_layout), CurBm,
             Int32(H), Float32(1e-6), grid_dim=2, block_dim=256,
         )
-        gemm_w[VOCAB, H](ctx, CurBm, b0.wbuf, b0.off[w + 1], cfg0.pack_q4, Pv, 2)
+        gemm_w[VOCAB, H](ctx, CurBm, b0.wbuf, b0.off[w + 1], b0.kind[w + 1], Pv, 2)
         ctx.enqueue_function[r_head](Pv, Logitsm, Int32(2), Int32(VOCAB), grid_dim=ceildiv(2 * VOCAB, 256), block_dim=256)
         var SampTok = TileTensor(b0.dtok_d, dtok_layout)
         var SampProb = TileTensor(b0.hmax_d, dtok_layout)

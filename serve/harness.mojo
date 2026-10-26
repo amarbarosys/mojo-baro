@@ -26,24 +26,28 @@ struct Pack(Movable):
     var packdir: String
     var wbuf: DeviceBuffer[DType.uint8]
     var off: List[Int]
+    var kind: List[Int]
     var total: Int
     var q4_off: Int
     var have_q4_draft: Bool
     var pack_q4: Bool
+    var pack_kq: Bool
     var e: Int
     var fr_off: Int
     var fr_ids_off: Int
     var fr_k: Int
     var down_q6: Int
 
-    def __init__(out self, packdir: String, var wbuf: DeviceBuffer[DType.uint8], var off: List[Int], total: Int, q4_off: Int, have_q4_draft: Bool, pack_q4: Bool, fr_off: Int = 0, fr_ids_off: Int = 0, fr_k: Int = 0, down_q6: Int = 0):
+    def __init__(out self, packdir: String, var wbuf: DeviceBuffer[DType.uint8], var off: List[Int], var kind: List[Int], total: Int, q4_off: Int, have_q4_draft: Bool, pack_q4: Bool, pack_kq: Bool, fr_off: Int = 0, fr_ids_off: Int = 0, fr_k: Int = 0, down_q6: Int = 0):
         self.packdir = packdir
         self.wbuf = wbuf^
         self.off = off^
+        self.kind = kind^
         self.total = total
         self.q4_off = q4_off
         self.have_q4_draft = have_q4_draft
         self.pack_q4 = pack_q4
+        self.pack_kq = pack_kq
         self.fr_off = fr_off
         self.fr_ids_off = fr_ids_off
         self.fr_k = fr_k
@@ -55,6 +59,9 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
     var PACK = packdir + "/pack.bin"
     # --- offset table from the pack index (tools/engine-pack.py order) ----
     var off = List[Int]()
+    # Per-entry weight kind beside off: 1 q4, 12 q4_k, 14 q6_k (GT_Q4K / GT_Q6K), 0 anything else.
+    var kind = List[Int]()
+    var pack_kq = False
     var total = 0
     var q4_off = 0
     var have_q4_draft = False
@@ -89,6 +96,9 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
             var dt = String(parts[1])
             var name = String(parts[0])
             off.append(Int(parts[2]))
+            kind.append(1 if dt == "q4" else (12 if dt == "q4_k" else (14 if dt == "q6_k" else 0)))
+            if (dt == "q4_k" or dt == "q6_k") and not name.endswith("_exps.weight"):
+                pack_kq = True
             # B4 stage 2b (bench/moe-tier-protocol.md): a fifth column
             # ("expert", as tools/pack-split-experts.py writes it) marks a
             # tensor that lives in experts.bin rather than in pack.bin.
@@ -226,7 +236,7 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
         if emb > 0:
             off[0] -= addr - emb
         var shared = DeviceBuffer[DType.uint8](ctx, _at[DType.uint8](addr - emb), total, owning=False)
-        return Pack(packdir, shared^, off^, total, q4_off, have_q4_draft, pack_q4, fr_off, fr_ids_off, fr_k, down_q6)
+        return Pack(packdir, shared^, off^, kind^, total, q4_off, have_q4_draft, pack_q4, pack_kq, fr_off, fr_ids_off, fr_k, down_q6)
     print("loading pack:", total, "bytes", " tier tensors:", n_tier, " device bytes:", dev_bytes)
     var whandle = List[UInt8]()
     var wbuf: DeviceBuffer[DType.uint8]
@@ -286,7 +296,7 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
     if wexp != "":
         weights_export(wexp, dev_bytes, pack_identity_salt(packdir), whandle)
         print("weights exported over IPC:", dev_bytes, "bytes to", wexp)
-    return Pack(packdir, wbuf^, off^, total, q4_off, have_q4_draft, pack_q4, fr_off, fr_ids_off, fr_k, down_q6)
+    return Pack(packdir, wbuf^, off^, kind^, total, q4_off, have_q4_draft, pack_q4, pack_kq, fr_off, fr_ids_off, fr_k, down_q6)
 
 
 def kv_pool_seqs() raises -> Int:
@@ -508,7 +518,7 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
     var cert_w = 1
     for l in range(CERT_LAYER):
         cert_w += (7 if is_attn(l) else 10) + 4
-    return WindowBufs(cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir))
+    return WindowBufs(cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir))
 
 
 def sequence_bufs(ctx: DeviceContext, b: WindowBufs, seq: Int, tmax: Int, share: Bool = False) raises -> WindowBufs:

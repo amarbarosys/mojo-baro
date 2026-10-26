@@ -1351,6 +1351,15 @@ def main() raises:
     var dot3 = getenv("BARO_DOT", "0") == "1" and not pack_q4
     print("BARO_DOT:", dot3)
     print("pack q4 trunk:", pack_q4)
+    # engine-pack --kq keeps the file's Q4_K / Q6_K rows; only the launch path reads them (window.gemm_kq).
+    var pack_kq = pack.pack_kq and not IS_MOE
+    print("pack kq trunk:", pack_kq)
+    if pack_kq:
+        if getenv("BARO_SPEC", "1") == "1":
+            raise Error("kq pack: the MTP draft reads q4/q8 only; set BARO_SPEC=0")
+        if getenv("BARO_MEGA", "") == "1" or getenv("BARO_MEGA_WIN", "0") == "1":
+            raise Error("kq pack: the persistent kernels read q4/q8 only; unset BARO_MEGA / BARO_MEGA_WIN")
+        mega = False
     print("BARO_MEGA:", mega)
     var kvtab_mode = getenv("BARO_KVTAB", "identity")
     var mega_win = getenv("BARO_MEGA_WIN", "0") == "1"
@@ -1416,6 +1425,8 @@ def main() raises:
     # cannot stage a layer per chunk, and an expert trace wants every prompt
     # row's ids, so both fall back to replay.
     var pf_on = getenv("BARO_PREFILL", "1") == "1"
+    if pack_kq:
+        pf_on = False  # prefill_forward's GEMMs read q4/q8 only: replay the prompt through the launch path
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -2244,7 +2255,7 @@ def main() raises:
                         var CurBm = TileTensor(bufs.curb_d, xm_layout)
                         ctx.enqueue_function[rmsc_k](Xm, tens_f32(ctx, bufs.wbuf, bufs.off[wf], H, h_layout), CurBm, Int32(H), Float32(1e-6), grid_dim=1, block_dim=256)
                         var Pv = TileTensor(bufs.p_v_d, p_v)
-                        gemm_w[VOCAB, H](ctx, CurBm, bufs.wbuf, bufs.off[wf + 1], pack_q4, Pv, 1)
+                        gemm_w[VOCAB, H](ctx, CurBm, bufs.wbuf, bufs.off[wf + 1], bufs.kind[wf + 1], Pv, 1)
                         ctx.enqueue_function[r_head](Pv, TileTensor(bufs.logits_d, vm_layout), Int32(1), Int32(VOCAB), grid_dim=ceildiv(VOCAB, 256), block_dim=256)
                         ctx.enqueue_copy(dst_buf=lg_h, src_buf=DeviceBuffer[f32](ctx, bufs.logits_d.unsafe_ptr(), VOCAB, owning=False))
                         ctx.synchronize()
@@ -2644,7 +2655,7 @@ def main() raises:
                 f.write_bytes(Span[UInt8](unsafe_ptr=p, length=VOCAB * 4))
             print("dumped final logits row to", dump_logits_path)
 
-        if not MEGA_ALLOWED:
+        if not MEGA_ALLOWED or pack_kq:
             return
 
         # MTP (NextN) draft head receipt, blk.32: last generated token paired with

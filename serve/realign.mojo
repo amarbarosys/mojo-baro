@@ -82,7 +82,7 @@ def realign_expected_embedding(
 
     var logits_d = ctx.enqueue_create_buffer[f32](VOCAB)
     gemm_w[VOCAB, H](
-        ctx, TileTensor(curb_d, h2_layout), b.wbuf, b.off[HEAD_NORM_IDX + 1], pack_q4,
+        ctx, TileTensor(curb_d, h2_layout), b.wbuf, b.off[HEAD_NORM_IDX + 1], b.kind[HEAD_NORM_IDX + 1],
         TileTensor(b.p_v_d, p_v), 1,
     )
     ctx.enqueue_function[realign_head_reduce_k](
@@ -140,7 +140,7 @@ def head_logits(
         Int32(H), Float32(1e-6), grid_dim=1, block_dim=256,
     )
     gemm_w[VOCAB, H](
-        ctx, TileTensor(curb_d, h2_layout), b.wbuf, b.off[HEAD_NORM_IDX + 1], pack_q4,
+        ctx, TileTensor(curb_d, h2_layout), b.wbuf, b.off[HEAD_NORM_IDX + 1], b.kind[HEAD_NORM_IDX + 1],
         TileTensor(b.p_v_d, p_v), 1,
     )
     ctx.enqueue_function[realign_head_reduce_k](
