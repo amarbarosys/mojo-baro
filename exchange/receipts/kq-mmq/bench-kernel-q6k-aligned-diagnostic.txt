@@ -1,0 +1,5 @@
+blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  dequant 191.021 us  pipe 1633.81575 us  dequant+pipe 1824.83675 us
+  lds U 1   1810.813 us  (dequant+pipe)/lds 1.007744449592531  pipe/lds 0.9022553681688832
+  lds U 2   1785.814 us  (dequant+pipe)/lds 1.0218515198111338  pipe/lds 0.9148857327806815
+  lds U 4   1727.705 us  (dequant+pipe)/lds 1.05622010123256  pipe/lds 0.9456566659238701
+  lds U 8   1776.769 us  (dequant+pipe)/lds 1.0270534605230055  pipe/lds 0.9195431426370001

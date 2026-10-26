@@ -47,7 +47,7 @@ from dattn import dattn_nsplit
 from mega import DATT_NLD
 from cert_hook import CertHook
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
-from prefill_rows import kq_dequant, kq_gemm, pf_add
+from prefill_rows import kq_gemm_lds
 
 
 def is_attn(i: Int) -> Bool:
@@ -424,45 +424,22 @@ def tok_line_lp(id: Int, tok: Int, logprob: Float64, top_ids: List[Int], top_lp:
 def err_line(id: Int, msg: String) -> String:
     return String("{\"id\":") + String(id) + ",\"error\":\"" + msg + "\"}"
 
-@fieldwise_init
-struct KqPf(Copyable, Movable):
-    # kq batched prefill scratch (device addresses): f16 dequantised weight [N, K], f16 rows [CP, K], f32 [CP, H] for the residual GEMMs.
-    var ws: Int
-    var x16: Int
-    var ct: Int
-    var deq_ns: Int
-
-
 def gemm_pw_kq[
     N: Int, K: Int, ACC: Bool, AL: TensorLayout, CL: TensorLayout
 ](
     ctx: DeviceContext,
     A: TileTensor[bf16, AL, MutAnyOrigin],
-    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int, mut kq: KqPf,
+    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int,
     C: TileTensor[f32, CL, MutAnyOrigin],
-    m: Int, prof: Bool,
+    m: Int,
 ) raises:
-    # Q4_K / Q6_K rows (engine-pack --kq): dequantise into the f16 scratch, cast the rows to f16, one WMMA GEMM
-    # (spark's prefill path, kernels/prefill_rows.mojo). An output below the WMMA tile takes the m=1 GEMV per row.
+    # Q4_K / Q6_K rows (engine-pack --kq): decoded to f16 inside the LDS GEMM's B staging (kernels/matmul_prefill_kq.mojo,
+    # bench/llama-stint-protocol.md run 10), no weight scratch. An output below the WMMA tile takes the m=1 GEMV per row.
     comptime if N % 32 != 0:
         comptime assert not ACC
         gemm_kq[N, K](ctx, A, wbuf, o, kind, C, m)
     else:
-        comptime assert N * K <= FFN * H and K <= FFN and (not ACC or N == H), "kq prefill scratch is sized for the trunk GEMMs"
-        var t0 = 0
-        if prof:
-            ctx.synchronize()
-            t0 = perf_counter_ns()
-        kq_dequant[N, K](ctx, Int(wbuf.unsafe_ptr()) + o, kind, kq.ws)
-        if prof:
-            ctx.synchronize()
-            kq.deq_ns += Int(perf_counter_ns() - t0)
-        comptime if ACC:
-            kq_gemm[N, K, CP, bf16](ctx, Int(A.ptr), kq.x16, kq.ws, kq.ct, m)
-            ctx.enqueue_function[pf_add](Pointer[Float32, MutAnyOrigin](unsafe_from_address=kq.ct), Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(C.ptr)),
-                Int32(m * N), grid_dim=ceildiv(m * N, 256), block_dim=256)
-        else:
-            kq_gemm[N, K, CP, bf16](ctx, Int(A.ptr), kq.x16, kq.ws, Int(C.ptr), m)
+        kq_gemm_lds[N, K, ACC](ctx, A, Int(wbuf.unsafe_ptr()) + o, kind, C, m)
 
 
 def gemm_pw[
@@ -470,7 +447,7 @@ def gemm_pw[
 ](
     ctx: DeviceContext,
     A: TileTensor[bf16, AL, MutAnyOrigin],
-    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int, mut kq: KqPf,
+    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int,
     C: TileTensor[f32, CL, MutAnyOrigin],
     m: Int, prof: Bool, mut gemm_ns: Int, tune: List[Int],
 ) raises:
@@ -482,7 +459,7 @@ def gemm_pw[
         comptime if IS_MOE:
             raise Error("kq prefill: dense trunk only")
         else:
-            gemm_pw_kq[N, K, ACC](ctx, A, wbuf, o, kind, kq, C, m, prof)
+            gemm_pw_kq[N, K, ACC](ctx, A, wbuf, o, kind, C, m)
     elif kind == 1:
         gemm_prefill_q4[ACC](ctx, A, tens_q4q(ctx, wbuf, o, N * K, row_major[N, K // 2]()), tens_q4s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), C, m, N, K, pick(tune, N, K, m))
     else:
@@ -493,7 +470,7 @@ def gemm_pw[
 
 
 def prefill_forward(
-    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kind: List[Int], mut kq: KqPf,
+    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kind: List[Int],
     m: Int, pos: Int, ring: Int, prof: Bool,
     mut toks_d: DeviceBuffer[DType.int32], mut convstate_d: DeviceBuffer[f32], mut sstate_d: DeviceBuffer[f32],
     mut kc_d: DeviceBuffer[KVT], mut vc_d: DeviceBuffer[KVT], mut kvtab_d: DeviceBuffer[DType.int32],
@@ -545,9 +522,9 @@ def prefill_forward(
             var Aopflat = TileTensor(aop_d, attpflat_layout)
             var AoBp = TileTensor(resbp_d, attpflat_layout)
             var AoBpm = TileTensor(resbp_d, attp_layout)
-            gemm_pw[QF, H, False](ctx, CurBp, wbuf, off[w + 1], kind[w + 1], kq, Qfp, m, prof, gemm_ns, tune)
-            gemm_pw[KV, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], kq, Kflat, m, prof, gemm_ns, tune)
-            gemm_pw[KV, H, False](ctx, CurBp, wbuf, off[w + 3], kind[w + 3], kq, Vflat, m, prof, gemm_ns, tune)
+            gemm_pw[QF, H, False](ctx, CurBp, wbuf, off[w + 1], kind[w + 1], Qfp, m, prof, gemm_ns, tune)
+            gemm_pw[KV, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], Kflat, m, prof, gemm_ns, tune)
+            gemm_pw[KV, H, False](ctx, CurBp, wbuf, off[w + 3], kind[w + 3], Vflat, m, prof, gemm_ns, tune)
             ctx.enqueue_function[split_p](Qfp, Qp, Gatep, grid_dim=(NQH, m), block_dim=HD)
             ctx.enqueue_function[hrms_qp](Qp, Qn, Float32(1e-6), grid_dim=m * NQH, block_dim=HD)
             ctx.enqueue_function[hrms_kvp](Khd, Kn, Float32(1e-6), grid_dim=m * NKVH, block_dim=HD)
@@ -564,7 +541,7 @@ def prefill_forward(
                 ctx.synchronize()
                 pfx[0] += Int(perf_counter_ns() - ta)
             ctx.enqueue_function[gmul_p](Aopflat, Gatep, AoBp, Int32(m * ATT), grid_dim=ceildiv(m * ATT, 256), block_dim=256)
-            gemm_pw[H, ATT, True](ctx, AoBpm, wbuf, off[w + 6], kind[w + 6], kq, Xp, m, prof, gemm_ns, tune)
+            gemm_pw[H, ATT, True](ctx, AoBpm, wbuf, off[w + 6], kind[w + 6], Xp, m, prof, gemm_ns, tune)
             att_i += 1
             w += 7
         else:
@@ -581,10 +558,10 @@ def prefill_forward(
             var Convp = TileTensor(convp_d, convp_layout)
             var Sop = TileTensor(sop_d, op_layout)
             var ResBp = TileTensor(resbp_d, xpi_layout)
-            gemm_pw[CONV, H, False](ctx, CurBp, wbuf, off[w + 1], kind[w + 1], kq, Qkvp, m, prof, gemm_ns, tune)
-            gemm_pw[INNER, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], kq, Zp, m, prof, gemm_ns, tune)
-            gemm_pw[NH_V, H, False](ctx, CurBp, wbuf, off[w + 3], kind[w + 3], kq, Arp, m, prof, gemm_ns, tune)
-            gemm_pw[NH_V, H, False](ctx, CurBp, wbuf, off[w + 4], kind[w + 4], kq, Brp, m, prof, gemm_ns, tune)
+            gemm_pw[CONV, H, False](ctx, CurBp, wbuf, off[w + 1], kind[w + 1], Qkvp, m, prof, gemm_ns, tune)
+            gemm_pw[INNER, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], Zp, m, prof, gemm_ns, tune)
+            gemm_pw[NH_V, H, False](ctx, CurBp, wbuf, off[w + 3], kind[w + 3], Arp, m, prof, gemm_ns, tune)
+            gemm_pw[NH_V, H, False](ctx, CurBp, wbuf, off[w + 4], kind[w + 4], Brp, m, prof, gemm_ns, tune)
             var ts = 0
             if prof:
                 ctx.synchronize()
@@ -597,26 +574,24 @@ def prefill_forward(
             if prof:
                 ctx.synchronize()
                 pfx[1] += Int(perf_counter_ns() - ts)
-            gemm_pw[H, INNER, True](ctx, ResBp, wbuf, off[w + 9], kind[w + 9], kq, Xp, m, prof, gemm_ns, tune)
+            gemm_pw[H, INNER, True](ctx, ResBp, wbuf, off[w + 9], kind[w + 9], Xp, m, prof, gemm_ns, tune)
             ssm_i += 1
             w += 10
         ctx.enqueue_function[rmsc_p](Xp, tens_f32(ctx, wbuf, off[w], H, h_layout), CurBp, Int32(H), Float32(1e-6), grid_dim=m, block_dim=256)
         var Gp = TileTensor(gp_d, ffnp_layout)
         var Up = TileTensor(up_d, ffnp_layout)
         var FgBp = TileTensor(fgbp_d, ffnp_layout)
-        gemm_pw[FFN, H, False](ctx, CurBp, wbuf, off[w + 1], kind[w + 1], kq, Gp, m, prof, gemm_ns, tune)
-        gemm_pw[FFN, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], kq, Up, m, prof, gemm_ns, tune)
+        gemm_pw[FFN, H, False](ctx, CurBp, wbuf, off[w + 1], kind[w + 1], Gp, m, prof, gemm_ns, tune)
+        gemm_pw[FFN, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], Up, m, prof, gemm_ns, tune)
         ctx.enqueue_function[swiglu_p](Gp, Up, FgBp, Int32(m), Int32(FFN), grid_dim=ceildiv(m * FFN, 256), block_dim=256)
-        gemm_pw[H, FFN, True](ctx, FgBp, wbuf, off[w + 3], kind[w + 3], kq, Xp, m, prof, gemm_ns, tune)
+        gemm_pw[H, FFN, True](ctx, FgBp, wbuf, off[w + 3], kind[w + 3], Xp, m, prof, gemm_ns, tune)
         w += 4
     if prof:
         ctx.synchronize()
         var chunk_ns = Int(perf_counter_ns() - t_chunk)
         pfx[2] += gemm_ns
         pfx[3] += chunk_ns
-        print("prefill profile: rows", m, " gemm_s", Float64(gemm_ns) / 1e9, " chunk_s", Float64(chunk_ns) / 1e9, " share", Float64(gemm_ns) / Float64(chunk_ns),
-            " dequant_s", Float64(kq.deq_ns) / 1e9, " dequant share", Float64(kq.deq_ns) / Float64(chunk_ns))
-        kq.deq_ns = 0
+        print("prefill profile: rows", m, " gemm_s", Float64(gemm_ns) / 1e9, " chunk_s", Float64(chunk_ns) / 1e9, " share", Float64(gemm_ns) / Float64(chunk_ns))
 
 
 
@@ -771,9 +746,6 @@ struct WindowBufs(Copyable, Movable):
     var xs_d: DeviceBuffer[DType.float16]
     var hq_d: DeviceBuffer[DType.int8]
     var hs_d: DeviceBuffer[DType.float16]
-    var kq_ws_d: DeviceBuffer[DType.float16]
-    var kq_x16_d: DeviceBuffer[DType.float16]
-    var kq_ct_d: DeviceBuffer[f32]
     var moe_dot: Bool
     var down_q6: Int
     var tune: List[Int]
@@ -965,8 +937,7 @@ def moe_gemm_pf[
 ) raises:
     if wmma:
         var ns = 0
-        var kq = KqPf(0, 0, 0, 0)
-        gemm_pw[N, K, ADD](ctx, A, b.wbuf, o, 0, kq, O, m, False, ns, b.tune)
+        gemm_pw[N, K, ADD](ctx, A, b.wbuf, o, 0, O, m, False, ns, b.tune)
     else:
         moe_gemm_rows[ADD=ADD](ctx, b, A, o, O, N, K, m)
 
@@ -1310,8 +1281,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         comptime if IS_MOE:
             moe_prefill_forward(ctx, b, mc, st.pos, st.ring, cfg.prof, cfg.n_prompt, cfg.mrope, cfg.inject)
         else:
-            var kq = KqPf(Int(b.kq_ws_d.unsafe_ptr()), Int(b.kq_x16_d.unsafe_ptr()), Int(b.kq_ct_d.unsafe_ptr()), 0)
-            prefill_forward(ctx, b.wbuf, b.off, b.kind, kq, mc, st.pos, st.ring, cfg.prof, b.toks_d, b.convstate_d, b.sstate_d, b.kc_d, b.vc_d, b.kvtab_d,
+            prefill_forward(ctx, b.wbuf, b.off, b.kind, mc, st.pos, st.ring, cfg.prof, b.toks_d, b.convstate_d, b.sstate_d, b.kc_d, b.vc_d, b.kvtab_d,
                 b.xp_d, b.curbp_d, b.qkvp_d, b.zp_d, b.arp_d, b.brp_d, b.egp_d, b.betap_d, b.convp_d, b.sop_d, b.resbp_d, b.qfp_d,
                 b.qp_d, b.gatep_d, b.kp_d, b.vp_d, b.aop_d, b.gp_d, b.up_d, b.fgbp_d, st.pfx, b.tune)
         st.ring = (st.ring + mc) % SLOTS

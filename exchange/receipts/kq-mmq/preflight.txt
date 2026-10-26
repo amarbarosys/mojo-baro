@@ -1,0 +1,6 @@
+== ci-checks
+== builds
+OK build-many preflight: 27 builds, 23 cached, jobs 4 x 4 threads
+== baro-serve
+PASS preflight b95072320032
+exit 0

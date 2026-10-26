@@ -2,14 +2,20 @@
 # scratch and multiplied by f16 rows with the WMMA GEMM; these kernels are the glue around that GEMM.
 from std.math import ceildiv, fma, tanh
 from max.gpu.host import DeviceContext, DeviceBuffer
-from layout import TileTensor, row_major
+from layout import TileTensor, TensorLayout, row_major
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
+from matmul_prefill_kq import amar_matmul_prefill_kq
+
+comptime KQ_U_Q4K = 8
+comptime KQ_U_Q6K = 4
+from matmul_prefill_lds import LDS_THREADS
 from bexp import exp
 from max.gpu import global_idx
 from gemv_kq import kq_lane16, kq_bytes, GT_Q4K, GT_Q6K
 from q4x_kernels import UP
 
 comptime f32 = DType.float32
+comptime bf16 = DType.bfloat16
 comptime f16 = DType.float16
 comptime P32 = Pointer[Float32, MutAnyOrigin]
 comptime P16 = Pointer[Float16, MutAnyOrigin]
@@ -80,7 +86,8 @@ def pf_act_mul[GELU: Bool, DT: DType](g: P32, u: P32, o: Pointer[Scalar[DT], Mut
 
 
 def kq_dequant[N: Int, K: Int](ctx: DeviceContext, wa: Int, kind: Int, ws: Int) raises:
-    """The Q4_K / Q6_K matrix at address wa [N, K] to f16 rows at ws."""
+    """The Q4_K / Q6_K matrix at address wa [N, K] to f16 rows at ws (run 9's engine route; now the reference arm of
+    kernels/test_kq_prefill_gemm.mojo, the engine runs kq_gemm_lds)."""
     var w = UP(unsafe_from_address=wa)
     var o = P16(unsafe_from_address=ws)
     if kind == GT_Q4K:
@@ -107,3 +114,36 @@ def kq_gemm[N: Int, K: Int, MP: Int, ADT: DType](ctx: DeviceContext, a: Int, x16
     var C = TileTensor(DeviceBuffer[f32](ctx, P32(unsafe_from_address=c), MP * N, owning=False), row_major[MP, N]())
     ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN, 1, 0]](
         A, Bm, C, Int32(m), Int32(N), Int32(K), grid_dim=(N // TILE, ceildiv(m, WM * 32)), block_dim=WM * WN * 32)
+
+
+def kq_launch[GT: Int, N: Int, K: Int, ACC: Bool, U: Int, AL: TensorLayout, CL: TensorLayout](
+    ctx: DeviceContext, A: TileTensor[bf16, AL, MutAnyOrigin], w: UP, C: TileTensor[f32, CL, MutAnyOrigin], m: Int
+) raises:
+    comptime assert K % 256 == 0, "kq prefill GEMM: K is whole superblocks"
+    comptime if N % 128 != 0:
+        comptime assert N == 32, "kq prefill GEMM: N is 32 or a multiple of 128"
+        ctx.enqueue_function[amar_matmul_prefill_kq[GT, 8, 1, 1, 2, ACC, U, AL, CL]](
+            A, w, C, Int32(m), Int32(N), Int32(K), grid_dim=(1, ceildiv(m, 128)), block_dim=LDS_THREADS)
+    else:
+        if m <= 64:
+            ctx.enqueue_function[amar_matmul_prefill_kq[GT, 2, 4, 2, 2, ACC, U, AL, CL]](
+                A, w, C, Int32(m), Int32(N), Int32(K), grid_dim=(N // 128, ceildiv(m, 64)), block_dim=LDS_THREADS)
+        else:
+            ctx.enqueue_function[amar_matmul_prefill_kq[GT, 4, 2, 2, 4, ACC, U, AL, CL]](
+                A, w, C, Int32(m), Int32(N), Int32(K), grid_dim=(N // 128, ceildiv(m, 128)), block_dim=LDS_THREADS)
+
+
+def kq_gemm_lds[AL: TensorLayout, CL: TensorLayout, //, N: Int, K: Int, ACC: Bool, U4: Int = KQ_U_Q4K, U6: Int = KQ_U_Q6K](
+    ctx: DeviceContext, A: TileTensor[bf16, AL, MutAnyOrigin], wa: Int, kind: Int, C: TileTensor[f32, CL, MutAnyOrigin], m: Int
+) raises:
+    """C[m, N] (+)= A[m, K] bf16 times the Q4_K / Q6_K matrix at address wa [N, K], decoded to f16 inside the LDS-pipelined
+    GEMM's B staging (kernels/matmul_prefill_kq.mojo): no weight scratch, no row cast. Tile by m as the q4 route; N = 32 on
+    one wave-wide tile. U4 / U6: K-step unroll per kind (steps of one superblock the loop body holds at comptime;
+    bench/bench_kq_prefill.mojo sweeps them)."""
+    var w = UP(unsafe_from_address=wa)
+    if kind == GT_Q4K:
+        kq_launch[GT_Q4K, N, K, ACC, U4](ctx, A, w, C, m)
+    elif kind == GT_Q6K:
+        kq_launch[GT_Q6K, N, K, ACC, U6](ctx, A, w, C, m)
+    else:
+        raise Error("kq prefill: weight kind " + String(kind) + " is not Q4_K / Q6_K")

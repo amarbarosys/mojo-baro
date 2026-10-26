@@ -1,0 +1,4 @@
+blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1024  dequant 173.908625 us  pipe 1681.647375 us  dequant+pipe 1855.556 us  lds 1470.947375 us  (dequant+pipe)/lds 1.261470010101483  pipe/lds 1.1432410183946928
+blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  dequant 189.91 us  pipe 1621.13825 us  dequant+pipe 1811.04825 us  lds 1831.976875 us  (dequant+pipe)/lds 0.9885759338528768  pipe/lds 0.8849119615661087
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  max|wmma-gemv| 0.009634972  max|lds-gemv| 0.00962925  max|gemv| 45.69073  nan 0  acc!=2x 0
+PASS kq-prefill-ref

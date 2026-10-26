@@ -59,10 +59,14 @@ def main():
             asum = np.abs(a[:m]) @ np.abs(wx).T
             wmma = np.fromfile(d / f"{tag}.m{m}.wmma.f32", dtype=np.float32).reshape(m, n).astype(np.float64)
             gemv = np.fromfile(d / f"{tag}.m{m}.gemv.f32", dtype=np.float32).reshape(m, n).astype(np.float64)
+            lds = np.fromfile(d / f"{tag}.m{m}.lds.f32", dtype=np.float32).reshape(m, n).astype(np.float64)
             print(f" m {m}")
             bad += gate("wmma vs ref16", wmma, ref16, asum)
+            bad += gate("lds  vs ref16", lds, ref16, asum)
             bad += gate("gemv vs refx", gemv, refx, asum)
             gate("wmma vs refx*", wmma, refx, asum)
+            gate("lds  vs refx*", lds, refx, asum)
+            gate("lds  vs wmma*", lds, wmma, asum)
     if bad:
         sys.exit(f"FAIL kq-prefill-ref: {bad} elements outside |err| <= 2^-8 |ref| + 2^-19 sum|a w|")
     print("PASS kq-prefill-ref")

@@ -1,0 +1,42 @@
+blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1024  dequant 173.73225 us  pipe 1682.076125 us  dequant+pipe 1855.808375 us  lds 1332.801625 us  (dequant+pipe)/lds 1.392411548867972  pipe/lds 1.2620603797658185
+blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  dequant 189.947375 us  pipe 1615.98575 us  dequant+pipe 1805.933125 us  lds 2168.3565 us  (dequant+pipe)/lds 0.8328580309557031  pipe/lds 0.7452583327510952
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1  max|wmma-gemv| 0.001337409  max|lds-gemv| 0.0013373494  max|gemv| 6.9260793  nan 0  acc!=2x 0
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 17  max|wmma-gemv| 0.0023495555  max|lds-gemv| 0.002349794  max|gemv| 10.902536  nan 0  acc!=2x 0
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 128  max|wmma-gemv| 0.0029408932  max|lds-gemv| 0.0029399395  max|gemv| 12.300879  nan 0  acc!=2x 0
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1024  max|wmma-gemv| 0.0033893585  max|lds-gemv| 0.0033869743  max|gemv| 17.261522  nan 0  acc!=2x 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 1  max|wmma-gemv| 0.002864927  max|lds-gemv| 0.002864331  max|gemv| 7.552954  nan 0  acc!=2x 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 17  max|wmma-gemv| 0.002864927  max|lds-gemv| 0.002864331  max|gemv| 12.614995  nan 0  acc!=2x 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 128  max|wmma-gemv| 0.0032334328  max|lds-gemv| 0.0032315254  max|gemv| 14.237324  nan 0  acc!=2x 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 1024  max|wmma-gemv| 0.004294634  max|lds-gemv| 0.0042955875  max|gemv| 18.793003  nan 0  acc!=2x 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1  max|wmma-gemv| 0.0021486282  max|lds-gemv| 0.0021443367  max|gemv| 12.487101  nan 0  acc!=2x 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 17  max|wmma-gemv| 0.007914543  max|lds-gemv| 0.007912636  max|gemv| 27.743885  nan 0  acc!=2x 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 128  max|wmma-gemv| 0.007914543  max|lds-gemv| 0.007912636  max|gemv| 43.800217  nan 0  acc!=2x 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  max|wmma-gemv| 0.009634972  max|lds-gemv| 0.00962925  max|gemv| 45.69073  nan 0  acc!=2x 0
+alpha_q4k: kind 12 N 32 K 4096  max|w16 - wx| 4.387e-05
+  lds  vs ref16  max|err| 8.981e-05  rel(large) 2.45e-05  worst err/bar 0.019  violations 0/32  (frozen KATT floor 1e-5: 0)
+  lds  vs wmma*  max|err| 4.768e-06  rel(large) 1.43e-06  worst err/bar 0.002  violations 0/32  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.766e-04  rel(large) 3.81e-05  worst err/bar 0.077  violations 0/544  (frozen KATT floor 1e-5: 0)
+  lds  vs wmma*  max|err| 1.526e-05  rel(large) 2.43e-06  worst err/bar 0.004  violations 0/544  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 2.068e-04  rel(large) 5.21e-05  worst err/bar 0.117  violations 0/4096  (frozen KATT floor 1e-5: 0)
+  lds  vs wmma*  max|err| 2.098e-05  rel(large) 3.87e-06  worst err/bar 0.009  violations 0/4096  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 2.254e-04  rel(large) 5.17e-05  worst err/bar 0.187  violations 0/32768  (frozen KATT floor 1e-5: 10)
+  lds  vs wmma*  max|err| 2.098e-05  rel(large) 4.56e-06  worst err/bar 0.022  violations 0/32768  (frozen KATT floor 1e-5: 0)
+down_q6k: kind 14 N 4096 K 12288  max|w16 - wx| 1.373e-04
+  lds  vs ref16  max|err| 5.259e-04  rel(large) 1.42e-04  worst err/bar 0.241  violations 0/4096  (frozen KATT floor 1e-5: 7)
+  lds  vs wmma*  max|err| 2.098e-05  rel(large) 7.87e-06  worst err/bar 0.010  violations 0/4096  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.180e-03  rel(large) 1.16e-04  worst err/bar 0.414  violations 0/69632  (frozen KATT floor 1e-5: 132)
+  lds  vs wmma*  max|err| 4.578e-05  rel(large) 6.01e-06  worst err/bar 0.018  violations 0/69632  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.448e-03  rel(large) 1.41e-04  worst err/bar 0.449  violations 0/524288  (frozen KATT floor 1e-5: 1045)
+  lds  vs wmma*  max|err| 4.578e-05  rel(large) 5.22e-06  worst err/bar 0.026  violations 0/524288  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.845e-03  rel(large) 1.88e-04  worst err/bar 0.499  violations 0/4194304  (frozen KATT floor 1e-5: 8131)
+  lds  vs wmma*  max|err| 7.725e-05  rel(large) 6.55e-06  worst err/bar 0.029  violations 0/4194304  (frozen KATT floor 1e-5: 0)
+gate_q4k: kind 12 N 12288 K 4096  max|w16 - wx| 1.144e-04
+  lds  vs ref16  max|err| 9.230e-05  rel(large) 5.35e-05  worst err/bar 0.120  violations 0/12288  (frozen KATT floor 1e-5: 0)
+  lds  vs wmma*  max|err| 5.722e-06  rel(large) 4.18e-06  worst err/bar 0.017  violations 0/12288  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.532e-04  rel(large) 5.58e-05  worst err/bar 0.255  violations 0/208896  (frozen KATT floor 1e-5: 24)
+  lds  vs wmma*  max|err| 8.821e-06  rel(large) 4.68e-06  worst err/bar 0.023  violations 0/208896  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.545e-04  rel(large) 5.05e-05  worst err/bar 0.270  violations 0/1572864  (frozen KATT floor 1e-5: 197)
+  lds  vs wmma*  max|err| 1.240e-05  rel(large) 4.68e-06  worst err/bar 0.023  violations 0/1572864  (frozen KATT floor 1e-5: 0)
+  lds  vs ref16  max|err| 1.921e-04  rel(large) 4.79e-05  worst err/bar 0.279  violations 0/12582912  (frozen KATT floor 1e-5: 1529)
+  lds  vs wmma*  max|err| 1.717e-05  rel(large) 3.99e-06  worst err/bar 0.030  violations 0/12582912  (frozen KATT floor 1e-5: 0)
+PASS kq-prefill-ref

@@ -1,0 +1,5 @@
+main=.work/engine-main sha=8319d75285ac9b9c new=.work/engine sha=a24fe08d50b51cbb pack=/home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq load=8.07 4.70 3.50
+main    median 99.80 tok/s_gen n=20
+replay  median 99.83 tok/s_gen  ratio 1.0003  ids equal main 20/20
+prefill median 100.01 tok/s_gen  ratio 1.0022  ids equal main 20/20 (reported, not gated)
+PASS: decode unchanged (bar: replay ids 20/20 equal main, median within 1%)

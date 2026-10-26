@@ -33,7 +33,7 @@ Same box, same GGUF, greedy, no speculation on either side.
 | Ornith-1.5-9B Q4_K_M, our q4 pack (requantized; FAILS agreement, 92.97% median), same stint, 2026-10-26 | 93.07 | 146.93 | 1.58x, not a claim |
 | Ornith-1.5-9B Q4_K_M, native K-quant pack (`--kq`, launch path), agreement 98.44% median, same stint, 2026-10-26 | 93.25 | 96.64 | 1.04x |
 | **Ornith-1.5-9B Q4_K_M, native K-quant pack on the megakernel (default), same stint, 2026-10-26** | **94.14** | **99.53** | **1.06x** |
-| Ornith-1.5-9B Q4_K_M, native K-quant pack, **prompt prefill** 1024 / 16384 tokens (seconds, batched dequant + WMMA, run 9), 2026-10-26 | 0.298 s / 5.69 s | 0.288 s / 5.04 s | 0.97x / 0.89x of the time |
+| Ornith-1.5-9B Q4_K_M, native K-quant pack, **prompt prefill** 1024 / 16384 tokens (seconds, K-quant decode inside the WMMA GEMM, run 10), 2026-10-26 | 0.298 s / 5.66 s | 0.259 s / 4.54 s | 0.87x / 0.80x of the time |
 | Qwen2.5-7B Q4_K_M, native K-quant path (3-prompt quick run, 2026-10-21) | 121.2 | 132.8 | 1.10x |
 | RegesCore-35B MoE (different stints) | 109.92 | 111.89 | 1.02x |
 
@@ -48,9 +48,9 @@ runs and say so.
   median ([`bench/mtp-protocol.md`](bench/mtp-protocol.md)).
 - **Prefill** is within about 1.3x of llama.cpp from 8k to 32k context
   (17.42 s against 13.18 s at 32k), using f16 WMMA flash attention and a
-  one-wave SSM scan. On a native K-quant pack the prompt runs batched through
-  dequant + WMMA: 1024 tokens in 0.288 s and 16384 in 5.04 s against llama.cpp's 0.298 and 5.69 s
-  ([`bench/llama-stint-protocol.md`](bench/llama-stint-protocol.md) run 9).
+  one-wave SSM scan. On a native K-quant pack the prompt runs batched through a
+  WMMA GEMM that decodes Q4_K / Q6_K in its B staging: 1024 tokens in 0.259 s and 16384 in 4.54 s
+  against llama.cpp's 0.298 and 5.66 s ([`bench/llama-stint-protocol.md`](bench/llama-stint-protocol.md) run 10).
 - **Sampling** runs on the device inside the decode loop and composes with
   speculation: T=0.7, top_p 0.9 at 147.15 tok/s.
 
