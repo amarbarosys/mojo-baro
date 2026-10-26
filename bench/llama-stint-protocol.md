@@ -121,3 +121,14 @@ in 2026-09, P14), **candidate** = run 4b's q4 pack; same engine binary.
 - Gate valid only if the control reaches median >= 95.0%; else VOID, no verdict on the candidate.
 - Candidate PASS: median >= 95.0% and min >= 85.0% over the 20 prompts; else FAIL.
 - Frozen predictions: control median **96 - 99.5%**; candidate median **92 - 98%**, min **80 - 92%**.
+
+### Result (run 5, 2026-10-26, job mvouq03g2b2f, receipts `exchange/receipts/llama-stint-ornith/agree/`)
+| arm | median | min | prediction | |
+|---|---|---|---|---|
+| control (q8 pack) | 97.66% | 90.62% | median 96 - 99.5 | HIT; gate valid (>= 95) |
+| candidate (q4 pack) | 92.97% | 79.69% | median 92 - 98, min 80 - 92 | median HIT, min MISS (p10-recipe 51/64) |
+
+**Verdict FAIL** (bar median >= 95.0, min >= 85.0). The q4 pack loses 4.7 points of median agreement to the q8 pack
+on every prompt but p16: requantizing Q4_K/Q6_K to q4_0 rules costs accuracy. Its 1.58x (run 4b) is speed only, not
+a claim. Next: keep the file's own K-quant bytes on the qwen35 path (spark's native K-quant kernels, 2026-10-19) rather
+than requantize.
