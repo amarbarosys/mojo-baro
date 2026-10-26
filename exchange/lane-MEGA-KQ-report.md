@@ -85,7 +85,7 @@ gate_up 2742 -> 2977 -> 2794 -> 2823. The lottery is worth ~3% of the token and 
 ISA receipt (`tools/isa-receipt.py`, `isa-loops`): q8 instance 99 spills / q4 10 in every build; hot-loop
 stats byte-equal to mega4. The q8 instance's prologue differs by 94 normalized lines from mega6 onward (the
 `paired` local around each row loop); loops unchanged. The Ornith q8 pack is no longer on disk
-(`.work/ornith-stint/pack-q8` gone, only its log), so no q8 timing control was run.
+(the Ornith q8 pack was deleted in the 2026-10-26 housekeeping, only its log is left), so no q8 timing control was run.
 
 ## wavewait numbers
 
@@ -131,3 +131,4 @@ its readers (a grid barrier separates every reader loop from the next stage), th
 - q4 regression, `bench/kq-check.sh` old main engine a3b03a30 vs engine-mega11 419bcb5c, on .work/e11b-qwythos-pack: ids equal 20/20 (PASS R). Median tok/s: mega on 147.46 old vs 147.56 new; BARO_MEGA=0 98.39 vs 98.89.
 - q8 megakernel instance: no timing control (the Ornith q8 pack was deleted); loops and spills unchanged. UNVERIFIED for speed.
 - `bench/preflight.sh` PASS d858d9c42ce4, after the settings-template + KERNELS.md fix.
+- `./run-tests.sh` (gpu-wait, lane tree): exit 1. One failure, KATT head-dimension parity on the Spark attention path (HD 64/128/256: "FAIL: 19392 violations", bf16-exact ~0.50). The lane changes no file on that path (diff: gemv_kq, mega, engine, harness, registry, window). The merge base is main 554e20c, so the failure is on main too, from the Spark lane. Every other test passes (receipt exchange/receipts/mega-kq/run-tests.log.txt).
