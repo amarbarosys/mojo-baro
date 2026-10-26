@@ -19,7 +19,7 @@ from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
 from grammar.automaton import Bitset
 from grammar.matcher import Matcher
-from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
+from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, GT_Q4K, GT_Q6K
 from moe import Q4K_BYTES, Q6K_BYTES
 from spark_kernels import (
     amar_embed_lookup_f32, amar_gemv_q8, amar_argmax_part, amar_argmax_final, amar_rope_kv_append, amar_attn_decode_swa_gated, amar_rope_plain, amar_bias_add,
@@ -269,6 +269,24 @@ def gemv[
         ctx.enqueue_function[amar_gemv_kq[GT_Q4K, GT_Q6K, EPI, AL, CL, BL, ADT]](A, w, C, Ob, Int32(n), Int32(k), split, offb, grid_dim=g, block_dim=ROW_THREADS)
     else:
         raise Error("unsupported K-quant pair " + String(ta) + "/" + String(tb) + " at index entry " + String(e))
+
+
+def gateup[AL: TensorLayout, BL: TensorLayout](
+    ctx: DeviceContext, A: TileTensor[ADT, AL, MutAnyOrigin], wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], eg: Int, eu: Int,
+    n: Int, k: Int, Ob: TileTensor[ADT, BL, MutAnyOrigin],
+) raises -> Bool:
+    """FFN gate and up as one fused K-quant GEMV when both are one plain Q4_K or Q6_K matrix; False leaves it to the two-GEMV path."""
+    var t = kq[3 * eg]
+    if t != kq[3 * eg + 1] or t != kq[3 * eu] or t != kq[3 * eu + 1] or (t != GT_Q4K and t != GT_Q6K):
+        return False
+    var wg = wbuf.unsafe_ptr().unsafe_offset(off[eg])
+    var wu = wbuf.unsafe_ptr().unsafe_offset(off[eu])
+    var g = ceildiv(n, ROW_WAVES)
+    if t == GT_Q4K:
+        ctx.enqueue_function[amar_gemv_kq_gateup[GT_Q4K, ACTIVATION_GELU, AL, BL, ADT]](A, wg, wu, Ob, Int32(n), Int32(k), grid_dim=g, block_dim=ROW_THREADS)
+    else:
+        ctx.enqueue_function[amar_gemv_kq_gateup[GT_Q6K, ACTIVATION_GELU, AL, BL, ADT]](A, wg, wu, Ob, Int32(n), Int32(k), grid_dim=g, block_dim=ROW_THREADS)
+    return True
 
 
 def read_prompt(path: String) raises -> List[Int]:
@@ -700,8 +718,9 @@ def main() raises:
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)
                 ctx.enqueue_function[k_rms](X, FfnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
-                gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
-                gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
+                if not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
+                    gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
+                    gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
                 gemv[1](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)

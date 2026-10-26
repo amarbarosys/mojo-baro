@@ -104,3 +104,25 @@ def amar_gemv_kq[
     var total = kq_wave_sum(kq_tree16(acc))
     if lane == 0:
         gemv_epi[EPI, ODT=ADT](C, Ob, row, total)
+
+
+def amar_gemv_kq_gateup[
+    GT: Int, GELU: Bool, ALayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16
+](A: TileTensor[ADT, ALayout, MutAnyOrigin], WG: UP, WU: UP, Ob: TileTensor[ADT, BLayout, MutAnyOrigin], n: Int32, k_dim: Int32):
+    """FFN gate and up in one launch (wavegroup's gateup): Ob = act(gate . a) * (up . a), one wave per row, one read of a."""
+    comptime assert Ob.flat_rank == 1
+    var K = Int(k_dim)
+    var lane = Int(lane_id())
+    var row = Int(block_idx.x) * ROW_WAVES + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var rb = row * (K // 256) * kq_bytes[GT]()
+    var g = kq_wave_sum(kq_tree16(kq_lane_part[GT, ADT](A, WG, rb, K, lane)))
+    var u = kq_wave_sum(kq_tree16(kq_lane_part[GT, ADT](A, WU, rb, K, lane)))
+    if lane == 0:
+        var a: Float32
+        comptime if GELU:
+            a = 0.5 * g * (1 + tanh(0.7978845608028654 * g * (1 + 0.044715 * g * g)))
+        else:
+            a = g / (1 + exp(-g))
+        Ob[row] = rebind[Ob.ElementType]((a * u).cast[ADT]())
