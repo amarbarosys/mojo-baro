@@ -9,6 +9,7 @@ from std.ffi import external_call
 comptime T_F32 = 0
 comptime T_F16 = 1
 comptime T_Q4_0 = 2
+comptime T_Q5_0 = 6
 comptime T_Q8_0 = 8
 comptime T_Q4_K = 12
 comptime T_Q5_K = 13
@@ -121,6 +122,15 @@ def row_f32(gtype: Int, a: Int, ne0: Int, mut out: List[Float32]) raises:
                 var v = u8(b + 2 + j)
                 out[g * 32 + j] = d * Float32((v & 0x0F) - 8)
                 out[g * 32 + 16 + j] = d * Float32((v >> 4) - 8)
+    elif gtype == T_Q5_0:
+        for g in range(ne0 // 32):
+            var b = a + g * 22
+            var d = f16(b)
+            var qh = u8(b + 2) | (u8(b + 3) << 8) | (u8(b + 4) << 16) | (u8(b + 5) << 24)
+            for j in range(16):
+                var v = u8(b + 6 + j)
+                out[g * 32 + j] = d * Float32(((v & 0x0F) | (((qh >> j) & 1) << 4)) - 16)
+                out[g * 32 + 16 + j] = d * Float32(((v >> 4) | (((qh >> (j + 16)) & 1) << 4)) - 16)
     elif gtype == T_Q8_0:
         for g in range(ne0 // 32):
             var b = a + g * 34
