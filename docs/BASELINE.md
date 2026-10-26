@@ -71,7 +71,7 @@ weight-native [out, in] int8 layout plus fp16 block-32 scales, 855 GB/s on
 the ffn shape (62.6 us per 100 MB-equivalent stream). Decode: **68.8 tok/s_gen**,
 64/64 greedy identity with llama.cpp Q8_0 and the bf16 reference; llama.cpp
 Q8_0 no-spec bar 74.1. The bf16 pack path (41.7 tok/s) is gone from the
-engine; its numbers stay in `bench/q8-protocol.md`.
+engine; its numbers stay in `bench/q8-protocol.md`. **Re-measured 2026-10-26, same stint (`bench/llama-stint-protocol.md` run 3): 80.38 tok/s_gen against llama.cpp Q8_0 75.46, 1.065x, 20-prompt medians, 16384 window both sides.** The 68.8 / 74.1 pair above is the 2026-09-04 state.
 
 **MTP speculative decode (`BARO_SPEC=1`; default k=2 via `BARO_SPEC_K` or
 `spec-k.txt`).** Draft = `blk.32` head; rows verified in one m=k+1 trunk
