@@ -1,0 +1,15 @@
+idle_bytes 842108928
+main exit 0 peak_bytes 15912038400 sha 59abf5b0f9edabbc
+VRAM_LOG stage: before_device_context bytes: 842108928
+VRAM_LOG stage: after_device_context bytes: 1081327616
+VRAM_LOG stage: after_pack_load bytes: 8314441728
+VRAM_LOG stage: after_alloc_bufs bytes: 15790817280
+VRAM_LOG stage: after_first_token bytes: 15912038400
+tokens: 64  prefill_s: 7.632395843  decode_s: 0.6785636639999995
+lane exit 0 peak_bytes 16046702592 sha 96518fde0a4377a1
+VRAM_LOG stage: before_device_context bytes: 842108928
+VRAM_LOG stage: after_device_context bytes: 1081327616
+VRAM_LOG stage: after_pack_load bytes: 8314441728
+VRAM_LOG stage: after_alloc_bufs bytes: 15933423616
+VRAM_LOG stage: after_first_token bytes: 16046702592
+tokens: 64  prefill_s: 0.284160695  decode_s: 0.6757948899999999

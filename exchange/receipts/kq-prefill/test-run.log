@@ -1,0 +1,67 @@
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1  max|wmma-gemv| 0.001337409  max|gemv| 6.9260793  nan 0
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 17  max|wmma-gemv| 0.0023495555  max|gemv| 10.902536  nan 0
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 128  max|wmma-gemv| 0.0029408932  max|gemv| 12.300879  nan 0
+gate_q4k blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1024  max|wmma-gemv| 0.0033893585  max|gemv| 17.261522  nan 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 1  max|wmma-gemv| 0.002864927  max|gemv| 7.552954  nan 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 17  max|wmma-gemv| 0.002864927  max|gemv| 12.614995  nan 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 128  max|wmma-gemv| 0.0032334328  max|gemv| 14.237324  nan 0
+alpha_q4k blk.0.ssm_alpha.weight kind 12 N 32 K 4096 m 1024  max|wmma-gemv| 0.004294634  max|gemv| 18.793003  nan 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1  max|wmma-gemv| 0.0021486282  max|gemv| 12.487101  nan 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 17  max|wmma-gemv| 0.007914543  max|gemv| 27.743885  nan 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 128  max|wmma-gemv| 0.007914543  max|gemv| 43.800217  nan 0
+down_q6k blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  max|wmma-gemv| 0.009634972  max|gemv| 45.69073  nan 0
+dumped .work/kqpf -> tools/kq-prefill-ref.py .work/kqpf
+alpha_q4k: kind 12 N 32 K 4096  max|w16 - wx| 4.387e-05
+ m 1
+  wmma vs ref16  max|err| 9.172e-05  worst err/bar 0.040  violations 0/32
+  gemv vs refx   max|err| 9.168e-07  worst err/bar 0.001  violations 0/32
+  wmma vs refx*  max|err| 2.864e-03  worst err/bar 5.230  violations 2/32
+ m 17
+  wmma vs ref16  max|err| 1.756e-04  worst err/bar 0.144  violations 0/544
+  gemv vs refx   max|err| 1.493e-06  worst err/bar 0.003  violations 0/544
+  wmma vs refx*  max|err| 2.864e-03  worst err/bar 5.230  violations 15/544
+ m 128
+  wmma vs ref16  max|err| 2.011e-04  worst err/bar 0.502  violations 0/4096
+  gemv vs refx   max|err| 1.493e-06  worst err/bar 0.035  violations 0/4096
+  wmma vs refx*  max|err| 3.233e-03  worst err/bar 46.437  violations 155/4096
+ m 1024
+  wmma vs ref16  max|err| 2.245e-04  worst err/bar 2.490  violations 10/32768
+  gemv vs refx   max|err| 1.718e-06  worst err/bar 0.035  violations 0/32768
+  wmma vs refx*  max|err| 4.294e-03  worst err/bar 79.141  violations 1103/32768
+down_q6k: kind 14 N 4096 K 12288  max|w16 - wx| 1.373e-04
+ m 1
+  wmma vs ref16  max|err| 5.145e-04  worst err/bar 2.720  violations 6/4096
+  gemv vs refx   max|err| 2.934e-06  worst err/bar 0.030  violations 0/4096
+  wmma vs refx*  max|err| 2.149e-03  worst err/bar 34.844  violations 133/4096
+ m 17
+  wmma vs ref16  max|err| 1.225e-03  worst err/bar 10.294  violations 133/69632
+  gemv vs refx   max|err| 4.146e-06  worst err/bar 0.047  violations 0/69632
+  wmma vs refx*  max|err| 7.913e-03  worst err/bar 93.328  violations 2201/69632
+ m 128
+  wmma vs ref16  max|err| 1.448e-03  worst err/bar 14.414  violations 1038/524288
+  gemv vs refx   max|err| 6.055e-06  worst err/bar 0.078  violations 0/524288
+  wmma vs refx*  max|err| 7.913e-03  worst err/bar 307.424  violations 16759/524288
+ m 1024
+  wmma vs ref16  max|err| 1.910e-03  worst err/bar 16.076  violations 8167/4194304
+  gemv vs refx   max|err| 6.089e-06  worst err/bar 0.083  violations 0/4194304
+  wmma vs refx*  max|err| 9.632e-03  worst err/bar 307.424  violations 135360/4194304
+gate_q4k: kind 12 N 12288 K 4096  max|w16 - wx| 1.144e-04
+ m 1
+  wmma vs ref16  max|err| 8.658e-05  worst err/bar 1.001  violations 1/12288
+  gemv vs refx   max|err| 7.533e-07  worst err/bar 0.017  violations 0/12288
+  wmma vs refx*  max|err| 1.338e-03  worst err/bar 46.768  violations 393/12288
+ m 17
+  wmma vs ref16  max|err| 1.608e-04  worst err/bar 2.596  violations 26/208896
+  gemv vs refx   max|err| 1.345e-06  worst err/bar 0.055  violations 0/208896
+  wmma vs refx*  max|err| 2.349e-03  worst err/bar 71.029  violations 6776/208896
+ m 128
+  wmma vs ref16  max|err| 1.608e-04  worst err/bar 2.817  violations 200/1572864
+  gemv vs refx   max|err| 1.345e-06  worst err/bar 0.055  violations 0/1572864
+  wmma vs refx*  max|err| 2.940e-03  worst err/bar 93.767  violations 51359/1572864
+ m 1024
+  wmma vs ref16  max|err| 1.921e-04  worst err/bar 3.652  violations 1554/12582912
+  gemv vs refx   max|err| 1.874e-06  worst err/bar 0.060  violations 0/12582912
+  wmma vs refx*  max|err| 3.389e-03  worst err/bar 137.002  violations 408898/12582912
+FAIL kq-prefill-ref: 11135 elements outside |err| <= 2^-8 |ref| + 1e-5
+gpu-wait: job mvpetomom2yl failed: exit code 1
+exit 1

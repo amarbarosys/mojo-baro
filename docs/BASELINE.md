@@ -629,6 +629,28 @@ with `bench/mega-kq-probe.sh ENGINE PACK LOG` (prints the per-phase stamps and t
 delta scan re-rolls between builds (468 to 808 us, about 3% of a token); the chunked form (`RELOAD=True`)
 reads 261 us but re-rolls gate_up, so the kq instance stays on `RELOAD=False`.
 
+## Batched prefill on K-quant packs (2026-10-26, lane kq-prefill, `bench/llama-stint-protocol.md` run 9)
+
+A kq trunk (`engine-pack --kq`) replayed the prompt one row at a time (7.6 s per 1024 tokens, run 8). `prefill_forward`
+now routes each GEMM on the entry's kind; Q4_K / Q6_K matrices are dequantised into an f16 scratch with the GEMV's own
+unpack (`prefill_rows.kq_dequant`) and multiplied by the f16 rows with spark's LDS-pipelined WMMA GEMM
+(`kq_gemm`, `amar_matmul_wmma_pipe[TB_=1, CF16=0]`); the NH_V = 32 projections take a one-warp-wide tile. Scratch
++142.6 MB on kq packs only. Ornith-1.5-9B Q4_K_M, `bench/kq-prefill-stint.sh`, llama-bench pp on the same gguf,
+receipts `exchange/receipts/kq-prefill/stint2/`:
+
+| prompt tokens | ours (mean of 2) | llama-bench | ours / llama time | run 8 (replay) |
+|---|---|---|---|---|
+| 1024 | 0.288 s | 0.298 s | 0.97x | 7.625 s |
+| 16384 | 5.036 s | 5.689 s | 0.89x | 124.2 s |
+
+Not bit-exact with the replay (WMMA summation order), so the gate is agreement with a same-arm control:
+`PREFIX=bench/prefill-prompts/p1024.tokens CTL_ENV=BARO_PREFILL=0 bench/ornith-agree.sh ENGINE kq kq OUT` reads
+candidate median 93.75 / min 78.12 against control 93.75 / 78.12 (the min bar of 85 fails on the control itself with the
+prefix). Decode untouched: `bench/kq-decode-check.sh` ids 20/20 equal main in both the replay and the prefill arm,
+medians 99.21 / 99.41 vs main 99.36. Unit test `kernels/test_kq_prefill_gemm.mojo` + `tools/kq-prefill-ref.py` (fp64,
+real pack rows, m = 1, 17, 128, 1024). Open: dequant is 12% of the chunk at 1K (`BARO_PROFILE=1`); the follow-up is a
+K-quant decode inside the LDS GEMM (no scratch round trip).
+
 ## Prefill tile tune, stage 0 (2026-10-09, lane `tile-tune`, `bench/tile-tune-protocol.md`)
 
 Open. The prefill GEMM dispatch rule (`gemm_prefill_q4`) was tuned on the ffn shape

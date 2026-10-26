@@ -1,0 +1,52 @@
+alpha_q4k: kind 12 N 32 K 4096  max|w16 - wx| 4.387e-05
+ m 1
+  wmma vs ref16  max|err| 9.172e-05  rel(large) 2.48e-05  worst err/bar 0.021  violations 0/32  (frozen KATT floor 1e-5: 0)
+  gemv vs refx   max|err| 9.168e-07  rel(large) 6.98e-07  worst err/bar 0.001  violations 0/32  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 2.864e-03  rel(large) 1.93e-03  worst err/bar 2.712  violations 2/32  (frozen KATT floor 1e-5: 2)
+ m 17
+  wmma vs ref16  max|err| 1.756e-04  rel(large) 3.66e-05  worst err/bar 0.075  violations 0/544  (frozen KATT floor 1e-5: 0)
+  gemv vs refx   max|err| 1.493e-06  rel(large) 5.79e-07  worst err/bar 0.001  violations 0/544  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 2.864e-03  rel(large) 1.24e-03  worst err/bar 2.712  violations 8/544  (frozen KATT floor 1e-5: 15)
+ m 128
+  wmma vs ref16  max|err| 2.011e-04  rel(large) 5.45e-05  worst err/bar 0.116  violations 0/4096  (frozen KATT floor 1e-5: 0)
+  gemv vs refx   max|err| 1.493e-06  rel(large) 5.84e-07  worst err/bar 0.002  violations 0/4096  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 3.233e-03  rel(large) 1.72e-03  worst err/bar 5.516  violations 89/4096  (frozen KATT floor 1e-5: 155)
+ m 1024
+  wmma vs ref16  max|err| 2.245e-04  rel(large) 4.80e-05  worst err/bar 0.191  violations 0/32768  (frozen KATT floor 1e-5: 10)
+  gemv vs refx   max|err| 1.718e-06  rel(large) 5.80e-07  worst err/bar 0.003  violations 0/32768  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 4.294e-03  rel(large) 1.51e-03  worst err/bar 6.453  violations 640/32768  (frozen KATT floor 1e-5: 1103)
+down_q6k: kind 14 N 4096 K 12288  max|w16 - wx| 1.373e-04
+ m 1
+  wmma vs ref16  max|err| 5.145e-04  rel(large) 1.41e-04  worst err/bar 0.247  violations 0/4096  (frozen KATT floor 1e-5: 6)
+  gemv vs refx   max|err| 2.934e-06  rel(large) 7.25e-07  worst err/bar 0.001  violations 0/4096  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 2.149e-03  rel(large) 1.22e-03  worst err/bar 2.678  violations 42/4096  (frozen KATT floor 1e-5: 133)
+ m 17
+  wmma vs ref16  max|err| 1.225e-03  rel(large) 1.17e-04  worst err/bar 0.427  violations 0/69632  (frozen KATT floor 1e-5: 133)
+  gemv vs refx   max|err| 4.146e-06  rel(large) 7.25e-07  worst err/bar 0.002  violations 0/69632  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 7.913e-03  rel(large) 9.64e-04  worst err/bar 4.163  violations 782/69632  (frozen KATT floor 1e-5: 2201)
+ m 128
+  wmma vs ref16  max|err| 1.448e-03  rel(large) 1.40e-04  worst err/bar 0.457  violations 0/524288  (frozen KATT floor 1e-5: 1038)
+  gemv vs refx   max|err| 6.055e-06  rel(large) 4.94e-07  worst err/bar 0.002  violations 0/524288  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 7.913e-03  rel(large) 1.09e-03  worst err/bar 4.163  violations 6039/524288  (frozen KATT floor 1e-5: 16759)
+ m 1024
+  wmma vs ref16  max|err| 1.910e-03  rel(large) 1.86e-04  worst err/bar 0.500  violations 0/4194304  (frozen KATT floor 1e-5: 8167)
+  gemv vs refx   max|err| 6.089e-06  rel(large) 9.80e-07  worst err/bar 0.003  violations 0/4194304  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 9.632e-03  rel(large) 1.33e-03  worst err/bar 5.020  violations 47950/4194304  (frozen KATT floor 1e-5: 135360)
+gate_q4k: kind 12 N 12288 K 4096  max|w16 - wx| 1.144e-04
+ m 1
+  wmma vs ref16  max|err| 8.658e-05  rel(large) 5.71e-05  worst err/bar 0.115  violations 0/12288  (frozen KATT floor 1e-5: 1)
+  gemv vs refx   max|err| 7.533e-07  rel(large) 5.88e-07  worst err/bar 0.003  violations 0/12288  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 1.338e-03  rel(large) 1.57e-03  worst err/bar 5.718  violations 229/12288  (frozen KATT floor 1e-5: 393)
+ m 17
+  wmma vs ref16  max|err| 1.608e-04  rel(large) 5.42e-05  worst err/bar 0.250  violations 0/208896  (frozen KATT floor 1e-5: 26)
+  gemv vs refx   max|err| 1.345e-06  rel(large) 8.75e-07  worst err/bar 0.004  violations 0/208896  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 2.349e-03  rel(large) 1.32e-03  worst err/bar 7.344  violations 3959/208896  (frozen KATT floor 1e-5: 6776)
+ m 128
+  wmma vs ref16  max|err| 1.608e-04  rel(large) 5.05e-05  worst err/bar 0.276  violations 0/1572864  (frozen KATT floor 1e-5: 200)
+  gemv vs refx   max|err| 1.345e-06  rel(large) 6.57e-07  worst err/bar 0.004  violations 0/1572864  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 2.940e-03  rel(large) 1.77e-03  worst err/bar 9.326  violations 30451/1572864  (frozen KATT floor 1e-5: 51359)
+ m 1024
+  wmma vs ref16  max|err| 1.921e-04  rel(large) 4.90e-05  worst err/bar 0.295  violations 0/12582912  (frozen KATT floor 1e-5: 1554)
+  gemv vs refx   max|err| 1.874e-06  rel(large) 6.34e-07  worst err/bar 0.004  violations 0/12582912  (frozen KATT floor 1e-5: 0)
+  wmma vs refx*  max|err| 3.389e-03  rel(large) 1.48e-03  worst err/bar 10.008  violations 242198/12582912  (frozen KATT floor 1e-5: 408898)
+PASS kq-prefill-ref

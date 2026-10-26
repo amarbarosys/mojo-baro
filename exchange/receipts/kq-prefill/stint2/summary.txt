@@ -1,0 +1,2 @@
+len   1024  ours    0.288 s  llama   0.298 s  ours/llama time 0.97x
+len  16384  ours    5.036 s  llama   5.689 s  ours/llama time 0.89x
