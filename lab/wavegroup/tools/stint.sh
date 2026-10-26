@@ -31,7 +31,7 @@ ours() { # label files...
 ours ours tests/prompts/*.ids
 [ -z "${ALT:-}" ] || ENG=$ALT ours alt tests/prompts/*.ids
 port=$((20000 + RANDOM % 20000))
-"$srv" -m "$model" -c 4096 -ngl 99 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -np 1 --no-webui --host 127.0.0.1 --port "$port" > "$out/server.log" 2>&1 &
+"$srv" -m "$model" -c 16384 -ngl 99 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -np 1 --no-webui --host 127.0.0.1 --port "$port" > "$out/server.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT
 for _ in $(seq 240); do curl -sf "localhost:$port/health" > /dev/null && break; sleep 0.5; done
