@@ -1,5 +1,5 @@
 """Kq batched prefill GEMM on real Ornith Q4_K / Q6_K rows at m = 1, 17, 128, 1024: run 9's dequant + WMMA (kernels/prefill_rows.mojo
-kq_dequant + kq_gemm), run 10's in-staging decode (kq_gemm_lds -> kernels/matmul_prefill_kq.mojo, the path serve/window.mojo
+kq_dequant + kq_gemm), run 10's in-staging decode (kq_gemm_lds -> amar_matmul_prefill_kq, kernels/matmul_prefill_kq.mojo, the path serve/window.mojo
 gemm_pw_kq launches), next to the m=1 GEMV per row (amar_gemv_kq as window.gemm_kq launches it). The ACC=True instance of the
 lds kernel must double its own output bit for bit. Every arm is dumped for tools/kq-prefill-ref.py, the fp64 numpy oracle over the same
 dequantised bytes (bar |err| <= 2^-8 |ref| + 2^-19 sum|a w|, see the oracle); this binary fails only on a NaN or a missing tensor.

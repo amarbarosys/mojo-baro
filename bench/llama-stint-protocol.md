@@ -253,3 +253,21 @@ Plan: drop the f16 scratch round trip of run 9 (`kq_dequant` + `kq_gemm`). The Q
   at 1K.
 - **VRAM:** the 142.6 MB of run 9 scratch goes away when the new path is the only kq route (predicted -100 to -143 MB).
 - **Decode unchanged:** ids 20/20 on mtp-prompts against main; run 7 median within 1%.
+
+### Run 10 result (2026-10-26, lane `kq-mmq`, `exchange/lane-KQ-MMQ-report.md`)
+Engine `.work/engine` sha `a24fe08d50b51cbb` (lane `4810a11` + docs), main engine from `1055e6d`, pack `.work/ornith-stint/pack-kq`,
+receipts `exchange/receipts/kq-mmq/`.
+- **Kernel byte test:** `test_kq_prefill_gemm` + `tools/kq-prefill-ref.py` PASS, 12 cases, lds arm worst err/bar 0.50 on
+  ref16 (run 9's wmma arm 0.50), lds vs wmma max 7.7e-5; the `ACC` instance doubles its own output bit for bit.
+- **Agreement** (PREFIX p1024, control `BARO_PREFILL=0`): candidate median 93.75 min 78.12 = control 93.75 / 78.12,
+  **PASS** on the amended bar; per prompt +1 +1 +1 -1 against the control (`agree/`), same on the knob build (`agree-p1/`).
+- **Speed** (`kq-prefill-stint.sh`, alone on the card): **1024 tokens 0.259 s vs llama-bench 0.298 s = 0.87x; 16384
+  tokens 4.539 s vs 5.662 s = 0.80x** (run 9: 0.288 / 5.036 s, 0.97x / 0.89x). Predictions 0.22-0.30 s, 4.2-5.2 s,
+  0.75-0.95x, 0.75-0.92x: **all four inside the band**. Same-job A/B of the two routes at `8d60892` (`ab/`): 1024 tokens
+  0.287 vs 0.297 s = **1.033x**, inside the 1.03-1.15x band at its floor; the dequant share measured alone on the card
+  was 0.063 of the chunk, not run 9's overlapped 0.12, so the band's premise was inflated. The kernel then gained
+  another 1.11x on the gate shape from the hoisted loads and the U = 8 unroll (`bench-kernel-*.txt`).
+- **VRAM** (`kq-vram-check.sh`): after_alloc_bufs 15,944,912,896 -> 15,802,306,560 B (**-142.6 MB**), after_first_token
+  -142.4 MB; predicted -100 to -143 MB.
+- **Decode unchanged:** `bench/kq-decode-check.sh` (main arm `BARO_PREFILL=0`, since run 9 main prefills kq packs too): replay ids 20/20 equal main, median 99.83 vs 99.80 tok/s_gen (1.0003); prefill arm also 20/20, 100.01 (1.0022). **PASS**.
+- `./run-tests.sh` PASS (`run-tests.log`, alone under `--vram 22`).

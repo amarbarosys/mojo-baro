@@ -1,6 +1,6 @@
 """Kernel receipt for bench/llama-stint-protocol.md run 10 (not an arm): the kq prefill GEMM routes on real Ornith rows at
 m = 1024, cold weights (NBUF rotating copies of each tensor, > the 96 MB Infinity Cache): run 9's kq_dequant and kq_gemm
-(f16 scratch + amar_matmul_wmma_pipe) timed apart, and kq_gemm_lds (kernels/matmul_prefill_kq.mojo, decode in the B
+(f16 scratch + amar_matmul_wmma_pipe) timed apart, and kq_gemm_lds (amar_matmul_prefill_kq, kernels/matmul_prefill_kq.mojo, decode in the B
 staging). Median of REPEATS, each ITERS launches, us per GEMM. Shapes: ffn_gate Q4_K [12288, 4096], ffn_down Q6_K
 [4096, 12288].
 

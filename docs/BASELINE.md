@@ -651,6 +651,27 @@ medians 99.21 / 99.41 vs main 99.36. Unit test `kernels/test_kq_prefill_gemm.moj
 real pack rows, m = 1, 17, 128, 1024). Open: dequant is 12% of the chunk at 1K (`BARO_PROFILE=1`); the follow-up is a
 K-quant decode inside the LDS GEMM (no scratch round trip).
 
+## K-quant decode inside the prefill GEMM (2026-10-26, lane kq-mmq, `bench/llama-stint-protocol.md` run 10)
+
+Run 9's f16 scratch round trip is gone: `amar_matmul_prefill_kq` (`kernels/matmul_prefill_kq.mojo`) decodes Q4_K / Q6_K
+sub-blocks to f16 inside the B staging of the LDS-pipelined WMMA GEMM (the `matmul_prefill_lds` schedule), casts the
+bf16 rows to f16 in the A staging and accumulates into the residual directly. Each 32-wide K step takes the two
+16-runs that share one 16-byte nibble load, so every weight byte is loaded once; the header / scales load once per
+superblock and the step loop unrolls per kind (`KQ_U_Q4K = 8`, `KQ_U_Q6K = 4`, swept). Kernel receipts
+(`bench/bench_kq_prefill.mojo`, cold weights, m = 1024, vs run 9's dequant + pipe): ffn_gate Q4_K 1.43x, attn_gate
+Q4_K 1.31x, attn_qkv Q6_K 1.15x, ffn_down Q6_K 1.04x. Scratch -142.6 MB on kq packs. Ornith-1.5-9B Q4_K_M,
+`bench/kq-prefill-stint.sh`, receipts `exchange/receipts/kq-mmq/stint/`:
+
+| prompt tokens | ours (mean of 2) | llama-bench | ours / llama time | run 9 |
+|---|---|---|---|---|
+| 1024 | 0.259 s | 0.298 s | 0.87x | 0.288 s (0.97x) |
+| 16384 | 4.539 s | 5.662 s | 0.80x | 5.036 s (0.89x) |
+
+Gates as run 9: agreement with the prefixed control 93.75 / 78.12 = control (PASS on the control-relative bar), decode
+ids 20/20 equal main in both arms (medians 99.83 / 100.01 vs main 99.80), oracle PASS with run 9's numbers (the decoded f16 values are the same). Open: the Q6_K decode is
+about 17% heavier per FLOP than Q4_K's and the K = 12288 down shape adds about 16% more; neither is alignment (forcing
+aligned loads changed nothing) nor a workgroup tail (the 256-WG Q4_K shape costs the same per FLOP as the 768-WG one).
+
 ## Prefill tile tune, stage 0 (2026-10-09, lane `tile-tune`, `bench/tile-tune-protocol.md`)
 
 Open. The prefill GEMM dispatch rule (`gemm_prefill_q4`) was tuned on the ffn shape
