@@ -159,3 +159,13 @@ Engine sha a3b03a30b4ad94a3 (`715b6f0`). Load 37.25 (agreement) and 12.27 (stint
 
 The native K-quant pack agrees with llama.cpp better than our q8 pack does (same bytes as llama.cpp's side) and runs
 1.036x llama.cpp on the launch path alone, megakernel off. The megakernel K-quant dot is the next lever.
+
+## Run 7: Ornith kq pack on the megakernel (preregistered 2026-10-26, before any run)
+Main `cf78faa` (merge `c12f003`): `engine-pack --kq` trunks decode on the m=1 megakernel by default (K-quant row dot
+with two superblocks and two rows in flight, rms folded into per-block LDS). Engine `.work/engine` sha 59abf5b0f9edabbc,
+same pack `.work/ornith-stint/pack-kq`, same llama-server (sha 5d954eb24804be38), same script `bench/llama-stint.sh`.
+Identity: the megakernel gives ids equal 20/20 with the launch path (`exchange/receipts/mega-kq/mega11-check.out.txt`),
+so run 6's agreement result (median 98.44%) carries over; no agreement re-run.
+Read-back after the run, from every ours log: `BARO_MEGA: True`, `pack kq trunk: True`, `TMAX: 16384`.
+- **Prediction:** ours **92 - 104** tok/s_gen (lane gate 99.55), llama1 **88 - 98**, ratio **1.00 - 1.12**, drift
+  **0.98 - 1.02**.
