@@ -1,6 +1,7 @@
 # wavegroup
 
-Llama inference in Mojo on the 7900 XTX (gfx1100) that matches llama.cpp token for token and decodes 1.33x faster.
+Llama inference in Mojo on the 7900 XTX (gfx1100) that matches llama.cpp token for token and decodes 1.37x faster
+(same-stint, 21 prompts, faster on 21/21).
 Mojo is the compiler; wavegroup is the model wiring, one planned memory arena and the launch order, on top of our own
 kernels and mojo-baro's (imported by include path, never copied). CLI name: `wg`.
 
@@ -13,8 +14,9 @@ kernels and mojo-baro's (imported by include path, never copied). CLI name: `wg`
 | prefill, 511 tokens | 23.4 ms warm | 27.0 ms (pp512) | not measured |
 | weights in VRAM | 800 MB, as stored in the GGUF | | fp16 dequantised at load |
 
-The llama.cpp numbers come from llama-bench, ours from `decode` wall time: same model and GPU, not the same harness.
-A same-stint comparison (mojo-baro `bench/llama-stint.sh` method) is still to do.
+Same-stint decode (`tools/stint.sh`, one gpu-wait job, 21 prompts x 64 greedy tokens, llama-server in its fast config
+-fa on / KV f16 / ignore_eos, drift control 1.004): wavegroup median 567.9 tok/s, llama.cpp 415.2, ratio median 1.367
+(min 1.332, max 1.383). Receipt: `docs/receipts/2026-10-26-stint.txt`. The 586 / 441 row above is two harnesses.
 
 ## Run
 
