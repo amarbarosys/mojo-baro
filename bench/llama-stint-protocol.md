@@ -181,3 +181,13 @@ Engine sha 59abf5b0f9edabbc, load 2.05 at start. Read-back: BARO_MEGA True, pack
 | drift | 1.0031 | 0.98 - 1.02 | HIT |
 
 The megakernel adds 3.0% over run 6's launch path (96.64), the same gain the lane gate measured (1.028x).
+
+## Run 8: Ornith kq prefill baseline (preregistered 2026-10-26, before any run)
+The kq pack replays the prompt one row at a time through the m=1 path (`replay rows: N-1`; heaptide, corewait and
+wavewait: GPU-bound per row, the `gemv_kq` GEMVs ~84% of the cycles, `~/Brain/mojo/mojo-baro/2026-10-26-three-tools-kq-prefill.md`).
+This run is the baseline for the batched K-quant GEMM round, not a claim. Script `bench/kq-prefill-stint.sh`: same
+engine (sha 59abf5b0f9edabbc), pack and gguf as run 7, llama-bench pp at 1024 and 16384 (-ngl 99 -fa 1, 2 reps).
+- **Prediction:**
+  - ours 1024: **6 - 10 s**; ours 16384: **110 - 220 s**;
+  - llama 1024: **0.25 - 0.45 s**; llama 16384: **5 - 12 s**;
+  - ours/llama time: **15 - 40x** at both lengths.
