@@ -1,6 +1,6 @@
 # M4: Llama greedy decode. Prompt tokens 0..T-2 in one batched forward (unless "noprefill"), then one token per step;
 # KV cache paged as mojo-baro's attention expects, argmax on the host.
-# usage: decode MODEL.gguf IDS_CSV N [noprefill]   -> prints the N generated ids, comma separated (build -D WMMA_TB=1 -D WMMA_C_F16=0)
+# usage: decode MODEL.gguf IDS_CSV N [noprefill][mega]   -> prints the N generated ids, comma separated (build -D WMMA_TB=1 -D WMMA_C_F16=0)
 from std.sys import argv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext
@@ -8,7 +8,9 @@ from layout import TileTensor, row_major
 from attn import KVT, KVPAGE, KVHSTR
 from weights import Weights
 from llama import Pass, forward, norm, linear
+from mega import wg_decode_token, NW, MG, MT
 from model import H, VOCAB, NKVH, N_LAYERS
+from shard_index import TensorRef
 
 comptime TMAX = 512
 comptime PAGES = TMAX // KVPAGE
@@ -49,7 +51,8 @@ def main() raises:
     var t0 = perf_counter_ns()
     var start = 0
     var head = len(prompt) - 1
-    if head > 0 and not (len(args) > 4 and String(args[4]) == "noprefill"):
+    var opt = String(args[4]) if len(args) > 4 else String()
+    if head > 0 and "noprefill" not in opt:
         if head <= 128:
             forward(ctx, w, Pass[128](ctx), toks, 0, head, Kc, Vc, tab, eps)
         else:
@@ -59,6 +62,51 @@ def main() raises:
     var prefill_ms = Float64(perf_counter_ns() - t0) / 1e6
     var out = List[Int]()
     var t_first = 0
+    if "mega" in opt: # one dispatch per token, ids stay on the device, one sync at the end
+        comptime NT = N_LAYERS * NW + 3
+        var wt_h = ctx.enqueue_create_host_buffer[DType.int64](NT)
+        var ty_h = ctx.enqueue_create_host_buffer[DType.int32](NT)
+        ctx.synchronize()
+        var names: List[String] = ["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_up", "ffn_down", "attn_norm", "ffn_norm"]
+        for l in range(N_LAYERS):
+            for j in range(NW):
+                var n = "blk." + String(l) + "." + names[j] + ".weight"
+                wt_h[l * NW + j] = Int64(w.addr(n))
+                ty_h[l * NW + j] = Int32(w.ref(n).gtype)
+        var tail: List[String] = ["output_norm.weight", "token_embd.weight", "rope_freqs.weight"]
+        for j in range(3):
+            wt_h[N_LAYERS * NW + j] = Int64(w.addr(tail[j]))
+            ty_h[N_LAYERS * NW + j] = Int32(w.ref(tail[j]).gtype)
+        var wt = ctx.enqueue_create_buffer[DType.int64](NT)
+        var ty = ctx.enqueue_create_buffer[DType.int32](NT)
+        var hv = ctx.enqueue_create_buffer[DType.float32](MG)
+        var hi = ctx.enqueue_create_buffer[DType.int32](MG)
+        var cw = ctx.enqueue_create_buffer[DType.uint32](3)
+        ctx.enqueue_copy(dst_buf=wt, src_buf=wt_h)
+        ctx.enqueue_copy(dst_buf=ty, src_buf=ty_h)
+        ctx.enqueue_memset(cw, 0)
+        def f32p(name: String) raises {one} -> Pointer[Float32, MutAnyOrigin]:
+            return Pointer[Float32, MutAnyOrigin](unsafe_from_address=one.o[name])
+        var t1 = perf_counter_ns()
+        for pos in range(start, len(prompt) + n_gen - 1):
+            ctx.enqueue_function[wg_decode_token[type_of(Kc).LayoutType]](
+                Pointer[Int64, MutAnyOrigin](unsafe_from_address=Int(wt.unsafe_ptr())), Pointer[Int32, MutAnyOrigin](unsafe_from_address=Int(ty.unsafe_ptr())),
+                f32p("x"), f32p("qkv"), f32p("att"), f32p("act"), Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(hv.unsafe_ptr())),
+                Pointer[Int32, MutAnyOrigin](unsafe_from_address=Int(hi.unsafe_ptr())), Pointer[Scalar[DType.uint32], MutAnyOrigin](unsafe_from_address=Int(cw.unsafe_ptr())),
+                toks, Kc, Vc, tab, Int32(pos), Int32(len(prompt)), eps, grid_dim=MG, block_dim=MT)
+        ctx.enqueue_copy(dst_buf=tok_h, src_buf=tok_d)
+        var cw_h = ctx.enqueue_create_host_buffer[DType.uint32](3)
+        ctx.enqueue_copy(dst_buf=cw_h, src_buf=cw)
+        ctx.synchronize()
+        var ms = Float64(perf_counter_ns() - t1) / 1e6
+        if cw_h[2] != 0:
+            raise Error("decode: grid barrier failed (NOT-RESIDENT)")
+        var s = String()
+        for i in range(n_gen):
+            s += (String(",") if i else String()) + String(Int(tok_h[len(prompt) + i]))
+        print(s)
+        print("prefill_ms", prefill_ms, "mega_ms", ms, "decode_tok_s", Float64(n_gen) / ms * 1e3)
+        return
     for pos in range(start, len(prompt) + n_gen - 1):
         forward(ctx, w, one, toks + pos, pos, 1, Kc, Vc, tab, eps)
         if pos + 1 < len(prompt):
