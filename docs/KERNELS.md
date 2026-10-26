@@ -128,6 +128,8 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_argmax_final` | `spark_kernels.mojo` | `NB: Int, VLayout: TensorLayout, ILayout: TensorLayout, OLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_argmax_part` | `spark_kernels.mojo` | `NB: Int, XLayout: TensorLayout, VLayout: TensorLayout, ILayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_attn_decode_swa_gated` | `spark_kernels.mojo` | `QLayout: TensorLayout, KLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout, NAT: Int, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, HAS_GATE: Bool = True, ODT: DType = DType.bfloat16` |  | serve/spark.mojo, kernels/test_spark_attn.mojo |
+| `amar_attn_split_merge` | `spark_kernels.mojo` | `GLayout: TensorLayout, OLayout: TensorLayout, HD_: Int = HD, HAS_GATE: Bool = True, ODT: DType = DType.bfloat16` |  | serve/spark.mojo |
+| `amar_attn_split_part` | `spark_kernels.mojo` | `QLayout: TensorLayout, KLayout: TensorLayout, NAT: Int, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH` |  | serve/spark.mojo |
 | `amar_bias_add` | `spark_kernels.mojo` | `XLayout: TensorLayout, BLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_embed_lookup_f32` | `spark_kernels.mojo` | `TLayout: TensorLayout, OLayout: TensorLayout, KLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_gemv_q8` | `spark_kernels.mojo` | `EPI: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = DType.bfloat16` |  | serve/spark.mojo |

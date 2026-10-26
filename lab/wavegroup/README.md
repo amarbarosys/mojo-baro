@@ -22,7 +22,7 @@ Same-stint decode (`tools/stint.sh`, one gpu-wait job, 21 prompts x 64 greedy to
 ## Role next to mojo-baro (2026-10-26)
 
 wavegroup is the bench where a lever is proved on one model before it moves into mojo-baro's spark engine. Moved so far:
-fused gate/up GEMV, split-K QKV GEMV, batched prefill, rope_freqs. Same stint after those: mojo-baro 558.3 tok/s, wavegroup
+fused gate/up GEMV, split-K QKV GEMV, batched prefill, rope_freqs, split decode attention (from 128 tokens of context: 4K context 159 -> 424 tok/s, `docs/receipts/2026-10-26-att-split-landed.txt`). Same stint after those: mojo-baro 558.3 tok/s, wavegroup
 571.1, llama.cpp 411.9; both engines give the same greedy ids on 21/21 prompts. `tools/stint.sh` takes a second engine arm
 (`ALT=tools/baro_arm.sh`). Receipts: `docs/receipts/2026-10-26-stint-baro-head.txt`, `docs/receipts/2026-10-26-baro-prefill.txt`.
 

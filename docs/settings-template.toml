@@ -393,15 +393,15 @@ kind = "env"
 type = "bool"
 default = "0"
 doc = "Force split-K decode attention at every context length (sets the threshold to 0)."
-models = ["qwen35", "qwen35moe"]
+models = ["qwen35", "qwen35moe", "spark"]
 group = "speed"
 
 [settings.BARO_ATT_SPLIT_T]
 kind = "env"
 type = "int"
-default = "1088"
-doc = "Context length above which decode attention switches to split-K."
-models = ["qwen35", "qwen35moe"]
+default = "1088 (spark: 128)"
+doc = "Context length above which decode attention switches to split-K. spark: split over (q head, span) blocks plus a merge from 128 tokens (sweep 64/128/192); Llama 1B 4K context 159 -> 424 tok/s, g256 1.029x, g64 neutral, ids 21/21; TMAX or more turns it off."
+models = ["qwen35", "qwen35moe", "spark"]
 group = "speed"
 
 [settings.BARO_DOT]

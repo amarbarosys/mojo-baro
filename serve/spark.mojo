@@ -621,8 +621,8 @@ def main() raises:
     var trace_d = ctx.enqueue_create_buffer[DType.uint32](trace_n)
     var trace_h = ctx.enqueue_create_host_buffer[DType.uint32](trace_n)
     var trace_dir = getenv("BARO_TRACE_SUM_DIR", "")
-    var att_split = getenv("BARO_ATT_SPLIT", "0") == "1"
-    var att_split_min = atol(getenv("BARO_ATT_SPLIT_MIN", "0"))
+    var att_split_min = 0 if getenv("BARO_ATT_SPLIT", "0") == "1" else atol(getenv("BARO_ATT_SPLIT_T", "128")) # engine.mojo's knobs
+    var att_split = att_split_min < TMAX
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
     var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
     var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0"
