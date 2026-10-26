@@ -4,7 +4,7 @@
 # pos0 + r + 1 keys); its amar_attn_prefill assumes 256-wide heads. Buffers share one arena, lifetimes from the steps.
 from std.math import ceildiv, fma
 from std.sys import get_defined_int
-from max.gpu import global_idx, block_idx
+from max.gpu import global_idx, block_idx, thread_idx, WARP_SIZE
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
 from bexp import exp
@@ -16,6 +16,7 @@ from moe import q6k_value, Q6K_BYTES
 from q4x_kernels import UP
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
 from rope import wg_rope_kv
+from mega import wdot
 from attn_split import wg_attn_split, wg_attn_merge, CH, NSMAX, PS
 from weights import Weights
 from plan import plan, from_steps
@@ -139,6 +140,15 @@ def qkv(ctx: DeviceContext, w: Weights, p: Pass[1], b: String) raises:
     else:
         ctx.enqueue_function[wg_gemv_kq[12, 12, 14, 4, 0, f32, XL, CL, CL]](X, W[0], W[1], W[2], C, C, Int32(QF), Int32(KV), Int32(QF + 2 * KV), Int32(H), grid_dim=G, block_dim=256)
 
+def gateup[GT: Int](x: P32, wg: Int64, wu: Int64, act: P32):
+    """One wave per row: act = silu(gate . x) * (up . x), the two GEMVs and their epilogue in one launch."""
+    var row = Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE
+    var lane = Int(thread_idx.x) % WARP_SIZE
+    var g = wdot[GT, H, False](x, x, 0, Int(wg), row, lane)
+    var u = wdot[GT, H, False](x, x, 0, Int(wu), row, lane)
+    if lane == 0:
+        act[row] = g / (1 + exp(-g)) * u
+
 def norm[TP: Int](ctx: DeviceContext, w: Weights, p: Pass[TP], name: String, T: Int, eps: Float32) raises:
     var X = tv[f32](ctx, p.o["x"], row_major[TP, H]())
     var O = tv[f32](ctx, p.o["xn"], row_major[TP, H]())
@@ -176,6 +186,15 @@ def forward[TP: Int, CL: TensorLayout](ctx: DeviceContext, w: Weights, p: Pass[T
             ctx.enqueue_function[amar_attn_decode_gqa[QL, CL, QL, N_LAYERS]](Q, Kc, Vc, ATT, tab, Int32(pos0 + 1), Float32(0.125), Int32(l), grid_dim=(NKVH, T), block_dim=HD)
         linear[1, H, QF](ctx, w, p, b + "attn_output.weight", T, "att", "x", "x")
         norm(ctx, w, p, b + "ffn_norm.weight", T, eps)
-        linear[0, FFN, H](ctx, w, p, b + "ffn_gate.weight", T, "xn", "g", "g")
-        linear[3, FFN, H](ctx, w, p, b + "ffn_up.weight", T, "xn", "g", "act")
+        comptime if TP == 1:
+            var tg = w.ref(b + "ffn_gate.weight").gtype
+            if tg != w.ref(b + "ffn_up.weight").gtype or (tg != 12 and tg != 14):
+                raise Error("gateup: types differ or not q4_K/q6_K")
+            if tg == 12:
+                ctx.enqueue_function[gateup[12]](P32(unsafe_from_address=p.o["xn"]), Int64(w.addr(b + "ffn_gate.weight")), Int64(w.addr(b + "ffn_up.weight")), P32(unsafe_from_address=p.o["act"]), grid_dim=FFN // 8, block_dim=256)
+            else:
+                ctx.enqueue_function[gateup[14]](P32(unsafe_from_address=p.o["xn"]), Int64(w.addr(b + "ffn_gate.weight")), Int64(w.addr(b + "ffn_up.weight")), P32(unsafe_from_address=p.o["act"]), grid_dim=FFN // 8, block_dim=256)
+        else:
+            linear[0, FFN, H](ctx, w, p, b + "ffn_gate.weight", T, "xn", "g", "g")
+            linear[3, FFN, H](ctx, w, p, b + "ffn_up.weight", T, "xn", "g", "act")
         linear[1, H, FFN](ctx, w, p, b + "ffn_down.weight", T, "act", "x", "x")
