@@ -49,6 +49,10 @@ comptime KVPOOL = TPAGES * N_LAYERS * NKVH * KVHSTR
 # ffn_norm, ffn_gate, ffn_up, ffn_down -- the two bracketed tensors are present only when
 # the model's recipe calls for them (spark2_5 has the gate, none of the others do).
 comptime OFF_QKV_BIAS = 2 if QKV_BIAS else -1
+comptime QKV_S = get_defined_int["BARO_SP_QKV_S", 4]()
+comptime O_S = get_defined_int["BARO_SP_O_S", 1]()
+comptime DOWN_S = get_defined_int["BARO_SP_DOWN_S", 1]()
+comptime HEAD_S = get_defined_int["BARO_SP_HEAD_S", 1]()
 comptime GATE_BASE = 2 + (1 if QKV_BIAS else 0)
 comptime OFF_GATE = GATE_BASE if HAS_GATE else -1
 comptime OFF_O = GATE_BASE + (1 if HAS_GATE else 0)
@@ -269,6 +273,7 @@ def load_pack(ctx: DeviceContext, packdir: String, mut off: List[Int], mut kq: L
             flip = not flip
     ctx.synchronize()
     print("pack loaded", total, "bytes in", Float64(perf_counter_ns() - t_load) / 1e9, "s", " matrices: q8", n_q8, "kquant", n_kq, " act:", ADT)
+    print("spark knobs: QKV_S", QKV_S, "O_S", O_S, "DOWN_S", DOWN_S, "HEAD_S", HEAD_S)
     return wbuf^
 
 
@@ -876,7 +881,7 @@ def main() raises:
                 var AttnNorm = wf(ctx, wbuf, off[e], H, h_l)
                 var FfnNorm = wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l)
                 ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
-                gemv[0, S=4](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy) # split-K: QKV is narrow
+                gemv[0, S=QKV_S](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy) # split-K: QKV is narrow
                 comptime if QKV_BIAS:
                     var QkvBias = wf(ctx, wbuf, off[e + OFF_QKV_BIAS], QKV, qkv1_l)
                     ctx.enqueue_function[k_bias](Qkv1, QkvBias, Int32(QKV), grid_dim=ceildiv(QKV, 256), block_dim=256)
@@ -904,14 +909,14 @@ def main() raises:
                     ctx.enqueue_function[k_att_mg](att_pgp, Gate, AoB2, Int32(ns), grid_dim=NQH, block_dim=HD)
                 else:
                     ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
-                gemv[1](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
+                gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)
                 ctx.enqueue_function[k_rms](X, FfnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 if not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
                     gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
-                gemv[1](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
+                gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)
             if pos >= n_prompt - 1:
@@ -929,7 +934,7 @@ def main() raises:
                         with open(semantic_dump_path, open_flag) as f:
                             f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
                         print("semantic extract: pos=" + String(pos) + " dim=" + String(H) + " path=" + semantic_dump_path)
-                gemv[0](ctx, Xb, wbuf, off, kq, 2 + LSTRIDE * N_LAYERS, VOCAB, H, q_out, s_out, Logits1, Dummy)
+                gemv[0, S=HEAD_S](ctx, Xb, wbuf, off, kq, 2 + LSTRIDE * N_LAYERS, VOCAB, H, q_out, s_out, Logits1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](logits_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(VOCAB), Int32(pos * TRACE_STRIDE + 3 * N_LAYERS), grid_dim=1, block_dim=1)
                 if dump_logits_path != "" and pos == n_total - 2:
