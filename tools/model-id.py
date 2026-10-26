@@ -38,6 +38,7 @@ cannot run (item 3, briefs/2026-09-16-baro-serve-cache-lane.md).
 import hashlib
 import json
 import math
+import pathlib
 import re
 import sys
 from importlib.util import module_from_spec, spec_from_file_location
@@ -56,11 +57,9 @@ QWEN35_MODEL_FILE = {
 # tools/gen-profile.mojo's own arch tables (is_rope_neox_arch/is_rope_norm_arch,
 # is_gelu_arch/is_silu_arch): the only arches it can emit a profile for.
 SPARK_ARCHES = {"llama", "qwen2", "granite", "spark2_5"}
-# serve/tokenizer.mojo's pre-tokenizer regex table (__init__, around line 251).
-TOKENIZER_PRE_SUPPORTED = {
-    "qwen2", "deepseek-r1-qwen", "qwen35", "llama3", "llama-bpe",
-    "spark2_5", "gpt-2", "default", "granite-docling",
-}
+# serve/tokenizer.mojo's pre-tokenizer regex table, read from the source so this list cannot drift from it.
+TOKENIZER_PRE_SUPPORTED = set(re.findall(r'self\.pre == "([^"]+)"',
+                                         (pathlib.Path(__file__).resolve().parent.parent / "serve/tokenizer.mojo").read_text()))
 
 
 def akv(kv, arch, name, default=None):
