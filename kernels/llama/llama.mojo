@@ -10,11 +10,11 @@ from bexp import exp
 from elementwise import amar_rmsnorm_cast, EW_THREADS
 from gemv_kq import amar_gemv_kq, kq_lane16, kq_bytes
 from gemv_split import wg_gemv_kq
-from attn import amar_kv_append2, amar_attn_decode_gqa, KVT
+from attn import amar_attn_decode_gqa, KVT
 from moe import q6k_value, Q6K_BYTES
 from q4x_kernels import UP
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
-from rope import wg_rope_norm
+from rope import wg_rope_kv
 from weights import Weights
 from plan import plan, from_steps
 from model import H, FFN, VOCAB, HD, NQH, NKVH, N_LAYERS, QF, KV
@@ -162,9 +162,8 @@ def forward[TP: Int, CL: TensorLayout](ctx: DeviceContext, w: Weights, p: Pass[T
             linear[0, QF, H](ctx, w, p, b + "attn_q.weight", T, "xn", "q", "q")
             linear[0, KV, H](ctx, w, p, b + "attn_k.weight", T, "xn", "k", "k")
             linear[0, KV, H](ctx, w, p, b + "attn_v.weight", T, "xn", "v", "v")
-        ctx.enqueue_function[wg_rope_norm[QL, type_of(FF).LayoutType]](Q, FF, Int32(pos0), Int32(NQH), grid_dim=(NQH, T), block_dim=HD // 2)
-        ctx.enqueue_function[wg_rope_norm[KL, type_of(FF).LayoutType]](K, FF, Int32(pos0), Int32(NKVH), grid_dim=(NKVH, T), block_dim=HD // 2)
-        ctx.enqueue_function[amar_kv_append2[CL, KL, N_LAYERS]](Kc, Vc, K, V, tab, Int32(pos0), Int32(l), grid_dim=(NKVH, T, 2), block_dim=HD)
+        ctx.enqueue_function[wg_rope_kv[N_LAYERS, QL, KL, type_of(FF).LayoutType]](Q, K, V, FF, Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(Kc.ptr)),
+            Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(Vc.ptr)), tab, Int32(pos0), Int32(l), grid_dim=(NQH + NKVH, T), block_dim=HD // 2)
         ctx.enqueue_function[amar_attn_decode_gqa[QL, CL, QL, N_LAYERS]](Q, Kc, Vc, ATT, tab, Int32(pos0 + 1), Float32(0.125), Int32(l), grid_dim=(NKVH, T), block_dim=HD)
         linear[1, H, QF](ctx, w, p, b + "attn_output.weight", T, "att", "x", "x")
         norm(ctx, w, p, b + "ffn_norm.weight", T, eps)
