@@ -14,6 +14,7 @@ from dattn import dattn_split_body, dattn_combine_body, dattn_nsplit, dkv_q, dkv
 
 from elementwise import EW_THREADS
 from matmul_skinny import ROW_WAVES, ROW_THREADS, q4_dot_blocks, bf16x16_to_f32
+from gemv_kq import kq_lane_part, kq_tree16, kq_wave_sum, kq_bytes, GT_Q4K, GT_Q6K
 from ssm import CONV, KDIM, NH_K, NH_V, SSTATE, SSM_EPS
 from attn import HD, NQH, NKVH, KVQ8, KVT, TCAP, KVPAGE, KVPSH, KVHSTR, kv_off, kv_tab_off, NROT, YARN_LOW, YARN_HIGH, FREQ_BASE, FREQ_SCALE, MSCALE, attn_head_body, attn_head_span
 from model import H, FFN, QF, KV, N_LAYERS, MEGA_ALLOWED
@@ -269,15 +270,24 @@ def q4_dot_lds[
 @always_inline
 def row_dot_a[
     MR: Int, Q4: Bool, LDSA: Bool, BF: Bool,
-    ALayout: TensorLayout, AfL: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout
+    ALayout: TensorLayout, AfL: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, KQ: Bool = False,
 ](
     A: TileTensor[bf16, ALayout, MutAnyOrigin],
     Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
     Q: TileTensor[u8 if Q4 else i8, QLayout, MutAnyOrigin],
     S: TileTensor[f16, SLayout, MutAnyOrigin],
-    row: Int, lane: Int, K: Int, M: Int,
+    row: Int, lane: Int, K: Int, M: Int, kind: Int = 0,
 ) -> Array[Float32, MR]:
-    comptime if LDSA:
+    comptime if KQ:
+        comptime assert MR == 1
+        var out = Array[Float32, MR](fill=0)
+        var w = Q.ptr.unsafe_bitcast[Scalar[u8]]()
+        if kind == GT_Q6K:
+            out[0] = kq_wave_sum(kq_tree16(kq_lane_part[GT_Q6K, bf16](A, w, row * (K // 256) * kq_bytes[GT_Q6K](), K, lane)))
+        else:
+            out[0] = kq_wave_sum(kq_tree16(kq_lane_part[GT_Q4K, bf16](A, w, row * (K // 256) * kq_bytes[GT_Q4K](), K, lane)))
+        return out^
+    elif LDSA:
         var out = Array[Float32, MR](fill=0)
         out[0] = q4_dot_lds[DOT_UNROLL, BF](Af, rebind[TileTensor[u8, QLayout, MutAnyOrigin]](Q), S, row, lane, K // 32)
         return out^
@@ -404,6 +414,7 @@ def ssm_phases[
     CwL: TensorLayout, G32L: TensorLayout, NwL: TensorLayout,
     QkvL: TensorLayout, G32mL: TensorLayout, ConvL: TensorLayout, OmL: TensorLayout,
     CsL: TensorLayout, SsL: TensorLayout, CtrL: TensorLayout,
+    KQ: Bool = False,
 ](
     mut X: TileTensor[f32, XL, MutAnyOrigin],
     Gn: TileTensor[f32, GL, MutAnyOrigin],
@@ -432,6 +443,7 @@ def ssm_phases[
     mut Ctr: TileTensor[u32, CtrL, MutAnyOrigin],
     ring: Int32, ssm_i: Int32, slots: Int32, M: Int,
     prof: MutPointer[Scalar[i64], MutAnyOrigin], pbase: Int,
+    kk: SIMD[i32, 8] = SIMD[i32, 8](0),
 ) -> Bool:
     comptime assert X.flat_rank == 2 and CurB.flat_rank == 2 and Qkvm.flat_rank == 2
     comptime assert Af.flat_rank == 1
@@ -481,28 +493,28 @@ def ssm_phases[
     while g < G_QKV + G_Z + G_AB + G_AB:
         if g < G_QKV:
             var row = g * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wqkvq, Wqkvs, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wqkvq, Wqkvs, row, lane, H, M, Int(kk[0]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Qkvm[r, row] = rebind[Qkvm.ElementType](t[r])
         elif g < G_QKV + G_Z:
             var row = (g - (G_QKV)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wzq, Wzs, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wzq, Wzs, row, lane, H, M, Int(kk[1]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Zm[r, row] = rebind[Zm.ElementType](t[r])
         elif g < G_QKV + G_Z + G_AB:
             var row = (g - (G_QKV + G_Z)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Waq, Was, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Waq, Was, row, lane, H, M, Int(kk[2]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Araw[r, row] = rebind[Araw.ElementType](t[r])
         else:
             var row = (g - (G_QKV + G_Z + G_AB)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wbq, Wbs, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wbq, Wbs, row, lane, H, M, Int(kk[3]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
@@ -715,7 +727,7 @@ def ssm_phases[
     g = bid
     while g < G_OUT:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, False](ResB, Af, Wsoutq, Wsouts, row, lane, INNER, M)
+        var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](ResB, Af, Wsoutq, Wsouts, row, lane, INNER, M, Int(kk[4]))
         if lane == 0:
             comptime for r in range(MR):
                 if r < M:
@@ -731,6 +743,7 @@ def ffn_phases[
     XL: TensorLayout, GL: TensorLayout, CBL: TensorLayout, AfL: TensorLayout,
     GqL: TensorLayout, GsL: TensorLayout, DqL: TensorLayout, DsL: TensorLayout,
     PL: TensorLayout, FBL: TensorLayout, CtrL: TensorLayout,
+    KQ: Bool = False,
 ](
     mut X: TileTensor[f32, XL, MutAnyOrigin],
     Gn: TileTensor[f32, GL, MutAnyOrigin],
@@ -745,6 +758,7 @@ def ffn_phases[
     mut Ctr: TileTensor[u32, CtrL, MutAnyOrigin],
     M: Int,
     prof: MutPointer[Scalar[i64], MutAnyOrigin], pbase: Int,
+    kk: SIMD[i32, 8] = SIMD[i32, 8](0),
 ) -> Bool:
     comptime assert X.flat_rank == 2 and CurB.flat_rank == 2 and Gn.flat_rank == 1
     comptime assert Af.flat_rank == 1
@@ -773,8 +787,8 @@ def ffn_phases[
     comptime if LDSA:
         while g < G_F:
             var row = g * ROW_WAVES + wave
-            var tg = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wgq, Wgs, row, lane, H, M)
-            var tu = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wuq, Wus, row, lane, H, M)
+            var tg = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
+            var tu = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
             if lane == 0:
                 var gg = tg[0]
                 var silu = gg / (1 + exp(-gg))
@@ -784,14 +798,14 @@ def ffn_phases[
         while g < G_F + G_F:
             if g < G_F:
                 var row = g * ROW_WAVES + wave
-                var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wgq, Wgs, row, lane, H, M)
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
                 if lane == 0:
                     comptime for r in range(MR):
                         if r < M:
                             Pg[r, row] = rebind[Pg.ElementType](t[r])
             else:
                 var row = (g - (G_F)) * ROW_WAVES + wave
-                var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wuq, Wus, row, lane, H, M)
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
                 if lane == 0:
                     comptime for r in range(MR):
                         if r < M:
@@ -821,7 +835,7 @@ def ffn_phases[
     g = bid
     while g < H // ROW_WAVES:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, True](FgB, Af, Wdq, Wds, row, lane, FFN, M)
+        var t = row_dot_a[MR, Q4, LDSA, True, KQ=KQ](FgB, Af, Wdq, Wds, row, lane, FFN, M, Int(kk[2]))
         if lane == 0:
             comptime for r in range(MR):
                 if r < M:
@@ -848,6 +862,7 @@ def attn_phases[
     HqL: TensorLayout, HsL: TensorLayout, HdL: TensorLayout,
     QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout,
     GfL: TensorLayout, CacheL: TensorLayout, CtrL: TensorLayout, PL: TensorLayout,
+    KQ: Bool = False,
 ](
     mut X: TileTensor[f32, XL, MutAnyOrigin],
     Gn: TileTensor[f32, GL, MutAnyOrigin],
@@ -873,6 +888,7 @@ def attn_phases[
     mut Pg: TileTensor[f32, PL, MutAnyOrigin],
     pos: Int, M: Int, att_i: Int, att_split: Int,
     prof: MutPointer[Scalar[i64], MutAnyOrigin], pbase: Int,
+    kk: SIMD[i32, 8] = SIMD[i32, 8](0),
 ) -> Bool:
     comptime assert X.flat_rank == 2 and CurB.flat_rank == 2 and Gn.flat_rank == 1
     comptime assert Af.flat_rank == 1
@@ -914,21 +930,21 @@ def attn_phases[
     while g < G_Q + G_KV + G_KV:
         if g < G_Q:
             var row = g * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wqq, Wqs, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wqq, Wqs, row, lane, H, M, Int(kk[0]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Qfm[r, row] = rebind[Qfm.ElementType](t[r])
         elif g < G_Q + G_KV:
             var row = (g - (G_Q)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wkq, Wks, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wkq, Wks, row, lane, H, M, Int(kk[1]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Kflat[r, row] = rebind[Kflat.ElementType](t[r])
         else:
             var row = (g - (G_Q + G_KV)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False](CurB, Af, Wvq, Wvs, row, lane, H, M)
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wvq, Wvs, row, lane, H, M, Int(kk[2]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
@@ -1077,7 +1093,7 @@ def attn_phases[
     g = bid
     while g < H // ROW_WAVES:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, False](AoB, Af, Woq, Wos, row, lane, ATT, M)
+        var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](AoB, Af, Woq, Wos, row, lane, ATT, M, Int(kk[3]))
         if lane == 0:
             comptime for r in range(MR):
                 if r < M:
@@ -1107,6 +1123,13 @@ def wf2[N: Int, M: Int](wbuf: MutPointer[Scalar[u8], MutAnyOrigin], o: Int) -> T
 
 
 @always_inline
+def kq_split(mut o: Int) -> Int32:
+    var k = Int32(o >> 56)
+    o = o & ((1 << 56) - 1)
+    return k
+
+
+@always_inline
 def mega_body[
     MR: Int, RELOAD: Bool, Q4: Bool,
     XL: TensorLayout, CBL: TensorLayout, ZL: TensorLayout, RBL: TensorLayout,
@@ -1114,7 +1137,7 @@ def mega_body[
     CsL: TensorLayout, SsL: TensorLayout,
     QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout, GfL: TensorLayout,
     PfL: TensorLayout, FbL: TensorLayout, OffL: TensorLayout, CtrL: TensorLayout, TkL: TensorLayout, DkL: TensorLayout,
-    NL: Int, NAT: Int,
+    NL: Int, NAT: Int, KQ: Bool = False,
 ](
     wbuf: MutPointer[Scalar[u8], MutAnyOrigin],
     off: TileTensor[i64, OffL, MutAnyOrigin],
@@ -1203,16 +1226,22 @@ def mega_body[
             var o4 = Int(rebind[Scalar[i64]](off[w + 4]))
             var o5 = Int(rebind[Scalar[i64]](off[w + 5]))
             var o6 = Int(rebind[Scalar[i64]](off[w + 6]))
+            var kk = SIMD[i32, 8](0)
+            comptime if KQ:
+                kk[0] = kq_split(o1)
+                kk[1] = kq_split(o2)
+                kk[2] = kq_split(o3)
+                kk[3] = kq_split(o6)
             var Kc = TileTensor(kc, cache_layout)
             var Vc = TileTensor(vc, cache_layout)
-            if not attn_phases[MR, Q4, NAT](
+            if not attn_phases[MR, Q4, NAT, KQ=KQ](
                 X_, wf[H](wbuf, o0), CurB_, Af,
                 wq[QF, H, Q4](wbuf, o1), ws[QF, H, Q4](wbuf, o1),
                 wq[KV, H, Q4](wbuf, o2), ws[KV, H, Q4](wbuf, o2),
                 wq[KV, H, Q4](wbuf, o3), ws[KV, H, Q4](wbuf, o3),
                 wf[HD](wbuf, o4), wf[HD](wbuf, o5),
                 wq[H, ATT, Q4](wbuf, o6), ws[H, ATT, Q4](wbuf, o6),
-                Qfm_, Kflat_, Vflat_, Q_, Gate_, Ao_, ResB_, Kc, Vc, tab, Ctr_, Pg_, p, M, att_i, Int(att_split), prof, 16 * layer,
+                Qfm_, Kflat_, Vflat_, Q_, Gate_, Ao_, ResB_, Kc, Vc, tab, Ctr_, Pg_, p, M, att_i, Int(att_split), prof, 16 * layer, kk,
             ):
                 return
             att_i += 1
@@ -1227,7 +1256,14 @@ def mega_body[
             var o7 = Int(rebind[Scalar[i64]](off[w + 7]))
             var o8 = Int(rebind[Scalar[i64]](off[w + 8]))
             var o9 = Int(rebind[Scalar[i64]](off[w + 9]))
-            if not ssm_phases[MR, RELOAD, Q4](
+            var kk = SIMD[i32, 8](0)
+            comptime if KQ:
+                kk[0] = kq_split(o1)
+                kk[1] = kq_split(o2)
+                kk[2] = kq_split(o3)
+                kk[3] = kq_split(o4)
+                kk[4] = kq_split(o9)
+            if not ssm_phases[MR, RELOAD, Q4, KQ=KQ](
                 X_, wf[H](wbuf, o0), CurB_, Af,
                 wq[CONV, H, Q4](wbuf, o1), ws[CONV, H, Q4](wbuf, o1),
                 wq[INNER, H, Q4](wbuf, o2), ws[INNER, H, Q4](wbuf, o2),
@@ -1236,7 +1272,7 @@ def mega_body[
                 wf2[CONV, 4](wbuf, o5), wf[NH_V](wbuf, o6), wf[NH_V](wbuf, o7), wf[SSTATE](wbuf, o8),
                 wq[H, INNER, Q4](wbuf, o9), ws[H, INNER, Q4](wbuf, o9),
                 Qkvm_, Zm_, Araw_, Braw_, Eg_, Beta_, Conv_, So_, ResB_, ConvState_, SAll_, Ctr_,
-                ring, Int32(ssm_i), slots, M, prof, 16 * layer,
+                ring, Int32(ssm_i), slots, M, prof, 16 * layer, kk,
             ):
                 return
             ssm_i += 1
@@ -1255,12 +1291,17 @@ def mega_body[
         var f1 = Int(rebind[Scalar[i64]](off[w + 1]))
         var f2 = Int(rebind[Scalar[i64]](off[w + 2]))
         var f3 = Int(rebind[Scalar[i64]](off[w + 3]))
-        if not ffn_phases[MR, Q4](
+        var kf = SIMD[i32, 8](0)
+        comptime if KQ:
+            kf[0] = kq_split(f1)
+            kf[1] = kq_split(f2)
+            kf[2] = kq_split(f3)
+        if not ffn_phases[MR, Q4, KQ=KQ](
             X_, wf[H](wbuf, f0), CurB_, Af,
             wq[FFN, H, Q4](wbuf, f1), ws[FFN, H, Q4](wbuf, f1),
             wq[FFN, H, Q4](wbuf, f2), ws[FFN, H, Q4](wbuf, f2),
             wq[H, FFN, Q4](wbuf, f3), ws[H, FFN, Q4](wbuf, f3),
-            Pg_, Pu_, FgB_, Ctr_, M, prof, 16 * layer + 7,
+            Pg_, Pu_, FgB_, Ctr_, M, prof, 16 * layer + 7, kf,
         ):
             return
         w += 4
@@ -1279,6 +1320,9 @@ def mega_body[
     var genh = Ctr_.ptr.unsafe_offset(1)
     var ho0 = Int(rebind[Scalar[i64]](off[w]))
     var ho1 = Int(rebind[Scalar[i64]](off[w + 1]))
+    var kh = 0
+    comptime if KQ:
+        kh = Int(kq_split(ho1))
     if fold_head == 2:
         rms_f32_phase(X_, wf[H](wbuf, ho0), Hn_, M)
     comptime if LDSA:
@@ -1300,7 +1344,7 @@ def mega_body[
     var g = bid
     while g < VOCAB // ROW_WAVES:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, False](CurB_, Af, Whq, Whs, row, lane, H, M)
+        var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB_, Af, Whq, Whs, row, lane, H, M, kh)
         comptime for r in range(MR):
             if r < M:
                 if t[r] > bv[r] or (t[r] == bv[r] and Int32(row) < bi[r]):
@@ -1355,7 +1399,7 @@ def amar_mega_token[
     CsL: TensorLayout, SsL: TensorLayout,
     QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout, GfL: TensorLayout,
     PfL: TensorLayout, FbL: TensorLayout, OffL: TensorLayout, CtrL: TensorLayout, TkL: TensorLayout, DkL: TensorLayout,
-    NL: Int, NAT: Int,
+    NL: Int, NAT: Int, KQ: Bool = False,
 ](
     wbuf: MutPointer[Scalar[u8], MutAnyOrigin],
     off: TileTensor[i64, OffL, MutAnyOrigin],
@@ -1394,7 +1438,7 @@ def amar_mega_token[
     hidx: MutPointer[Scalar[i32], MutAnyOrigin],
     ring: Int32, slots: Int32, pos: Int32, m: Int32, dump: Int32, fold_head: Int32, att_split: Int32,
 ):
-    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split)
+    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT, KQ](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split)
 
 
 def amar_mega_window[
@@ -1404,7 +1448,7 @@ def amar_mega_window[
     CsL: TensorLayout, SsL: TensorLayout,
     QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout, GfL: TensorLayout,
     PfL: TensorLayout, FbL: TensorLayout, OffL: TensorLayout, CtrL: TensorLayout, TkL: TensorLayout, DkL: TensorLayout,
-    NL: Int, NAT: Int,
+    NL: Int, NAT: Int, KQ: Bool = False,
 ](
     wbuf: MutPointer[Scalar[u8], MutAnyOrigin],
     off: TileTensor[i64, OffL, MutAnyOrigin],
@@ -1443,4 +1487,4 @@ def amar_mega_window[
     hidx: MutPointer[Scalar[i32], MutAnyOrigin],
     ring: Int32, slots: Int32, pos: Int32, m: Int32, dump: Int32, fold_head: Int32, att_split: Int32,
 ):
-    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split)
+    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT, KQ](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split)

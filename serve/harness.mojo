@@ -432,6 +432,9 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
     ctx.synchronize()
     for i in range(OFF_CAP):
         off_h[i] = Int64(off[i]) if i < len(off) else 0
+        # K-quant kind in the top byte: amar_mega_token[KQ=True] splits it off (kq_split); other kinds leave it 0.
+        if i < len(off) and (pack.kind[i] == 12 or pack.kind[i] == 14):
+            off_h[i] = off_h[i] | (Int64(pack.kind[i]) << 56)
     var off_d = ctx.enqueue_create_buffer[DType.int64](OFF_CAP)
     ctx.enqueue_copy(dst_buf=off_d, src_buf=off_h)
     var araw_d = ctx.enqueue_create_buffer[f32](MROWS * NH_V)

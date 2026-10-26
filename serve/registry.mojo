@@ -193,6 +193,14 @@ comptime mega_token_q4_k = amar_mega_token[
     type_of(pf_sm), type_of(ffnm_layout), type_of(off_layout), type_of(ctr_layout), type_of(toks_layout), type_of(dtok_layout),
     N_LAYERS, N_ATT,
 ]
+comptime mega_token_kq_k = amar_mega_token[
+    1, False, False, type_of(xm_layout), type_of(xm_layout), type_of(xmi_layout), type_of(xmi_layout),
+    type_of(qfm_layout), type_of(g32m_layout), type_of(convm_layout), type_of(om_layout),
+    type_of(csall_layout), type_of(ssall_layout),
+    type_of(qfm_layout), type_of(kvm_flat), type_of(qm_layout), type_of(attflat_layout),
+    type_of(pf_sm), type_of(ffnm_layout), type_of(off_layout), type_of(ctr_layout), type_of(toks_layout), type_of(dtok_layout),
+    N_LAYERS, N_ATT, True,
+]
 comptime mega_moe_k = amar_mega_moe_token[type_of(csall_layout), type_of(ssall_layout), N_LAYERS, N_ATT]
 comptime mega_moe2_k = amar_mega_moe_rows[type_of(csall_layout), type_of(ssall_layout), N_LAYERS, N_ATT, 2]
 comptime MOE_G_STR = get_defined_string["BARO_MOE_G", "96"]()

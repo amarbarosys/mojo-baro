@@ -1389,7 +1389,23 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
             if use_mega or use_mega_win:
                 var Hnm0 = TileTensor(b.hn_d, xm_layout)
                 var Dtok0 = TileTensor(b.dtok_d, dtok_layout)
-                if use_mega and cfg.pack_q4:
+                # off[2] is layer 0's first matmul weight: a K-quant kind there means an engine-pack --kq trunk.
+                if use_mega and b.kind[2] >= GT_Q4K:
+                    ctx.enqueue_function[mega_token_kq_k](
+                        b.wbuf.unsafe_ptr(), TileTensor(b.off_d, off_layout), Xm, CurBm,
+                        TileTensor(b.resb_d, xmi_layout), TileTensor(b.qkv_d, qfm_layout), TileTensor(b.z_d, xmi_layout),
+                        TileTensor(b.araw_d, g32m_layout), TileTensor(b.braw_d, g32m_layout),
+                        TileTensor(b.eg_d, g32m_layout), TileTensor(b.beta_d, g32m_layout),
+                        TileTensor(b.conv_d, convm_layout), TileTensor(b.so_d, om_layout), ConvStateAll, SStateAll,
+                        TileTensor(b.qf_d, qfm_layout), TileTensor(b.k_d, kvm_flat), TileTensor(b.v_d, kvm_flat),
+                        TileTensor(b.q_d, qm_layout), TileTensor(b.gate_d, attflat_layout), TileTensor(b.ao_d, qm_layout),
+                        b.kc_d.unsafe_ptr(), b.vc_d.unsafe_ptr(), b.kvtab_d.unsafe_ptr(),
+                        TileTensor(b.p_ffn_d, pf_sm), TileTensor(b.p_ffn2_d, pf_sm), TileTensor(b.fgb_d, ffnm_layout),
+                        TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
+                        Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
+                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), grid_dim=MEGA_G, block_dim=ROW_THREADS,
+                    )
+                elif use_mega and cfg.pack_q4:
                     ctx.enqueue_function[mega_token_q4_k](
                         b.wbuf.unsafe_ptr(), TileTensor(b.off_d, off_layout), Xm, CurBm,
                         TileTensor(b.resb_d, xmi_layout), TileTensor(b.qkv_d, qfm_layout), TileTensor(b.z_d, xmi_layout),
