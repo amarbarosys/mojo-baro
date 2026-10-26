@@ -3,6 +3,7 @@
 # wavegroup on every tests/prompts/*.ids (one process each), then llama-server on the same ids, then wavegroup again
 # on the first 5 as the drift control. 64 greedy tokens per prompt both sides; llama.cpp in its fast config (-fa on,
 # KV f16), ignore_eos, one untimed request first; tok/s = timings.predicted_per_second. Ours = decode_tok_s.
+# Also compares the 64 generated ids per prompt with llama.cpp (matching prefix length).
 # usage: tools/stint.sh DECODE_BIN OUTDIR [LLAMA_SERVER]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -40,6 +41,7 @@ for f in tests/prompts/*.ids; do
   r=$(req "$(cat "$f")") || { echo "FAIL llama $(basename "$f")"; exit 1; }
   [ "$(echo "$r" | jq .timings.predicted_n)" = 64 ] || { echo "FAIL llama $(basename "$f"): not 64 tokens"; exit 1; }
   echo "$(basename "$f" .ids) $(echo "$r" | jq .timings.predicted_per_second)" >> "$out/llama.txt"
+  echo "$r" | jq -r '.tokens | map(tostring) | join(",")' > "$out/$(basename "$f" .ids).llama.ids"
 done
 kill $pid; wait $pid 2>/dev/null || true
 ours drift $(ls tests/prompts/*.ids | head -5)
@@ -51,4 +53,10 @@ o, l, dr = rd("ours"), rd("llama"), rd("drift")
 r = [o[k] / l[k] for k in o]
 print(f"ours median {st.median(o.values()):.1f} tok/s, llama.cpp median {st.median(l.values()):.1f}, ratio median {st.median(r):.3f} "
       f"(min {min(r):.3f}, max {max(r):.3f}), faster {sum(x > 1 for x in r)}/{len(r)}, drift {st.median(dr[k] / o[k] for k in dr):.4f}")
+same = []
+for k in sorted(o):
+    a = open(f"{d}/{k}.ours.log").readline().strip().split(",")
+    b = open(f"{d}/{k}.llama.ids").read().strip().split(",")
+    same.append(next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b))))
+print(f"ids equal to llama.cpp: {sum(n == 64 for n in same)}/{len(same)} prompts all 64; matching prefix per prompt {same}")
 PY
