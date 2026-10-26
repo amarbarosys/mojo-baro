@@ -1428,8 +1428,6 @@ def main() raises:
     # cannot stage a layer per chunk, and an expert trace wants every prompt
     # row's ids, so both fall back to replay.
     var pf_on = getenv("BARO_PREFILL", "1") == "1"
-    if pack_kq:
-        pf_on = False  # prefill_forward's GEMMs read q4/q8 only: replay the prompt through the launch path
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
