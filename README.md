@@ -99,7 +99,7 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
 | Qwen2.5-Coder-7B-Instruct | Q4_K_M | `qwen2`, spark.mojo | task PASS | | 2026-09-16 |
 | MiniCPM5-2B | Q4_K_M | `llama`, spark.mojo | 92.2 / 98.0 | 233.3 | 2026-10-19 |
 | vibethinker-1.5B | Q4_K_M | `qwen2`, spark.mojo | 100 / 100 against an f64 forward of the same GGUF | 385.8 | 2026-10-19 |
-| Llama-3.2-1B-Instruct | Q4_K_M | `llama`, spark.mojo | 95.3 min (range 95.3 to 100), before the rope_freqs fix | 558.3 to 560.4 (21-prompt medians) | 2026-10-26 |
+| Llama-3.2-1B-Instruct | Q4_K_M | `llama`, spark.mojo | 95.3 min (range 95.3 to 100), before the rope_freqs fix | 558.3 to 562.8 (21-prompt medians) | 2026-10-26 |
 | lily-cybersecurity-7b | Q6_K | `llama` (Mistral), spark.mojo | 96.9 min (range 96.9 to 100) | 94.1 to 95.0 | 2026-09 |
 | granite-4.2-3b | BF16 | `granite`, spark.mojo | 98.4 min (range 98.4 to 100) | 164.5 to 169.0 | 2026-09 |
 | Spark-X2.5-4B | Q8_0 | `spark2_5`, spark.mojo | no agreement run on record | | |
@@ -118,6 +118,8 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
   (Llama 3.x was rotating at the wrong frequencies): Llama 1B greedy ids now equal wavegroup's on 21/21 prompts
   and llama.cpp's on 13/21. Agreement for the Llama row has not been re-run since that fix. Receipts:
   `lab/wavegroup/docs/receipts/2026-10-26-*`.
+- Lab gate (`lab/wavegroup/tools/gate.sh`, every llama.cpp window at 16384), 2026-10-26: spark Llama 1B
+  562.8 tok/s against llama.cpp 412.9 (1.364x, 21-prompt medians, same job), ids equal to wavegroup on 21/21.
 - Rows dated 2026-09 have not been re-measured since; `bench/quick-speed.sh`
   on 2026-10-21 put the dense Q4_0 arm at the same 1.34x ratio.
 
