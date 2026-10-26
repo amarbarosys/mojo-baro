@@ -4,4 +4,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 B=${BARO:-$HOME/Projects/mojo/mojo-baro}
 [ -d "$B/kernels" ] || { echo "FAIL mojo.sh: no mojo-baro at $B (set BARO)"; exit 1; }
-exec gpu-wait run --timeout 380 -- .venv/bin/mojo build -I kernels/gemm -I kernels/gemv -I kernels/llama -I "$B/kernels" -I "$B/serve" -I "$B/tools" "$@"
+exec gpu-wait run --timeout 380 -- .venv/bin/mojo build -I kernels/gemm -I kernels/gemv -I kernels/llama -I "$B/kernels" -I "$B" -I "$B/serve" -I "$B/tools" "$@"

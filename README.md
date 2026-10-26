@@ -24,10 +24,13 @@ Same-stint decode (`tools/stint.sh`, one gpu-wait job, 21 prompts x 64 greedy to
 ```
 tools/setup.sh                                              # .venv: Mojo 1.3.0 + MAX 26.8.0, nightly 2026102505
 tools/mojo.sh -D WMMA_TB=1 -D WMMA_C_F16=0 -o .work/decode kernels/llama/decode.mojo
-gpu-wait run --timeout 300 -- .work/decode MODEL.gguf "$(sed -n 1p tests/ref_story.txt)" 64 [noprefill][mega]
+gpu-wait run --timeout 300 -- .work/decode MODEL.gguf "The capital of France is" 24 [noprefill][mega]
 ```
 
-Input and output are token ids (no tokenizer yet); greedy only; context up to 512 tokens.
+The prompt is text or a comma separated id list. Text goes through the GGUF's own BPE tokenizer (mojo-baro
+`serve/tokenizer.mojo`, BOS added), and the output is printed as ids and then as text. Tokenizer gate (CPU):
+`test_tok MODEL.gguf tests/tok_corpus.txt tests/tok_ref.txt`, 9/9 lines equal to `llama-tokenize` ids and round trip.
+Greedy only; context up to 512 tokens.
 
 ## Layout
 

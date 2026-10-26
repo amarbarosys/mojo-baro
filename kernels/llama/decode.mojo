@@ -1,9 +1,10 @@
 # M4: Llama greedy decode. Prompt tokens 0..T-2 in one batched forward (unless "noprefill"), then one token per step;
 # KV cache paged as mojo-baro's attention expects, argmax on the host.
-# usage: decode MODEL.gguf IDS_CSV N [noprefill][mega]   -> prints the N generated ids, comma separated (build -D WMMA_TB=1 -D WMMA_C_F16=0)
+# usage: decode MODEL.gguf IDS_CSV|TEXT N [noprefill][mega]   -> prints the N generated ids, comma separated (build -D WMMA_TB=1 -D WMMA_C_F16=0)
+# TEXT (anything but digits and commas) goes through the GGUF's own tokenizer (BOS added) and the output is also printed as text.
 from std.sys import argv
 from std.time import perf_counter_ns
-from max.gpu.host import DeviceContext
+from max.gpu.host import DeviceContext, HostBuffer
 from layout import TileTensor, row_major
 from attn import KVT, KVPAGE, KVHSTR
 from weights import Weights
@@ -11,17 +12,32 @@ from llama import Pass, forward, norm, linear, argmax_part, argmax_fin, AMB, P32
 from mega import wg_decode_token, NW, MG, MT
 from model import H, VOCAB, NKVH, N_LAYERS
 from shard_index import TensorRef
+from tokenizer import Tokenizer
 
 comptime TMAX = 512
 comptime PAGES = TMAX // KVPAGE
+
+def gen_ids(tok_h: HostBuffer[DType.int32], at: Int, n: Int) -> List[Int]:
+    var ids = List[Int]()
+    for i in range(n):
+        ids.append(Int(tok_h[at + i]))
+    return ids^
 
 def main() raises:
     var args = argv()
     var ctx = DeviceContext()
     var w = Weights(ctx, String(args[1]))
+    var arg = String(args[2])
+    var is_text = False
+    for b in arg.as_bytes():
+        is_text = is_text or not ((b >= 48 and b <= 57) or b == 44)
+    var tk = Tokenizer(String(args[1]))
     var prompt = List[Int]()
-    for s in String(args[2]).split(","):
-        prompt.append(Int(s))
+    if is_text:
+        prompt = tk.encode(arg)
+    else:
+        for s in arg.split(","):
+            prompt.append(Int(s))
     var n_gen = Int(args[3])
     var eps = Float32(w.idx.gguf.akv_float("attention.layer_norm_rms_epsilon", 1e-5))
     if len(prompt) + n_gen > TMAX:
@@ -103,6 +119,8 @@ def main() raises:
         for i in range(n_gen):
             s += (String(",") if i else String()) + String(Int(tok_h[len(prompt) + i]))
         print(s)
+        if is_text:
+            print(tk.decode(gen_ids(tok_h, len(prompt), n_gen)))
         print("prefill_ms", prefill_ms, "mega_ms", ms, "decode_tok_s", Float64(n_gen) / ms * 1e3)
         return
     for pos in range(start, len(prompt) + n_gen - 1): # ids stay on the device: argmax writes toks[pos + 1], no sync per token
@@ -125,4 +143,6 @@ def main() raises:
     for i in range(n_gen):
         s += (String(",") if i else String()) + String(Int(tok_h[len(prompt) + i]))
     print(s)
+    if is_text:
+        print(tk.decode(gen_ids(tok_h, len(prompt), n_gen)))
     print("prefill_ms", prefill_ms, "prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(n_gen - 1) / dec_ms * 1e3)
