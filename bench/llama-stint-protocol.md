@@ -132,3 +132,14 @@ in 2026-09, P14), **candidate** = run 4b's q4 pack; same engine binary.
 on every prompt but p16: requantizing Q4_K/Q6_K to q4_0 rules costs accuracy. Its 1.58x (run 4b) is speed only, not
 a claim. Next: keep the file's own K-quant bytes on the qwen35 path (spark's native K-quant kernels, 2026-10-19) rather
 than requantize.
+
+## Run 6: Ornith native K-quant pack (preregistered 2026-10-26, before any run)
+`engine-pack --kq` keeps the file's Q4_K / Q6_K rows; the engine reads them on the launch path only
+(`window.gemm_kq` over `amar_gemv_kq`), megakernel, batched prefill and MTP draft off. Script `bench/kq-check.sh`:
+- **R (regression, the routing change):** old engine sha 24482b43143aecb2 vs new, q8 and q4 packs, `BARO_MEGA=0` and
+  default, 5 prompts each: generated ids equal 20/20 runs (ids only: the Bool -> kind change leaves every non-kq kernel
+  and argument as it was).
+- **Agreement:** `bench/ornith-agree.sh`, control q8 pack, candidate kq pack, same bar as run 5 (median >= 95.0,
+  min >= 85.0). Prediction: candidate median **96 - 100%**, min **88 - 100%**.
+- **Speed:** `bench/llama-stint.sh` with the kq pack. Prediction: ours **70 - 110** tok/s_gen, llama1 **88 - 98**,
+  ratio **0.75 - 1.15**.
