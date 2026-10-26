@@ -64,8 +64,10 @@ GGUF; both servers offloaded 34/34, flash_attn enabled, K/V f16; sclk median 300
 ## Run 3: q8 (preregistered 2026-10-26, before any run)
 Why: the README's q8 row (68.8 vs 74.1, 0.94x, 2026-09-04) is the oldest row llama.cpp wins and was never a
 same-stint ratio.
-- Weights: `Qwythos-9B-Claude-Mythos-5-1M-MTP-Q8_0.gguf`, made with llama.cpp `convert_hf_to_gguf.py --outtype q8_0`
-  from the bf16 HF checkpoint; both sides read this file (`LS_GGUF`).
+- Weights (amended before any run): the HF checkpoint carries no MTP block, and the pack needs one. Trunk =
+  `convert_hf_to_gguf.py --no-mtp --outtype q8_0` from the bf16 HF checkpoint; `blk.32.*` (MTP) grafted from the
+  Q4_0-pure GGUF (`.work/q8-stint/graft.py`, block_count 33, nextn_predict_layers 1). Both sides read the grafted
+  file (`LS_GGUF`). BARO_SPEC=0 and llama.cpp without a draft never run the MTP block, so the trunk is the arm.
 - ours: `serve/engine.mojo` at HEAD, pack `tools/engine-pack.mojo GGUF OUT --q8` (`LS_PACK`), checked through its
   identity.json; `BARO_TMAX=16384` (16K floor) read back from the engine log.
 - llama1: the existing `~/Projects/imports/llama.cpp` build, fast config as above, `-c 16384` (16K floor).
