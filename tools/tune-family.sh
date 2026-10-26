@@ -46,7 +46,7 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   while read -r n defs; do build "$n" $defs & pids+=($!); done < "$out/arms.txt"
   for p in "${pids[@]}"; do wait "$p" || fail build "see $out/build.*.log"; done
   for f in bench/mtp-prompts/p*.txt; do ./.work/baro-tokenize encode "$f" "$gguf" | tr -s '\n' ' ' > "$out/$(basename "$f" .txt).tokens"; done
-  exec gpu-wait run --vram 8 --timeout 2400 -- "$0" "$@"
+  exec gpu-wait run --vram 22 --timeout 2400 -- "$0" "$@"
 fi
 : > "$out/runs.txt"
 echo "gguf=$gguf pack=$pack tmax=$(grep -oP '^comptime TMAX = \K[0-9]+' "$prof/profile.mojo") load=$(cut -d' ' -f1-3 /proc/loadavg)" > "$out/arm.txt"

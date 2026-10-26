@@ -23,11 +23,11 @@ grep -q "WARN" "$out/recipe.log" && fail recipe "$(grep WARN "$out/recipe.log")"
 echo "PASS recipe: $(grep '^recipe:' "$out/recipe.log")" | tee -a "$out/SUMMARY.txt"
 tools/tune-family.sh "$gguf" "$pack" "$out/prof" "$out/tune" > "$out/tune.log" 2>&1 || fail tune "$(grep -m1 FAIL "$out/tune.log")"
 echo "PASS tune: flags [$(cat "$out/tune/flags")]" | tee -a "$out/SUMMARY.txt"
-DEFS="$(cat "$out/tune/flags")" gpu-wait run --vram 8 --timeout 3600 -- env DEFS="$(cat "$out/tune/flags")" bench/dense-run.sh "$gguf" "$pack" "$out/prof" "$out/dense" \
+DEFS="$(cat "$out/tune/flags")" gpu-wait run --vram 22 --timeout 3600 -- env DEFS="$(cat "$out/tune/flags")" bench/dense-run.sh "$gguf" "$pack" "$out/prof" "$out/dense" \
   > "$out/dense.log" 2>&1 || fail dense "$(grep -m1 FAIL "$out/dense/SUMMARY.txt" 2>/dev/null || tail -1 "$out/dense.log")"
 cat "$out/dense/SUMMARY.txt" >> "$out/SUMMARY.txt"
 lb=$HOME/Projects/imports/llama.cpp/build/bin/llama-bench
-gpu-wait run --vram 8 --timeout 600 -- "$lb" -m "$gguf" -p 0 -n 64 -ngl 99 -fa 1 -r 3 -o csv > "$out/llama-bench.csv" 2> "$out/llama-bench.err" \
+gpu-wait run --vram 22 --timeout 600 -- "$lb" -m "$gguf" -p 0 -n 64 -ngl 99 -fa 1 -r 3 -o csv > "$out/llama-bench.csv" 2> "$out/llama-bench.err" \
   || fail llama-bench "$(tail -1 "$out/llama-bench.err")"
 ours=$(awk '$3 ~ /^[0-9.]+$/ { print $3 }' "$out/dense/results.txt" | sort -g | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
 theirs=$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i ~ /avg_ts/) c = i; next } c { gsub(/"/, "", $c); print $c }' "$out/llama-bench.csv" | tail -1)
