@@ -11,7 +11,7 @@ Phases per layer (each ends in a bounded grid barrier):
 4. o GEMV, added into x
 5. rmsnorm (redundant) + gate and up for the same row in one wave, act = silu(gate) * up
 6. down GEMV, added into x
-Then: final norm + lm head with a packed-u64 atomic argmax; token id written to the device token array.
+Then: final norm + lm head; each block keeps its best logit, block 0 reduces them into the device token array.
 
 Safety (skill `persistent-kernel-gfx11`): bounded spin barrier + fail word (mojo-baro `grid_barrier`), G = 96 (the
 residency floor at <= 256 VGPRs), `rocdl.flat_work_group_size` 256, every run through gpu-wait, fail word read by the host.
@@ -23,7 +23,7 @@ residency floor at <= 256 VGPRs), `rocdl.flat_work_group_size` 256, every run th
 3. [x] (replaced by the token gate) One-token check: x after all layers vs `forward` (max abs diff), argmax equal.
 4. [x] `decode.mojo` mega path: one launch per token, ids stay on the device, fail word checked at the end.
 5. [x] Gate: ref_story 64/64 (prefill and no-prefill); decode tok/s vs ~520; profile.
-6. [ ] docs, Brain, commit.
+6. [x] docs, Brain, commit.
 
 ## Result (2026-10-26)
 
