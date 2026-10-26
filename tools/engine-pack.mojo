@@ -5,6 +5,8 @@ pack_mtime_ns, checked by tools/engine-pack-check.sh) and as the library its Pyt
 Modes, as in the oracle (its docstring has the formats):
   MODEL OUTDIR [--q8|--q4] [--q4-draft]   qwen35 trunk in the fixed engine order (block_count minus the NextN layers, then the NextN
                                           head); without a flag 2D bf16 weights are stored transposed
+  MODEL OUTDIR --kq                       as --q8, but 2D Q4_K / Q6_K weights keep the file's raw bytes (dtype q4_k / q6_k);
+                                          Mojo only, the engine reads them on the launch path
   MODEL OUTDIR --dense                    llama/qwen2/granite dense transformers for serve/spark.mojo
   MODEL OUTDIR --arch qwen35moe           every tensor in lexical order, experts as the GGUF holds them
   --identity OUTDIR                       refresh OUTDIR/identity.json (cached by pack.bin size and mtime)
@@ -298,7 +300,7 @@ def line(name: String, dt: String, off: Int, ne: Int) -> String:
     return name + " " + dt + " " + String(off) + " " + String(ne) + "\n"
 
 
-def pack_trunk(idx: ShardIndex, mut o: Out, q8: Bool, q4: Bool, q4_draft: Bool) raises -> Tuple[String, Int]:
+def pack_trunk(idx: ShardIndex, mut o: Out, q8: Bool, q4: Bool, q4_draft: Bool, kq: Bool = False) raises -> Tuple[String, Int]:
     # Trunk depth from the GGUF: block_count minus the MTP draft block(s).
     var n_layers = idx.gguf.akv_int("block_count", -1) - idx.gguf.akv_int("nextn_predict_layers", 0)
     if n_layers < 0:
@@ -321,7 +323,10 @@ def pack_trunk(idx: ShardIndex, mut o: Out, q8: Bool, q4: Bool, q4_draft: Bool) 
         var embd = name == "token_embd.weight"
         var native = t.gtype == T_F32 or t.gtype == T_F16 or t.gtype == T_BF16
         var dt: String
-        if two_d and (not native or t.gtype == T_BF16) and (q8 or q4 or embd):
+        if kq and two_d and not embd and (t.gtype == T_Q4_K or t.gtype == T_Q6_K):
+            o.raw(t.addr, t.nbytes)
+            dt = "q4_k" if t.gtype == T_Q4_K else "q6_k"
+        elif two_d and (not native or t.gtype == T_BF16) and (q8 or q4 or embd):
             if embd:
                 emit_bf16(o, t)
                 dt = "bf16"
@@ -591,6 +596,7 @@ def main() raises:
     var q8 = False
     var q4 = False
     var q4_draft = False
+    var kq = False
     var dense = False
     var arch = String()
     var identity = String()
@@ -610,6 +616,9 @@ def main() raises:
             q8 = True
         elif a == "--q4":
             q4 = True
+        elif a == "--kq":
+            kq = True
+            q8 = True
         elif a == "--q4-draft":
             q4_draft = True
         elif a == "--q2b3" or a == "--tq1" or a == "--tq2":
@@ -622,7 +631,7 @@ def main() raises:
         ensure_identity(identity)
         return
     if len(pos) != 2:
-        print("usage: engine-pack MODEL.gguf OUTDIR [--q8|--q4] [--q4-draft] | --dense | --arch qwen35moe;"
+        print("usage: engine-pack MODEL.gguf OUTDIR [--q8|--q4|--kq] [--q4-draft] | --dense | --arch qwen35moe;"
               + " engine-pack --identity OUTDIR", file=stderr)
         exit(2)
     if arch != "" and arch != "qwen35moe":
@@ -640,7 +649,7 @@ def main() raises:
     elif dense:
         lines = pack_dense(idx, o)
     else:
-        var r = pack_trunk(idx, o, q8, q4, q4_draft)
+        var r = pack_trunk(idx, o, q8, q4, q4_draft, kq)
         lines = r[0]
         print("packed " + String(r[1]) + " tensors, " + gib(o.n) + " GiB")
     o.close()
