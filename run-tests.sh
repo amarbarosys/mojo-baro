@@ -99,6 +99,10 @@ t .work/test_semantic_latent "serve/test_semantic_latent.mojo -I . -I serve" lat
 state_engine=${STATE_ENGINE:-.work/engine}
 if [ "${STATE_TEST_BREAK:-0}" = 1 ]; then
   echo "state layer: STATE_TEST_BREAK=1, running a failing gate on purpose"; false
+elif [ -x "$state_engine" ] && ldd "$state_engine" | grep -q 'not found'; then
+  # a stale engine (built against a venv that is gone) fails each gate only as a VOID after its 181 s health timeout
+  echo "FAIL state layer: $state_engine does not load: $(ldd "$state_engine" | grep 'not found' | head -1 | xargs)"
+  echo "  rebuild: ./.venv/bin/mojo build serve/engine.mojo -I . -I kernels -o $state_engine"; exit 1
 elif [ -f "$pack/pack.bin" ] && [ -x "$state_engine" ] && [ -x serve/target/release/baro-serve ]; then
   pc --in "$state_engine" --in serve/target/release/baro-serve --in bench/state-gates.sh --in bench/turn-api.sh --in bench/checkpoint-api.sh -- bash -c ": state pack $(stat -c %s-%Y "$pack/pack.bin"); STATE_GATES_TIMEOUT=600 bench/state-gates.sh $state_engine $pack .work/run-tests-state-gates 8300 && bench/turn-api.sh $state_engine $pack .work/run-tests-turn 8310"
   if [ -x "$HOME/AMDHQ/tools/latent-os/latentos-check" ]; then "$HOME/AMDHQ/tools/latent-os/latentos-check"; else echo "SKIP latentos-check (AMDHQ not on this machine)"; fi
