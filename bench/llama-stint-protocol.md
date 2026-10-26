@@ -74,3 +74,18 @@ same-stint ratio.
 - n_predict 64 with ignore_eos: fixed-length decode timing, the `bench/min16k.sh` fixed-ids class.
 - Frozen predictions: ours **66 - 90** tok/s_gen; llama1 **70 - 82** tok/s; ours / llama1 **0.85 - 1.15**;
   drift **0.98 - 1.02**.
+
+### Result (run 3, 2026-10-26, receipts `exchange/receipts/llama-stint-q8/`)
+Read-back: power cap 290 W, vddgfx -120 mV, load 17.59 at start (another lane on the CPU); engine sha 24482b43143aecb2,
+pack from the grafted Q8_0 GGUF; TMAX 16384 and f32 KV in every engine log; llama.cpp `ca3d5a3e1` offloaded 34/34,
+flash_attn enabled, K/V f16, 16384 cells; sclk median 3006 MHz.
+
+| arm | median | spread | prediction | |
+|---|---|---|---|---|
+| ours | 80.38 tok/s_gen | 9.9% (p01 72.79, the first run of the job; all others 80.14-80.73) | 66 - 90 | HIT |
+| llama1 | 75.46 tok/s | 1.7% | 70 - 82 | HIT |
+| ours / llama1 | **1.065** | | 0.85 - 1.15 | HIT, ours faster 19/20 |
+| drift | 0.9947 | | 0.98 - 1.02 | HIT |
+
+- The README's 0.94x (2026-09-04) is replaced: q8 moved 68.8 -> 80.38 on our side, 74.1 -> 75.46 on llama.cpp's.
+- Same 64 ids 6/20, information only.
