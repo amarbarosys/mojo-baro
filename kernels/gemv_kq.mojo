@@ -7,7 +7,9 @@ from max.gpu.sync import barrier
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from matmul_skinny import ROW_WAVES
 from q4x_kernels import KS16, q4k_s16, q6k_s16, UP
-from moe import Q4K_BYTES, Q6K_BYTES
+from moe import Q4K_BYTES, Q6K_BYTES, q4k_sm_w, f16_at
+from std.memory import bitcast
+from std.sys import get_defined_int
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
@@ -43,6 +45,119 @@ def kq_lane_part[GT: Int, ADT: DType, XL: TensorLayout](X: TileTensor[ADT, XL, M
         acc = fma(v, x, acc)
         b += 2
     return acc
+
+
+comptime KQ_D = get_defined_int["BARO_KQ_D", 2]()
+comptime KQLD = Tuple[SIMD[DType.uint8, 16], SIMD[DType.uint8, 16], UInt8, Scalar[f32]]
+
+
+@always_inline
+def kq_sb_load[GT: Int](w: UP, base: Int, s: Int) -> KQLD:
+    comptime if GT == GT_Q4K:
+        var pair = s // 4
+        var half = ((s % 4) // 2) * 16
+        return (w.unsafe_offset(base).load[width=16](), w.unsafe_offset(base + 16 + pair * 32 + half).load[width=16](), UInt8(0), Scalar[f32](0))
+    else:
+        var h = s // 8
+        var g = (s % 8) // 2
+        var t = s % 2
+        return (w.unsafe_offset(base + h * 64 + (g % 2) * 32 + 16 * t).load[width=16](), w.unsafe_offset(base + 128 + h * 32 + 16 * t).load[width=16](), w[unsafe_offset=base + 192 + h * 8 + t + 2 * g], f16_at(w, base + 208))
+
+
+@always_inline
+def kq_sb_x[GT: Int](s: Int) -> Int:
+    comptime if GT == GT_Q4K:
+        return (s // 4) * 64 + (s % 2) * 32 + ((s % 4) // 2) * 16
+    else:
+        return (s // 8) * 128 + ((s % 8) // 2) * 32 + 16 * (s % 2)
+
+
+@always_inline
+def kq_sb_fma[GT: Int](ld: KQLD, x: SIMD[f32, 16], s: Int, acc: SIMD[f32, 16]) -> SIMD[f32, 16]:
+    comptime if GT == GT_Q4K:
+        var hw = bitcast[DType.uint32, 4](ld[0])
+        var dd = bitcast[DType.float16, 2](hw[0])
+        var sm = q4k_sm_w(hw, 2 * (s // 4) + s % 2)
+        var q = (ld[1] & 0x0F) if s % 2 == 0 else (ld[1] >> 4)
+        var d1 = dd[0].cast[f32]() * Scalar[f32](sm[0])
+        var d2 = dd[1].cast[f32]() * Scalar[f32](sm[1])
+        return fma(fma(bitcast[DType.int8, 16](q).cast[f32](), SIMD[f32, 16](d1), SIMD[f32, 16](-d2)), x, acc)
+    else:
+        var g = (s % 8) // 2
+        var nb = (ld[0] & 0x0F) if g < 2 else (ld[0] >> 4)
+        var q = nb | (((ld[1] >> UInt8(2 * g)) & 3) << 4)
+        var sc = bitcast[DType.int8, 1](SIMD[DType.uint8, 1](ld[2]))[0]
+        var dsc = ld[3] * Scalar[f32](Int(sc))
+        var zero = Scalar[f32](0)
+        return fma(fma((bitcast[DType.int8, 16](q) - 32).cast[f32](), SIMD[f32, 16](dsc), SIMD[f32, 16](-zero)), x, acc)
+
+
+@always_inline
+def kq_lane_part_ld[XO: Origin, XS: AddressSpace, //, GT: Int, ADT: DType, D: Int = KQ_D](xp: Pointer[Scalar[ADT], XO, address_space=XS], w: UP, rb: Int, k: Int, lane: Int) -> SIMD[f32, 16]:
+    """kq_lane_part with the loads of D superblocks issued before any decode: same arithmetic in the
+    same order, same bytes; x through a pointer so the megakernel can read its LDS copy. At 256 VGPR
+    (the megakernel) the scheduler keeps the source order, so q4k_s16 / q6k_s16 cost three serialized
+    round trips per superblock there (header, quants, activations: 687 + 655 + 550 cycles); the megakernel
+    runs 4 waves per SIMD, so the bytes in flight per wave set the bandwidth (wavewait 2026-10-26: one
+    weight in flight 314 GB/s, two 550 GB/s)."""
+    comptime assert GT == GT_Q4K or GT == GT_Q6K
+    comptime assert D >= 1
+    var s = lane % 16
+    var b = lane // 16
+    var nb = k // 256
+    var xo = kq_sb_x[GT](s)
+    var acc = SIMD[f32, 16](0)
+    while b + 2 * (D - 1) < nb:
+        var ld = Array[KQLD, D](uninitialized=True)
+        var xs = Array[SIMD[ADT, 16], D](uninitialized=True)
+        comptime for i in range(D):
+            ld[i] = kq_sb_load[GT](w, rb + (b + 2 * i) * kq_bytes[GT](), s)
+            xs[i] = xp.unsafe_offset((b + 2 * i) * 256 + xo).load[width=16]()
+        comptime for i in range(D):
+            acc = kq_sb_fma[GT](ld[i], xs[i].cast[f32](), s, acc)
+        b += 2 * D
+    while b < nb:
+        var l0 = kq_sb_load[GT](w, rb + b * kq_bytes[GT](), s)
+        var x0 = xp.unsafe_offset(b * 256 + xo).load[width=16]().cast[f32]()
+        acc = kq_sb_fma[GT](l0, x0, s, acc)
+        b += 2
+    return acc
+
+
+@always_inline
+def kq_lane_part_ld2[XO: Origin, XS: AddressSpace, //, GT: Int, ADT: DType, D: Int = KQ_D](xp: Pointer[Scalar[ADT], XO, address_space=XS], wa: UP, wb: UP, rba: Int, rbb: Int, k: Int, lane: Int) -> Tuple[SIMD[f32, 16], SIMD[f32, 16]]:
+    """Two rows (wa at rba, wb at rbb: ffn gate and up at one offset, or two rows of one weight) against one X:
+    each row's sums are kq_lane_part_ld's, in the same order; the loads of both rows, D superblocks each, are in
+    flight together (megakernel 2026-10-26: one row in flight 385 GB/s, two 660 GB/s)."""
+    comptime assert GT == GT_Q4K or GT == GT_Q6K
+    comptime assert D >= 1
+    var s = lane % 16
+    var b = lane // 16
+    var nb = k // 256
+    var xo = kq_sb_x[GT](s)
+    var acc_a = SIMD[f32, 16](0)
+    var acc_b = SIMD[f32, 16](0)
+    while b + 2 * (D - 1) < nb:
+        var la = Array[KQLD, D](uninitialized=True)
+        var lb = Array[KQLD, D](uninitialized=True)
+        var xs = Array[SIMD[ADT, 16], D](uninitialized=True)
+        comptime for i in range(D):
+            la[i] = kq_sb_load[GT](wa, rba + (b + 2 * i) * kq_bytes[GT](), s)
+            lb[i] = kq_sb_load[GT](wb, rbb + (b + 2 * i) * kq_bytes[GT](), s)
+            xs[i] = xp.unsafe_offset((b + 2 * i) * 256 + xo).load[width=16]()
+        comptime for i in range(D):
+            var x = xs[i].cast[f32]()
+            acc_a = kq_sb_fma[GT](la[i], x, s, acc_a)
+            acc_b = kq_sb_fma[GT](lb[i], x, s, acc_b)
+        b += 2 * D
+    while b < nb:
+        var l0 = kq_sb_load[GT](wa, rba + b * kq_bytes[GT](), s)
+        var l1 = kq_sb_load[GT](wb, rbb + b * kq_bytes[GT](), s)
+        var x = xp.unsafe_offset(b * 256 + xo).load[width=16]().cast[f32]()
+        acc_a = kq_sb_fma[GT](l0, x, s, acc_a)
+        acc_b = kq_sb_fma[GT](l1, x, s, acc_b)
+        b += 2
+    return (acc_a, acc_b)
 
 
 @always_inline

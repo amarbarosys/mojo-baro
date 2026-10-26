@@ -1351,15 +1351,18 @@ def main() raises:
     var dot3 = getenv("BARO_DOT", "0") == "1" and not pack_q4
     print("BARO_DOT:", dot3)
     print("pack q4 trunk:", pack_q4)
-    # engine-pack --kq keeps the file's Q4_K / Q6_K rows; only the launch path reads them (window.gemm_kq).
+    # engine-pack --kq keeps the file's Q4_K / Q6_K rows: the launch path (window.gemm_kq) and the m=1 megakernel read them.
     var pack_kq = pack.pack_kq and not IS_MOE
     print("pack kq trunk:", pack_kq)
+    if pack_kq and pack.kq_mixed and mega:
+        # window.mojo picks amar_mega_token[KQ=True] from off[2]'s kind; it would decode a q8 trunk weight as Q4_K.
+        print("kq pack carries q8 trunk weights: BARO_MEGA forced off (the kq megakernel reads Q4_K / Q6_K only)")
+        mega = False
     if pack_kq:
         if getenv("BARO_SPEC", "1") == "1":
             raise Error("kq pack: the MTP draft reads q4/q8 only; set BARO_SPEC=0")
-        if getenv("BARO_MEGA", "") == "1" or getenv("BARO_MEGA_WIN", "0") == "1":
-            raise Error("kq pack: the persistent kernels read q4/q8 only; unset BARO_MEGA / BARO_MEGA_WIN")
-        mega = False
+        if getenv("BARO_MEGA_WIN", "0") == "1":
+            raise Error("kq pack: the window megakernel reads q4/q8 only; unset BARO_MEGA_WIN")
     print("BARO_MEGA:", mega)
     var kvtab_mode = getenv("BARO_KVTAB", "identity")
     var mega_win = getenv("BARO_MEGA_WIN", "0") == "1"

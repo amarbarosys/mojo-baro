@@ -610,6 +610,25 @@ same gguf on 12 of 64 p04 tokens, so a bar against it was unreachable; it stays 
 `bench/sparkq4k-ab.sh OUT` (q8 vs K-quant, three models, one job), `bench/sparkf32-ab.sh OUT` (bf16 vs f32 activations),
 `bench/sparkq4k-truth.sh TRUTHDIR OUT` (exact-model arm; tokens from `exchange/receipts/sparkq4k/truth-gen.py`).
 
+## Megakernel on K-quant packs (2026-10-26, lane mega-kq, `bench/mega-kq-check.sh`)
+
+`amar_mega_token[KQ=True]` reads Q4_K / Q6_K rows of an `engine-pack --kq` trunk with `gemv_kq.kq_lane_part`'s
+per-element order, so `BARO_MEGA=1` generates the launch path's ids. Ornith-1.5-9B Q4_K_M, 20 mtp-prompts, 64
+tokens, f32 KV, TMAX 16384, launch and megakernel interleaved in one gpu-wait job (`.work/kq/mega11-check.out`):
+
+| arm | tok/s_gen median (min / max) | ids vs launch |
+|---|---|---|
+| launch path (`BARO_MEGA=0`) | 96.87 (93.34 / 98.11) | reference |
+| megakernel (`BARO_MEGA=1`) | 99.55 (98.99 / 100.02) | 20/20 equal |
+
+How it got there (commit 4661cb3; the first wiring 257a33e read 56.65, 0.586x): the loads of two superblocks
+of two rows are issued before any decode (`kq_lane_part_ld2`, depth `-D BARO_KQ_D`, default 2, the register
+optimum, depth 3 spills more and loses), every single-weight kq phase pairs rows per wave, and the rms-fed phases
+read a per-block bf16 copy of the normalized row from LDS instead of a grid-barriered `CurB`. Probe one prompt
+with `bench/mega-kq-probe.sh ENGINE PACK LOG` (prints the per-phase stamps and the ids md5). Open: the ssm
+delta scan re-rolls between builds (468 to 808 us, about 3% of a token); the chunked form (`RELOAD=True`)
+reads 261 us but re-rolls gate_up, so the kq instance stays on `RELOAD=False`.
+
 ## Prefill tile tune, stage 0 (2026-10-09, lane `tile-tune`, `bench/tile-tune-protocol.md`)
 
 Open. The prefill GEMM dispatch rule (`gemm_prefill_q4`) was tuned on the ffn shape

@@ -38,6 +38,14 @@ doc = "Concurrent sequences the KV pool is sized for; each costs a full BARO_TMA
 models = ["qwen35", "qwen35moe"]
 group = "build"
 
+[settings.BARO_KQ_D]
+kind = "build"
+type = "int"
+default = "2"
+doc = "Superblock depth in flight per lane in the megakernel K-quant row dot (kernels/gemv_kq.mojo kq_lane_part_ld). 2 is the register-budget optimum on gfx1100 (d1 84.0, d2 95.4, d3 90.2 tok/s)."
+models = ["qwen35"]
+group = "build"
+
 [settings.BARO_DOT_UNROLL]
 kind = "build"
 type = "int"
