@@ -623,7 +623,7 @@ def main() raises:
     var trace_d = ctx.enqueue_create_buffer[DType.uint32](trace_n)
     var trace_h = ctx.enqueue_create_host_buffer[DType.uint32](trace_n)
     var trace_dir = getenv("BARO_TRACE_SUM_DIR", "")
-    var rope_fuse = getenv("BARO_ROPE_FUSE", "0") == "1"
+    var rope_fuse = getenv("BARO_ROPE_FUSE", "1") == "1"
     var att_split_min = 0 if getenv("BARO_ATT_SPLIT", "0") == "1" else atol(getenv("BARO_ATT_SPLIT_T", "128")) # engine.mojo's knobs
     var att_split = att_split_min < TMAX
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)

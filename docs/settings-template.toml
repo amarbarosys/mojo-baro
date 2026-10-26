@@ -308,6 +308,14 @@ group = "serving"
 
 # ---------------------------------------------------------------- speed paths
 
+[settings.BARO_ROPE_FUSE]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "spark decode: q rope and k rope + KV append in one launch (amar_rope_qkv), byte-equal to the two-launch path (kernels/test_rope_qkv.mojo). Llama 1B g64 1.028x, g256 1.025x, faster on 21/21."
+models = ["spark"]
+group = "speed"
+
 [settings.BARO_PREFILL_ROWS]
 kind = "env"
 type = "bool"
