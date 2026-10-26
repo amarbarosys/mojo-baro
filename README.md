@@ -19,6 +19,13 @@ Same-stint decode (`tools/stint.sh`, one gpu-wait job, 21 prompts x 64 greedy to
 -fa on / KV f16 / ignore_eos, drift control 1.004): wavegroup median 567.9 tok/s, llama.cpp 415.2, ratio median 1.367
 (min 1.332, max 1.383). Receipt: `docs/receipts/2026-10-26-stint.txt`. The 586 / 441 row above is two harnesses.
 
+## Role next to mojo-baro (2026-10-26)
+
+wavegroup is the bench where a lever is proved on one model before it moves into mojo-baro's spark engine. Moved so far:
+fused gate/up GEMV, split-K QKV GEMV, batched prefill, rope_freqs. Same stint after those: mojo-baro 558.3 tok/s, wavegroup
+571.1, llama.cpp 411.9; both engines give the same greedy ids on 21/21 prompts. `tools/stint.sh` takes a second engine arm
+(`ALT=tools/baro_arm.sh`). Receipts: `docs/receipts/2026-10-26-stint-baro-head.txt`, `docs/receipts/2026-10-26-baro-prefill.txt`.
+
 ## Run
 
 ```
