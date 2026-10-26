@@ -31,6 +31,14 @@ t .work/test_q4x_hostops "kernels/test_q4x_hostops.mojo -I kernels" -- ./.work/t
 # native K-quant GEMV of the spark engine (Q4_K / Q6_K / split QKV): device bytes vs the same-order host run
 t .work/test_gemv_kq "kernels/test_gemv_kq.mojo -I kernels -I tools" -- ./.work/test_gemv_kq
 t .work/test_doorbell "kernels/test_doorbell.mojo -I kernels" -- ./.work/test_doorbell
+# kq batched prefill GEMM (dequant + WMMA) on real Ornith Q4_K / Q6_K rows vs the per-row GEMV, fp64 numpy oracle
+# (bench/llama-stint-protocol.md run 9). Needs a --kq pack; skipped loudly like test_prefix.
+kqpack=${BARO_KQ_PACK:-$HOME/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq}
+if [ -f "$kqpack/pack.bin" ]; then
+  t .work/test_kq_prefill_gemm "kernels/test_kq_prefill_gemm.mojo -I kernels -I tools" tools/kq-prefill-ref.py -- ": pack $(stat -c %s-%Y "$kqpack/pack.bin"); mkdir -p .work/kqpf && ./.work/test_kq_prefill_gemm $kqpack .work/kqpf && ./.venv/bin/python tools/kq-prefill-ref.py .work/kqpf"
+else
+  echo "SKIP test_kq_prefill_gemm (no kq pack at $kqpack)"
+fi
 # HIP stream capture of MAX launches (raw hipStream_t via libAsyncRTMojoBindings), graph replay value + node count
 t .work/test_graph_capture "kernels/test_graph_capture.mojo -I kernels" -- ./.work/test_graph_capture
 # q4x CPU expert path (Q4X_CPUMISS): VNNI Q2_0 FFN vs scalar reference, then us/expert

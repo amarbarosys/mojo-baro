@@ -57,14 +57,17 @@ def amar_matmul_wmma_pipe[
     WN: Int = WARPS_N,
     TM: Int = WTILE_M,
     TN: Int = WTILE_N,
+    TB_: Int = TB,
+    CF16: Int = C_F16,
 ](
     A: TileTensor[DType.float16, ALayout, MutAnyOrigin],
     B: TileTensor[DType.float16, BLayout, MutAnyOrigin],
-    C: TileTensor[C_DTYPE, CLayout, MutAnyOrigin],
+    C: TileTensor[DType.float16 if CF16 == 1 else DType.float32, CLayout, MutAnyOrigin],
     m: Int32,
     n: Int32,
     k_dim: Int32,
 ):
+    comptime CD = DType.float16 if CF16 == 1 else DType.float32
     comptime WARPS_M = WM
     comptime WARPS_N = WN
     comptime WTILE_M = TM
@@ -133,7 +136,7 @@ def amar_matmul_wmma_pipe[
             sta[s * VEC + i] = x[i]
     comptime for s in range(B_PER):
         var v = tid + s * NTHREADS
-        comptime if TB == 1:
+        comptime if TB_ == 1:
             var rn = v // KCH
             var kc = (v % KCH) * VEC
             var grn = block_col + rn
@@ -172,7 +175,7 @@ def amar_matmul_wmma_pipe[
         sav[r, ca] = rebind[sav.ElementType](x)
     comptime for s in range(B_PER):
         var v = tid + s * NTHREADS
-        comptime if TB == 1:
+        comptime if TB_ == 1:
             var rn = v // KCH
             var kb = v % KCH
             var g = ((rn >> 1) ^ (rn >> 3)) & (KCH - 1)
@@ -217,7 +220,7 @@ def amar_matmul_wmma_pipe[
             var r = v // KCH
             a_gr[s] = Int32(block_row + r)
             a_c[s] = Int32((v % KCH) * VEC)
-        comptime if TB == 1:
+        comptime if TB_ == 1:
             comptime for s in range(B_PER):
                 var v = tid + s * NTHREADS
                 var rn = v // KCH
@@ -268,7 +271,7 @@ def amar_matmul_wmma_pipe[
                             sta[s * VEC + i] = x[i]
                     comptime for s in range(B_PER):
                         var v = tid + s * NTHREADS
-                        comptime if TB == 1:
+                        comptime if TB_ == 1:
                             var grn: Int
                             var kc: Int
                             comptime if HOIST == 1:
@@ -433,7 +436,7 @@ def amar_matmul_wmma_pipe[
                     sav[nb * BLK_M + r, ca] = rebind[sav.ElementType](x)
                 comptime for s in range(B_PER):
                     var v = tid + s * NTHREADS
-                    comptime if TB == 1:
+                    comptime if TB_ == 1:
                         var rn = v // KCH
                         var kb = v % KCH
                         var g = ((rn >> 1) ^ (rn >> 3)) & (KCH - 1)
@@ -486,7 +489,7 @@ def amar_matmul_wmma_pipe[
                     sta1[s * VEC + i] = x[i]
             comptime for s in range(B_PER):
                 var v = tid + s * NTHREADS
-                comptime if TB == 1:
+                comptime if TB_ == 1:
                     var rn = v // KCH
                     var kc = (v % KCH) * VEC
                     var grn = block_col + rn
@@ -556,7 +559,7 @@ def amar_matmul_wmma_pipe[
                                         sta[s * VEC + i] = x[i]
                                 comptime for s in range(B_PER):
                                     var v = tid + s * NTHREADS
-                                    comptime if TB == 1:
+                                    comptime if TB_ == 1:
                                         var grn: Int
                                         var kc: Int
                                         comptime if HOIST == 1:
@@ -627,7 +630,7 @@ def amar_matmul_wmma_pipe[
                                         sta1[s * VEC + i] = x[i]
                                 comptime for s in range(B_PER):
                                     var v = tid + s * NTHREADS
-                                    comptime if TB == 1:
+                                    comptime if TB_ == 1:
                                         var grn: Int
                                         var kc: Int
                                         comptime if HOIST == 1:
@@ -792,7 +795,7 @@ def amar_matmul_wmma_pipe[
                                 sav[1 * BLK_M + r, ca] = rebind[sav.ElementType](x)
                             comptime for s in range(B_PER):
                                 var v = tid + s * NTHREADS
-                                comptime if TB == 1:
+                                comptime if TB_ == 1:
                                     var rn = v // KCH
                                     var kb = v % KCH
                                     var g = ((rn >> 1) ^ (rn >> 3)) & (KCH - 1)
@@ -836,7 +839,7 @@ def amar_matmul_wmma_pipe[
                                 sav[0 * BLK_M + r, ca] = rebind[sav.ElementType](x)
                             comptime for s in range(B_PER):
                                 var v = tid + s * NTHREADS
-                                comptime if TB == 1:
+                                comptime if TB_ == 1:
                                     var rn = v // KCH
                                     var kb = v % KCH
                                     var g = ((rn >> 1) ^ (rn >> 3)) & (KCH - 1)
@@ -875,5 +878,5 @@ def amar_matmul_wmma_pipe[
                 var col = block_col + (warp_n * WTILE_N + tn) * WMMA_N + h
                 if ALIGNED == 1 or (row < M and col < N):
                     C[row, col] = rebind[C.ElementType](
-                        acc[(tm * WTILE_N + tn) * 8 + i].cast[C_DTYPE]()
+                        acc[(tm * WTILE_N + tn) * 8 + i].cast[CD]()
                     )

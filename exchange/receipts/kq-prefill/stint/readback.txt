@@ -1,0 +1,20 @@
+== ours-1024-1.log
+pack kq trunk: True
+prompt tokens: 1024
+TMAX: 16384  kv dtype: float32  prefill chunk: 1024  prefill rows: 1023  cached: 0  replay rows: 1023
+tokens: 64  prefill_s: 0.286018545  decode_s: 0.673503129
+== ours-1024-2.log
+pack kq trunk: True
+prompt tokens: 1024
+TMAX: 16384  kv dtype: float32  prefill chunk: 1024  prefill rows: 1023  cached: 0  replay rows: 1023
+tokens: 64  prefill_s: 0.285196377  decode_s: 0.67334868
+== ours-16384-1.log
+pack kq trunk: True
+prompt tokens: 16384
+TMAX: 17408  kv dtype: float32  prefill chunk: 1024  prefill rows: 16383  cached: 0  replay rows: 16383
+tokens: 64  prefill_s: 5.093140609  decode_s: 0.7219455699999999
+== ours-16384-2.log
+pack kq trunk: True
+prompt tokens: 16384
+TMAX: 17408  kv dtype: float32  prefill chunk: 1024  prefill rows: 16383  cached: 0  replay rows: 16383
+tokens: 64  prefill_s: 5.057869419  decode_s: 0.7225668029999994

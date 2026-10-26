@@ -213,3 +213,22 @@ m=1 GEMV for outputs below the WMMA tile. Not bit-exact with the replay (WMMA su
 - **Speed:** `bench/kq-prefill-stint.sh` at 1024 and 16384, same pack, gguf and llama-bench as run 8. Prediction: ours
   1K **0.4 - 1.2 s**, 16K **6 - 11 s**, ours/llama time **1.0 - 2.0x** at both lengths.
 - **Decode unchanged:** generated ids equal 20/20 on mtp-prompts against main 59abf5b0; run 7 median within 1%.
+
+### Result (run 9, 2026-10-26, lane `lane-kq-prefill`, receipts `exchange/receipts/kq-prefill/`)
+Engine sha 96518fde0a4377a1 (lane, `2062cce`), pack and gguf as run 8, llama-bench sha 12ce6210edc0d895. Read-back on
+every ours log: `pack kq trunk: True`, `TMAX: 16384`, `prefill rows: 1023 / 16383`, prompt length. The report is
+`exchange/lane-KQ-PREFILL-report.md`.
+
+| check | measured | prediction / bar | |
+|---|---|---|---|
+| speed 1024 | ours 0.288 s, llama 0.298 s, 0.97x | ours 0.4 - 1.2 s, 1.0 - 2.0x | MISS (faster than the band) |
+| speed 16384 | ours 5.036 s, llama 5.689 s, 0.89x | ours 6 - 11 s, 1.0 - 2.0x | MISS (faster than the band) |
+| agreement, PREFIX p1024 | candidate median 93.75, min 78.12; control median 93.75, min 78.12 | median >= control - 1.0 AND min >= 85 | median part PASS, min part FAIL on BOTH arms (p09, p16 at 50/64 in each) |
+| decode unchanged | replay ids 20/20 = main, median 99.21 vs 99.36 (0.9985); prefill arm 20/20, 99.41 | ids 20/20, within 1% | HIT (run 7 median 99.53 within 1%) |
+| dequant share (BARO_PROFILE=1, 1K) | 0.12 of the chunk | > 0.10 names the follow-up | follow-up: in-kernel K-quant decode in the LDS GEMM |
+
+Speed stint `stint2/` ran alone; the first stint (`stint/`, 0.286 / 5.076 s) overlapped a run-tests job and is kept
+as a receipt only. Run 8 to run 9: 7.625 -> 0.288 s (26.5x) and 124.2 -> 5.04 s (24.7x). The agreement bar's
+min >= 85 was set on bare mtp prompts; with the 1024-token prefix the unchanged replay arm reads 78.12 on the same
+two prompts, so that half of the bar does not test the change (same shape as P5b). The candidate's per-prompt counts
+differ from the control on 4 of 20 prompts (+1, +1, +1, -1; 1178 vs 1177 of 1280).

@@ -1,9 +1,12 @@
 # Batched prefill helpers for serve/spark.mojo (wavegroup's T-row forward): weights are dequantised into an f16
 # scratch and multiplied by f16 rows with the WMMA GEMM; these kernels are the glue around that GEMM.
-from std.math import fma, tanh
+from std.math import ceildiv, fma, tanh
+from max.gpu.host import DeviceContext, DeviceBuffer
+from layout import TileTensor, row_major
+from matmul_wmma_pipe import amar_matmul_wmma_pipe
 from bexp import exp
 from max.gpu import global_idx
-from gemv_kq import kq_lane16, kq_bytes
+from gemv_kq import kq_lane16, kq_bytes, GT_Q4K, GT_Q6K
 from q4x_kernels import UP
 
 comptime f32 = DType.float32
@@ -74,3 +77,33 @@ def pf_act_mul[GELU: Bool, DT: DType](g: P32, u: P32, o: Pointer[Scalar[DT], Mut
         else:
             a = a / (1 + exp(-a))
         o[i] = (a * u[i]).cast[DT]()
+
+
+def kq_dequant[N: Int, K: Int](ctx: DeviceContext, wa: Int, kind: Int, ws: Int) raises:
+    """The Q4_K / Q6_K matrix at address wa [N, K] to f16 rows at ws."""
+    var w = UP(unsafe_from_address=wa)
+    var o = P16(unsafe_from_address=ws)
+    if kind == GT_Q4K:
+        ctx.enqueue_function[pf_dequant_kq[GT_Q4K]](w, o, Int32(N), Int32(K), grid_dim=ceildiv(N * K // 16, 256), block_dim=256)
+    elif kind == GT_Q6K:
+        ctx.enqueue_function[pf_dequant_kq[GT_Q6K]](w, o, Int32(N), Int32(K), grid_dim=ceildiv(N * K // 16, 256), block_dim=256)
+    else:
+        raise Error("kq prefill: weight kind " + String(kind) + " is not Q4_K / Q6_K")
+
+
+def kq_gemm[N: Int, K: Int, MP: Int, ADT: DType](ctx: DeviceContext, a: Int, x16: Int, ws: Int, c: Int, m: Int) raises:
+    """c[MP, N] f32 rows 0..m-1 = a[m, K] (ADT) times the f16 rows at ws (kq_dequant), through the WMMA GEMM; rows m..
+    round up to the tile are scratch. Tile as serve/spark.mojo pf_linear; N = 32 takes a one-warp-wide tile."""
+    comptime B128 = ceildiv(N, 128) * ceildiv(MP, 128)
+    comptime WM = 2 if N == 32 or B128 < 64 else 4
+    comptime WN = 1 if N == 32 else (4 if 64 <= B128 < 512 else 2)
+    comptime TN = 4 if B128 >= 512 else 2
+    comptime TILE = WN * TN * 16
+    comptime assert N % TILE == 0 and K % 32 == 0 and MP % (WM * 32) == 0, "kq prefill GEMM: N below the WMMA tile takes the GEMV"
+    var x = P16(unsafe_from_address=x16)
+    ctx.enqueue_function[pf_cast16[ADT]](Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=a), x, Int32(m * K), grid_dim=ceildiv(m * K, 256), block_dim=256)
+    var A = TileTensor(DeviceBuffer[f16](ctx, x, MP * K, owning=False), row_major[MP, K]())
+    var Bm = TileTensor(DeviceBuffer[f16](ctx, P16(unsafe_from_address=ws), N * K, owning=False), row_major[N, K]())
+    var C = TileTensor(DeviceBuffer[f32](ctx, P32(unsafe_from_address=c), MP * N, owning=False), row_major[MP, N]())
+    ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN, 1, 0]](
+        A, Bm, C, Int32(m), Int32(N), Int32(K), grid_dim=(N // TILE, ceildiv(m, WM * 32)), block_dim=WM * WN * 32)
