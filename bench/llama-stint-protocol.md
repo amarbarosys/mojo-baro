@@ -238,3 +238,18 @@ PASS iff candidate median >= control median - 1.0 AND candidate min >= control m
 forced-agreement bar, amended to aggregate-vs-control when the unpatched base failed the same floor
 (`docs/CAPABILITIES.md`, `c24dd32`). Run 9 on the amended bar: median 93.75 >= 92.75, min 78.12 >= 77.12: **PASS**.
 The original min >= 85 result stays recorded above as FAIL. `bench/ornith-agree.sh` with PREFIX now applies the amended bar.
+
+## Run 10: K-quant decode inside the LDS GEMM's B staging (preregistered 2026-10-26, before any code or run)
+Plan: drop the f16 scratch round trip of run 9 (`kq_dequant` + `kq_gemm`). The Q4_K / Q6_K unpack (the GEMV's
+`kq_lane16` order) moves into the B-staging of the LDS-pipelined prefill GEMM, as `amar_matmul_prefill_q4` does for Q4_0
+(`kernels/matmul_prefill.mojo`, `bench/prefill-protocol.md` R5). Run 9 measured dequant at 0.12 of the 1K chunk.
+- **Kernel byte test:** the new kernel against run 9's dequant + WMMA path on real Ornith rows (Q4_K and Q6_K, m 1, 17,
+  128, 1024), fp64 oracle `tools/kq-prefill-ref.py`, bar `2^-8 |ref| + 2^-19 sum |a w|` (run 9's oracle bar).
+- **Agreement:** `PREFIX=bench/prefill-prompts/p1024.tokens bench/ornith-agree.sh`, control `BARO_PREFILL=0`, amended run 9
+  bar: candidate median >= control median - 1.0 AND candidate min >= control min - 1.0.
+- **Speed:** `bench/kq-prefill-stint.sh` at 1024 and 16384, same pack, gguf and llama-bench as runs 8 and 9, alone on the
+  card (`--vram 22`). Prediction: ours **1K 0.22 - 0.30 s, 16K 4.2 - 5.2 s**; ours/llama time **0.75 - 0.95x** at 1K and
+  **0.75 - 0.92x** at 16K. A same-job A/B against run 9's path (knob) gives the change's own ratio: predicted 1.03 - 1.15x
+  at 1K.
+- **VRAM:** the 142.6 MB of run 9 scratch goes away when the new path is the only kq route (predicted -100 to -143 MB).
+- **Decode unchanged:** ids 20/20 on mtp-prompts against main; run 7 median within 1%.
