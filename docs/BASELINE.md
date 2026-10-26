@@ -623,7 +623,7 @@ tokens, f32 KV, TMAX 16384, launch and megakernel interleaved in one gpu-wait jo
 
 How it got there (commit 4661cb3; the first wiring 257a33e read 56.65, 0.586x): the loads of two superblocks
 of two rows are issued before any decode (`kq_lane_part_ld2`, depth `-D BARO_KQ_D`, default 2, the register
-optimum: 3 spills more and loses), every single-weight kq phase pairs rows per wave, and the rms-fed phases
+optimum, depth 3 spills more and loses), every single-weight kq phase pairs rows per wave, and the rms-fed phases
 read a per-block bf16 copy of the normalized row from LDS instead of a grid-barriered `CurB`. Probe one prompt
 with `bench/mega-kq-probe.sh ENGINE PACK LOG` (prints the per-phase stamps and the ids md5). Open: the ssm
 delta scan re-rolls between builds (468 to 808 us, about 3% of a token); the chunked form (`RELOAD=True`)
