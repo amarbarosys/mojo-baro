@@ -33,7 +33,7 @@ else
   tools/tune-family.sh "$gguf" "$pack" "$out/prof" "$out/tune" > "$out/tune.log" 2>&1 || fail tune "$(grep -m1 FAIL "$out/tune.log")"
   echo "PASS tune: flags [$(cat "$out/tune/flags")]" | tee -a "$out/SUMMARY.txt"
 fi
-DEFS="$(cat "$out/tune/flags")" gpu-wait run --vram 22 --timeout 3600 -- env DEFS="$(cat "$out/tune/flags")" bench/dense-run.sh "$gguf" "$pack" "$out/prof" "$out/dense" \
+DEFS="$(cat "$out/tune/flags")" gpu-wait run --vram 22 --timeout 3600 -- env DEFS="$(cat "$out/tune/flags")" LLAMA_CACHE="$PWD/.work/refcache-dense" bench/dense-run.sh "$gguf" "$pack" "$out/prof" "$out/dense" \
   > "$out/dense.log" 2>&1 || fail dense "$(grep -m1 FAIL "$out/dense/SUMMARY.txt" 2>/dev/null || tail -1 "$out/dense.log")"
 cat "$out/dense/SUMMARY.txt" >> "$out/SUMMARY.txt"
 lb=$HOME/Projects/imports/llama.cpp/build/bin/llama-bench
