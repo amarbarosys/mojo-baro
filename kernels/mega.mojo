@@ -14,7 +14,7 @@ from dattn import dattn_split_body, dattn_combine_body, dattn_nsplit, dkv_q, dkv
 
 from elementwise import EW_THREADS
 from matmul_skinny import ROW_WAVES, ROW_THREADS, q4_dot_blocks, bf16x16_to_f32
-from gemv_kq import kq_lane_part, kq_tree16, kq_wave_sum, kq_bytes, GT_Q4K, GT_Q6K
+from gemv_kq import kq_lane_part_ld, kq_lane_part_ld2, kq_tree16, kq_wave_sum, kq_bytes, GT_Q4K, GT_Q6K
 from ssm import CONV, KDIM, NH_K, NH_V, SSTATE, SSM_EPS
 from attn import HD, NQH, NKVH, KVQ8, KVT, TCAP, KVPAGE, KVPSH, KVHSTR, kv_off, kv_tab_off, NROT, YARN_LOW, YARN_HIGH, FREQ_BASE, FREQ_SCALE, MSCALE, attn_head_body, attn_head_span
 from model import H, FFN, QF, KV, N_LAYERS, MEGA_ALLOWED
@@ -270,7 +270,7 @@ def q4_dot_lds[
 @always_inline
 def row_dot_a[
     MR: Int, Q4: Bool, LDSA: Bool, BF: Bool,
-    ALayout: TensorLayout, AfL: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, KQ: Bool = False,
+    ALayout: TensorLayout, AfL: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, KQ: Bool = False, XLDS: Bool = False,
 ](
     A: TileTensor[bf16, ALayout, MutAnyOrigin],
     Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
@@ -282,10 +282,10 @@ def row_dot_a[
         comptime assert MR == 1
         var out = Array[Float32, MR](fill=0)
         var w = Q.ptr.unsafe_bitcast[Scalar[u8]]()
-        if kind == GT_Q6K:
-            out[0] = kq_wave_sum(kq_tree16(kq_lane_part[GT_Q6K, bf16](A, w, row * (K // 256) * kq_bytes[GT_Q6K](), K, lane)))
+        comptime if XLDS:
+            out[0] = kq_row1(Af.ptr.unsafe_bitcast[Scalar[bf16]](), w, kind, row, lane, K)
         else:
-            out[0] = kq_wave_sum(kq_tree16(kq_lane_part[GT_Q4K, bf16](A, w, row * (K // 256) * kq_bytes[GT_Q4K](), K, lane)))
+            out[0] = kq_row1(A.ptr, w, kind, row, lane, K)
         return out^
     elif LDSA:
         var out = Array[Float32, MR](fill=0)
@@ -483,6 +483,8 @@ def ssm_phases[
     stamp(prof, pbase + 12)
     comptime if LDSA:
         stage_rms(X, Gn, Af)
+    elif KQ:
+        stage_rms_kq(X, Gn, Af)
     else:
         rmsc_phase[MR](X, Gn, CurB, M)
         if not grid_barrier(ctr, gen, fail):
@@ -493,28 +495,48 @@ def ssm_phases[
     while g < G_QKV + G_Z + G_AB + G_AB:
         if g < G_QKV:
             var row = g * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wqkvq, Wqkvs, row, lane, H, M, Int(kk[0]))
-            if lane == 0:
-                comptime for r in range(MR):
-                    if r < M:
-                        Qkvm[r, row] = rebind[Qkvm.ElementType](t[r])
+            var paired = False
+            comptime if KQ:
+                if g + nblk < G_QKV:
+                    var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wqkvq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[0]), row, row + nblk * ROW_WAVES, lane, H)
+                    if lane == 0:
+                        Qkvm[0, row] = rebind[Qkvm.ElementType](t2[0])
+                        Qkvm[0, row + nblk * ROW_WAVES] = rebind[Qkvm.ElementType](t2[1])
+                    g += nblk
+                    paired = True
+            if not paired:
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wqkvq, Wqkvs, row, lane, H, M, Int(kk[0]))
+                if lane == 0:
+                    comptime for r in range(MR):
+                        if r < M:
+                            Qkvm[r, row] = rebind[Qkvm.ElementType](t[r])
         elif g < G_QKV + G_Z:
             var row = (g - (G_QKV)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wzq, Wzs, row, lane, H, M, Int(kk[1]))
-            if lane == 0:
-                comptime for r in range(MR):
-                    if r < M:
-                        Zm[r, row] = rebind[Zm.ElementType](t[r])
+            var paired = False
+            comptime if KQ:
+                if g + nblk < G_QKV + G_Z:
+                    var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wzq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[1]), row, row + nblk * ROW_WAVES, lane, H)
+                    if lane == 0:
+                        Zm[0, row] = rebind[Zm.ElementType](t2[0])
+                        Zm[0, row + nblk * ROW_WAVES] = rebind[Zm.ElementType](t2[1])
+                    g += nblk
+                    paired = True
+            if not paired:
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wzq, Wzs, row, lane, H, M, Int(kk[1]))
+                if lane == 0:
+                    comptime for r in range(MR):
+                        if r < M:
+                            Zm[r, row] = rebind[Zm.ElementType](t[r])
         elif g < G_QKV + G_Z + G_AB:
             var row = (g - (G_QKV + G_Z)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Waq, Was, row, lane, H, M, Int(kk[2]))
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Waq, Was, row, lane, H, M, Int(kk[2]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Araw[r, row] = rebind[Araw.ElementType](t[r])
         else:
             var row = (g - (G_QKV + G_Z + G_AB)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wbq, Wbs, row, lane, H, M, Int(kk[3]))
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wbq, Wbs, row, lane, H, M, Int(kk[3]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
@@ -727,11 +749,21 @@ def ssm_phases[
     g = bid
     while g < G_OUT:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](ResB, Af, Wsoutq, Wsouts, row, lane, INNER, M, Int(kk[4]))
-        if lane == 0:
-            comptime for r in range(MR):
-                if r < M:
-                    X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
+        var paired = False
+        comptime if KQ:
+            if g + nblk < G_OUT:
+                var t2 = kq_row2(ResB.ptr, Wsoutq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[4]), row, row + nblk * ROW_WAVES, lane, INNER)
+                if lane == 0:
+                    X[0, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row]) + t2[0])
+                    X[0, row + nblk * ROW_WAVES] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row + nblk * ROW_WAVES]) + t2[1])
+                g += nblk
+                paired = True
+        if not paired:
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](ResB, Af, Wsoutq, Wsouts, row, lane, INNER, M, Int(kk[4]))
+            if lane == 0:
+                comptime for r in range(MR):
+                    if r < M:
+                        X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
         g += nblk
     stamp(prof, pbase + 14)
     return True
@@ -777,6 +809,8 @@ def ffn_phases[
 
     comptime if LDSA:
         stage_rms(X, Gn, Af)
+    elif KQ:
+        stage_rms_kq(X, Gn, Af)
     else:
         rmsc_phase[MR](X, Gn, CurB, M)
         if not grid_barrier(ctr, gen, fail):
@@ -787,25 +821,34 @@ def ffn_phases[
     comptime if LDSA:
         while g < G_F:
             var row = g * ROW_WAVES + wave
-            var tg = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
-            var tu = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
+            var tg = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
+            var tu = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
             if lane == 0:
                 var gg = tg[0]
                 var silu = gg / (1 + exp(-gg))
                 FgB[0, row] = rebind[FgB.ElementType]((silu * tu[0]).cast[bf16]())
             g += nblk
+    elif KQ:
+        while g < G_F:
+            var row = g * ROW_WAVES + wave
+            var t = kq_gate_up(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wgq.ptr.unsafe_bitcast[Scalar[u8]](), Wuq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[0]), Int(kk[1]), row, lane, H)
+            if lane == 0:
+                var gg = t[0]
+                var silu = gg / (1 + exp(-gg))
+                FgB[0, row] = rebind[FgB.ElementType]((silu * t[1]).cast[bf16]())
+            g += nblk
     else:
         while g < G_F + G_F:
             if g < G_F:
                 var row = g * ROW_WAVES + wave
-                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
                 if lane == 0:
                     comptime for r in range(MR):
                         if r < M:
                             Pg[r, row] = rebind[Pg.ElementType](t[r])
             else:
                 var row = (g - (G_F)) * ROW_WAVES + wave
-                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
                 if lane == 0:
                     comptime for r in range(MR):
                         if r < M:
@@ -815,7 +858,7 @@ def ffn_phases[
         return False
     stamp(prof, pbase + 2)
 
-    comptime if not LDSA:
+    comptime if not LDSA and not KQ:
         var c = bid * ROW_THREADS + tid
         while c < M * FFN:
             var r = c // FFN
@@ -835,11 +878,21 @@ def ffn_phases[
     g = bid
     while g < H // ROW_WAVES:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, True, KQ=KQ](FgB, Af, Wdq, Wds, row, lane, FFN, M, Int(kk[2]))
-        if lane == 0:
-            comptime for r in range(MR):
-                if r < M:
-                    X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
+        var paired = False
+        comptime if KQ:
+            if g + nblk < H // ROW_WAVES:
+                var t2 = kq_row2(FgB.ptr, Wdq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[2]), row, row + nblk * ROW_WAVES, lane, FFN)
+                if lane == 0:
+                    X[0, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row]) + t2[0])
+                    X[0, row + nblk * ROW_WAVES] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row + nblk * ROW_WAVES]) + t2[1])
+                g += nblk
+                paired = True
+        if not paired:
+            var t = row_dot_a[MR, Q4, LDSA, True, KQ=KQ](FgB, Af, Wdq, Wds, row, lane, FFN, M, Int(kk[2]))
+            if lane == 0:
+                comptime for r in range(MR):
+                    if r < M:
+                        X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
         g += nblk
     return True
 
@@ -920,6 +973,8 @@ def attn_phases[
 
     comptime if LDSA:
         stage_rms(X, Gn, Af)
+    elif KQ:
+        stage_rms_kq(X, Gn, Af)
     else:
         rmsc_phase[MR](X, Gn, CurB, M)
         if not grid_barrier(ctr, gen, fail):
@@ -930,25 +985,55 @@ def attn_phases[
     while g < G_Q + G_KV + G_KV:
         if g < G_Q:
             var row = g * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wqq, Wqs, row, lane, H, M, Int(kk[0]))
-            if lane == 0:
-                comptime for r in range(MR):
-                    if r < M:
-                        Qfm[r, row] = rebind[Qfm.ElementType](t[r])
+            var paired = False
+            comptime if KQ:
+                if g + nblk < G_Q:
+                    var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wqq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[0]), row, row + nblk * ROW_WAVES, lane, H)
+                    if lane == 0:
+                        Qfm[0, row] = rebind[Qfm.ElementType](t2[0])
+                        Qfm[0, row + nblk * ROW_WAVES] = rebind[Qfm.ElementType](t2[1])
+                    g += nblk
+                    paired = True
+            if not paired:
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wqq, Wqs, row, lane, H, M, Int(kk[0]))
+                if lane == 0:
+                    comptime for r in range(MR):
+                        if r < M:
+                            Qfm[r, row] = rebind[Qfm.ElementType](t[r])
         elif g < G_Q + G_KV:
             var row = (g - (G_Q)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wkq, Wks, row, lane, H, M, Int(kk[1]))
-            if lane == 0:
-                comptime for r in range(MR):
-                    if r < M:
-                        Kflat[r, row] = rebind[Kflat.ElementType](t[r])
+            var paired = False
+            comptime if KQ:
+                if g + nblk < G_Q + G_KV:
+                    var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wkq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[1]), row, row + nblk * ROW_WAVES, lane, H)
+                    if lane == 0:
+                        Kflat[0, row] = rebind[Kflat.ElementType](t2[0])
+                        Kflat[0, row + nblk * ROW_WAVES] = rebind[Kflat.ElementType](t2[1])
+                    g += nblk
+                    paired = True
+            if not paired:
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wkq, Wks, row, lane, H, M, Int(kk[1]))
+                if lane == 0:
+                    comptime for r in range(MR):
+                        if r < M:
+                            Kflat[r, row] = rebind[Kflat.ElementType](t[r])
         else:
             var row = (g - (G_Q + G_KV)) * ROW_WAVES + wave
-            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB, Af, Wvq, Wvs, row, lane, H, M, Int(kk[2]))
-            if lane == 0:
-                comptime for r in range(MR):
-                    if r < M:
-                        Vflat[r, row] = rebind[Vflat.ElementType](t[r])
+            var paired = False
+            comptime if KQ:
+                if g + nblk < G_Q + G_KV + G_KV:
+                    var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wvq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[2]), row, row + nblk * ROW_WAVES, lane, H)
+                    if lane == 0:
+                        Vflat[0, row] = rebind[Vflat.ElementType](t2[0])
+                        Vflat[0, row + nblk * ROW_WAVES] = rebind[Vflat.ElementType](t2[1])
+                    g += nblk
+                    paired = True
+            if not paired:
+                var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wvq, Wvs, row, lane, H, M, Int(kk[2]))
+                if lane == 0:
+                    comptime for r in range(MR):
+                        if r < M:
+                            Vflat[r, row] = rebind[Vflat.ElementType](t[r])
         g += nblk
     if not grid_barrier(ctr, gen, fail):
         return False
@@ -1093,11 +1178,21 @@ def attn_phases[
     g = bid
     while g < H // ROW_WAVES:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](AoB, Af, Woq, Wos, row, lane, ATT, M, Int(kk[3]))
-        if lane == 0:
-            comptime for r in range(MR):
-                if r < M:
-                    X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
+        var paired = False
+        comptime if KQ:
+            if g + nblk < H // ROW_WAVES:
+                var t2 = kq_row2(AoB.ptr, Woq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[3]), row, row + nblk * ROW_WAVES, lane, ATT)
+                if lane == 0:
+                    X[0, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row]) + t2[0])
+                    X[0, row + nblk * ROW_WAVES] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row + nblk * ROW_WAVES]) + t2[1])
+                g += nblk
+                paired = True
+        if not paired:
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](AoB, Af, Woq, Wos, row, lane, ATT, M, Int(kk[3]))
+            if lane == 0:
+                comptime for r in range(MR):
+                    if r < M:
+                        X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
         g += nblk
     return True
 
@@ -1120,6 +1215,73 @@ def wf[N: Int](wbuf: MutPointer[Scalar[u8], MutAnyOrigin], o: Int) -> TileTensor
 @always_inline
 def wf2[N: Int, M: Int](wbuf: MutPointer[Scalar[u8], MutAnyOrigin], o: Int) -> TileTensor[f32, type_of(row_major[N, M]()), MutAnyOrigin]:
     return TileTensor(wbuf.unsafe_offset(o).unsafe_bitcast[Scalar[f32]](), row_major[N, M]())
+
+
+@always_inline
+def kq_gate_up[XO: Origin, XS: AddressSpace, //](xp: Pointer[Scalar[bf16], XO, address_space=XS], wg: MutPointer[Scalar[u8], MutAnyOrigin], wu: MutPointer[Scalar[u8], MutAnyOrigin], kg: Int, ku: Int, row: Int, lane: Int, K: Int) -> Tuple[Float32, Float32]:
+    if kg == GT_Q4K and ku == GT_Q4K:
+        var t = kq_lane_part_ld2[GT_Q4K, bf16](xp, wg, wu, row * (K // 256) * kq_bytes[GT_Q4K](), row * (K // 256) * kq_bytes[GT_Q4K](), K, lane)
+        return (kq_wave_sum(kq_tree16(t[0])), kq_wave_sum(kq_tree16(t[1])))
+    return (kq_row1(xp, wg, kg, row, lane, K), kq_row1(xp, wu, ku, row, lane, K))
+
+
+@always_inline
+def kq_row1[XO: Origin, XS: AddressSpace, //](xp: Pointer[Scalar[bf16], XO, address_space=XS], w: MutPointer[Scalar[u8], MutAnyOrigin], kind: Int, row: Int, lane: Int, K: Int) -> Float32:
+    if kind == GT_Q6K:
+        return kq_wave_sum(kq_tree16(kq_lane_part_ld[GT_Q6K, bf16](xp, w, row * (K // 256) * kq_bytes[GT_Q6K](), K, lane)))
+    return kq_wave_sum(kq_tree16(kq_lane_part_ld[GT_Q4K, bf16](xp, w, row * (K // 256) * kq_bytes[GT_Q4K](), K, lane)))
+
+
+@always_inline
+def kq_row2[XO: Origin, XS: AddressSpace, //](xp: Pointer[Scalar[bf16], XO, address_space=XS], w: MutPointer[Scalar[u8], MutAnyOrigin], kind: Int, row0: Int, row1: Int, lane: Int, K: Int) -> Tuple[Float32, Float32]:
+    if kind == GT_Q6K:
+        var t = kq_lane_part_ld2[GT_Q6K, bf16](xp, w, w, row0 * (K // 256) * kq_bytes[GT_Q6K](), row1 * (K // 256) * kq_bytes[GT_Q6K](), K, lane)
+        return (kq_wave_sum(kq_tree16(t[0])), kq_wave_sum(kq_tree16(t[1])))
+    var t = kq_lane_part_ld2[GT_Q4K, bf16](xp, w, w, row0 * (K // 256) * kq_bytes[GT_Q4K](), row1 * (K // 256) * kq_bytes[GT_Q4K](), K, lane)
+    return (kq_wave_sum(kq_tree16(t[0])), kq_wave_sum(kq_tree16(t[1])))
+
+
+@always_inline
+def stage_rms_kq[XL: TensorLayout, GL: TensorLayout, AfL: TensorLayout](
+    mut X: TileTensor[f32, XL, MutAnyOrigin],
+    Gn: TileTensor[f32, GL, MutAnyOrigin],
+    mut Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
+):
+    # rmsc_phase's bf16 row, computed by every block into its own LDS (no grid barrier); the
+    # element arithmetic is rmsc_phase's, so the kq dots read the same bytes.
+    comptime assert X.flat_rank == 2 and Gn.flat_rank == 1 and Af.flat_rank == 1
+    var tid = Int(thread_idx.x)
+    var lane = Int(lane_id())
+    var wave = tid // WARP_SIZE
+    var sums = stack_allocation[f32, address_space = AddressSpace.SHARED](
+        row_major[EW_THREADS // WARP_SIZE]()
+    )
+    var partial: Float32 = 0
+    if tid < EW_THREADS:
+        var i = tid
+        while i < H:
+            var v = rebind[Scalar[f32]](X[0, i])
+            partial += v * v
+            i += EW_THREADS
+        var wsum = warp.sum(partial)
+        if lane == 0:
+            sums[wave] = rebind[sums.ElementType](wsum)
+    barrier()
+    var total: Float32 = 0
+    comptime for w in range(EW_THREADS // WARP_SIZE):
+        total += rebind[Scalar[f32]](sums[w])
+    var scale = rsqrt(total / Float32(H) + RMS_EPS)
+    comptime assert H % (ROW_THREADS * 16) == 0
+    var xb = Af.ptr.unsafe_bitcast[Scalar[bf16]]()
+    var Xv = X.vectorize[1, 16]()
+    var Gv = Gn.vectorize[16]()
+    comptime assert Xv.flat_rank == 2 and Gv.flat_rank == 1
+    var t = tid
+    while t * 16 < H:
+        var v = rebind[SIMD[f32, 16]](Xv[0, t]) * scale * rebind[SIMD[f32, 16]](Gv[t])
+        xb.unsafe_offset(t * 16).store(v.cast[bf16]())
+        t += ROW_THREADS
+    barrier()
 
 
 @always_inline
@@ -1207,7 +1369,7 @@ def mega_body[
     comptime LDSA = (MR == 1) and Q4
     # f32 LDS staging holds one K-row: every staged K (H, INNER, ATT) must fit.
     comptime assert max(H, max(INNER, ATT)) <= FFN // 2
-    var Af = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[(FFN // 2) if ((MR == 1) and Q4) else 4]())
+    var Af = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[(FFN // 2) if ((MR == 1) and Q4) else ((H // 2) if KQ else 4)]())
     var M = Int(m)
     var fail = Ctr_.ptr.unsafe_offset(2)
     if Atomic[Scalar[u32], scope="agent"].load[ordering=Ordering.ACQUIRE](fail) != 0:
@@ -1327,6 +1489,8 @@ def mega_body[
         rms_f32_phase(X_, wf[H](wbuf, ho0), Hn_, M)
     comptime if LDSA:
         stage_rms(X_, wf[H](wbuf, ho0), Af)
+    elif KQ:
+        stage_rms_kq(X_, wf[H](wbuf, ho0), Af)
     else:
         rmsc_phase[MR](X_, wf[H](wbuf, ho0), CurB_, M)
         if not grid_barrier(ctrh, genh, fail):
@@ -1344,12 +1508,26 @@ def mega_body[
     var g = bid
     while g < VOCAB // ROW_WAVES:
         var row = g * ROW_WAVES + wave
-        var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ](CurB_, Af, Whq, Whs, row, lane, H, M, kh)
-        comptime for r in range(MR):
-            if r < M:
-                if t[r] > bv[r] or (t[r] == bv[r] and Int32(row) < bi[r]):
-                    bv[r] = t[r]
-                    bi[r] = Int32(row)
+        var paired = False
+        comptime if KQ:
+            if g + nblk < VOCAB // ROW_WAVES:
+                var row1 = row + nblk * ROW_WAVES
+                var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Whq.ptr.unsafe_bitcast[Scalar[u8]](), kh, row, row1, lane, H)
+                if t2[0] > bv[0] or (t2[0] == bv[0] and Int32(row) < bi[0]):
+                    bv[0] = t2[0]
+                    bi[0] = Int32(row)
+                if t2[1] > bv[0] or (t2[1] == bv[0] and Int32(row1) < bi[0]):
+                    bv[0] = t2[1]
+                    bi[0] = Int32(row1)
+                g += nblk
+                paired = True
+        if not paired:
+            var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB_, Af, Whq, Whs, row, lane, H, M, kh)
+            comptime for r in range(MR):
+                if r < M:
+                    if t[r] > bv[r] or (t[r] == bv[r] and Int32(row) < bi[r]):
+                        bv[r] = t[r]
+                        bi[r] = Int32(row)
         g += nblk
     var wv = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MR, ROW_WAVES]())
     var wi = stack_allocation[i32, address_space = AddressSpace.SHARED](row_major[MR, ROW_WAVES]())
