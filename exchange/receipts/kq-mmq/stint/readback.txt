@@ -1,0 +1,12 @@
+pack kq trunk: True
+prompt tokens: 1024
+TMAX: 16384  kv dtype: float32  prefill chunk: 1024  prefill rows: 1023  cached: 0  replay rows: 1023
+pack kq trunk: True
+prompt tokens: 1024
+TMAX: 16384  kv dtype: float32  prefill chunk: 1024  prefill rows: 1023  cached: 0  replay rows: 1023
+pack kq trunk: True
+prompt tokens: 16384
+TMAX: 17408  kv dtype: float32  prefill chunk: 1024  prefill rows: 16383  cached: 0  replay rows: 16383
+pack kq trunk: True
+prompt tokens: 16384
+TMAX: 17408  kv dtype: float32  prefill chunk: 1024  prefill rows: 16383  cached: 0  replay rows: 16383

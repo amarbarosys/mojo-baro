@@ -1,0 +1,2 @@
+main after_alloc_bufs 15944912896 after_first_token 16058191872 prefill_s 0.286265977
+new after_alloc_bufs 15802306560 after_first_token 15915790336 prefill_s 0.261307455
