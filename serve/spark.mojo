@@ -367,7 +367,7 @@ def pf_linear[N: Int, K: Int](
     var A = TileTensor(DeviceBuffer[f16](ctx, Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16), PT * K, owning=False), row_major[PT, K]())
     var Bm = TileTensor(DeviceBuffer[f16](ctx, ws, N * K, owning=False), row_major[N, K]())
     var C = TileTensor(DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=c), PT * N, owning=False), row_major[PT, N]())
-    ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN]](
+    ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN, TB_=1, CF16=0]](
         A, Bm, C, Int32(PT), Int32(N), Int32(K), grid_dim=(ceildiv(N, WN * TN * 16), ceildiv(PT, WM * 2 * 16)), block_dim=WM * WN * 32)
 
 
