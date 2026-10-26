@@ -599,6 +599,11 @@ runs them through `amar_gemv_kq` (`kernels/gemv_kq.mojo`, byte test `kernels/tes
 | MiniCPM5-2B | 3300 -> 2361 MB | 213.5 -> 216.3 -> 233.3 (f32 row from another job) | 92.2 / 98.0 PASS | not run |
 | Qwen2.5-7B-Instruct | 9244 -> 6247 MB | 96.1 -> 130.0 (1.353x; f32 row not run) | 95.3 / 99.4 PASS (bf16 inputs) | not run |
 
+**2026-10-26, Llama-3.2-1B-Instruct-Q4_K_M (wavegroup levers ported):** fused gate/up, split-K QKV, batched prefill,
+rope_freqs, and split decode attention from 128 tokens (`BARO_ATT_SPLIT_T`). Same stint, 21 prompts x 64 tokens: spark
+563.3 / wavegroup 571.1 / llama.cpp 416.1 tok/s before the attention split; split vs one-block 21 prompts g256 1.029x,
+g64 1.005x, ids 21/21; 4K context 158.3 -> 422.0 tok/s, ids equal. Receipts `lab/wavegroup/docs/receipts/2026-10-26-*`.
+
 The vibethinker gate is the exact-model arm (protocol amendment A1): llama.cpp CPU disagrees with an f64 forward of the
 same gguf on 12 of 64 p04 tokens, so a bar against it was unreachable; it stays as a reported control row. Commands:
 `bench/sparkq4k-ab.sh OUT` (q8 vs K-quant, three models, one job), `bench/sparkf32-ab.sh OUT` (bf16 vs f32 activations),
