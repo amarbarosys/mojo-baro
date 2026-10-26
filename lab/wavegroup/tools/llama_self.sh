@@ -9,7 +9,7 @@ mkdir -p .work
 srv=$HOME/Projects/imports/llama.cpp/build/bin/llama-server; M=$HOME/Models/llama-3.2-1b-instruct-q4_K_M/Llama-3.2-1B-Instruct-Q4_K_M.gguf
 for fa in off on; do
   port=$((20000 + RANDOM % 20000))
-  $srv -m $M -c 4096 -ngl 99 -fa $fa -np 1 --no-webui --host 127.0.0.1 --port $port > .work/llama_self_$fa.log 2>&1 &
+  $srv -m $M -c 16384 -ngl 99 -fa $fa -np 1 --no-webui --host 127.0.0.1 --port $port > .work/llama_self_$fa.log 2>&1 &
   pid=$!
   trap 'kill $pid 2>/dev/null || true' EXIT
   for _ in $(seq 240); do curl -sf localhost:$port/health >/dev/null && break; sleep 0.5; done

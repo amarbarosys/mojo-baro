@@ -8,7 +8,7 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   exec gpu-wait run --timeout 300 -- env LLAMA_CPP="$L" PORT="$PORT" "$0" "$@"
 fi
 ids=$("$L/llama-tokenize" -m "$M" -p "$P" --ids --log-disable 2>/dev/null | tail -1) || { echo "FAIL ref: tokenize"; exit 1; }
-"$L/llama-server" -m "$M" --port "$PORT" -ngl 99 -c 512 --log-disable >/dev/null 2>&1 &
+"$L/llama-server" -m "$M" --port "$PORT" -ngl 99 -c 16384 --log-disable >/dev/null 2>&1 &
 srv=$!
 trap 'kill $srv 2>/dev/null; wait $srv 2>/dev/null || true' EXIT
 for _ in $(seq 120); do curl -sf "localhost:$PORT/health" >/dev/null && break; sleep 0.5; done
