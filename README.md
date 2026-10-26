@@ -30,6 +30,7 @@ gpu-wait run --timeout 300 -- .work/decode MODEL.gguf "The capital of France is"
 The prompt is text or a comma separated id list. Text goes through the GGUF's own BPE tokenizer (mojo-baro
 `serve/tokenizer.mojo`, BOS added), and the output is printed as ids and then as text. Tokenizer gate (CPU):
 `test_tok MODEL.gguf tests/tok_corpus.txt tests/tok_ref.txt`, 9/9 lines equal to `llama-tokenize` ids and round trip.
+Text mode stops at the GGUF EOS id (checked every 32 tokens, so up to 31 extra are computed); id mode always runs N.
 Greedy only; context up to 512 tokens.
 
 ## Layout

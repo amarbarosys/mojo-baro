@@ -1,7 +1,8 @@
 # M4: Llama greedy decode. Prompt tokens 0..T-2 in one batched forward (unless "noprefill"), then one token per step;
 # KV cache paged as mojo-baro's attention expects, argmax on the host.
 # usage: decode MODEL.gguf IDS_CSV|TEXT N [noprefill][mega]   -> prints the N generated ids, comma separated (build -D WMMA_TB=1 -D WMMA_C_F16=0)
-# TEXT (anything but digits and commas) goes through the GGUF's own tokenizer (BOS added) and the output is also printed as text.
+# TEXT (anything but digits and commas) goes through the GGUF's own tokenizer (BOS added) and the output is also printed as text;
+# text mode stops at the GGUF's EOS id (checked every EOS_EVERY tokens: one copy + sync, ids stay on the device in between).
 from std.sys import argv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, HostBuffer
@@ -16,12 +17,20 @@ from tokenizer import Tokenizer
 
 comptime TMAX = 512
 comptime PAGES = TMAX // KVPAGE
+comptime EOS_EVERY = 32
 
 def gen_ids(tok_h: HostBuffer[DType.int32], at: Int, n: Int) -> List[Int]:
     var ids = List[Int]()
     for i in range(n):
         ids.append(Int(tok_h[at + i]))
     return ids^
+
+def eos_at(tok_h: HostBuffer[DType.int32], at: Int, n: Int, eos: Int) -> Int:
+    """Index of the first EOS among the n generated ids, n if none."""
+    for i in range(n):
+        if Int(tok_h[at + i]) == eos:
+            return i
+    return n
 
 def main() raises:
     var args = argv()
@@ -136,13 +145,23 @@ def main() raises:
         if t_first == 0:
             ctx.synchronize()
             t_first = Int(perf_counter_ns() - t0)
+        var done = pos + 2 - len(prompt) # tokens generated so far
+        if is_text and tk.eos_id >= 0 and done % EOS_EVERY == 0:
+            ctx.enqueue_copy(dst_buf=tok_h, src_buf=tok_d)
+            ctx.synchronize()
+            if eos_at(tok_h, len(prompt), done, tk.eos_id) < done:
+                break
     ctx.enqueue_copy(dst_buf=tok_h, src_buf=tok_d)
     ctx.synchronize()
     var dec_ms = Float64(Int(perf_counter_ns() - t0) - t_first) / 1e6
+    var n_run = n_gen
+    if is_text and tk.eos_id >= 0:
+        n_run = min(n_gen, ((eos_at(tok_h, len(prompt), n_gen, tk.eos_id) + EOS_EVERY) // EOS_EVERY) * EOS_EVERY) # tokens computed
+        n_gen = eos_at(tok_h, len(prompt), n_gen, tk.eos_id)
     var s = String()
     for i in range(n_gen):
         s += (String(",") if i else String()) + String(Int(tok_h[len(prompt) + i]))
     print(s)
     if is_text:
         print(tk.decode(gen_ids(tok_h, len(prompt), n_gen)))
-    print("prefill_ms", prefill_ms, "prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(n_gen - 1) / dec_ms * 1e3)
+    print("prefill_ms", prefill_ms, "prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(n_run - 1) / dec_ms * 1e3)
