@@ -18,6 +18,9 @@ the closure walk above stays harness-free:
   --run-env='BARO_MEGA=0 ...'      the env this model needs to run at all
   --run-pack-flags='--q4 ...'      how tools/engine-pack.py builds this model's pack
   --run-pack-tool=tools/engine-pack.mojo  the pack builder itself, so run mode needs no checkout
+       tools/gguf-embed.py SRC.gguf DST.gguf --gen-only=OUT   (bench/family-gate.sh OUT after a PASS)
+  writes only baro.gen.* (recipe log, profile) and baro.tune.* (flags, table, arch, spark commit), replacing
+  earlier ones; every other key, baro.kernel.* / baro.run.* included, is copied unchanged.
 """
 import fcntl
 import hashlib
@@ -185,6 +188,19 @@ def main():
         else:
             args.append(a)
     src, dst = Path(args[0]), Path(args[1])
+    gen = next((Path(a.split("=", 1)[1]) for a in args[2:] if a.startswith("--gen-only=")), None)
+    if gen is not None:
+        assert src.exists() and not dst.exists(), "dst must not exist"
+        assert "PASS family-gate" in (gen / "SUMMARY.txt").read_text(), f"{gen}/SUMMARY.txt has no PASS family-gate"
+        root = Path(__file__).resolve().parent.parent
+        sc = subprocess.run(["git", "-C", str(root), "log", "-1", "--format=%h", "--", "serve/spark.mojo", "kernels"],
+                            capture_output=True, text=True).stdout.strip()
+        kv = [("baro.gen.recipe", (gen / "recipe.log").read_text()), ("baro.gen.profile", (gen / "prof/profile.mojo").read_text()),
+              ("baro.tune.flags", (gen / "tune/flags").read_text().strip()), ("baro.tune.table", (gen / "tune/summary.txt").read_text()),
+              ("baro.tune.arch", "gfx1100"), ("baro.tune.commit", sc), ("baro.gen.gate", (gen / "SUMMARY.txt").read_text())]
+        added, dropped = rewrite(src, dst, kv, drop=("baro.gen.", "baro.tune.", PAD_KEY))
+        print(f"wrote {dst} (+{added} kv, dropped {dropped} earlier baro.gen.*/baro.tune.* kv)")
+        return
     kfiles = [Path(p) for p in args[2:]]
     assert src.exists() and not dst.exists(), "dst must not exist"
 

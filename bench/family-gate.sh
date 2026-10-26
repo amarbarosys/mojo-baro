@@ -21,8 +21,18 @@ HIP_VISIBLE_DEVICES= ~/Projects/imports/llama.cpp/build/bin/llama-eval-callback 
   || { grep FAIL "$out/recipe.log" | tee -a "$out/SUMMARY.txt"; fail recipe "$(tail -1 "$out/recipe.log")"; }
 grep -q "WARN" "$out/recipe.log" && fail recipe "$(grep WARN "$out/recipe.log")"
 echo "PASS recipe: $(grep '^recipe:' "$out/recipe.log")" | tee -a "$out/SUMMARY.txt"
-tools/tune-family.sh "$gguf" "$pack" "$out/prof" "$out/tune" > "$out/tune.log" 2>&1 || fail tune "$(grep -m1 FAIL "$out/tune.log")"
-echo "PASS tune: flags [$(cat "$out/tune/flags")]" | tee -a "$out/SUMMARY.txt"
+# a bake that passed this gate carries baro.tune.* (tools/gguf-embed.py --gen-only): same card and same spark/kernels
+# commit -> its flags, no search. The flags are data: only BARO_SP_* defines are accepted, and every gate below re-runs.
+kv() { gguf-kv "$gguf" 2>/dev/null | sed -n "s/^$1 *'\(.*\)'\$/\1/p"; }
+sc=$(git log -1 --format=%h -- serve/spark.mojo kernels)
+mkdir -p "$out/tune"
+if [ "$(kv baro.tune.arch)" = gfx1100 ] && [ "$(kv baro.tune.commit)" = "$sc" ] && kv baro.tune.flags | grep -qxE '( ?-DBARO_SP_[A-Z]+_S=[0-9]+)*'; then
+  kv baro.tune.flags > "$out/tune/flags"; echo "from bake: baro.tune.* (spark commit $sc)" > "$out/tune/summary.txt"
+  echo "PASS tune: flags [$(cat "$out/tune/flags")] from the bake, search skipped" | tee -a "$out/SUMMARY.txt"
+else
+  tools/tune-family.sh "$gguf" "$pack" "$out/prof" "$out/tune" > "$out/tune.log" 2>&1 || fail tune "$(grep -m1 FAIL "$out/tune.log")"
+  echo "PASS tune: flags [$(cat "$out/tune/flags")]" | tee -a "$out/SUMMARY.txt"
+fi
 DEFS="$(cat "$out/tune/flags")" gpu-wait run --vram 22 --timeout 3600 -- env DEFS="$(cat "$out/tune/flags")" bench/dense-run.sh "$gguf" "$pack" "$out/prof" "$out/dense" \
   > "$out/dense.log" 2>&1 || fail dense "$(grep -m1 FAIL "$out/dense/SUMMARY.txt" 2>/dev/null || tail -1 "$out/dense.log")"
 cat "$out/dense/SUMMARY.txt" >> "$out/SUMMARY.txt"
@@ -34,3 +44,6 @@ theirs=$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i ~ /avg_ts/) c = i; 
 echo "SPEED ours median $ours tok/s_gen (20 prompts) vs llama-bench tg64 $theirs = $(awk -v a="$ours" -v b="$theirs" 'BEGIN { printf "%.3fx", a / b }')" | tee -a "$out/SUMMARY.txt"
 if [ -n "${EXPLORE:-}" ]; then echo "UNVERIFIED: EXPLORE=1" | tee -a "$out/SUMMARY.txt"; exit 3; fi
 echo "PASS family-gate: $gguf" | tee -a "$out/SUMMARY.txt"
+# BAKE=DST.gguf: write the recipe, profile and tune result back (a new file, the source is untouched)
+[ -n "${BAKE:-}" ] && ./.venv/bin/python3 tools/gguf-embed.py "$gguf" "$BAKE" --gen-only="$out" | tee -a "$out/SUMMARY.txt"
+exit 0

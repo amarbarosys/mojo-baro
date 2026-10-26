@@ -45,6 +45,8 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   pids=()
   while read -r n defs; do build "$n" $defs & pids+=($!); done < "$out/arms.txt"
   for p in "${pids[@]}"; do wait "$p" || fail build "see $out/build.*.log"; done
+  { [ -x .work/baro-tokenize ] && ! ldd .work/baro-tokenize | grep -q "not found"; } \
+    || ./.venv/bin/mojo build tools/baro-tokenize.mojo -I . -I serve -o .work/baro-tokenize > "$out/build-tok.log" 2>&1 || fail build "baro-tokenize"
   for f in bench/mtp-prompts/p*.txt; do ./.work/baro-tokenize encode "$f" "$gguf" | tr -s '\n' ' ' > "$out/$(basename "$f" .txt).tokens"; done
   exec gpu-wait run --vram 22 --timeout 2400 -- "$0" "$@"
 fi
