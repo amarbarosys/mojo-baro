@@ -3,7 +3,8 @@
 # Teacher-forced agreement of two Ornith packs against llama.cpp's greedy ids (bench/llama-stint-protocol.md run 5).
 # One gpu-wait job: llama-server greedy 64 ids per prompt, then each pack forced on them. Exit 0 PASS, 1 FAIL/fault, 3 VOID.
 # PREFIX=FILE (run 9): the ids of FILE are prepended to every prompt, so each one crosses a batched prefill chunk; the bar
-# becomes candidate median >= control median - 1.0 AND min >= 85, and the logs must read back prefill rows > 0 on the
+# becomes candidate median >= control median - 1.0 AND candidate min >= control min - 1.0 (run 9 amendment: the
+# same-arm control reads 78.12 min with the prefix, P5b shape), and the logs must read back prefill rows > 0 on the
 # candidate and replay rows = N-1 on the control. CTL_ENV / CAND_ENV: extra K=V knobs for one arm (e.g. CTL_ENV=BARO_PREFILL=0).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -67,8 +68,8 @@ awk '
 read -r _ _ cmed _ cmin _ < <(grep '^control' "$out/summary.txt")
 read -r _ _ kmed _ kmin _ < <(grep '^candidate' "$out/summary.txt")
 if [ -n "${PREFIX:-}" ]; then
-  awk -v c="$cmed" -v m="$kmed" -v n="$kmin" 'BEGIN { exit !(m >= c - 1.0 && n >= 85.0) }' && { echo "PASS: candidate median $kmed min $kmin (control median $cmed, bar median >= control - 1.0, min >= 85.0)"; exit 0; }
-  echo "FAIL: candidate median $kmed min $kmin (control median $cmed, bar median >= control - 1.0, min >= 85.0)"; exit 1
+  awk -v c="$cmed" -v m="$kmed" -v n="$kmin" -v cn="$cmin" 'BEGIN { exit !(m >= c - 1.0 && n >= cn - 1.0) }' && { echo "PASS: candidate median $kmed min $kmin (control median $cmed min $cmin, bar median and min >= control - 1.0)"; exit 0; }
+  echo "FAIL: candidate median $kmed min $kmin (control median $cmed min $cmin, bar median and min >= control - 1.0)"; exit 1
 fi
 awk -v c="$cmed" 'BEGIN { exit !(c >= 95.0) }' || { echo "VOID: control median $cmed < 95.0"; exit 3; }
 awk -v m="$kmed" -v n="$kmin" 'BEGIN { exit !(m >= 95.0 && n >= 85.0) }' && { echo "PASS: candidate median $kmed min $kmin"; exit 0; }

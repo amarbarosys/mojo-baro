@@ -232,3 +232,9 @@ as a receipt only. Run 8 to run 9: 7.625 -> 0.288 s (26.5x) and 124.2 -> 5.04 s 
 min >= 85 was set on bare mtp prompts; with the 1024-token prefix the unchanged replay arm reads 78.12 on the same
 two prompts, so that half of the bar does not test the change (same shape as P5b). The candidate's per-prompt counts
 differ from the control on 4 of 20 prompts (+1, +1, +1, -1; 1178 vs 1177 of 1280).
+
+**Bar amendment (2026-10-26, after the data, stated as such).** The min half is replaced by a control-relative min:
+PASS iff candidate median >= control median - 1.0 AND candidate min >= control min - 1.0. Precedent: P5b's
+forced-agreement bar, amended to aggregate-vs-control when the unpatched base failed the same floor
+(`docs/CAPABILITIES.md`, `c24dd32`). Run 9 on the amended bar: median 93.75 >= 92.75, min 78.12 >= 77.12: **PASS**.
+The original min >= 85 result stays recorded above as FAIL. `bench/ornith-agree.sh` with PREFIX now applies the amended bar.
