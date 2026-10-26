@@ -99,7 +99,7 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
 | Qwen2.5-Coder-7B-Instruct | Q4_K_M | `qwen2`, spark.mojo | task PASS | | 2026-09-16 |
 | MiniCPM5-2B | Q4_K_M | `llama`, spark.mojo | 92.2 / 98.0 | 233.3 | 2026-10-19 |
 | vibethinker-1.5B | Q4_K_M | `qwen2`, spark.mojo | 100 / 100 against an f64 forward of the same GGUF | 385.8 | 2026-10-19 |
-| Llama-3.2-1B-Instruct | Q4_K_M | `llama`, spark.mojo | 95.3 min (range 95.3 to 100) | 451 to 458 | 2026-09 |
+| Llama-3.2-1B-Instruct | Q4_K_M | `llama`, spark.mojo | 95.3 min (range 95.3 to 100), before the rope_freqs fix | 558.3 to 560.4 (21-prompt medians) | 2026-10-26 |
 | lily-cybersecurity-7b | Q6_K | `llama` (Mistral), spark.mojo | 96.9 min (range 96.9 to 100) | 94.1 to 95.0 | 2026-09 |
 | granite-4.2-3b | BF16 | `granite`, spark.mojo | 98.4 min (range 98.4 to 100) | 164.5 to 169.0 | 2026-09 |
 | Spark-X2.5-4B | Q8_0 | `spark2_5`, spark.mojo | no agreement run on record | | |
@@ -112,6 +112,12 @@ Fifteen models across six architectures. Agreement is teacher-forced, over
   82.8 / 91.4 against its bf16 on the same prompts.
 - The 27B models fit in 24 GB with the embedding table in host RAM (17.0 GB
   peak VRAM); context stays at 1088 to 2176 tokens.
+- spark.mojo, 2026-10-26: prompt prefill runs batched (128-row chunks, dequant + WMMA GEMM), 10 to 16x
+  faster on 350-token prompts, generated ids identical to token-by-token on all six spark models in
+  `~/Models`; fused gate/up and split-K QKV GEMVs (+4.2%, +2.5% decode on Llama 1B); `rope_freqs` is applied
+  (Llama 3.x was rotating at the wrong frequencies): Llama 1B greedy ids now equal wavegroup's on 21/21 prompts
+  and llama.cpp's on 13/21. Agreement for the Llama row has not been re-run since that fix. Receipts:
+  wavegroup `docs/receipts/2026-10-26-*`.
 - Rows dated 2026-09 have not been re-measured since; `bench/quick-speed.sh`
   on 2026-10-21 put the dense Q4_0 arm at the same 1.34x ratio.
 
