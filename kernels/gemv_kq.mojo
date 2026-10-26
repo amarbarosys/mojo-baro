@@ -2,7 +2,9 @@ from std.math import fma, tanh
 from bexp import exp
 from max.gpu import block_idx, lane_id, thread_idx, WARP_SIZE
 from max.gpu.primitives import warp
-from layout import TileTensor, TensorLayout
+from max.gpu.memory import AddressSpace
+from max.gpu.sync import barrier
+from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from matmul_skinny import ROW_WAVES
 from q4x_kernels import KS16, q4k_s16, q6k_s16, UP
 from moe import Q4K_BYTES, Q6K_BYTES
@@ -40,6 +42,21 @@ def kq_lane_part[GT: Int, ADT: DType, XL: TensorLayout](X: TileTensor[ADT, XL, M
         var x = rebind[SIMD[ADT, 16]](Xv[0, (b * 256 + r[3]) // 16]).cast[f32]()
         acc = fma(v, x, acc)
         b += 2
+    return acc
+
+
+@always_inline
+def kq_lane_part_s[GT: Int, S: Int, ADT: DType, XL: TensorLayout](X: TileTensor[ADT, XL, MutAnyOrigin], w: UP, rb: Int, k: Int, wave: Int, lane: Int) -> SIMD[f32, 16]:
+    """kq_lane_part over every S-th superblock pair, starting at this wave's share (split-K)."""
+    comptime assert X.flat_rank == 2
+    var Xv = X.vectorize[1, 16]()
+    var acc = SIMD[f32, 16](0)
+    var b = (wave % S) * 2 + lane // 16
+    while b < k // 256:
+        var r = kq_lane16[GT](w, rb + b * kq_bytes[GT](), lane % 16)
+        var v = fma(r[0].cast[f32](), SIMD[f32, 16](r[1]), SIMD[f32, 16](-r[2]))
+        acc = fma(v, rebind[SIMD[ADT, 16]](Xv[0, (b * 256 + r[3]) // 16]).cast[f32](), acc)
+        b += 2 * S
     return acc
 
 
@@ -126,3 +143,34 @@ def amar_gemv_kq_gateup[
         else:
             a = g / (1 + exp(-g))
         Ob[row] = rebind[Ob.ElementType]((a * u).cast[ADT]())
+
+
+
+def amar_gemv_kq_splitk[
+    GTA: Int, GTB: Int, S: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16
+](
+    A: TileTensor[ADT, ALayout, MutAnyOrigin], W: UP, C: TileTensor[f32, CLayout, MutAnyOrigin], Ob: TileTensor[ADT, BLayout, MutAnyOrigin],
+    n: Int32, k_dim: Int32, split: Int32, offb: Int32,
+):
+    """amar_gemv_kq with S waves per row (wavegroup's gemv_split): more blocks for narrow outputs such as QKV.
+    Block = ROW_WAVES waves = ROW_WAVES/S rows; partials meet in LDS in wave order, so the sum is deterministic."""
+    comptime assert ROW_WAVES % S == 0
+    var K = Int(k_dim)
+    var wave = Int(thread_idx.x) // WARP_SIZE
+    var lane = Int(lane_id())
+    var row = Int(block_idx.x) * (ROW_WAVES // S) + wave // S
+    var acc = SIMD[f32, 16](0)
+    if row < Int(split):
+        acc = kq_lane_part_s[GTA, S, ADT](A, W, row * (K // 256) * kq_bytes[GTA](), K, wave, lane)
+    elif row < Int(n):
+        acc = kq_lane_part_s[GTB, S, ADT](A, W, Int(offb) + (row - Int(split)) * (K // 256) * kq_bytes[GTB](), K, wave, lane)
+    var part = stack_allocation[f32, address_space=AddressSpace.SHARED](row_major[ROW_WAVES]())
+    var total = kq_wave_sum(kq_tree16(acc))
+    if lane == 0:
+        part[wave] = rebind[part.ElementType](total)
+    barrier()
+    if wave % S == 0 and lane == 0 and row < Int(n):
+        var sum: Float32 = 0
+        comptime for i in range(S):
+            sum += rebind[Scalar[f32]](part[wave + i])
+        gemv_epi[EPI, ODT=ADT](C, Ob, row, sum)

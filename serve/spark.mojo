@@ -19,7 +19,7 @@ from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
 from grammar.automaton import Bitset
 from grammar.matcher import Matcher
-from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, GT_Q4K, GT_Q6K
+from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, amar_gemv_kq_splitk, GT_Q4K, GT_Q6K
 from moe import Q4K_BYTES, Q6K_BYTES
 from spark_kernels import (
     amar_embed_lookup_f32, amar_gemv_q8, amar_argmax_part, amar_argmax_final, amar_rope_kv_append, amar_attn_decode_swa_gated, amar_rope_plain, amar_bias_add,
@@ -247,7 +247,7 @@ def load_pack(ctx: DeviceContext, packdir: String, mut off: List[Int], mut kq: L
 
 
 def gemv[
-    EPI: Int, AL: TensorLayout, QL: TensorLayout, SL: TensorLayout, CL: TensorLayout, BL: TensorLayout
+    EPI: Int, AL: TensorLayout, QL: TensorLayout, SL: TensorLayout, CL: TensorLayout, BL: TensorLayout, S: Int = 1
 ](
     ctx: DeviceContext, A: TileTensor[ADT, AL, MutAnyOrigin], wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], e: Int,
     n: Int, k: Int, ql: QL, sl: SL, C: TileTensor[f32, CL, MutAnyOrigin], Ob: TileTensor[ADT, BL, MutAnyOrigin],
@@ -261,6 +261,17 @@ def gemv[
     var w = wbuf.unsafe_ptr().unsafe_offset(off[e])
     var split = Int32(kq[3 * e + 2] // k)
     var offb = Int32(kq_bytes(ta, kq[3 * e + 2]))
+    comptime if S > 1:
+        var gs = ceildiv(n * S, ROW_WAVES)
+        if ta == GT_Q4K and tb == GT_Q4K:
+            ctx.enqueue_function[amar_gemv_kq_splitk[GT_Q4K, GT_Q4K, S, EPI, AL, CL, BL, ADT]](A, w, C, Ob, Int32(n), Int32(k), split, offb, grid_dim=gs, block_dim=ROW_THREADS)
+            return
+        if ta == GT_Q4K and tb == GT_Q6K:
+            ctx.enqueue_function[amar_gemv_kq_splitk[GT_Q4K, GT_Q6K, S, EPI, AL, CL, BL, ADT]](A, w, C, Ob, Int32(n), Int32(k), split, offb, grid_dim=gs, block_dim=ROW_THREADS)
+            return
+        if ta == GT_Q6K and tb == GT_Q6K:
+            ctx.enqueue_function[amar_gemv_kq_splitk[GT_Q6K, GT_Q6K, S, EPI, AL, CL, BL, ADT]](A, w, C, Ob, Int32(n), Int32(k), split, offb, grid_dim=gs, block_dim=ROW_THREADS)
+            return
     if ta == GT_Q4K and tb == GT_Q4K:
         ctx.enqueue_function[amar_gemv_kq[GT_Q4K, GT_Q4K, EPI, AL, CL, BL, ADT]](A, w, C, Ob, Int32(n), Int32(k), split, offb, grid_dim=g, block_dim=ROW_THREADS)
     elif ta == GT_Q6K and tb == GT_Q6K:
@@ -699,7 +710,7 @@ def main() raises:
                 var AttnNorm = wf(ctx, wbuf, off[e], H, h_l)
                 var FfnNorm = wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l)
                 ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
-                gemv[0](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy)
+                gemv[0, S=4](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy) # split-K: QKV is narrow
                 comptime if QKV_BIAS:
                     var QkvBias = wf(ctx, wbuf, off[e + OFF_QKV_BIAS], QKV, qkv1_l)
                     ctx.enqueue_function[k_bias](Qkv1, QkvBias, Int32(QKV), grid_dim=ceildiv(QKV, 256), block_dim=256)
