@@ -15,11 +15,11 @@ eng=$1 out=$2; shift 2
 [ $# -ge 1 ] || { echo "usage: bench/llama-stint.sh ENGINE OUTDIR LLAMA_SERVER [...]" >&2; exit 2; }
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   # gpu-wait carries no PATH: rocm-smi (the clock probe's sampler) lives in /opt/rocm/bin
-  exec gpu-wait run --vram 22 --priority 50 --timeout 2400 -- env PATH=/opt/rocm/bin:/usr/bin:/bin LS_N="${LS_N:-}" \
+  exec gpu-wait run --vram 22 --priority 50 --timeout 2400 -- env PATH=/opt/rocm/bin:/usr/bin:/bin LS_N="${LS_N:-}" LS_GGUF="${LS_GGUF:-}" LS_PACK="${LS_PACK:-}" \
     bench/clock-probe.sh "$0" "$eng" "$out" "$@"
 fi
 model=${LS_GGUF:-$HOME/Models/qwythos-9b-claude-mythos-5-1m-mtp-bf16/Qwythos-9B-Claude-Mythos-5-1M-MTP-Q4_0-pure.gguf}
-pack=$(readlink -f .work/engine-pack-q4)
+pack=$(readlink -f "${LS_PACK:-.work/engine-pack-q4}")
 mkdir -p "$out"
 {
   echo "engine=$eng sha=$(sha256sum "$eng" | cut -c1-16) pack=$pack source=$(grep -o '"source": "[^"]*"' "$pack/identity.json")"
@@ -32,7 +32,7 @@ ours() { # label prompt-files...
   local l=$1; shift
   for tf in "$@"; do
     p=$(basename "$tf" .tokens)
-    env BARO_PROMPT="$tf" BARO_PACK="$pack" BARO_SPEC=0 "$eng" > "$out/$p.$l.log" 2>&1 \
+    env BARO_PROMPT="$tf" BARO_PACK="$pack" BARO_SPEC=0 BARO_TMAX=16384 "$eng" > "$out/$p.$l.log" 2>&1 \
       || { echo "FAIL $l $p: engine exit $?, $out/$p.$l.log"; exit 1; }
     t=$(grep -oE 'tok/s_gen: [0-9.]+' "$out/$p.$l.log" | cut -d' ' -f2)
     f=$(grep -oE 'mega fail word: [0-9]+' "$out/$p.$l.log" | grep -oE '[0-9]+$' || echo -)
@@ -45,7 +45,7 @@ ours() { # label prompt-files...
 llama() { # label server
   local l=$1 srv=$2 port=$((20000 + RANDOM % 20000)) d=$out/$1 pid
   mkdir -p "$d"
-  cfg=(-m "$model" -c 4096 -ngl 99 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -t 8 -np 1 --no-webui --host 127.0.0.1)
+  cfg=(-m "$model" -c 16384 -ngl 99 -fa on -ctk f16 -ctv f16 -b 2048 -ub 512 -t 8 -np 1 --no-webui --host 127.0.0.1)
   up() { for _ in $(seq 1 240); do curl -sf "localhost:$1/health" > /dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
   # read-back load at -lv 4: this llama.cpp keeps the load lines (offload, flash_attn, KV) out of the default
   # verbosity 3, and the timed server keeps the default so debug logging is not in its decode

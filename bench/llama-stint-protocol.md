@@ -60,3 +60,15 @@ GGUF; both servers offloaded 34/34, flash_attn enabled, K/V f16; sclk median 300
 - llama.cpp did not get faster between 1744c6bde and today's master on this model and config; the move from 1.19x
   (2026-09-06) to 1.34x is our engine (130.7 -> 148.89).
 - Same 64 ids: 5/20 for both builds, information only.
+
+## Run 3: q8 (preregistered 2026-10-26, before any run)
+Why: the README's q8 row (68.8 vs 74.1, 0.94x, 2026-09-04) is the oldest row llama.cpp wins and was never a
+same-stint ratio.
+- Weights: `Qwythos-9B-Claude-Mythos-5-1M-MTP-Q8_0.gguf`, made with llama.cpp `convert_hf_to_gguf.py --outtype q8_0`
+  from the bf16 HF checkpoint; both sides read this file (`LS_GGUF`).
+- ours: `serve/engine.mojo` at HEAD, pack `tools/engine-pack.mojo GGUF OUT --q8` (`LS_PACK`), checked through its
+  identity.json; `BARO_TMAX=16384` (16K floor) read back from the engine log.
+- llama1: the existing `~/Projects/imports/llama.cpp` build, fast config as above, `-c 16384` (16K floor).
+- n_predict 64 with ignore_eos: fixed-length decode timing, the `bench/min16k.sh` fixed-ids class.
+- Frozen predictions: ours **66 - 90** tok/s_gen; llama1 **70 - 82** tok/s; ours / llama1 **0.85 - 1.15**;
+  drift **0.98 - 1.02**.
