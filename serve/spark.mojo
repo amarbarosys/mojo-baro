@@ -26,7 +26,7 @@ from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, amar_gemv_kq_splitk, GT_Q
 from moe import Q4K_BYTES, Q6K_BYTES
 from spark_kernels import (
     amar_embed_lookup_f32, amar_gemv_q8, amar_argmax_part, amar_argmax_final, amar_rope_kv_append, amar_attn_decode_swa_gated, amar_rope_plain, amar_bias_add,
-    amar_trace_sum,
+    amar_trace_sum, amar_attn_split_part, amar_attn_split_merge, att_span_len, ATT_NSMAX,
 )
 from profile import (
     H, FFN, VOCAB, N_LAYERS, NQH, NKVH, HD, NORM_EPS, NROT_FULL, BASE_FULL, NROT_SWA, BASE_SWA,
@@ -134,6 +134,8 @@ comptime k_rope_swa = amar_rope_plain[NROT_SWA, type_of(q_l), NEOX=ROPE_NEOX]
 comptime k_kv_full = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_kv_swa = amar_rope_kv_append[NROT_SWA, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX]
 comptime k_att = amar_attn_decode_swa_gated[type_of(q_l), type_of(cache_l), type_of(gate_l), type_of(aob2_l), N_LAYERS, HD, NQH, NKVH, HAS_GATE=HAS_GATE, ODT=ADT]
+comptime k_att_sp = amar_attn_split_part[type_of(q_l), type_of(cache_l), N_LAYERS, HD, NQH, NKVH]
+comptime k_att_mg = amar_attn_split_merge[type_of(gate_l), type_of(aob2_l), HD, HAS_GATE=HAS_GATE, ODT=ADT]
 comptime k_argmax = amar_argmax_part[AM_NB, type_of(v1_l), type_of(amv_l), type_of(amv_l)]
 comptime k_argmax_final = amar_argmax_final[AM_NB, type_of(amv_l), type_of(amv_l), type_of(toks_l)]
 # Item 2, briefs/2026-09-16-sampling-all-models-lane.md: amar_sample_row at
@@ -619,6 +621,9 @@ def main() raises:
     var trace_d = ctx.enqueue_create_buffer[DType.uint32](trace_n)
     var trace_h = ctx.enqueue_create_host_buffer[DType.uint32](trace_n)
     var trace_dir = getenv("BARO_TRACE_SUM_DIR", "")
+    var att_split = getenv("BARO_ATT_SPLIT", "0") == "1"
+    var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
+    var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
     var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0"
     var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes() if pf_on else 1)
     ctx.synchronize()
@@ -881,7 +886,14 @@ def main() raises:
                     ctx.enqueue_function[k_kv_full](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), ffp, grid_dim=(NKVH, 2), block_dim=HD)
                 comptime if HAS_GATE:
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_GATE, NQH, H, q_gate, s_gate, Gate, Dummy)
-                ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(SWA_WIN if swa else 0), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
+                var win = SWA_WIN if swa else 0
+                if att_split:
+                    var span = att_span_len(pos + 1, win)
+                    var ns = ceildiv(min(pos + 1, win) if win > 0 else pos + 1, span)
+                    ctx.enqueue_function[k_att_sp](Q, Kc, Vc, att_pgp, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), Int32(span), ATTN_SCALE, Int32(i), grid_dim=(NQH, ns), block_dim=HD)
+                    ctx.enqueue_function[k_att_mg](att_pgp, Gate, AoB2, Int32(ns), grid_dim=NQH, block_dim=HD)
+                else:
+                    ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
                 gemv[1](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)

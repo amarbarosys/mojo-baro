@@ -222,6 +222,82 @@ def amar_attn_decode_swa_gated[
             O[qrow, tid] = rebind[O.ElementType](o.cast[ODT]())
 
 
+comptime ATT_NSMAX = 64
+
+
+def att_span_len(t_len: Int, win: Int) -> Int:
+    """Tokens per span for the split decode attention: 32, more when the context needs over ATT_NSMAX spans."""
+    var n = min(t_len, win) if win > 0 else t_len
+    return max(32, (n + ATT_NSMAX * 32 - 1) // (ATT_NSMAX * 32) * 32)
+
+
+def amar_attn_split_part[
+    QLayout: TensorLayout, KLayout: TensorLayout, NAT: Int, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH
+](
+    Q: TileTensor[f32, QLayout, MutAnyOrigin],
+    Kc: TileTensor[KVT, KLayout, MutAnyOrigin],
+    Vc: TileTensor[KVT, KLayout, MutAnyOrigin],
+    pg: Pointer[Float32, MutAnyOrigin],
+    tab: MutPointer[Scalar[DType.int32], MutAnyOrigin],
+    t_len: Int32,
+    win: Int32,
+    span: Int32,
+    scale: Float32,
+    att_i: Int32,
+):
+    """Decode attention split over the context: grid (NQH, spans), block HD; leaves (m, l, o[HD]) per (head, span) in pg."""
+    comptime assert Q.flat_rank == 2 and Kc.flat_rank == 1
+    var h = Int(block_idx.x)
+    var sp = Int(block_idx.y)
+    var tid = Int(thread_idx.x)
+    var T = Int(t_len)
+    var t_lo = 0
+    if Int(win) > 0 and T > Int(win):
+        t_lo = T - Int(win)
+    var a = t_lo + sp * Int(span)
+    var qs = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[HD_]())
+    var scores = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[HD_]())
+    var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[HD_ // WARP_SIZE]())
+    var res = attn_head_span[NAT=NAT, HD_=HD_, NKVH_=NKVH_](Q, Kc, Vc, tab, qs, scores, red, h, h // (NQH_ // NKVH_), a, min(T, a + Int(span)),
+        tid, Int(lane_id()), scale, Int(att_i))
+    var p = (h * ATT_NSMAX + sp) * (HD_ + 2)
+    if tid == 0:
+        pg[p] = res[0]
+        pg[p + 1] = res[1]
+    if tid < HD_:
+        pg[p + 2 + tid] = res[2]
+
+
+def amar_attn_split_merge[
+    GLayout: TensorLayout, OLayout: TensorLayout, HD_: Int = HD, HAS_GATE: Bool = True, ODT: DType = DType.bfloat16
+](
+    pg: Pointer[Float32, MutAnyOrigin],
+    Gate: TileTensor[f32, GLayout, MutAnyOrigin],
+    O: TileTensor[ODT, OLayout, MutAnyOrigin],
+    ns: Int32,
+):
+    """grid NQH, block HD: o = sum_s e^(m_s - M) o_s / sum_s e^(m_s - M) l_s, then the gate and the output cast."""
+    comptime assert Gate.flat_rank == 1 and O.flat_rank == 2
+    var h = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var m = Float32(-3.4e38)
+    for s in range(Int(ns)):
+        m = max(m, pg[(h * ATT_NSMAX + s) * (HD_ + 2)])
+    var l: Float32 = 0
+    var o: Float32 = 0
+    for s in range(Int(ns)):
+        var p = (h * ATT_NSMAX + s) * (HD_ + 2)
+        var e = exp(pg[p] - m)
+        l += e * pg[p + 1]
+        o += e * pg[p + 2 + tid]
+    o = o * (1 / l)
+    comptime if HAS_GATE:
+        var g = rebind[Scalar[f32]](Gate[h])
+        O[h, tid] = rebind[O.ElementType]((o * (1 / (1 + exp(-g)))).cast[ODT]())
+    else:
+        O[h, tid] = rebind[O.ElementType](o.cast[ODT]())
+
+
 def amar_argmax_part[
     NB: Int, XLayout: TensorLayout, VLayout: TensorLayout, ILayout: TensorLayout
 ](
