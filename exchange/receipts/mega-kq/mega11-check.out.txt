@@ -1,0 +1,23 @@
+eng=419bcb5c75ba4420 pack=/home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq load=7.31 5.97 6.77
+p01-water launch tok/s_gen: 93.75886286346082 mega tok/s_gen: 99.49760563434158
+p02-python-fib launch tok/s_gen: 96.39864589525973 mega tok/s_gen: 99.24329773739316
+p03-story launch tok/s_gen: 96.54942855504277 mega tok/s_gen: 99.13667144392649
+p04-list-planets launch tok/s_gen: 96.9006481499782 mega tok/s_gen: 99.52309307865211
+p05-math launch tok/s_gen: 96.87906550883983 mega tok/s_gen: 99.36464448290731
+p06-translate launch tok/s_gen: 96.57613695725037 mega tok/s_gen: 99.23266717729801
+p07-json launch tok/s_gen: 97.33943948684464 mega tok/s_gen: 99.9136343372927
+p08-sql launch tok/s_gen: 97.1460576142181 mega tok/s_gen: 99.53839401569867
+p09-explain-gpu launch tok/s_gen: 97.15654499753566 mega tok/s_gen: 99.56174452992724
+p10-recipe launch tok/s_gen: 97.24833670226785 mega tok/s_gen: 100.01616674019654
+p11-email launch tok/s_gen: 93.33925062698198 mega tok/s_gen: 99.8432095518268
+p12-rust launch tok/s_gen: 96.77421094098722 mega tok/s_gen: 99.21463427824355
+p13-haiku launch tok/s_gen: 96.85908153185295 mega tok/s_gen: 99.91774628386275
+p14-history launch tok/s_gen: 98.10658740044754 mega tok/s_gen: 100.01414469885479
+p15-bash launch tok/s_gen: 96.78941386956566 mega tok/s_gen: 99.64573852140168
+p16-chat launch tok/s_gen: 96.91872422861896 mega tok/s_gen: 99.8956418770922
+p17-summarize launch tok/s_gen: 96.65487451627496 mega tok/s_gen: 98.99115287783543
+p18-regex launch tok/s_gen: 97.55503423246412 mega tok/s_gen: 100.01012388196897
+p19-numbers launch tok/s_gen: 96.39804924868002 mega tok/s_gen: 99.0891419368676
+p20-dialog launch tok/s_gen: 97.33777432757083 mega tok/s_gen: 99.75885418854912
+M: generated ids equal 20/20
+PASS M
