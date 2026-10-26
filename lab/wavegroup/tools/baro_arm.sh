@@ -9,5 +9,8 @@ d=$(mktemp -d "$(dirname "$0")/../.work/baro-arm/p.XXXX")
 trap 'rm -rf "$d"' EXIT
 echo "$2" | tr ',' ' ' > "$d/prompt.tokens"
 log=$(BARO_PROMPT="$d/prompt.tokens" BARO_MEGA=0 BARO_SPEC=0 "$BARO_ENGINE" 2>&1) || { echo "FAIL baro_arm: engine"; echo "$log" | tail -3; exit 1; }
-echo "$log" | grep -oP '^generated: \K.*' | xargs | tr ' ' ','
-echo "decode_tok_s $(echo "$log" | grep -oP 'tok/s_gen: \K[0-9.]+')"
+ids=$(echo "$log" | grep -oP '^generated: \K.*' || true)
+ts=$(echo "$log" | grep -oP 'tok/s_gen: \K[0-9.]+' || true)
+[ -n "$ids" ] && [ -n "$ts" ] || { echo "FAIL baro_arm: no generated ids or tok/s_gen"; echo "$log" | tail -3; exit 1; }
+echo "$ids" | xargs | tr ' ' ','
+echo "decode_tok_s $ts"
