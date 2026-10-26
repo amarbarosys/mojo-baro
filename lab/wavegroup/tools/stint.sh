@@ -64,4 +64,10 @@ if open(f"{d}/alt.txt").read().strip():
     a = rd("alt")
     print(f"alt median {st.median(a.values()):.1f} tok/s, ours/alt ratio median {st.median(o[k] / a[k] for k in a):.3f}, alt/llama.cpp {st.median(a[k] / l[k] for k in a):.3f}")
 print(f"ids equal to llama.cpp: {sum(n == 64 for n in same)}/{len(same)} prompts all 64; matching prefix per prompt {same}")
+if open(f"{d}/alt.txt").read().strip():
+    pre = lambda a, b: next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    ids = lambda k, l: open(f"{d}/{k}.{l}.log").readline().strip().split(",")
+    al = [pre(ids(k, "alt"), open(f"{d}/{k}.llama.ids").read().strip().split(",")) for k in sorted(o)]
+    ao = [pre(ids(k, "alt"), ids(k, "ours")) for k in sorted(o)]
+    print(f"alt ids equal to llama.cpp: {sum(n == 64 for n in al)}/{len(al)} all 64; alt ids equal to ours: {sum(n == 64 for n in ao)}/{len(ao)} all 64, prefix {ao}")
 PY

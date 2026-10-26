@@ -1,4 +1,4 @@
-# Persistent decode: one dispatch per token. G=96 blocks x 256 threads walk every layer with bounded grid barriers between
+# Persistent decode: one dispatch per token. MG blocks (default 192) x 256 threads walk every layer with bounded grid barriers between
 # phases (skill persistent-kernel-gfx11). Every block recomputes the rms scale (same order as amar_rmsnorm_cast) and each
 # GEMV wave applies x * scale * gamma while it streams its row, so no normed vector is shared; rows are wave-strided;
 # attention is split over (q head, 32-token span) tasks plus a merge; gate and up of a row share a wave; the lm head ends in a per-block
