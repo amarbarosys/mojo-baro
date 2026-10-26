@@ -40,6 +40,11 @@ def main() raises:
     run(300)
     var ms = Float64(perf_counter_ns() - t0) / 1e6 / 300
 
+    def one() raises {ctx, ad, bd, cd}:
+        ctx.enqueue_function[tg_wmma_gemm](ad.unsafe_ptr(), bd.unsafe_ptr(), cd.unsafe_ptr(), grid_dim=GRID, block_dim=NT)
+
+    var dev_ms = Float64(ctx.execution_time(one, 300)) / 1e6 / 300 # device timer: no host enqueue time
+
     ctx.enqueue_copy(dst_buf=ch, src_buf=cd)
     ctx.synchronize()
     var worst = 0.0
@@ -55,6 +60,6 @@ def main() raises:
         ctx.enqueue_function[empty](grid_dim=1, block_dim=32)
     ctx.synchronize()
     var lps = 1e13 / Float64(perf_counter_ns() - l0)
-    print("m", M, "n", N, "k", K, "tb", TB, "ms", ms, "tflops", Float64(2 * M * N * K) / ms / 1e9, "max_rel_err", worst, "launches_per_s", lps)
+    print("m", M, "n", N, "k", K, "tb", TB, "ms", ms, "tflops", Float64(2 * M * N * K) / ms / 1e9, "dev_ms", dev_ms, "dev_tflops", Float64(2 * M * N * K) / dev_ms / 1e9, "max_rel_err", worst, "launches_per_s", lps)
     if worst >= 1e-2:
         raise Error("FAIL gemm: max_rel_err " + String(worst))
