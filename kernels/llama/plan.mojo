@@ -1,6 +1,6 @@
 # Arena planner: every intermediate gets an offset in one buffer by liveness. Greedy interval colouring, largest first:
 # place each buffer at the lowest 256-byte-aligned offset that overlaps no already placed buffer whose steps overlap its own.
-from std.collections import List
+from std.collections import Dict, List
 
 @fieldwise_init
 struct Buf(Copyable, Movable):
@@ -9,6 +9,22 @@ struct Buf(Copyable, Movable):
     var first: Int # first step that writes it
     var last: Int  # last step that reads it
     var off: Int
+
+def from_steps(sizes: Dict[String, Int], steps: List[List[String]]) raises -> List[Buf]:
+    """Lifetimes from the step list (first and last step naming each buffer), never typed by hand."""
+    var out = List[Buf]()
+    for e in sizes.items():
+        var first = -1
+        var last = -1
+        for s in range(len(steps)):
+            if e.key in steps[s]:
+                last = s
+                if first < 0:
+                    first = s
+        if first < 0:
+            raise Error("plan: " + e.key + " is in no step")
+        out.append(Buf(e.key, e.value, first, last, 0))
+    return out^
 
 def plan(mut bufs: List[Buf]) -> Int:
     """Fills each off; returns the arena size (peak bytes)."""

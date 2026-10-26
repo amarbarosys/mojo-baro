@@ -14,6 +14,7 @@ from q4x_kernels import UP
 from rope import wg_rope_norm
 from weights import Weights
 from plan import Buf, plan
+from prefill import prefill
 from model import H, FFN, VOCAB, HD, NQH, NKVH, N_LAYERS, QF, KV
 
 comptime f32 = DType.float32
@@ -95,11 +96,23 @@ def main() raises:
     var Vc = TileTensor(vc, cache_l)
     var emb = UP(unsafe_from_address=w.addr("token_embd.weight"))
 
-    var tok = prompt[0]
     var out = List[Int]()
     var t0 = perf_counter_ns()
+    var start = 0
+    if len(prompt) > 1 and not (len(args) > 4 and String(args[4]) == "noprefill"): # tokens 0..T-2 at once; decode runs the last
+        var head = List[Int]()
+        for i in range(len(prompt) - 1):
+            head.append(prompt[i])
+        var tp = Pointer[Int32, MutAnyOrigin](unsafe_from_address=Int(tab.unsafe_ptr()))
+        if len(head) <= 128:
+            prefill[128](ctx, w, head, Kc, Vc, tp, eps)
+        elif len(head) <= TMAX:
+            prefill[TMAX](ctx, w, head, Kc, Vc, tp, eps)
+        start = len(head)
+    var prefill_ms = Float64(perf_counter_ns() - t0) / 1e6
+    var tok = prompt[start]
     var t_first = 0
-    for pos in range(len(prompt) + n_gen - 1):
+    for pos in range(start, len(prompt) + n_gen - 1):
         if pos >= TMAX:
             raise Error("decode: context over " + String(TMAX))
         ctx.enqueue_function[wg_embed_q6k[type_of(X).LayoutType]](emb, X, Int32(tok), grid_dim=H // 256, block_dim=256)
@@ -140,4 +153,4 @@ def main() raises:
         s += (String(",") if i else String()) + String(out[i])
     print(s)
     var dec_ms = Float64(Int(perf_counter_ns() - t0) - t_first) / 1e6
-    print("prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(len(out) - 1) / dec_ms * 1e3)
+    print("prefill_ms", prefill_ms, "prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(len(out) - 1) / dec_ms * 1e3)
