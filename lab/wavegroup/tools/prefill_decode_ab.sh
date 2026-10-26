@@ -23,8 +23,9 @@ for f in tests/prompts/*.ids; do
     echo "$log" > "$out/$p.g$g.$n.log"
     pf=$(echo "$log" | grep -oP 'prefill_s: \K[0-9.e-]+' || true)
     ts=$(echo "$log" | grep -oP 'tok/s_gen: \K[0-9.]+' || true)
-    ids=$(echo "$log" | grep -oP '^generated: \K.*' | md5sum | cut -c1-8)
-    [ -n "$ts" ] && [ -n "$pf" ] || { echo "FAIL run $p $n g$g: no tok/s_gen or prefill_s"; exit 1; }
+    gen=$(echo "$log" | grep -oP '^generated: \K.*' || true)
+    [ -n "$ts" ] && [ -n "$pf" ] && [ -n "$gen" ] || { echo "FAIL run $p $n g$g: no tok/s_gen, prefill_s or generated ids"; exit 1; }
+    ids=$(echo "$gen" | md5sum | cut -c1-8)
     echo "$p g$g $n tok_s $ts prefill_s $pf ids $ids" | tee -a "$out/runs.txt"
   done; done
 done
