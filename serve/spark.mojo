@@ -19,6 +19,9 @@ from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
 from grammar.automaton import Bitset
 from grammar.matcher import Matcher
+from matmul_wmma_pipe import amar_matmul_wmma_pipe
+from q4x_kernels import UP
+from prefill_rows import pf_dequant_kq, pf_dequant_q8, pf_cast16, pf_qkv_split, pf_add, pf_act_mul
 from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, amar_gemv_kq_splitk, GT_Q4K, GT_Q6K
 from moe import Q4K_BYTES, Q6K_BYTES
 from spark_kernels import (
@@ -35,6 +38,7 @@ from gguf_reader import GGUFModel
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
+comptime f16 = DType.float16
 comptime QDIM = NQH * HD
 comptime KVDIM = NKVH * HD
 comptime QKV = QDIM + 2 * KVDIM
@@ -102,6 +106,24 @@ comptime q_down = row_major[H, FFN]()
 comptime s_down = row_major[H, FFN // 32]()
 comptime q_out = row_major[VOCAB, H]()
 comptime s_out = row_major[VOCAB, H // 32]()
+
+# Batched prefill (wavegroup's T-row forward): PT prompt rows per chunk, GEMMs on f16-dequantised weights.
+# Needs -D WMMA_TB=1 -D WMMA_C_F16=0 (B as stored [N, K], f32 C). BARO_PREFILL_ROWS=0 keeps token-by-token prefill.
+comptime PT = 128
+comptime px_l = row_major[PT, H]()
+comptime pq_l = row_major[PT * NQH, HD]()
+comptime pkv_l = row_major[PT * NKVH, HD]()
+comptime pg_l = row_major[PT * NQH]()
+comptime PF_K = max(H, max(QDIM, FFN))
+comptime PF_N = max(QKV, max(FFN, H))
+comptime PF_WS = max(QKV * H, max(FFN * H, H * QDIM))
+comptime k_emb_p = amar_embed_lookup_f32[type_of(emb_l), type_of(px_l), type_of(toks_l)]
+comptime k_rms_p = amar_rmsnorm_cast[type_of(px_l), type_of(h_l), type_of(px_l), ADT]
+comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX]
+comptime k_rope_swa_p = amar_rope_plain[NROT_SWA, type_of(pq_l), NEOX=ROPE_NEOX]
+comptime k_kv_full_p = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX]
+comptime k_kv_swa_p = amar_rope_kv_append[NROT_SWA, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX]
+comptime k_att_p = amar_attn_decode_swa_gated[type_of(pq_l), type_of(cache_l), type_of(pg_l), type_of(pq_l), N_LAYERS, HD, NQH, NKVH, HAS_GATE=HAS_GATE, ODT=ADT]
 
 comptime k_emb = amar_embed_lookup_f32[type_of(emb_l), type_of(x_l), type_of(toks_l)]
 comptime k_rms = amar_rmsnorm_cast[type_of(x_l), type_of(h_l), type_of(xb_l), ADT]
@@ -300,6 +322,124 @@ def gateup[AL: TensorLayout, BL: TensorLayout](
     return True
 
 
+def pf_linear[N: Int, K: Int](
+    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], e: Int, a: Int, T: Int, c: Int, x16: Int, wsc: Int,
+) raises:
+    """c[PT, N] (f32) = rows a[T, K] (ADT) times pack matrix e^T: cast rows to f16, dequantise e into the f16 scratch, WMMA GEMM."""
+    var ws = Pointer[Float16, MutAnyOrigin](unsafe_from_address=wsc)
+    ctx.enqueue_function[pf_cast16[ADT]](Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=a), Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16),
+        Int32(T * K), grid_dim=ceildiv(T * K, 256), block_dim=256)
+    var ta = kq[3 * e]
+    var tb = kq[3 * e + 1]
+    var w = Int(wbuf.unsafe_ptr()) + off[e]
+    if ta == 0:
+        ctx.enqueue_function[pf_dequant_q8](Pointer[Int8, MutAnyOrigin](unsafe_from_address=w), Pointer[Float16, MutAnyOrigin](unsafe_from_address=w + N * K),
+            ws, Int32(N * K), grid_dim=ceildiv(N * K, 256), block_dim=256)
+    else:
+        var split = kq[3 * e + 2] // K
+        for part in range(2):
+            var t = ta if part == 0 else tb
+            var rows = split if part == 0 else N - split
+            if rows == 0:
+                continue
+            var wp = UP(unsafe_from_address=w + (0 if part == 0 else kq_bytes(ta, kq[3 * e + 2])))
+            var o = Pointer[Float16, MutAnyOrigin](unsafe_from_address=wsc + (0 if part == 0 else split * K * 2))
+            if t == GT_Q4K:
+                ctx.enqueue_function[pf_dequant_kq[GT_Q4K]](wp, o, Int32(rows), Int32(K), grid_dim=ceildiv(rows * K // 16, 256), block_dim=256)
+            elif t == GT_Q6K:
+                ctx.enqueue_function[pf_dequant_kq[GT_Q6K]](wp, o, Int32(rows), Int32(K), grid_dim=ceildiv(rows * K // 16, 256), block_dim=256)
+            else:
+                raise Error("prefill: unsupported K-quant " + String(t) + " at index entry " + String(e))
+    comptime B128 = ceildiv(N, 128) * ceildiv(PT, 128)
+    comptime WM = 4 if B128 >= 64 else 2
+    comptime WN = 4 if 64 <= B128 < 512 else 2
+    comptime TN = 4 if B128 >= 512 else 2
+    comptime assert N % (WN * TN * 16) == 0, "prefill GEMM: N must be a multiple of the WMMA tile (a narrow output takes the GEMV)"
+    var A = TileTensor(DeviceBuffer[f16](ctx, Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16), PT * K, owning=False), row_major[PT, K]())
+    var Bm = TileTensor(DeviceBuffer[f16](ctx, ws, N * K, owning=False), row_major[N, K]())
+    var C = TileTensor(DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=c), PT * N, owning=False), row_major[PT, N]())
+    ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN]](
+        A, Bm, C, Int32(PT), Int32(N), Int32(K), grid_dim=(ceildiv(N, WN * TN * 16), ceildiv(PT, WM * 2 * 16)), block_dim=WM * WN * 32)
+
+
+comptime P = Pointer[Float32, MutAnyOrigin]
+
+
+def pf_t32[L: TensorLayout](ctx: DeviceContext, a: Int, l: L) -> TileTensor[f32, L, MutAnyOrigin]:
+    var b = DeviceBuffer[f32](ctx, P(unsafe_from_address=a), l.size(), owning=False)
+    return rebind[TileTensor[f32, L, MutAnyOrigin]](TileTensor(b, l))
+
+
+def pf_tadt[L: TensorLayout](ctx: DeviceContext, a: Int, l: L) -> TileTensor[ADT, L, MutAnyOrigin]:
+    var b = DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=a), l.size(), owning=False)
+    return rebind[TileTensor[ADT, L, MutAnyOrigin]](TileTensor(b, l))
+
+
+def prefill_rows(
+    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
+    Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], Kc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin],
+    Vc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin], tab: Int, n: Int, arena: DeviceBuffer[DType.uint8],
+) raises:
+    """Rows 0..n-1 of the prompt through every layer, PT rows at a time; leaves their K/V in the cache (decode then starts at n)."""
+    comptime A = 4 if ADT == f32 else 2
+    var b = Int(arena.unsafe_ptr())
+    var xp = b
+    var xbp = xp + PT * H * 4
+    var tmp = xbp + PT * PF_K * A
+    var qp = tmp + PT * PF_N * 4
+    var kp = qp + PT * QDIM * 4
+    var vp = kp + PT * KVDIM * 4
+    var gp = vp + PT * KVDIM * 4
+    var gf = gp + PT * NQH * 4
+    var x16 = gf + PT * FFN * 4
+    var wsc = x16 + PT * PF_K * 2
+    var Xp = pf_t32(ctx, xp, px_l)
+    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PT * H, owning=False), px_l)
+    var Qp = pf_t32(ctx, qp, pq_l)
+    var Kp = pf_t32(ctx, kp, pkv_l)
+    var Vp = pf_t32(ctx, vp, pkv_l)
+    var Gp = pf_t32(ctx, gp, pg_l)
+    var tp = MutPointer[Scalar[DType.int32], MutAnyOrigin](unsafe_from_address=tab)
+    var Aop = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PT * QDIM, owning=False), pq_l)
+    var c0 = 0
+    while c0 < n:
+        var T = min(PT, n - c0)
+        ctx.enqueue_function[k_emb_p](Emb, Xp, Toks, Int32(c0), Int32(H), grid_dim=(ceildiv(H, 256), T), block_dim=256)
+        for i in range(N_LAYERS):
+            var e = 1 + LSTRIDE * i
+            var swa = (i % SWA_PERIOD) != SWA_FULL_PHASE
+            ctx.enqueue_function[k_rms_p](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=T, block_dim=256)
+            pf_linear[QKV, H](ctx, wbuf, off, kq, e + 1, xbp, T, tmp, x16, wsc)
+            var bias = P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[e + OFF_QKV_BIAS]) if QKV_BIAS else P(unsafe_from_address=tmp)
+            ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
+                P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(T), grid_dim=ceildiv(T * QKV, 256), block_dim=256)
+            if swa:
+                ctx.enqueue_function[k_rope_swa_p](Qp, Int32(c0), Int32(NQH), BASE_SWA, grid_dim=(NQH, T), block_dim=NROT_SWA // 2)
+                ctx.enqueue_function[k_kv_swa_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_SWA, Int32(i), grid_dim=(NKVH, 2, T), block_dim=HD)
+            else:
+                ctx.enqueue_function[k_rope_full_p](Qp, Int32(c0), Int32(NQH), BASE_FULL, grid_dim=(NQH, T), block_dim=NROT_FULL // 2)
+                ctx.enqueue_function[k_kv_full_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_FULL, Int32(i), grid_dim=(NKVH, 2, T), block_dim=HD)
+            comptime if HAS_GATE: # NQH columns: below the WMMA tile, so the decode GEMV per row
+                for r in range(T):
+                    gemv[0](ctx, pf_tadt(ctx, xbp + r * H * A, xb_l), wbuf, off, kq, e + OFF_GATE, NQH, H, q_gate, s_gate, pf_t32(ctx, gp + r * NQH * 4, gate_l), pf_tadt(ctx, tmp, dummy_l))
+            ctx.enqueue_function[k_att_p](Qp, Kc, Vc, Gp, Aop, tp, Int32(c0 + 1), Int32(SWA_WIN if swa else 0), ATTN_SCALE, Int32(i), grid_dim=(NQH, T), block_dim=HD)
+            pf_linear[H, QDIM](ctx, wbuf, off, kq, e + OFF_O, xbp, T, tmp, x16, wsc)
+            ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(T * H), grid_dim=ceildiv(T * H, 256), block_dim=256)
+            ctx.enqueue_function[k_rms_p](Xp, wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=T, block_dim=256)
+            pf_linear[FFN, H](ctx, wbuf, off, kq, e + OFF_FFN_GATE, xbp, T, gf, x16, wsc)
+            pf_linear[FFN, H](ctx, wbuf, off, kq, e + OFF_FFN_UP, xbp, T, tmp, x16, wsc)
+            ctx.enqueue_function[pf_act_mul[ACTIVATION_GELU, ADT]](P(unsafe_from_address=gf), P(unsafe_from_address=tmp),
+                Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), Int32(T * FFN), grid_dim=ceildiv(T * FFN, 256), block_dim=256)
+            pf_linear[H, FFN](ctx, wbuf, off, kq, e + OFF_DOWN, xbp, T, tmp, x16, wsc)
+            ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(T * H), grid_dim=ceildiv(T * H, 256), block_dim=256)
+        c0 += T
+
+
+def pf_arena_bytes() -> Int:
+    comptime A = 4 if ADT == f32 else 2
+    return PT * H * 4 + PT * PF_K * A + PT * PF_N * 4 + PT * (QDIM + 2 * KVDIM + NQH + FFN) * 4 + PT * PF_K * 2 + PF_WS * 2
+
+
 def read_prompt(path: String) raises -> List[Int]:
     var prompt = List[Int]()
     with open(path, "r") as f:
@@ -471,6 +611,7 @@ def main() raises:
     var trace_d = ctx.enqueue_create_buffer[DType.uint32](trace_n)
     var trace_h = ctx.enqueue_create_host_buffer[DType.uint32](trace_n)
     var trace_dir = getenv("BARO_TRACE_SUM_DIR", "")
+    var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes())
     ctx.synchronize()
 
     var Emb = wf(ctx, wbuf, off[0], VOCAB * H, emb_l)
@@ -686,7 +827,13 @@ def main() raises:
         var finish = String("length")
         ctx.synchronize()
         var t_pf_start = perf_counter_ns()
-        for pos in range(n_total - 1):
+        var start = 0
+        if n_prompt > 3 and not semantic_input.active and not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0":
+            # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
+            # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
+            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena)
+            start = n_prompt - 2
+        for pos in range(start, n_total - 1):
             if pos == n_prompt - 1:
                 ctx.synchronize()
                 t_gen_start = perf_counter_ns()

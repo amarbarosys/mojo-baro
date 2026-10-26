@@ -272,6 +272,8 @@ serve)
     accel=(--target-accelerator "${BARO_TARGET_ACCELERATOR:-gfx1100}")
     dflag=""
     [ "$hname" = "engine.mojo" ] && dflag="${kmodel:+-D BARO_MODEL=$kmodel }$(shape_dflags)"
+    # spark.mojo batched prefill: WMMA GEMM with B as stored [N, K] and f32 C
+    [ "$hname" = "spark.mojo" ] && dflag="-D WMMA_TB=1 -D WMMA_C_F16=0"
     echo "building engine ($hpath${dflag:+, $dflag}) ..."
     # shellcheck disable=SC2086
     if [ "$psource" = checkout ]; then

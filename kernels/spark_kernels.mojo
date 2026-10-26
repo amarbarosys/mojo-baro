@@ -129,32 +129,35 @@ def amar_rope_kv_append[
     var h = block_idx.x
     var which = Int(block_idx.y)
     var d = Int(thread_idx.x)
-    var cb = kv_tab_off[NAT, HD_, NKVH_](tab, Int(pos), Int(att_i), Int(h)) + d
+    var z = Int(block_idx.z) # row of a batched append (grid.z = rows, K/V [rows * NKVH, HD]); 0 at decode
+    var p = Int(pos) + z
+    var kr = z * NKVH_ + h
+    var cb = kv_tab_off[NAT, HD_, NKVH_](tab, p, Int(att_i), Int(h)) + d
     if which == 1:
-        Vc.ptr[unsafe_offset=cb] = rebind[Scalar[KVT]](rebind[Scalar[f32]](V[h, d]).cast[KVT]())
+        Vc.ptr[unsafe_offset=cb] = rebind[Scalar[KVT]](rebind[Scalar[f32]](V[kr, d]).cast[KVT]())
         return
-    var val = rebind[Scalar[f32]](K[h, d])
+    var val = rebind[Scalar[f32]](K[kr, d])
     if d < NROT_:
         comptime if NEOX:
             var half = NROT_ // 2
             var j = d if d < half else d - half
-            var theta = Float32(Int(pos)) * exp(
+            var theta = Float32(p) * exp(
                 Float32(-2 * j) / Float32(NROT_) * log(freq_base)
             )
             var c = cos(theta)
             var s = sin(theta)
-            var x0 = rebind[Scalar[f32]](K[h, j])
-            var x1 = rebind[Scalar[f32]](K[h, j + half])
+            var x0 = rebind[Scalar[f32]](K[kr, j])
+            var x1 = rebind[Scalar[f32]](K[kr, j + half])
             val = x0 * c - x1 * s if d < half else x0 * s + x1 * c
         else:
             var j = d // 2
-            var theta = Float32(Int(pos)) * exp(
+            var theta = Float32(p) * exp(
                 Float32(-2 * j) / Float32(NROT_) * log(freq_base)
             )
             var c = cos(theta)
             var s = sin(theta)
-            var x0 = rebind[Scalar[f32]](K[h, 2 * j])
-            var x1 = rebind[Scalar[f32]](K[h, 2 * j + 1])
+            var x0 = rebind[Scalar[f32]](K[kr, 2 * j])
+            var x1 = rebind[Scalar[f32]](K[kr, 2 * j + 1])
             val = x0 * c - x1 * s if d % 2 == 0 else x0 * s + x1 * c
     Kc.ptr[unsafe_offset=cb] = rebind[Scalar[KVT]](val.cast[KVT]())
 
@@ -205,7 +208,7 @@ def amar_attn_decode_swa_gated[
         var inv = 1 / res[1]
         var o = res[2] * inv
         comptime if HAS_GATE:
-            var g = rebind[Scalar[f32]](Gate[h])
+            var g = rebind[Scalar[f32]](Gate[qrow]) # [rows, NQH] when batched; qrow == h at decode
             O[qrow, tid] = rebind[O.ElementType]((o * (1 / (1 + exp(-g)))).cast[ODT]())
         else:
             O[qrow, tid] = rebind[O.ElementType](o.cast[ODT]())
