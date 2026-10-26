@@ -1,0 +1,3 @@
+engine=/home/mario/Projects/mojo/mojo-baro/.work/engine sha=59abf5b0f9edabbc pack=/home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq source="source": "/home/mario/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf"
+model=/home/mario/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf
+power_cap_uW=290000000 vddgfx=-120mV load=2.05 2.60 3.44

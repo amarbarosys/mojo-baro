@@ -169,3 +169,15 @@ so run 6's agreement result (median 98.44%) carries over; no agreement re-run.
 Read-back after the run, from every ours log: `BARO_MEGA: True`, `pack kq trunk: True`, `TMAX: 16384`.
 - **Prediction:** ours **92 - 104** tok/s_gen (lane gate 99.55), llama1 **88 - 98**, ratio **1.00 - 1.12**, drift
   **0.98 - 1.02**.
+
+### Result (run 7, 2026-10-26, receipts `exchange/receipts/llama-stint-ornith/mega/`)
+Engine sha 59abf5b0f9edabbc, load 2.05 at start. Read-back: BARO_MEGA True, pack kq trunk True, TMAX 16384 in 20/20 ours logs.
+
+| check | measured | prediction | |
+|---|---|---|---|
+| ours (kq pack, megakernel) | 99.53 tok/s_gen, spread 1.1% | 92 - 104 | HIT |
+| llama1 | 94.14 tok/s, spread 1.7% | 88 - 98 | HIT |
+| ours / llama1 | **1.057**, faster 20/20 | 1.00 - 1.12 | HIT |
+| drift | 1.0031 | 0.98 - 1.02 | HIT |
+
+The megakernel adds 3.0% over run 6's launch path (96.64), the same gain the lane gate measured (1.028x).
