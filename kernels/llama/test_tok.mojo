@@ -23,7 +23,7 @@ def main() raises:
         var got = String()
         for j in range(len(ids)):
             got += (String(",") if j else String()) + String(ids[j])
-        var back = tk.decode(List[Int](ids[1:]), keep_special=True) # drop the BOS encode adds
+        var back = tk.decode(List[Int](ids[1:]) if tk.add_bos and tk.bos_id >= 0 else ids.copy(), keep_special=True) # drop the BOS encode adds
         if got == String(refs[i]) and back == line:
             ok += 1
         else:
