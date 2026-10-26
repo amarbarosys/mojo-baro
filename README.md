@@ -1,7 +1,8 @@
 # wavegroup
 
-Llama inference in Mojo on the 7900 XTX (gfx1100) that matches llama.cpp token for token and decodes 1.37x faster
-(same-stint, 21 prompts, faster on 21/21).
+Llama inference in Mojo on the 7900 XTX (gfx1100) that decodes 1.37x faster than llama.cpp (same stint, faster on 21/21
+prompts) and gives the same greedy ids on 13/21 prompts for all 64 tokens; on 6 of the other 8, llama.cpp itself splits
+between its own configs at similar tokens (`docs/m4.md`).
 Mojo is the compiler; wavegroup is the model wiring, one planned memory arena and the launch order, on top of our own
 kernels and mojo-baro's (imported by include path, never copied). CLI name: `wg`.
 
