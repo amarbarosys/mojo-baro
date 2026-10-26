@@ -32,13 +32,15 @@ struct Pack(Movable):
     var have_q4_draft: Bool
     var pack_q4: Bool
     var pack_kq: Bool
+    # A --kq pack stores its non-K-quant 2D weights as q8; the kq megakernel decodes Q4_K / Q6_K only.
+    var kq_mixed: Bool
     var e: Int
     var fr_off: Int
     var fr_ids_off: Int
     var fr_k: Int
     var down_q6: Int
 
-    def __init__(out self, packdir: String, var wbuf: DeviceBuffer[DType.uint8], var off: List[Int], var kind: List[Int], total: Int, q4_off: Int, have_q4_draft: Bool, pack_q4: Bool, pack_kq: Bool, fr_off: Int = 0, fr_ids_off: Int = 0, fr_k: Int = 0, down_q6: Int = 0):
+    def __init__(out self, packdir: String, var wbuf: DeviceBuffer[DType.uint8], var off: List[Int], var kind: List[Int], total: Int, q4_off: Int, have_q4_draft: Bool, pack_q4: Bool, pack_kq: Bool, fr_off: Int = 0, fr_ids_off: Int = 0, fr_k: Int = 0, down_q6: Int = 0, kq_mixed: Bool = False):
         self.packdir = packdir
         self.wbuf = wbuf^
         self.off = off^
@@ -48,6 +50,7 @@ struct Pack(Movable):
         self.have_q4_draft = have_q4_draft
         self.pack_q4 = pack_q4
         self.pack_kq = pack_kq
+        self.kq_mixed = kq_mixed
         self.fr_off = fr_off
         self.fr_ids_off = fr_ids_off
         self.fr_k = fr_k
@@ -62,6 +65,7 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
     # Per-entry weight kind beside off: 1 q4, 12 q4_k, 14 q6_k (GT_Q4K / GT_Q6K), 0 anything else.
     var kind = List[Int]()
     var pack_kq = False
+    var kq_q8 = False
     var total = 0
     var q4_off = 0
     var have_q4_draft = False
@@ -99,6 +103,8 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
             kind.append(1 if dt == "q4" else (12 if dt == "q4_k" else (14 if dt == "q6_k" else 0)))
             if (dt == "q4_k" or dt == "q6_k") and not name.endswith("_exps.weight"):
                 pack_kq = True
+            if dt == "q8" and not name.startswith("token_embd") and not name.endswith("_exps.weight") and "nextn" not in name:
+                kq_q8 = True
             # B4 stage 2b (bench/moe-tier-protocol.md): a fifth column
             # ("expert", as tools/pack-split-experts.py writes it) marks a
             # tensor that lives in experts.bin rather than in pack.bin.
@@ -236,7 +242,7 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
         if emb > 0:
             off[0] -= addr - emb
         var shared = DeviceBuffer[DType.uint8](ctx, _at[DType.uint8](addr - emb), total, owning=False)
-        return Pack(packdir, shared^, off^, kind^, total, q4_off, have_q4_draft, pack_q4, pack_kq, fr_off, fr_ids_off, fr_k, down_q6)
+        return Pack(packdir, shared^, off^, kind^, total, q4_off, have_q4_draft, pack_q4, pack_kq, fr_off, fr_ids_off, fr_k, down_q6, pack_kq and kq_q8)
     print("loading pack:", total, "bytes", " tier tensors:", n_tier, " device bytes:", dev_bytes)
     var whandle = List[UInt8]()
     var wbuf: DeviceBuffer[DType.uint8]
@@ -296,7 +302,7 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
     if wexp != "":
         weights_export(wexp, dev_bytes, pack_identity_salt(packdir), whandle)
         print("weights exported over IPC:", dev_bytes, "bytes to", wexp)
-    return Pack(packdir, wbuf^, off^, kind^, total, q4_off, have_q4_draft, pack_q4, pack_kq, fr_off, fr_ids_off, fr_k, down_q6)
+    return Pack(packdir, wbuf^, off^, kind^, total, q4_off, have_q4_draft, pack_q4, pack_kq, fr_off, fr_ids_off, fr_k, down_q6, pack_kq and kq_q8)
 
 
 def kv_pool_seqs() raises -> Int:

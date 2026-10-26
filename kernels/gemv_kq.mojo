@@ -95,10 +95,11 @@ def kq_sb_fma[GT: Int](ld: KQLD, x: SIMD[f32, 16], s: Int, acc: SIMD[f32, 16]) -
 @always_inline
 def kq_lane_part_ld[XO: Origin, XS: AddressSpace, //, GT: Int, ADT: DType, D: Int = KQ_D](xp: Pointer[Scalar[ADT], XO, address_space=XS], w: UP, rb: Int, k: Int, lane: Int) -> SIMD[f32, 16]:
     """kq_lane_part with the loads of D superblocks issued before any decode: same arithmetic in the
-    same order, same bytes; x through a pointer so the megakernel can read its LDS copy. At 256 VGPR (the megakernel) the scheduler keeps the source order, so q4k_s16 /
-    q6k_s16 cost three serialized round trips per superblock there (header, quants, activations: 687 + 655
-    + 550 cycles); the megakernel runs 4 waves per SIMD, so the bytes in flight per wave set the bandwidth
-    (wavewait 2026-10-26: one weight in flight 314 GB/s, two 550 GB/s)."""
+    same order, same bytes; x through a pointer so the megakernel can read its LDS copy. At 256 VGPR
+    (the megakernel) the scheduler keeps the source order, so q4k_s16 / q6k_s16 cost three serialized
+    round trips per superblock there (header, quants, activations: 687 + 655 + 550 cycles); the megakernel
+    runs 4 waves per SIMD, so the bytes in flight per wave set the bandwidth (wavewait 2026-10-26: one
+    weight in flight 314 GB/s, two 550 GB/s)."""
     comptime assert GT == GT_Q4K or GT == GT_Q6K
     comptime assert D >= 1
     var s = lane % 16

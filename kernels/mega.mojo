@@ -1271,7 +1271,7 @@ def stage_rms_kq[XL: TensorLayout, GL: TensorLayout, AfL: TensorLayout](
     comptime for w in range(EW_THREADS // WARP_SIZE):
         total += rebind[Scalar[f32]](sums[w])
     var scale = rsqrt(total / Float32(H) + RMS_EPS)
-    comptime assert H % (ROW_THREADS * 16) == 0
+    comptime assert H % 16 == 0
     var xb = Af.ptr.unsafe_bitcast[Scalar[bf16]]()
     var Xv = X.vectorize[1, 16]()
     var Gv = Gn.vectorize[16]()
@@ -1339,6 +1339,8 @@ def mega_body[
     ring: Int32, slots: Int32, pos: Int32, m: Int32, dump: Int32, fold_head: Int32, att_split: Int32,
 ):
     comptime assert off.flat_rank == 1 and Toks.flat_rank == 1 and Dtok.flat_rank == 1 and Hn.flat_rank == 2
+    comptime if KQ:
+        comptime assert MR == 1, "the kq row pairs and stage_rms_kq read row 0 only"
     comptime cache_layout = row_major[TCAP]()
     var X_ = X
     var CurB_ = CurB
