@@ -39,10 +39,23 @@ def amar_rope_plain[
     freq_base: Float32,
     ff: Pointer[Float32, MutAnyOrigin],
 ):
+    rope_plain_body[NROT_, NEOX=NEOX, FF=FF](X, pos, nh, freq_base, ff, Int(block_idx.x), Int(block_idx.y), Int(thread_idx.x))
+
+
+@always_inline
+def rope_plain_body[
+    NROT_: Int, XLayout: TensorLayout, NEOX: Bool, FF: Bool
+](
+    X: TileTensor[f32, XLayout, MutAnyOrigin],
+    pos: Int32,
+    nh: Int32,
+    freq_base: Float32,
+    ff: Pointer[Float32, MutAnyOrigin],
+    h: Int,
+    r: Int,
+    j: Int,
+):
     comptime assert X.flat_rank == 2
-    var h = block_idx.x
-    var r = Int(block_idx.y)
-    var j = thread_idx.x
     var theta = Float32(Int(pos) + r) * exp(
         Float32(-2 * j) / Float32(NROT_) * log(freq_base)
     )
@@ -129,11 +142,29 @@ def amar_rope_kv_append[
     att_i: Int32,
     ff: Pointer[Float32, MutAnyOrigin],
 ):
+    rope_kv_body[NROT_, NAT, HD_=HD_, NKVH_=NKVH_, NEOX=NEOX, FF=FF](Kc, Vc, K, V, tab, pos, freq_base, att_i, ff, Int(block_idx.x), Int(block_idx.y),
+        Int(thread_idx.x), Int(block_idx.z)) # grid.z = rows of a batched append (K/V [rows * NKVH, HD]); 0 at decode
+
+
+@always_inline
+def rope_kv_body[
+    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int, NKVH_: Int, NEOX: Bool, FF: Bool
+](
+    Kc: TileTensor[KVT, CLayout, MutAnyOrigin],
+    Vc: TileTensor[KVT, CLayout, MutAnyOrigin],
+    K: TileTensor[f32, NLayout, MutAnyOrigin],
+    V: TileTensor[f32, NLayout, MutAnyOrigin],
+    tab: MutPointer[Scalar[DType.int32], MutAnyOrigin],
+    pos: Int32,
+    freq_base: Float32,
+    att_i: Int32,
+    ff: Pointer[Float32, MutAnyOrigin],
+    h: Int,
+    which: Int,
+    d: Int,
+    z: Int,
+):
     comptime assert Kc.flat_rank == 1 and K.flat_rank == 2
-    var h = block_idx.x
-    var which = Int(block_idx.y)
-    var d = Int(thread_idx.x)
-    var z = Int(block_idx.z) # row of a batched append (grid.z = rows, K/V [rows * NKVH, HD]); 0 at decode
     var p = Int(pos) + z
     var kr = z * NKVH_ + h
     var cb = kv_tab_off[NAT, HD_, NKVH_](tab, p, Int(att_i), Int(h)) + d
@@ -168,6 +199,32 @@ def amar_rope_kv_append[
             var x1 = rebind[Scalar[f32]](K[kr, 2 * j + 1])
             val = x0 * c - x1 * s if d % 2 == 0 else x0 * s + x1 * c
     Kc.ptr[unsafe_offset=cb] = rebind[Scalar[KVT]](val.cast[KVT]())
+
+
+def amar_rope_qkv[
+    NROT_: Int, NAT: Int, QLayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH,
+    NEOX: Bool = True, FF: Bool = False
+](
+    Q: TileTensor[f32, QLayout, MutAnyOrigin],
+    Kc: TileTensor[KVT, CLayout, MutAnyOrigin],
+    Vc: TileTensor[KVT, CLayout, MutAnyOrigin],
+    K: TileTensor[f32, NLayout, MutAnyOrigin],
+    V: TileTensor[f32, NLayout, MutAnyOrigin],
+    tab: MutPointer[Scalar[DType.int32], MutAnyOrigin],
+    pos: Int32,
+    freq_base: Float32,
+    att_i: Int32,
+    ff: Pointer[Float32, MutAnyOrigin],
+):
+    """amar_rope_plain on q and amar_rope_kv_append in one launch at decode: grid NQH + 2 NKVH, block HD."""
+    var b = Int(block_idx.x)
+    var t = Int(thread_idx.x)
+    if b < NQH_:
+        if t < NROT_ // 2:
+            rope_plain_body[NROT_, NEOX=NEOX, FF=FF](Q, pos, Int32(NQH_), freq_base, ff, b, 0, t)
+        return
+    var k = b - NQH_
+    rope_kv_body[NROT_, NAT, HD_=HD_, NKVH_=NKVH_, NEOX=NEOX, FF=FF](Kc, Vc, K, V, tab, pos, freq_base, att_i, ff, k % NKVH_, k // NKVH_, t, 0)
 
 
 def amar_bias_add[

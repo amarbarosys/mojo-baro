@@ -68,6 +68,8 @@ t .work/test_sample_mask "kernels/test_sample_mask.mojo -I kernels -I serve" -- 
 # KATT head-dimension parity: the Spark attention path at HD 64/128/256,
 # judged by the numpy float64 oracle (bench/dense-protocol.md, KATT).
 mkdir -p .work/katt
+# fused decode rope (q + k/v append, one launch) byte-equal to the two-launch path
+t .work/test_rope_qkv "kernels/test_rope_qkv.mojo -I kernels -I serve" -- ./.work/test_rope_qkv
 t .work/test_spark_attn "kernels/test_spark_attn.mojo -I kernels -I serve" tools/spark-attn-ref.py -- "./.work/test_spark_attn && ./.venv/bin/python tools/spark-attn-ref.py .work/katt"
 
 # serve/latent.mojo sat broken from 506e91d to 2e7b5d3 because nothing here
