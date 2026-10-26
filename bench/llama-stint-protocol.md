@@ -191,3 +191,14 @@ engine (sha 59abf5b0f9edabbc), pack and gguf as run 7, llama-bench pp at 1024 an
   - ours 1024: **6 - 10 s**; ours 16384: **110 - 220 s**;
   - llama 1024: **0.25 - 0.45 s**; llama 16384: **5 - 12 s**;
   - ours/llama time: **15 - 40x** at both lengths.
+
+### Result (run 8, 2026-10-26, receipts `exchange/receipts/llama-stint-ornith/prefill/`)
+Engine sha 59abf5b0f9edabbc, llama-bench sha 12ce6210edc0d895, load 0.80 at start. Read-back passed on all 4 ours runs.
+
+| length | ours (mean of 2) | llama-bench | ours/llama time | predictions |
+|---|---|---|---|---|
+| 1024 | 7.625 s | 0.300 s | 25.4x | 6-10 / 0.25-0.45 / 15-40: HIT |
+| 16384 | 124.2 s | 5.711 s | 21.8x | 110-220 / 5-12 / 15-40: HIT |
+
+Baseline for the batched K-quant GEMM round. Per prompt row: ~7.4 ms at 1K and ~7.6 ms at 16K, flat, so attention growth is
+not the cost; the m=1 weight pass per row is.
