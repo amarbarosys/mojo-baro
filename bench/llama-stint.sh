@@ -37,6 +37,7 @@ ours() { # label prompt-files...
     t=$(grep -oE 'tok/s_gen: [0-9.]+' "$out/$p.$l.log" | cut -d' ' -f2)
     f=$(grep -oE 'mega fail word: [0-9]+' "$out/$p.$l.log" | grep -oE '[0-9]+$' || echo -)
     [ -n "$t" ] || { echo "FAIL $l $p: no tok/s_gen line"; exit 1; }
+    grep -q 'TMAX: 16384 ' "$out/$p.$l.log" || { echo "FAIL $l $p: TMAX read-back is not 16384"; exit 1; }
     [ "$f" = 0 ] || [ "$f" = - ] || { echo "FAIL $l $p: mega fail word $f"; exit 1; }
     echo "$p $t $f" >> "$out/$l.txt"
   done
