@@ -622,6 +622,7 @@ def main() raises:
     var trace_h = ctx.enqueue_create_host_buffer[DType.uint32](trace_n)
     var trace_dir = getenv("BARO_TRACE_SUM_DIR", "")
     var att_split = getenv("BARO_ATT_SPLIT", "0") == "1"
+    var att_split_min = atol(getenv("BARO_ATT_SPLIT_MIN", "0"))
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
     var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
     var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0"
@@ -887,7 +888,7 @@ def main() raises:
                 comptime if HAS_GATE:
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_GATE, NQH, H, q_gate, s_gate, Gate, Dummy)
                 var win = SWA_WIN if swa else 0
-                if att_split:
+                if att_split and pos + 1 >= att_split_min:
                     var span = att_span_len(pos + 1, win)
                     var ns = ceildiv(min(pos + 1, win) if win > 0 else pos + 1, span)
                     ctx.enqueue_function[k_att_sp](Q, Kc, Vc, att_pgp, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), Int32(span), ATTN_SCALE, Int32(i), grid_dim=(NQH, ns), block_dim=HD)
