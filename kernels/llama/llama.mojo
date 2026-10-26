@@ -5,8 +5,10 @@
 from std.math import ceildiv, fma
 from std.sys import get_defined_int
 from max.gpu import global_idx, block_idx, thread_idx, WARP_SIZE
+from max.gpu.memory import AddressSpace
+from max.gpu.sync import barrier
 from max.gpu.host import DeviceContext, DeviceBuffer
-from layout import TileTensor, TensorLayout, row_major
+from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from bexp import exp
 from elementwise import amar_rmsnorm_cast, EW_THREADS
 from gemv_kq import amar_gemv_kq, kq_lane16, kq_bytes
@@ -73,8 +75,8 @@ struct Pass[TP: Int](Movable):
         var steps: List[List[String]] = [["x"], ["x", "xn"], ["xn", "qkv", "x16", "ws", "tmp"], ["xn", "qkv", "x16", "ws", "tmp"],
             ["xn", "qkv", "x16", "ws", "tmp"], ["qkv"], ["qkv", "att", "pg"], ["att", "x", "x16", "ws", "tmp"], ["x", "xn"],
             ["xn", "g", "x16", "ws", "tmp"], ["xn", "g", "act", "x16", "ws", "tmp"], ["act", "x", "x16", "ws", "tmp"], ["x", "xn"],
-            ["xn", "logits"]]
-        var b = from_steps({"x": Self.TP * H * F, "xn": Self.TP * H * F, "qkv": Self.TP * (QF + 2 * KV) * F, "pg": NQH * NSMAX * PS * F,
+            ["xn", "logits"], ["logits", "am"]]
+        var b = from_steps({"x": Self.TP * H * F, "xn": Self.TP * H * F, "qkv": Self.TP * (QF + 2 * KV) * F, "pg": NQH * NSMAX * PS * F, "am": AMB * 8,
             "att": Self.TP * QF * F, "g": Self.TP * FFN * F, "act": Self.TP * FFN * F, "logits": VOCAB * F, "x16": Self.TP * FFN * 2 if MM else 256,
             "ws": FFN * H * 2 if MM else 256, "tmp": Self.TP * FFN * F if MM else 256}, steps)
         self.arena = ctx.enqueue_create_buffer[DType.uint8](plan(b))
@@ -148,6 +150,46 @@ def gateup[GT: Int](x: P32, wg: Int64, wu: Int64, act: P32):
     var u = wdot[GT, H, False](x, x, 0, Int(wu), row, lane)
     if lane == 0:
         act[row] = g / (1 + exp(-g)) * u
+
+comptime AMB = 128 # argmax stage-1 blocks
+
+def argmax_part(x: P32, n: Int32, bv: P32, bi: Pointer[Int32, MutAnyOrigin]):
+    """Stage 1, grid AMB x 256: best (value, lowest index) of a slice per block."""
+    var tid = Int(thread_idx.x)
+    var lo = Int(block_idx.x) * ((Int(n) + AMB - 1) // AMB)
+    var hi = min(Int(n), lo + (Int(n) + AMB - 1) // AMB)
+    var v = Float32(-3.4e38)
+    var k = Int32(0)
+    var i = lo + tid
+    while i < hi:
+        if x[i] > v:
+            v = x[i]
+            k = Int32(i)
+        i += 256
+    var sv = stack_allocation[f32, address_space=AddressSpace.SHARED](row_major[256]())
+    var si = stack_allocation[DType.int32, address_space=AddressSpace.SHARED](row_major[256]())
+    sv[tid] = rebind[sv.ElementType](v)
+    si[tid] = rebind[si.ElementType](k)
+    barrier()
+    if tid == 0:
+        for t in range(1, 256):
+            var tv_ = rebind[Float32](sv[t])
+            var ti = rebind[Int32](si[t])
+            if tv_ > v or (tv_ == v and ti < k):
+                v = tv_
+                k = ti
+        bv[Int(block_idx.x)] = v
+        bi[Int(block_idx.x)] = k
+
+def argmax_fin(bv: P32, bi: Pointer[Int32, MutAnyOrigin], dst: Pointer[Int32, MutAnyOrigin]):
+    """Stage 2, one thread: the same rule over the AMB block results."""
+    var v = bv[0]
+    var k = bi[0]
+    for b in range(1, AMB):
+        if bv[b] > v or (bv[b] == v and bi[b] < k):
+            v = bv[b]
+            k = bi[b]
+    dst[0] = k
 
 def norm[TP: Int](ctx: DeviceContext, w: Weights, p: Pass[TP], name: String, T: Int, eps: Float32) raises:
     var X = tv[f32](ctx, p.o["x"], row_major[TP, H]())

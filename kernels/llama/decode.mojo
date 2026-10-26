@@ -7,7 +7,7 @@ from max.gpu.host import DeviceContext
 from layout import TileTensor, row_major
 from attn import KVT, KVPAGE, KVHSTR
 from weights import Weights
-from llama import Pass, forward, norm, linear
+from llama import Pass, forward, norm, linear, argmax_part, argmax_fin, AMB, P32
 from mega import wg_decode_token, NW, MG, MT
 from model import H, VOCAB, NKVH, N_LAYERS
 from shard_index import TensorRef
@@ -34,7 +34,6 @@ def main() raises:
     var Vc = TileTensor(vc, row_major[NKVE]())
     var tab_h = ctx.enqueue_create_host_buffer[DType.int32](PAGES)
     var tok_h = ctx.enqueue_create_host_buffer[DType.int32](TMAX) # one id slot per position: no host buffer is rewritten in flight
-    var lh = ctx.enqueue_create_host_buffer[DType.float32](VOCAB)
     ctx.synchronize()
     for i in range(PAGES):
         tab_h[i] = Int32(i)
@@ -60,7 +59,6 @@ def main() raises:
         ctx.synchronize()
         start = head
     var prefill_ms = Float64(perf_counter_ns() - t0) / 1e6
-    var out = List[Int]()
     var t_first = 0
     if "mega" in opt: # one dispatch per token, ids stay on the device, one sync at the end
         comptime NT = N_LAYERS * NW + 3
@@ -107,26 +105,24 @@ def main() raises:
         print(s)
         print("prefill_ms", prefill_ms, "mega_ms", ms, "decode_tok_s", Float64(n_gen) / ms * 1e3)
         return
-    for pos in range(start, len(prompt) + n_gen - 1):
+    for pos in range(start, len(prompt) + n_gen - 1): # ids stay on the device: argmax writes toks[pos + 1], no sync per token
         forward(ctx, w, one, toks + pos, pos, 1, Kc, Vc, tab, eps)
         if pos + 1 < len(prompt):
             continue
         norm(ctx, w, one, "output_norm.weight", 1, eps)
         linear[0, VOCAB, H](ctx, w, one, "token_embd.weight", 1, "xn", "logits", "logits")
-        ctx.enqueue_copy(dst_buf=lh, src_buf=one.arena.create_sub_buffer[DType.float32]((one.o["logits"] - Int(one.arena.unsafe_ptr())) // 4, VOCAB))
-        ctx.synchronize()
+        var am = one.o["am"]
+        ctx.enqueue_function[argmax_part](P32(unsafe_from_address=one.o["logits"]), Int32(VOCAB), P32(unsafe_from_address=am),
+            Pointer[Int32, MutAnyOrigin](unsafe_from_address=am + AMB * 4), grid_dim=AMB, block_dim=256)
+        ctx.enqueue_function[argmax_fin](P32(unsafe_from_address=am), Pointer[Int32, MutAnyOrigin](unsafe_from_address=am + AMB * 4), toks + pos + 1, grid_dim=1, block_dim=1)
         if t_first == 0:
+            ctx.synchronize()
             t_first = Int(perf_counter_ns() - t0)
-        var best = 0
-        for i in range(VOCAB):
-            if lh[i] > lh[best]:
-                best = i
-        out.append(best)
-        tok_h[pos + 1] = Int32(best)
-        ctx.enqueue_copy(dst_buf=tok_d.create_sub_buffer[DType.int32](pos + 1, 1), src_buf=tok_h.create_sub_buffer[DType.int32](pos + 1, 1))
-    var s = String()
-    for i in range(len(out)):
-        s += (String(",") if i else String()) + String(out[i])
-    print(s)
+    ctx.enqueue_copy(dst_buf=tok_h, src_buf=tok_d)
+    ctx.synchronize()
     var dec_ms = Float64(Int(perf_counter_ns() - t0) - t_first) / 1e6
-    print("prefill_ms", prefill_ms, "prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(len(out) - 1) / dec_ms * 1e3)
+    var s = String()
+    for i in range(n_gen):
+        s += (String(",") if i else String()) + String(Int(tok_h[len(prompt) + i]))
+    print(s)
+    print("prefill_ms", prefill_ms, "prompt_ms", Float64(t_first) / 1e6, "decode_tok_s", Float64(n_gen - 1) / dec_ms * 1e3)
