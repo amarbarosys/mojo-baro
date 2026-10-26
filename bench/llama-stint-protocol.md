@@ -113,3 +113,11 @@ offloaded, flash_attn on, K/V f16, 16384 cells; load 3.65 (4a) and 6.33 (4b) at 
 - 4a: llama.cpp moved 88.8 -> 93.40 since 2026-09 and our q8 arm stayed at 80.5: the old row's gap is wider, 0.91x -> 0.86x.
   It reads twice the weight bytes; the same-bytes arm is 4b.
 - 4b requantizes Q4_K/Q6_K to q4_0: speed only. Same 64 ids 0/20 (4a 3/20); its agreement is not measured here.
+
+## Run 5: Ornith q4-pack agreement (preregistered 2026-10-26, before any run)
+Teacher-forced agreement (`BARO_FORCE`) against llama.cpp's own greedy 64 ids (Q4_K_M as is, -c 16384, f16 KV,
+ignore_eos), 20 prompts, script `bench/ornith-agree.sh`. Arms: **control** = run 4a's q8 pack (measured 98.4% median
+in 2026-09, P14), **candidate** = run 4b's q4 pack; same engine binary.
+- Gate valid only if the control reaches median >= 95.0%; else VOID, no verdict on the candidate.
+- Candidate PASS: median >= 95.0% and min >= 85.0% over the 20 prompts; else FAIL.
+- Frozen predictions: control median **96 - 99.5%**; candidate median **92 - 98%**, min **80 - 92%**.
