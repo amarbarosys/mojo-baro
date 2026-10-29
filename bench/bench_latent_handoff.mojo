@@ -92,7 +92,7 @@ def strip_ws(s: String) -> String:
         lo += 1
     while hi > lo and (b[hi - 1] == 32 or b[hi - 1] == 9 or b[hi - 1] == 10 or b[hi - 1] == 13):
         hi -= 1
-    return String(StringSlice(unsafe_from_utf8=Span(b)[lo:hi]))
+    return String(unsafe_from_utf8=Span(b)[lo:hi])
 
 
 def extend_ids(mut dst: List[Int], src: List[Int]):
@@ -138,7 +138,7 @@ def strip_think_and_fences(s: String) -> String:
             continue
         out.append(b[i])
         i += 1
-    return String(StringSlice(unsafe_from_utf8=Span(out)))
+    return String(unsafe_from_utf8=Span(out))
 
 
 def extract_json_object(s: String) -> String:
@@ -182,7 +182,7 @@ def extract_json_object(s: String) -> String:
         i += 1
     if end < 0:
         return strip_ws(s)
-    return String(StringSlice(unsafe_from_utf8=Span(b)[start : end + 1]))
+    return String(unsafe_from_utf8=Span(b)[start : end + 1])
 
 
 def strip_for_math(text: String) -> String:
@@ -522,7 +522,7 @@ def json_escape(s: String) -> String:
             pass
         else:
             out.append(c)
-    return String(StringSlice(unsafe_from_utf8=Span(out)))
+    return String(unsafe_from_utf8=Span(out))
 
 
 def ids_to_json(ids: List[Int]) -> String:

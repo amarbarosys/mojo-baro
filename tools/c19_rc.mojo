@@ -50,7 +50,7 @@ def main() raises:
     var payload_path = String(a[2])
     var reps = atol(String(a[3])) if len(a) > 3 else 3
 
-    var meta = String(StringSlice(unsafe_from_utf8=Span(read_file(dir + "/meta.txt")))).split("\n")
+    var meta = String(unsafe_from_utf8=Span(read_file(dir + "/meta.txt"))).split("\n")
     var head = String(meta[0]).split(" ")
     var nl = atol(String(head[0]))
     var T = atol(String(head[1]))

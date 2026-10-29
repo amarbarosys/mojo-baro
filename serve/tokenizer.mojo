@@ -71,7 +71,7 @@ struct Reader:
     def string(mut self) raises -> String:
         var n = self.u64()
         self.need(n)
-        var s = String(StringSlice(unsafe_from_utf8=Span(self.buf)[self.pos : self.pos + n]))
+        var s = String(unsafe_from_utf8=Span(self.buf)[self.pos : self.pos + n])
         self.pos += n
         return s^
 
@@ -460,7 +460,7 @@ struct Tokenizer(Movable):
                 raw.append(0x81)
             else:
                 raw.append(b)
-        var escaped = String(StringSlice(unsafe_from_utf8=Span(raw)))
+        var escaped = String(unsafe_from_utf8=Span(raw))
         self._spm(escaped, out)
 
     def _match_special(self, cps: List[Int], at: Int) -> Int:
@@ -557,4 +557,4 @@ struct Tokenizer(Movable):
                     if b >= 0:
                         bytes.append(UInt8(b))
             is_prev_special = False
-        return String(StringSlice(unsafe_from_utf8=Span(bytes)))
+        return String(unsafe_from_utf8=Span(bytes))

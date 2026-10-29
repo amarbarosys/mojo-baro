@@ -30,7 +30,7 @@ def read(path: String) raises -> String:
 
 
 def sub(s: String, a: Int, b: Int) -> String:
-    return String(StringSlice(unsafe_from_utf8=s.as_bytes()[a:b]))
+    return String(unsafe_from_utf8=s.as_bytes()[a:b])
 
 
 def at(s: String, i: Int, lit: String) -> Bool:

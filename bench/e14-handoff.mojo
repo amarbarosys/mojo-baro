@@ -113,7 +113,7 @@ def json_escape(s: String) -> String:
             pass
         else:
             out.append(c)
-    return String(StringSlice(unsafe_from_utf8=Span(out)))
+    return String(unsafe_from_utf8=Span(out))
 
 
 def ids_to_json(ids: List[Int]) -> String:

@@ -63,7 +63,7 @@ struct Reader:
     def string(mut self) raises -> String:
         var n = self.u64()
         self.need(n)
-        var s = String(StringSlice(unsafe_from_utf8=Span(self.buf)[self.pos : self.pos + n]))
+        var s = String(unsafe_from_utf8=Span(self.buf)[self.pos : self.pos + n])
         self.pos += n
         return s^
 

@@ -59,7 +59,7 @@ def strip_prefix(prompt: String) raises -> String:
     var cut = max(rfind(prompt, " The special magic "), rfind(prompt, " Answer: "))
     if cut < 0:
         raise Error("no answer prefix found in a RULER prompt")
-    return String(StringSlice(unsafe_from_utf8=prompt.as_bytes()[:cut]))
+    return String(unsafe_from_utf8=prompt.as_bytes()[:cut])
 
 
 def chat_prompt(user: String) -> String:

@@ -38,7 +38,7 @@ def strip_ws(s: String) -> String:
         lo += 1
     while hi > lo and (b[hi - 1] == 32 or b[hi - 1] == 9 or b[hi - 1] == 10 or b[hi - 1] == 13):
         hi -= 1
-    return String(StringSlice(unsafe_from_utf8=Span(b)[lo:hi]))
+    return String(unsafe_from_utf8=Span(b)[lo:hi])
 
 
 def sha256_to_inline32(buf: List[UInt8]) -> Array[UInt8, 32]:
@@ -170,14 +170,14 @@ def read_git_head_sha(mojo_baro_dir: String) raises -> String:
     var head_bytes: List[UInt8]
     with open(mojo_baro_dir + "/.git/HEAD", "r") as f:
         head_bytes = f.read_bytes()
-    var head = strip_ws(String(StringSlice(unsafe_from_utf8=Span(head_bytes))))
+    var head = strip_ws(String(unsafe_from_utf8=Span(head_bytes)))
     var sha: String
     if head.startswith("ref: "):
         var git_ref = String(head.removeprefix("ref: "))
         var ref_bytes: List[UInt8]
         with open(mojo_baro_dir + "/.git/" + git_ref, "r") as f2:
             ref_bytes = f2.read_bytes()
-        sha = strip_ws(String(StringSlice(unsafe_from_utf8=Span(ref_bytes))))
+        sha = strip_ws(String(unsafe_from_utf8=Span(ref_bytes)))
     else:
         sha = head
     var out = String("")
@@ -195,7 +195,7 @@ def runtime_build_string(mojo_baro_dir: String, mojo_bin: String) raises -> Stri
         var rv: List[UInt8]
         with open("/opt/rocm/.info/version", "r") as f:
             rv = f.read_bytes()
-        rocm_ver = strip_ws(String(StringSlice(unsafe_from_utf8=Span(rv))))
+        rocm_ver = strip_ws(String(unsafe_from_utf8=Span(rv)))
     except:
         pass
     return "mojo-baro " + git_sha + " " + mojo_ver + " rocm " + rocm_ver

@@ -59,7 +59,7 @@ comptime JSON_SYS_HEAD = String(
 # ---------------------------------------------------------------------------
 
 def bytes_to_string(b: List[UInt8]) -> String:
-    return String(StringSlice(unsafe_from_utf8=Span(b)))
+    return String(unsafe_from_utf8=Span(b))
 
 
 def hex_digit(v: Int) -> UInt8:

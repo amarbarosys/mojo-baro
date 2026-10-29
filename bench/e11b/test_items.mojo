@@ -22,7 +22,7 @@ comptime ITEMS_PATH = String("bench/e11b/items.jsonl")
 # ---------------------------------------------------------------------------
 
 def bytes_to_string(b: List[UInt8]) -> String:
-    return String(StringSlice(unsafe_from_utf8=Span(b)))
+    return String(unsafe_from_utf8=Span(b))
 
 
 def read_text(path: String) raises -> String:

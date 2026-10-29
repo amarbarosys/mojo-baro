@@ -17,7 +17,7 @@ from grammar.json_value import JSONDoc, JKindString, parse_json_bytes
 # ---------------------------------------------------------------------------
 
 def bytes_to_string(b: List[UInt8]) -> String:
-    return String(StringSlice(unsafe_from_utf8=Span(b)))
+    return String(unsafe_from_utf8=Span(b))
 
 
 def to_uint8_list(s: String) -> List[UInt8]:

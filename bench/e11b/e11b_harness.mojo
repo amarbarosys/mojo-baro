@@ -65,7 +65,7 @@ def hex32(d: Array[UInt8, 32]) -> String:
     for i in range(32):
         out.append(digits[Int(d[i] >> 4)])
         out.append(digits[Int(d[i] & 15)])
-    return String(StringSlice(unsafe_from_utf8=Span(out)))
+    return String(unsafe_from_utf8=Span(out))
 
 
 def sha_file(path: String) raises -> String:
@@ -93,7 +93,7 @@ def json_escape(s: String) -> String:
             out.append(hexd[Int(c >> 4)]); out.append(hexd[Int(c & 15)])
         else:
             out.append(c)
-    return String(StringSlice(unsafe_from_utf8=Span(out)))
+    return String(unsafe_from_utf8=Span(out))
 
 
 def field_str(doc: JSONDoc, key: String) raises -> String:

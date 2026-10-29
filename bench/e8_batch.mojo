@@ -59,7 +59,7 @@ def items_span(raw: String) raises -> Tuple[Int, Int]:
     var key = String("\"items\":[")
     var start = raw.find(key)
     var end = raw.byte_length() - 2
-    if start < 0 or String(StringSlice(unsafe_from_utf8=raw.as_bytes()[end:])) != "]}":
+    if start < 0 or String(unsafe_from_utf8=raw.as_bytes()[end:]) != "]}":
         raise Error("raw dump is not in the harness's items layout")
     return (start + key.byte_length(), end)
 
@@ -202,13 +202,13 @@ def main() raises:
     # Merge: batch 1's header, every batch's items, same layout the harness writes.
     var head = read_text(prefix + "-b01.raw.json")
     var hs = items_span(head)
-    var merged = String(StringSlice(unsafe_from_utf8=head.as_bytes()[: hs[0]]))
+    var merged = String(unsafe_from_utf8=head.as_bytes()[: hs[0]])
     for b in range(n_batches):
         var r = read_text(prefix + "-b" + pad2(b + 1) + ".raw.json")
         var sp = items_span(r)
         if b > 0:
             merged += ","
-        merged += String(StringSlice(unsafe_from_utf8=r.as_bytes()[sp[0] : sp[1]]))
+        merged += String(unsafe_from_utf8=r.as_bytes()[sp[0] : sp[1]])
     merged += "]}"
     var mprefix = prefix + "-merged"
     with open(mprefix + ".raw.json", "w") as f:

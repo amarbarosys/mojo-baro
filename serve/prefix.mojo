@@ -269,7 +269,7 @@ def _json_string_at(text: String, pos: Int) -> String:
     var end = pos + 1
     while end < len(b) and b[end] != 34:
         end += 1
-    return String(StringSlice(unsafe_from_utf8=Span(b)[pos + 1:end]))
+    return String(unsafe_from_utf8=Span(b)[pos + 1:end])
 
 
 def _json_int_at(text: String, pos: Int) -> Int:
@@ -282,7 +282,7 @@ def _json_int_at(text: String, pos: Int) -> Int:
     if end == pos:
         return -1
     try:
-        return Int(String(StringSlice(unsafe_from_utf8=Span(b)[pos:end])))
+        return Int(String(unsafe_from_utf8=Span(b)[pos:end]))
     except:
         return -1
 
@@ -301,7 +301,7 @@ def pack_identity_salt(packdir: String) -> List[UInt8]:
         var raw: List[UInt8]
         with open(packdir + "/identity.json", "r") as f:
             raw = f.read_bytes()
-        text = String(StringSlice(unsafe_from_utf8=Span(raw)))
+        text = String(unsafe_from_utf8=Span(raw))
     except:
         return fallback.copy()
     var pack_sha_hex = _json_string_at(text, _json_value_start(text, "pack_sha256"))

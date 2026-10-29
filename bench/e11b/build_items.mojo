@@ -16,7 +16,7 @@ comptime LANDMARKS_TSV = String("bench/e11b/data/landmarks.tsv")
 # ---------------------------------------------------------------------------
 
 def bytes_to_string(b: List[UInt8]) -> String:
-    return String(StringSlice(unsafe_from_utf8=Span(b)))
+    return String(unsafe_from_utf8=Span(b))
 
 
 def hex_digit(v: Int) -> UInt8:
@@ -65,7 +65,7 @@ def pad3(n: Int) -> String:
 
 def strip_last_char(s: String) -> String:
     var b = s.as_bytes()
-    return String(StringSlice(unsafe_from_utf8=b[: len(b) - 1]))
+    return String(unsafe_from_utf8=b[: len(b) - 1])
 
 
 def str_lt(a: String, b: String) -> Bool:
