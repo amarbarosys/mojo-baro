@@ -9,7 +9,7 @@ MOJO=${1:-.work/mojo-only/bin/mojo}
 NDK=${NDK:-/opt/android-sdk/ndk/29.0.13113456/toolchains/llvm/prebuilt/linux-x86_64/bin}
 OUT=.work/cpu-android-probe; mkdir -p "$OUT"
 fail() { echo "FAIL $1: $2 (log $OUT/log)"; exit 1; }
-[ -x "$MOJO" ] || fail setup "no mojo at $MOJO (python -m venv .work/mojo-only && .work/mojo-only/bin/pip install mojo==1.1.0)"
+[ -x "$MOJO" ] || fail setup "no mojo at $MOJO (python -m venv .work/mojo-only && .work/mojo-only/bin/pip install mojo==1.2.0)"
 adb get-state >/dev/null 2>&1 || fail adb "no device"
 for p in hello pthread; do
   "$MOJO" build --emit object --target-triple aarch64-unknown-linux-android --target-cpu generic \

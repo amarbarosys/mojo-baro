@@ -57,7 +57,7 @@ Status words: **live** (a tracked script, profile or gate reads it), **record** 
 |---|---:|---|---|
 | `.work/oracle-venv/` | 0.7 | torch venv for the Python oracles (`miniagi/latent/dcheck.sh`) | live |
 | `.work/build-cache/` | 0.7 | `tools/build-many.sh` cache | live |
-| `.venv/`, `.venv-prev/` | 0.5 + 0.15 | Mojo 1.1 toolchain; the previous toolchain, kept since the upgrade | live / idle |
+| `.venv/`, `.venv-prev/` | 0.5 + 0.15 | Mojo 1.2 toolchain; the previous toolchain (1.1), kept since the upgrade | live / idle |
 | `amdhq/.venv-vllm/` | 0 | vLLM 0.20.2rc1 ROCm venv, never used for a recorded run; deleted 2026-10-14 | deleted |
 | `amdhq/.venv-mlc/`, `amdhq/.venv/` | 1.6 + 1.4 | MLC and main AMDHQ venvs | idle / live |
 | `android-baro/llama/{.cxx,build}` | 0 | Android on-device llama.cpp build output in `~/Android/baro`; deleted 2026-10-14, the next Gradle build recreates it | deleted |
