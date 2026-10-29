@@ -222,6 +222,38 @@ doc = "Spark engine: 1 builds bf16 GEMV activations (rmsnorm, attention and gate
 models = ["spark"]
 group = "build"
 
+[settings.BARO_SP_QKV_S]
+kind = "build"
+type = "int"
+default = "4"
+doc = "Spark engine: split-K factor of the QKV GEMV (-D BARO_SP_QKV_S=N); the engine prints it on the 'spark knobs:' line."
+models = ["spark"]
+group = "build"
+
+[settings.BARO_SP_O_S]
+kind = "build"
+type = "int"
+default = "1"
+doc = "Spark engine: split-K factor of the attention output GEMV (-D BARO_SP_O_S=N); the engine prints it on the 'spark knobs:' line."
+models = ["spark"]
+group = "build"
+
+[settings.BARO_SP_DOWN_S]
+kind = "build"
+type = "int"
+default = "1"
+doc = "Spark engine: split-K factor of the ffn_down GEMV (-D BARO_SP_DOWN_S=N); the engine prints it on the 'spark knobs:' line."
+models = ["spark"]
+group = "build"
+
+[settings.BARO_SP_HEAD_S]
+kind = "build"
+type = "int"
+default = "1"
+doc = "Spark engine: split-K factor of the LM head GEMV (-D BARO_SP_HEAD_S=N); the engine prints it on the 'spark knobs:' line."
+models = ["spark"]
+group = "build"
+
 # ---------------------------------------------------------------- serving
 
 [settings.BARO_PACK]
