@@ -1,5 +1,5 @@
 from std.os import getenv
-from std.io import FileDescriptor
+from std.sys import stderr
 from std.memory import unsafe_memcpy
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from registry import *
@@ -77,4 +77,4 @@ struct CertHook(Copyable, Movable):
             var rho = r[0] / r[1]
             worst = max(worst, rho)
             passed += 1 if rho <= CERT_KAPPA else 0
-        print("cert tok", tok, "seed", self.seed, "layer", CERT_LAYER, "pass", String(passed) + "/7", "maxrho", worst, file=FileDescriptor(2))
+        print("cert tok", tok, "seed", self.seed, "layer", CERT_LAYER, "pass", String(passed) + "/7", "maxrho", worst, file=stderr)
