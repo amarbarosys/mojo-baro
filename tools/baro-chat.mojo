@@ -77,7 +77,7 @@ struct Conn(Movable):
     def send(self, s: String) raises:
         var off = 0
         while off < s.byte_length():
-            var w = external_call["write", Int](Int(self.fd), s.unsafe_ptr().unsafe_offset(off).unsafe_bitcast[NoneType](), s.byte_length() - off)
+            var w = external_call["__write", Int](Int(self.fd), s.unsafe_ptr().unsafe_offset(off).unsafe_bitcast[NoneType](), s.byte_length() - off)
             if w <= 0:
                 raise Error("write failed")
             off += w
@@ -89,7 +89,7 @@ struct Conn(Movable):
             self.pos = 0
         var n0 = len(self.buf)
         self.buf.resize(n0 + 65536, 0)
-        var r = external_call["read", Int](Int(self.fd), self.buf.unsafe_ptr().unsafe_offset(n0).unsafe_bitcast[NoneType](), 65536)
+        var r = external_call["__read", Int](Int(self.fd), self.buf.unsafe_ptr().unsafe_offset(n0).unsafe_bitcast[NoneType](), 65536)
         self.buf.resize(n0 + max(r, 0), 0)
         return r > 0
 

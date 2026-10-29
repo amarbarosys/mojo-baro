@@ -18,7 +18,7 @@ def read_line(fd: Int) raises -> Optional[String]:
     var buf = List[UInt8]()
     var b = List[UInt8](unsafe_uninit_length=1)
     while True:
-        var n = external_call["read", c_ssize_t](fd, b.unsafe_ptr(), 1)
+        var n = external_call["__read", c_ssize_t](fd, b.unsafe_ptr(), 1)
         if n <= 0:
             if len(buf) == 0:
                 return None
@@ -90,7 +90,7 @@ def json_str(line: String, mut i: Int, mut v: String) -> Bool:
         i += 1
     if i >= len(b):
         return False
-    v = String(StringSlice(unsafe_from_utf8=Span(out)))
+    v = String(unsafe_from_utf8=Span(out))
     return True
 
 
