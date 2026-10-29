@@ -3,7 +3,8 @@
 # Runs the builds JOBS at a time (default 4), each capped at nproc/JOBS threads (a Mojo build takes every
 # core by default: 6 uncapped jobs took 221 s); cold preflight 4x4 128.7 s vs serial 170-310 s. Each has its own
 # -o path and log under .work/build-many/LABEL/. A build is skipped when its cache key matches a
-# previous success: key = the command without its -o + the Mojo version + shim/ + the sha256 of every
+# previous success: key = the command without its -o + the Mojo version + the venv's MAX lib dir (the
+# binary's RUNPATH: a venv on another Python has another path) + shim/ + the sha256 of every
 # *.mojo in the build's import closure (src, then every `import`/`from` root resolved against the
 # source's dir and each -I dir; a root that is a package dir pulls in the whole dir, so the closure is a
 # superset). An edit rebuilds only the builds that can see it. A hit copies the cached binary to -o
@@ -15,7 +16,7 @@ label=${1:?label}; jobs=${JOBS:-4}; dir=.work/build-many/$label; cache=.work/bui
 rm -rf "$dir"; mkdir -p "$dir" "$cache"
 mojo=./.venv/bin/mojo; [ -x "$mojo" ] || mojo=mojo
 mkdir -p "$cache/bin"
-tree=$( { "$mojo" --version 2>&1; git ls-files -co --exclude-standard 'shim/*' | sort | tr '\n' '\0' | xargs -0 -r sha256sum --; } | sha256sum | cut -c1-32)
+tree=$( { "$mojo" --version 2>&1; readlink -f .venv/lib/python3*/site-packages/modular/lib 2>/dev/null || true; git ls-files -co --exclude-standard 'shim/*' | sort | tr '\n' '\0' | xargs -0 -r sha256sum --; } | sha256sum | cut -c1-32)
 closure() {  # $1 = build command; prints the sorted *.mojo files the build can import
   local cmd=$1 src incs f r d q=() seen=""
   src=$(grep -oE '[^ ]+\.mojo' <<< "$cmd" | head -1)
