@@ -19,14 +19,16 @@ on those dates: check the protocol each one cites before trusting it.
 | Warp size | **32** (RDNA3, *not* 64 like CDNA) |
 | LDS | 64 KB/block |
 | ROCm | 7.2, hipBLASLt present at `/opt/rocm/lib/libhipblaslt.so` |
-| Mojo | **1.0.0** — repo-local venv, `./.venv/bin/mojo` |
-| MAX | 26.5.0 |
+| Mojo | **1.2.0**, repo-local venv `./.venv/bin/mojo` (`~/.local/bin/mojo` links to it) |
+| MAX | 26.7.0 |
 | Rust | 1.97.1, service layer SHIPPED: `serve/` crate `baro-serve` (axum + tokio), the OpenAI-compatible HTTP front for `serve/engine.mojo`. One engine per card: `BARO_POOL` > 1 does not fit on a single 24 GB GPU, because one engine's MAX runtime reserves about 23.5 to 24.8 GB |
 
 Nothing is installed machine-wide. `uv sync` creates `.venv` from the tracked
-`pyproject.toml`, which pins `max[all]==26.5.0` (Mojo 1.0.0) from PyPI. **Not the
-nightly index** — an earlier version of this file said nightly, but 26.5.0 is a
-stable release and is not carried there, so a nightly pin does not resolve.
+`pyproject.toml`, which pins `max[all]==26.7.0` (Mojo 1.2.0) from PyPI. **Not the
+nightly index**: stable releases are not carried there, so a nightly pin does not
+resolve. Move the toolchain with `mojo-upgrade apply mojo-baro VERSION`: it builds
+every main on the old and new toolchain (flags from `.mojo-upgrade`) and swaps only
+when no file goes from PASS to FAIL.
 
 ## Layers
 
@@ -163,6 +165,14 @@ proven otherwise.
 
 **Mojo 1.0 API.** `fn`, `alias`, `let`, `inout`, `owned` are all gone; use `def`,
 `comptime`, `var`, `mut`. Imports take a `std.` prefix.
+
+**Mojo 1.2.0 rejects three spellings 1.1 accepted.** Each fix builds on both:
+
+| 1.2.0 error | Write |
+|---|---|
+| recursive reference to `CStringSpan.__init__` | `String(unsafe_from_utf8=X)`, not `String(StringSlice(unsafe_from_utf8=X))` |
+| `existing function with conflicting signature` on `read`/`write` | `external_call["__read"/"__write", ...]` |
+| `package 'io' does not contain 'FileDescriptor'` | `from std.sys import stderr`; `print(..., file=stderr)` |
 
 **`DLHandle` no longer exists.** FFI goes through `external_call`, and the binary
 must be linked against the shared library at build time:
