@@ -131,8 +131,8 @@ pub struct IpcTurnReq {
 
 pub async fn turn(State(app): State<Shared>, Json(r): Json<IpcTurnReq>) -> Result<Response, ApiError> {
     let t0 = Instant::now();
-    let n = r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let n_prompt = r.prefix.len() / 8 + r.prompt.len();
+    let n = fit_n(r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS), n_prompt, app.engine.limits.tmax as u64);
     if r.prompt.is_empty() || n == 0 {
         return Err(bad("an IPC turn needs a non-empty prompt and max_tokens >= 1"));
     }

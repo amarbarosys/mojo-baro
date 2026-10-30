@@ -66,6 +66,13 @@ type Shared = Arc<App>;
 /// Default generation length; GEN_N in serve/registry.mojo (1M Heavy Output).
 const DEFAULT_MAX_TOKENS: u32 = 1048576;
 
+/// An omitted `max_tokens` arrives as DEFAULT_MAX_TOKENS and means "up to
+/// the window": without this the default exceeded every TMAX and the request
+/// was refused as over-context.
+fn fit_n(n: u32, n_prompt: usize, tmax: u64) -> u32 {
+    if n == DEFAULT_MAX_TOKENS { tmax.saturating_sub(n_prompt as u64).min(n as u64) as u32 } else { n }
+}
+
 struct Opts {
     engine: PathBuf,
     pack: PathBuf,
@@ -577,10 +584,14 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     if g.prompt.is_empty() {
         return Err(bad("prompt is empty"));
     }
-    if g.n == 0 {
+    let n = fit_n(g.n, g.prompt.len(), tmax as u64);
+    if n == 0 && g.n == DEFAULT_MAX_TOKENS {
+        return Err(ApiError::exceed_context(g.prompt.len() as u64, tmax as u64));
+    }
+    if n == 0 {
         return Err(bad("max_tokens must be >= 1"));
     }
-    if g.prompt.len() as u64 + g.n as u64 > tmax as u64 {
+    if g.prompt.len() as u64 + n as u64 > tmax as u64 {
         return Err(ApiError::exceed_context(g.prompt.len() as u64, tmax as u64));
     }
     // A checkpoint where this prompt stops matching the previous one: the next
@@ -601,7 +612,7 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     }
     app.engine
         .submit(
-            g.prompt.clone(), g.n, g.spec, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
+            g.prompt.clone(), n, g.spec, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
             g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(),
         )
         .map_err(|e| ApiError::Plain(StatusCode::SERVICE_UNAVAILABLE, e))
@@ -1590,7 +1601,7 @@ async fn chat_completions(State(app): State<Shared>, Json(r): Json<ChatReq>) -> 
     let model = r.model.unwrap_or_else(|| app.model.clone());
     if from_ckpt.is_some() {
         let tmax = app.engine.limits.tmax as u64;
-        if n_full as u64 + g.n as u64 > tmax {
+        if n_full as u64 + fit_n(g.n, n_full, tmax).max(1) as u64 > tmax {
             return Err(ApiError::exceed_context(n_full as u64, tmax));
         }
     }
@@ -1669,6 +1680,14 @@ async fn latent_resume(State(_app): State<Shared>, Json(_body): Json<serde_json:
 #[cfg(test)]
 mod a5_tests {
     use super::*;
+
+    #[test]
+    fn omitted_max_tokens_fills_the_window() {
+        assert_eq!(fit_n(DEFAULT_MAX_TOKENS, 100, 16384), 16284);
+        assert_eq!(fit_n(DEFAULT_MAX_TOKENS, 16384, 16384), 0);
+        assert_eq!(fit_n(500, 100, 16384), 500);
+        assert_eq!(fit_n(20000, 100, 16384), 20000);
+    }
 
     #[test]
     fn parses_one_tool_call_with_typed_and_string_parameters() {
