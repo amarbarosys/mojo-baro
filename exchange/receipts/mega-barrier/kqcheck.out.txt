@@ -1,0 +1,5 @@
+old=584d2e019d0139ed new=4113466b4c25ee8a load=5.76 4.72 3.84
+R: generated ids equal 20/20
+pack kq trunk: True BARO_MEGA: True tok/s_total: 77.25159257024842  tok/s_gen: 88.30009822755214 
+PASS R
+exit 0

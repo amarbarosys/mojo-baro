@@ -1,0 +1,165 @@
+0x4dba4  402.6   823  96  mem           s_waitcnt_vscnt null, 0x0
+0x4dba8   44.6   308  96  barrier       s_barrier
+0x4dbac    1.0     1  96  issue         buffer_gl0_inv
+0x4dbb4    1.1     5  96  issue         s_mov_b32 s7, exec_lo
+0x4dbb8    8.3    12  96  valu dep      v_readlane_b32 s0, v253, 28
+0x4dbc0   18.1    19  96  salu dep      s_and_b32 s0, s7, s0
+0x4dbc8    2.0     2  96  issue         s_mov_b32 exec_lo, s0
+0x4dbcc    9.1    10  96  salu dep      s_cbranch_execz 271
+0x4dbd0    3.0     4  48  issue         v_readlane_b32 s36, v252, 25
+0x4dbd8    1.0     1  48  issue         v_readlane_b32 s38, v252, 27
+0x4dbe0    1.0     1  48  issue         v_readlane_b32 s39, v252, 28
+0x4dbe8   18.0    18  48  salu dep      s_mov_b32 s1, exec_lo
+0x4dbec    1.0     1  48  issue         s_mov_b32 s0, exec_lo
+0x4dbf0    1.0     1  48  issue         v_mbcnt_lo_u32_b32 v1, s1, 0
+0x4dbf8    6.2     8  48  issue         v_readlane_b32 s37, v252, 26
+0x4dc00   62.6   250  48  vmem issue    global_load_b32 v0, v130, s[38:39] offset:4 glc
+0x4dc08  242.2   303  48  mem           s_waitcnt vmcnt(0)
+0x4dc0c    1.0     1  48  issue         buffer_gl1_inv
+0x4dc14    1.0     1  48  issue         buffer_gl0_inv
+0x4dc1c    8.2    25  48  valu dep      v_readlane_b32 s40, v252, 29
+0x4dc24    1.0     1  48  issue         v_readlane_b32 s41, v252, 30
+0x4dc2c    1.0     1  48  issue         v_readlane_b32 s42, v252, 31
+0x4dc34    1.0     1  48  issue         v_readlane_b32 s43, v253, 0
+0x4dc3c    1.0     1  48  issue         v_readlane_b32 s44, v253, 1
+0x4dc44    1.0     1  48  issue         v_readlane_b32 s45, v253, 2
+0x4dc4c    2.1     8  48  issue         v_readlane_b32 s46, v253, 3
+0x4dc54    1.0     1  48  issue         v_readlane_b32 s47, v253, 4
+0x4dc5c    1.0     1  48  issue         v_readlane_b32 s48, v253, 5
+0x4dc64    1.3    16  48  issue         v_readlane_b32 s49, v253, 6
+0x4dc6c    1.0     1  48  issue         v_readlane_b32 s50, v253, 7
+0x4dc74    6.8     8  48  issue         v_readlane_b32 s51, v253, 8
+0x4dc7c    1.1     7  48  issue         v_cmpx_eq_u32_e32 0, v1
+0x4dc80  107.1   266  48  salu dep      s_cbranch_execz 41
+0x4dc84    3.0     3  48  issue         s_bcnt1_i32_b32 s1, s1
+0x4dc88    9.1    10  48  valu dep      v_readlane_b32 s36, v252, 25
+0x4dc90    1.0     2  48  issue         v_mov_b32_e32 v2, s1
+0x4dc94    1.2     8  48  issue         v_readlane_b32 s38, v252, 27
+0x4dc9c    1.0     1  48  issue         v_readlane_b32 s39, v252, 28
+0x4dca4    1.0     1  48  issue         v_readlane_b32 s37, v252, 26
+0x4dcac    1.0     2  48  issue         v_readlane_b32 s40, v252, 29
+0x4dcb4    1.0     2  48  issue         v_readlane_b32 s41, v252, 30
+0x4dcbc    2.0    12  48  issue         v_readlane_b32 s42, v252, 31
+0x4dcc4   18.2    22  48  vmem issue    global_atomic_add_u32 v2, v130, v2, s[38:39] glc
+0x4dccc  244.6   348  48  mem           s_waitcnt vmcnt(0)
+0x4dcd0    1.0     1  48  issue         buffer_gl1_inv
+0x4dcd8    1.0     1  48  issue         buffer_gl0_inv
+0x4dce0    7.1     9  48  issue         v_readlane_b32 s43, v253, 0
+0x4dce8    1.1     6  48  issue         v_readlane_b32 s44, v253, 1
+0x4dcf0    1.1     6  48  issue         v_readlane_b32 s45, v253, 2
+0x4dcf8    1.0     1  48  issue         v_readlane_b32 s46, v253, 3
+0x4dd00   79.1   283  48  valu dep      v_readlane_b32 s47, v253, 4
+0x4dd08    1.0     1  48  issue         v_readlane_b32 s48, v253, 5
+0x4dd10    1.2     8  48  issue         v_readlane_b32 s49, v253, 6
+0x4dd18    1.0     1  48  issue         v_readlane_b32 s50, v253, 7
+0x4dd20    1.1     6  48  issue         v_readlane_b32 s51, v253, 8
+0x4dd28   21.0    25  48  salu dep      s_or_b32 exec_lo, exec_lo, s0
+0x4dd2c    9.0     9  48  valu dep      v_readfirstlane_b32 s0, v2
+0x4dd34    5.0     5  48  issue         v_add_nc_u32_e32 v1, s0, v1
+0x4dd38   13.0    13  48  salu dep      s_add_i32 s0, s14, -1
+0x4dd40    9.0     9  48  valu dep      v_cmp_ne_u32_e32 vcc_lo, s0, v1
+0x4dd44   16.1    17  48  salu dep      s_and_saveexec_b32 s0, vcc_lo
+0x4dd4c    2.0     3  48  issue         s_xor_b32 s8, exec_lo, s0
+0x4dd50    7.0     7  48  issue         s_cbranch_execz 134
+0x4dd54    3.0     3  48  issue         s_mov_b64 s[0:1], 1
+0x4dd58    1.0     1  48  issue         s_branch 5
+0x4dd5c   17.1   692 5814  salu dep      s_add_u32 s0, s0, 1
+0x4dd60    1.0     3 5814  issue         s_addc_u32 s1, s1, 0
+0x4dd64    1.0     5 5814  issue         s_mov_b32 s10, 0
+0x4dd68    1.1    32 5862  issue         s_and_b32 vcc_lo, exec_lo, s9
+0x4dd6c   10.0    12 5862  salu dep      s_cbranch_vccnz 87
+0x4dd70    3.1    15 5862  issue         v_readlane_b32 s36, v252, 25
+0x4dd78    1.0    10 5862  issue         v_readlane_b32 s38, v252, 27
+0x4dd80    2.1   291 5862  issue         v_readlane_b32 s39, v252, 28
+0x4dd88   18.0    25 5862  salu dep      s_mov_b32 s10, -1
+0x4dd8c    1.0     1 5862  issue         s_mov_b32 s9, -1
+0x4dd90    7.1    26 5862  issue         v_readlane_b32 s37, v252, 26
+0x4dd98    1.0    20 5862  issue         v_readlane_b32 s40, v252, 29
+0x4dda0   18.0    25 5862  vmem issue    global_load_b32 v1, v130, s[38:39] offset:4 glc
+0x4dda8  193.6   887 5862  mem           s_waitcnt vmcnt(0)
+0x4ddac    1.0     1 5862  issue         buffer_gl1_inv
+0x4ddb4    1.0     2 5862  issue         buffer_gl0_inv
+0x4ddbc    7.3    24 5862  issue         v_readlane_b32 s41, v252, 30
+0x4ddc4    1.0    10 5862  issue         v_readlane_b32 s42, v252, 31
+0x4ddcc    1.0    17 5862  issue         v_readlane_b32 s43, v253, 0
+0x4ddd4    1.0    17 5862  issue         v_readlane_b32 s44, v253, 1
+0x4dddc    1.2    20 5862  issue         v_readlane_b32 s45, v253, 2
+0x4dde4    1.0    20 5862  issue         v_readlane_b32 s46, v253, 3
+0x4ddec    1.0    20 5862  issue         v_readlane_b32 s47, v253, 4
+0x4ddf4    1.3    17 5862  issue         v_readlane_b32 s48, v253, 5
+0x4ddfc    2.0   279 5862  issue         v_readlane_b32 s49, v253, 6
+0x4de04    1.1    27 5862  issue         v_readlane_b32 s50, v253, 7
+0x4de0c    1.1    24 5862  issue         v_readlane_b32 s51, v253, 8
+0x4de14    7.4    27 5862  issue         v_cmp_ne_u32_e32 vcc_lo, v1, v0
+0x4de18   18.2    25 5862  salu dep      s_cbranch_vccnz 65491
+0x4de1c    3.0    19 5814  issue         v_cmp_lt_i64_e64 s2, 0x400000, s[0:1]
+0x4de28   24.8    67 5814  salu dep      s_sleep 1
+0x4de2c    4.6    19 5814  issue         s_and_b32 vcc_lo, exec_lo, s2
+0x4de30    9.0    11 5814  salu dep      s_cbranch_vccnz 65482
+0x4de34    3.2    22 5814  issue         v_readlane_b32 s36, v252, 25
+0x4de3c    1.0    20 5814  issue         v_readlane_b32 s38, v252, 27
+0x4de44    1.0    20 5814  issue         v_readlane_b32 s39, v252, 28
+0x4de4c    1.0    20 5814  issue         v_readlane_b32 s37, v252, 26
+0x4de54    1.2    20 5814  issue         v_readlane_b32 s40, v252, 29
+0x4de5c    1.0     8 5814  issue         v_readlane_b32 s41, v252, 30
+0x4de64    1.0    20 5814  issue         v_readlane_b32 s42, v252, 31
+0x4de6c   18.1    25 5814  vmem issue    global_load_b32 v1, v130, s[38:39] offset:8 glc
+0x4de74    7.1    20 5814  issue         v_readlane_b32 s43, v253, 0
+0x4de7c    3.6   488 5814  issue         v_readlane_b32 s44, v253, 1
+0x4de84    1.1     8 5814  issue         v_readlane_b32 s45, v253, 2
+0x4de8c    1.0     9 5814  issue         v_readlane_b32 s46, v253, 3
+0x4de94    1.0     9 5814  issue         v_readlane_b32 s47, v253, 4
+0x4de9c    1.0     8 5814  issue         v_readlane_b32 s48, v253, 5
+0x4dea4    1.0     8 5814  issue         v_readlane_b32 s49, v253, 6
+0x4deac    1.1     8 5814  issue         v_readlane_b32 s50, v253, 7
+0x4deb4    1.3     8 5814  issue         v_readlane_b32 s51, v253, 8
+0x4debc  185.2   972 5814  mem           s_waitcnt vmcnt(0)
+0x4dec0    1.0     1 5814  issue         v_cmp_ne_u32_e64 s9, 0, v1
+0x4dec8    1.0     2 5814  issue         s_branch 65444
+0x4decc   10.8    26  48  salu dep      s_and_b32 s0, s10, exec_lo
+0x4ded0    1.0     1  48  issue         s_cselect_b32 s0, 1, 0
+0x4ded8    2.0     2  48  issue         s_cmp_lg_u32 s0, 1
+0x4dedc   10.0    10  48  salu dep      s_cbranch_scc0 35
+0x4df6c   10.0    10  48  salu dep      s_and_not1_saveexec_b32 s0, s8
+0x4df70    7.1     9  48  issue         s_cbranch_execz 38
+0x4e00c  515.2  1297  96  issue wait    s_or_b32 exec_lo, exec_lo, s7
+0x4e010    9.0    12  96  valu dep      v_readlane_b32 s36, v252, 25
+0x4e018    1.0     4  96  issue         v_readlane_b32 s38, v252, 27
+0x4e020    1.0     1  96  issue         v_readlane_b32 s39, v252, 28
+0x4e028   19.9   184  96  mem           s_waitcnt_vscnt null, 0x0
+0x4e02c 36293.5 74342  96  barrier       s_barrier
+0x4e030    1.0     1  96  issue         buffer_gl0_inv
+0x4e038    1.1     5  96  issue         s_mov_b32 s0, -1
+0x4e03c    7.0     9  96  issue         global_load_b32 v0, v130, s[38:39] offset:8 glc
+0x4e044  222.8   343  96  mem           s_waitcnt vmcnt(0)
+0x4e048    1.0     1  96  issue         buffer_gl1_inv
+0x4e050    1.0     3  96  issue         buffer_gl0_inv
+0x4e058   11.4    27  96  valu dep      v_readlane_b32 s37, v252, 26
+0x4e060    1.0     1  96  issue         v_readlane_b32 s40, v252, 29
+0x4e068    5.4    23  96  issue         v_readlane_b32 s41, v252, 30
+0x4e070    2.0    23  96  issue         v_readlane_b32 s42, v252, 31
+0x4e078    1.3     8  96  issue         v_readlane_b32 s43, v253, 0
+0x4e080    4.3    28  96  issue         v_readlane_b32 s44, v253, 1
+0x4e088    1.0     1  96  issue         v_readlane_b32 s45, v253, 2
+0x4e090    1.1     8  96  issue         v_readlane_b32 s46, v253, 3
+0x4e098    1.7    29  96  issue         v_readlane_b32 s47, v253, 4
+0x4e0a0    2.4     8  96  issue         v_readlane_b32 s48, v253, 5
+0x4e0a8    1.3    28  96  issue         v_readlane_b32 s49, v253, 6
+0x4e0b0    3.1    29  96  issue         v_readlane_b32 s50, v253, 7
+0x4e0b8    1.2     9  96  issue         v_readlane_b32 s51, v253, 8
+0x4e0c0    4.3     9  96  issue         v_cmp_ne_u32_e32 vcc_lo, 0, v0
+0x4e0c4   18.6    25  96  salu dep      s_cbranch_vccnz 7410
+0x4e0c8    3.0     4  96  issue         s_mov_b32 s0, exec_lo
+0x4e0cc    8.0    26  96  issue         v_readlane_b32 s1, v253, 25
+0x4e0d4   18.0    19  96  salu dep      s_and_b32 s1, s0, s1
+0x4e0dc    2.0     3  96  issue         s_mov_b32 exec_lo, s1
+0x4e0e0    9.0    10  96  salu dep      s_cbranch_execz 10
+0x4e10c   55.3   264  96  salu dep      s_or_b32 exec_lo, exec_lo, s0
+0x4e110    9.6    53  96  valu dep      v_readlane_b32 s0, v253, 11
+0x4e118   18.1    21  96  salu dep      s_and_b32 s0, s0, exec_lo
+0x4e11c    1.1     4  96  issue         s_cselect_b32 s0, 1, 0
+0x4e124    2.0     3  96  issue         s_cmp_lg_u32 s0, 1
+0x4e128   10.1    11  96  salu dep      s_cbranch_scc1 36
+0x4e1bc  162.7   335  96  mem           s_waitcnt vmcnt(0)
+0x4e1c0    1.0     1  96  mem           s_waitcnt_vscnt null, 0x0
+0x4e1c4   43.6   113  96  barrier       s_barrier

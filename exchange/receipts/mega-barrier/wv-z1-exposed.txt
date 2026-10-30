@@ -1,0 +1,11 @@
+    pc  charged  exposed  overlap  n  cause         instruction
+0x46ea0  5928477   922254     84% 8192  mem           s_waitcnt vmcnt(4)
+0x47288  5527080   798190     85% 8192  mem           s_waitcnt vmcnt(1)
+0x3eb14  2684886   658225     75%  96  barrier       s_barrier
+0x4ceb0  3132536   632045     79% 128  barrier       s_barrier
+0x4750c  4296945   612079     85% 8192  mem           s_waitcnt vmcnt(0)
+0x33060  2674533   554555     79%  48  barrier       s_barrier
+0x56294  5179485   433964     91% 2584  mem           s_waitcnt vmcnt(13)
+0x53a78  1476634   325635     77% 128  barrier       s_barrier
+occupancy: mean 4.0, max 4 waves on the traced SIMD; the code object allows 5 (limited by vgpr)
+exposed 18214841 of 124507780 charged cycles (85% overlapped: other waves issued or waited in the same cycles); SIMD idle 18215450 of 31127632 cycles, 609 after the waves' last traced issue

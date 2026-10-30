@@ -457,6 +457,7 @@ def ssm_phases[
     comptime G_AB = NH_V // ROW_WAVES
     comptime G_ALL = G_QKV + G_Z + 2 * G_AB
     comptime G_OUT = H // ROW_WAVES
+    comptime GZ_IN = 0 if KQ else G_Z
     var tid = Int(thread_idx.x)
     var lane = Int(lane_id())
     var wave = tid // WARP_SIZE
@@ -492,7 +493,7 @@ def ssm_phases[
     stamp(prof, pbase + 1)
 
     g = bid
-    while g < G_QKV + G_Z + G_AB + G_AB:
+    while g < G_QKV + GZ_IN + G_AB + G_AB:
         if g < G_QKV:
             var row = g * ROW_WAVES + wave
             var paired = False
@@ -510,11 +511,11 @@ def ssm_phases[
                     comptime for r in range(MR):
                         if r < M:
                             Qkvm[r, row] = rebind[Qkvm.ElementType](t[r])
-        elif g < G_QKV + G_Z:
+        elif g < G_QKV + GZ_IN:
             var row = (g - (G_QKV)) * ROW_WAVES + wave
             var paired = False
             comptime if KQ:
-                if g + nblk < G_QKV + G_Z:
+                if g + nblk < G_QKV + GZ_IN:
                     var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wzq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[1]), row, row + nblk * ROW_WAVES, lane, H)
                     if lane == 0:
                         Zm[0, row] = rebind[Zm.ElementType](t2[0])
@@ -527,15 +528,15 @@ def ssm_phases[
                     comptime for r in range(MR):
                         if r < M:
                             Zm[r, row] = rebind[Zm.ElementType](t[r])
-        elif g < G_QKV + G_Z + G_AB:
-            var row = (g - (G_QKV + G_Z)) * ROW_WAVES + wave
+        elif g < G_QKV + GZ_IN + G_AB:
+            var row = (g - (G_QKV + GZ_IN)) * ROW_WAVES + wave
             var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Waq, Was, row, lane, H, M, Int(kk[2]))
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
                         Araw[r, row] = rebind[Araw.ElementType](t[r])
         else:
-            var row = (g - (G_QKV + G_Z + G_AB)) * ROW_WAVES + wave
+            var row = (g - (G_QKV + GZ_IN + G_AB)) * ROW_WAVES + wave
             var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wbq, Wbs, row, lane, H, M, Int(kk[3]))
             if lane == 0:
                 comptime for r in range(MR):
@@ -711,6 +712,24 @@ def ssm_phases[
                             o = fma(s, rebind[Scalar[f32]](kq[0, c * CHK + ii]), o)
                     So[r, h, j] = rebind[So.ElementType](o)
             barrier()
+    comptime if KQ:
+        var zlo = NH_V if nblk > NH_V else 0
+        if bid >= zlo:
+            var zs = nblk - zlo
+            var gz = bid - zlo
+            while gz < G_Z:
+                var row = gz * ROW_WAVES + wave
+                if gz + zs < G_Z:
+                    var t2 = kq_row2(Af.ptr.unsafe_bitcast[Scalar[bf16]](), Wzq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[1]), row, row + zs * ROW_WAVES, lane, H)
+                    if lane == 0:
+                        Zm[0, row] = rebind[Zm.ElementType](t2[0])
+                        Zm[0, row + zs * ROW_WAVES] = rebind[Zm.ElementType](t2[1])
+                    gz += 2 * zs
+                else:
+                    var t = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wzq, Wzs, row, lane, H, M, Int(kk[1]))
+                    if lane == 0:
+                        Zm[0, row] = rebind[Zm.ElementType](t[0])
+                    gz += zs
     if not grid_barrier(ctr, gen, fail):
         return False
     stamp(prof, pbase + 5)
