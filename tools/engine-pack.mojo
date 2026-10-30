@@ -24,12 +24,15 @@ from std.os.path import exists
 from std.subprocess import run
 from std.memory import bitcast
 from std.math import floor, trunc
+from max.algorithm import parallelize
+from std.sys.info import num_physical_cores
 from shard_index import ShardIndex, TensorRef
 from ggml_quant import T_F32, T_F16, T_BF16, T_Q8_0, T_Q4_K, T_Q6_K, row_f32, to_bf16, from_bf16, type_name
 from ggml_quant import release as ggml_release
 
 comptime FLUSH = 1 << 24
 comptime RAW_CHUNK = 1 << 28
+comptime CHUNK_ROWS = 256
 
 
 struct Out(Movable):
@@ -78,7 +81,6 @@ struct Out(Movable):
 
     def close(mut self) raises:
         self.flush()
-        self.f.close()
 
 
 def release(t: TensorRef):
@@ -108,14 +110,16 @@ def bf16_row(t: TensorRef, r: Int, mut row: List[Float32]) raises:
             row[k] = from_bf16(to_bf16(row[k]))
 
 
-def f16_bytes(d: Float32, mut s: List[UInt8]):
+def f16_bytes(d: Float32, s: Int):
     var h = bitcast[DType.uint16](Float16(d))
-    s.append(UInt8(h & 0xFF))
-    s.append(UInt8(h >> 8))
+    var p = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=s)
+    p[unsafe_offset=0] = UInt8(h & 0xFF)
+    p[unsafe_offset=1] = UInt8(h >> 8)
 
 
-def q8_row(row: List[Float32], ne0: Int, mut o: Out, mut scales: List[UInt8]) raises:
+def q8_row(row: List[Float32], ne0: Int, o: Int, scales: Int):
     """Ggml quantize_q8_0: d = amax / 127, q = sign(x / d) * floor(|x / d| + 0.5), all f32."""
+    var dst = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=o)
     for g in range(ne0 // 32):
         var amax = Float32(0)
         for l in range(32):
@@ -132,12 +136,13 @@ def q8_row(row: List[Float32], ne0: Int, mut o: Out, mut scales: List[UInt8]) ra
             elif x0 == 0:
                 q = 0
             q = min(max(q, Float32(-128)), Float32(127))
-            o.b(UInt8(Int(q) & 0xFF))
-        f16_bytes(d, scales)
+            dst[unsafe_offset=g * 32 + l] = UInt8(Int(q) & 0xFF)
+        f16_bytes(d, scales + g * 2)
 
 
-def q4_row(row: List[Float32], ne0: Int, mut o: Out, mut scales: List[UInt8]) raises:
+def q4_row(row: List[Float32], ne0: Int, o: Int, scales: Int):
     """Ggml quantize_row_q4_0_ref: d = (signed value at the first largest |x|) / -8, nibble = clip(trunc(x / d + 8.5))."""
+    var dst = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=o)
     for g in range(ne0 // 32):
         var amax = Float32(-1)
         var at = 0
@@ -155,23 +160,50 @@ def q4_row(row: List[Float32], ne0: Int, mut o: Out, mut scales: List[UInt8]) ra
             var s1 = x1 + Float32(8.5)
             var i0 = Int(min(max(trunc(s0), Float32(0)), Float32(15)))
             var i1 = Int(min(max(trunc(s1), Float32(0)), Float32(15)))
-            o.b(UInt8(i0 | (i1 << 4)))
-        f16_bytes(d, scales)
+            dst[unsafe_offset=g * 16 + j] = UInt8(i0 | (i1 << 4))
+        f16_bytes(d, scales + g * 2)
 
 
 def emit_quant(mut o: Out, parts: List[TensorRef], q4: Bool) raises -> Int:
-    """Rows of every part quantised in order, then all their block scales; returns the weight count."""
+    """Rows of every part quantised in order on all cores, then all their block scales; returns the weight count."""
     var scales = List[UInt8]()
     var ne = 0
     for t in parts:
         var ne0 = t.dims[0]
-        var row = List[Float32](length=ne0, fill=0)
-        for r in range(n_rows(t)):
-            bf16_row(t, r, row)
-            if q4:
-                q4_row(row, ne0, o, scales)
-            else:
-                q8_row(row, ne0, o, scales)
+        var rows = n_rows(t)
+        var dbytes = ne0 // 32 * (16 if q4 else 32)
+        var sbytes = ne0 // 32 * 2
+        var data = List[UInt8](length=CHUNK_ROWS * dbytes, fill=0)
+        var sc = List[UInt8](length=CHUNK_ROWS * sbytes, fill=0)
+        var da = Int(data.unsafe_ptr())
+        var sa = Int(sc.unsafe_ptr())
+        var failed = List[Int](length=1, fill=0)
+        var fa = Int(failed.unsafe_ptr())
+        var tr = t.copy()
+        var r0 = 0
+        while r0 < rows:
+            var nr = min(CHUNK_ROWS, rows - r0)
+
+            def work(i: Int) {imm}:
+                var row = List[Float32](length=ne0, fill=0)
+                try:
+                    bf16_row(tr, r0 + i, row)
+                except:
+                    Pointer[Int, MutAnyOrigin](unsafe_from_address=fa)[] = 1
+                    return
+                if q4:
+                    q4_row(row, ne0, da + i * dbytes, sa + i * sbytes)
+                else:
+                    q8_row(row, ne0, da + i * dbytes, sa + i * sbytes)
+
+            parallelize(work, nr, num_physical_cores())
+            if failed[0] != 0:
+                raise Error("row dequantise failed")
+            o.raw(da, nr * dbytes)
+            for k in range(nr * sbytes):
+                scales.append(sc[k])
+            r0 += nr
+        _ = (data.unsafe_ptr(), sc.unsafe_ptr(), failed.unsafe_ptr())
         ne += n_elem(t)
         release(t)
     o.bytes(scales)
