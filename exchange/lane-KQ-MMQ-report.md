@@ -47,7 +47,10 @@ parity; both are reported below.
 | `8d60892` | `amar_matmul_prefill_kq` (`kernels/matmul_prefill_kq.mojo`): Q4_K / Q6_K sub-blocks decoded to f16 in the B staging of the LDS-pipelined WMMA GEMM (template `matmul_prefill_lds.mojo`), bf16 rows cast to f16 in the A staging, f16 WMMA, f32 accumulate, `ACC` into the residual; `prefill_rows.kq_gemm_lds` launcher (tiles as the q4 route, N = 32 on one wave-wide tile); `BARO_KQ_MMQ` knob for the A/B; test lds arm + bit-exact `ACC = 2x` check; oracle gates the lds arm; `bench/kq-mmq-ab.sh` | kernel 170, +37 prefill_rows, +22 test, +6 oracle, 37 A/B |
 | `21f76fa` | header / scale loads once per superblock, Q6_K high bits once per step pair, K-step unroll `U` per kind (`KQ_U_Q4K = 8`, `KQ_U_Q6K = 4`, swept 1/2/4/8); `bench/bench_kq_prefill.mojo` (cold-weight kernel receipt, four real shapes) | kernel 160 -> 199, bench 109 |
 | `4810a11` | run 9's scratch route removed: `KqPf`, `kq_ws_d` / `kq_x16_d` / `kq_ct_d` (142.6 MB on kq packs), the dequant profile term, the knob and `kq-mmq-ab.sh`; `bench/kq-vram-check.sh` | window -62, harness -5, engine -1, +40 vram |
-| (docs) | protocol run 10 Result, README row, BASELINE section, KERNELS.md census, this report, receipts | |
+| `dc7fd33` | `kq-decode-check.sh` main arm with `BARO_PREFILL=0` (main prefills kq packs since run 9) | 11 |
+| `7f5a1c0` | protocol run 10 Result, README row, BASELINE section, KERNELS.md census | docs |
+| `0065800` | `tools/isa-receipt.py --summary SUBSTR`: one line per instance, exit 1 on spills | +25 |
+| (local) | this report `exchange/lane-KQ-MMQ-report.md` + receipts `exchange/receipts/kq-mmq/` (exchange/ is gitignored), mirror `.work/briefs/kq-mmq-report.md` | |
 
 Brief estimate M; engine-side delta about 200 lines of kernel + launcher, 140 removed, plus 150 of bench and gates.
 
