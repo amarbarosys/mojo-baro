@@ -1,7 +1,7 @@
 # Megakernel barrier stall at 0x4e02c (kq pack, engine-mega11): report
 
 Brief: `.work/briefs/mega-barrier-4e02c.md`. Lane `lane-mega-barrier` (worktree `.work/lanes/mega-barrier`), commits
-331255c (prereg), 776c1ea (bench script), 500a9fc (kernel change), on top of main 67f6ead. NOT merged: see "Blocker".
+331255c (prereg), 776c1ea (bench script), 500a9fc (kernel change), on top of main 67f6ead. merged to main after `lane-merge` READY.
 
 ## Verdict
 
@@ -15,6 +15,8 @@ Brief: `.work/briefs/mega-barrier-4e02c.md`. Lane `lane-mega-barrier` (worktree 
 | Mojo 1.2 (main 67f6ead) | base 85.90 | **88.13** | +2.6% |
 
 - `bench/mega-kq-check.sh` PASS M 20/20 on both builds (mega median 100.12 / 87.90, launch 96.04 / 98.29).
+- `./run-tests.sh` under gpu-wait (lane tree, Mojo 1.2 venv, pack `.work/e11b-qwythos-pack`, engine = z1):
+  exit 0, "PASS run-tests: all tests" (`exchange/receipts/mega-barrier/run-tests.log.txt`). `tools/ci-checks.sh`: exit 0.
 - `bench/kq-check.sh` (q4 regression, recipe of lane report line 131: base vs z1, `.work/e11b-qwythos-pack` as the q8
   and q4 pack): PASS R 20/20. q8 / q4 megakernel code objects are byte-equal before and after.
 - **Blocker, bigger than this barrier:** on Mojo 1.2 (main since 2862b3d) the kq megakernel reads 85.9 tok/s, against
@@ -101,7 +103,7 @@ main as built today. Not fixed here (cause unknown, L+, separate concern).
 Environment drift found on the way: the repo `.venv` is now Mojo 1.3.0.dev2026102914 / MAX 26.8 nightly (installed
 2026-10-30 00:25, owner unknown), main pins 1.2.0 and does not build with it (`expert_tier.mojo`, `json_value.mojo`).
 I built with a private 1.2 venv (`.work/mega-barrier/venv`, uv, pins of uv.lock) and did not touch `.venv`.
-`lane-merge` fails ci for that reason (the worktree had no `.venv`, ci fell to the nightly `mojo`).
+`lane-merge` failed ci for that reason until the worktree `.venv` was linked to the 1.2 venv.
 
 ## Open
 
@@ -112,7 +114,6 @@ I built with a private 1.2 venv (`.work/mega-barrier/venv`, uv, pins of uv.lock)
    the r-loop barriers, or z could start in the conv / l2norm phases (on 1.1 a 384 / 512 split was not better).
 4. The remaining delta-phase cost is the serial column itself (2 x 128 rows per thread, spilled addresses in the
    1.1 build); `RELOAD=True` is the known faster form but re-rolls gate_up (lane MEGA-KQ).
-5. Merge: lane is ready except the ci gate above.
 
 ## Files
 
