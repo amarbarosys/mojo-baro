@@ -1454,6 +1454,8 @@ def main() raises:
     # Still gated on MEGA_ALLOWED: the MoE profile has no draft head.
     var spec_env = (MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")
     print("BARO_SPEC:", spec_env)
+    if not MEGA_ALLOWED and getenv("BARO_SPEC", "") == "1":
+        print("BARO_SPEC=1 ignored: this profile has no draft head")
     var spec_dbg = getenv("BARO_SPEC_DBG", "0") == "1"
     # B4 stage 2 (bench/moe-locality-protocol.md): BARO_EXPERTS=<path> writes
     # the router's top-8 per layer per decoded token after each request. A
