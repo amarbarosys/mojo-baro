@@ -1,0 +1,4 @@
+arm mega11 eng=419bcb5c75ba4420 lib=/home/mario/Projects/mojo/mojo-baro-archive/.venv/lib/python3.14/site-packages/modular/lib
+arm z1-11 eng=cf0991e3e8c4223a lib=/home/mario/Projects/mojo/mojo-baro-archive/.venv/lib/python3.14/site-packages/modular/lib
+arm zd384-11 eng=f4b47926d18016d9 lib=/home/mario/Projects/mojo/mojo-baro-archive/.venv/lib/python3.14/site-packages/modular/lib
+pack=/home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq load=6.50 5.97 3.81

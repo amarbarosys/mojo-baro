@@ -1,0 +1,42 @@
+diff mega_amar_mega_token_SIMD_DTy6A6AcB6A6AcB_046b089091476005 -> mega_amar_mega_token_SIMD_DTy6A6AcB6A6AcB_046b089091476005
+     pc     avgA     avgB    delta     dcycles  cause          instruction
+ 0x3cca4  78920.2  27967.6 -50952.6    -4891451  barrier        s_barrier
++0x3c4dc        -   1666.6  +1666.6    +1279954  mem            s_waitcnt vmcnt(7)
+ 0x37c34  76636.8  55719.4 -20917.4    -1004031  barrier        s_barrier
+-0x2ca0c    656.8        -   -656.8     -630571  mem            s_waitcnt vmcnt(1)
+-0x2c334    650.7        -   -650.7     -624686  mem            s_waitcnt vmcnt(0)
+-0x2c80c    649.3        -   -649.3     -623329  mem            s_waitcnt vmcnt(0)
+
+12370 rows aligned, 7453 inserted, 7496 removed
+(6 of 27319 rows shown, by total cycles moved; --top 0 prints all)
+
+cycles by cause shift:
+  cause             cyclesA    cyclesB      shift
+  barrier          24753561   17635162   -7118399
+  mem              66511146   61975318   -4535828
+  valu dep          6909541    7216418    +306877
+  lds queue         1063306    1219998    +156692
+  issue wait         593419     737320    +143901
+  salu dep          2453698    2314185    -139513
+  vmem issue        2644128    2747446    +103318
+  lds/smem          1849508    1911060     +61552
+  depctr              98030      56946     -41084
+  fetch             1467550    1441473     -26077
+  issue            27170956   27189071     +18115
+  mem+lds/smem        45937      60045     +14108
+  wave start           3018       3338       +320
+
+total cycles 135563798 -> 124507780 (-11056018, -8.2%)
+(averages are charged: a wait carries the cycles it held)
+  issue wait         593419     737320    +143901
+  salu dep          2453698    2314185    -139513
+  vmem issue        2644128    2747446    +103318
+  lds/smem          1849508    1911060     +61552
+  depctr              98030      56946     -41084
+  fetch             1467550    1441473     -26077
+  issue            27170956   27189071     +18115
+  mem+lds/smem        45937      60045     +14108
+  wave start           3018       3338       +320
+
+total cycles 135563798 -> 124507780 (-11056018, -8.2%)
+(averages are charged: a wait carries the cycles it held)

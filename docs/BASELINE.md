@@ -639,6 +639,12 @@ with `bench/mega-kq-probe.sh ENGINE PACK LOG` (prints the per-phase stamps and t
 delta scan re-rolls between builds (468 to 808 us, about 3% of a token); the chunked form (`RELOAD=True`)
 reads 261 us but re-rolls gate_up, so the kq instance stays on `RELOAD=False`.
 
+**On main (Mojo 1.2) the kq megakernel is slower than the launch path: 87.90 vs 98.29 tok/s** (`mega-kq-check`,
+2026-10-30). The same source built with Mojo 1.1 reads 99.4 on p01, with 1.2 85.9; every kq GEMV phase is slower.
+Cause open (`exchange/lane-MEGA-BARRIER-report.md`). Since lane mega-barrier (500a9fc) the kq instance computes z
+during the delta scan, on the 64 of 96 blocks the scan leaves idle: same-job 20-prompt medians, ids 20/20
+(`bench/mega-kq-ab.sh`), mega11 98.57 -> 100.44 on Mojo 1.1, 85.90 -> 88.13 on Mojo 1.2.
+
 ## Batched prefill on K-quant packs (2026-10-26, lane kq-prefill, `bench/llama-stint-protocol.md` run 9)
 
 A kq trunk (`engine-pack --kq`) replayed the prompt one row at a time (7.6 s per 1024 tokens, run 8). `prefill_forward`
