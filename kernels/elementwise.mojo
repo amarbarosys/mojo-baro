@@ -71,6 +71,13 @@ def amar_rmsnorm_cast[
 
     var partial: Float32 = 0
     var i = tid
+    while i + 3 * EW_THREADS < N:
+        var vs = Array[Float32, 4](uninitialized=True)
+        comptime for k in range(4):
+            vs[k] = rebind[Scalar[f32]](X[row, i + k * EW_THREADS])
+        comptime for k in range(4):
+            partial += vs[k] * vs[k]
+        i += 4 * EW_THREADS
     while i < N:
         var v = rebind[Scalar[f32]](X[row, i])
         partial += v * v
@@ -89,6 +96,15 @@ def amar_rmsnorm_cast[
 
     var scale = rsqrt(total / Float32(N) + eps)
     i = tid
+    while i + 3 * EW_THREADS < N:
+        var xs = Array[Float32, 4](uninitialized=True)
+        var gs = Array[Float32, 4](uninitialized=True)
+        comptime for k in range(4):
+            xs[k] = rebind[Scalar[f32]](X[row, i + k * EW_THREADS])
+            gs[k] = rebind[Scalar[f32]](G[i + k * EW_THREADS])
+        comptime for k in range(4):
+            O[row, i + k * EW_THREADS] = rebind[O.ElementType]((xs[k] * scale * gs[k]).cast[ODT]())
+        i += 4 * EW_THREADS
     while i < N:
         O[row, i] = rebind[O.ElementType](
             (
@@ -432,6 +448,15 @@ def amar_argmax_pos[
     var best_v = Float32(-3.4e38)
     var best_i: Int32 = 0
     var i = tid
+    while i + 7 * EW_THREADS < N:
+        var vs = Array[Float32, 8](uninitialized=True)
+        comptime for k in range(8):
+            vs[k] = rebind[Scalar[f32]](X[row, i + k * EW_THREADS])
+        comptime for k in range(8):
+            if vs[k] > best_v:
+                best_v = vs[k]
+                best_i = Int32(i + k * EW_THREADS)
+        i += 8 * EW_THREADS
     while i < N:
         var v = rebind[Scalar[f32]](X[row, i])
         if v > best_v:

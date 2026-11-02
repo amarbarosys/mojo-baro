@@ -156,3 +156,28 @@ chunk c's dequant and FMAs; chunk 0's loads are issued before the loop. Same fma
 |---|---|---|
 | A2a | gate m = 3 83 -> 70-78 us, down 80 -> 70-77, byte test PASS, MR 3 VGPR <= 144 | > 80 us: the overlap model is wrong as well; stop the m = 3 kernel levers here, record the four misses, take the small-kernel levers (R0, R2) and report |
 | A2b | m = 1 and m = 2 within 3% of PRE 0 | |
+
+### A2 (job rowbw-rows4, `.work/rowbw/rows4/`): MISSED, variant deleted; the m = 3 kernel levers stop here
+
+Byte test PASS (every arm). The prefetch cost 39 VGPRs (MR 3 131 -> 170, MR 4 147 -> 186), four times the 10 predicted: the compiler
+keeps the next chunk's bytes and the current chunk's dequantized values live together. Bench medians (us) m = 3 gate / down: shipped
+81.2 / 81.2; PRE 1 88.2 / 82.0; MR 2 PRE 1 76.8 against 63.8. Band was 70-78.
+
+Four frozen single-variable levers on `amar_turbo_rows` at m = 3, all bit-exact, all slower: load issue point (A1), VALU per byte (L2),
+LDS per row (L3), weight bytes in flight across the FMAs (A2). The shipped kernel (bf16 stage, 8 waves, UNROLL 2, loads after the
+second barrier) is the best of nine variants measured today at 605-626 GB/s on the FFN shapes; m = 1 and m = 2 through the same kernel
+read 780-810 GB/s. Not run: two N rows per wave (the mega-kq lever); it needs 48 more accumulator VGPRs on top of 131, and A1/A2 just
+showed this kernel losing a wave for 27 and 39. The 700 GB/s target for the m = 3 rows is NOT reached in this lane.
+
+### R0 / R2 frozen before their job: the latency-serialized small kernels
+
+`amar_rmsnorm_cast` (140 per window, 9.4 us for 3 x 5120 f32: one block per row, 20 strided loads per thread each consumed before the
+next is issued) and `amar_argmax_pos` (3 per window, 134.8 us for 3 x 248320 logits = 22 GB/s, 970 serial loads per thread): both loops
+now issue 4 (rmsnorm, both passes) or 8 (argmax) loads before consuming them, in the same per-thread index order, so the sum of squares
+and the strict-greater argmax scan see the same sequence; bit-exact by construction. `kernels/elementwise.mojo` only, 25 lines.
+
+| id | prediction | if it misses |
+|---|---|---|
+| R0a | kernel trace on the candidate: `rmsnorm_cast` 9.4 -> 3-5 us (x 140 = -0.6 to -0.9 ms per window of 34.4) | > 6 us: the kernel is launch-floor bound at 3 blocks; the lever is then the fold into the residual add (R1), not run here |
+| R2a | `argmax_pos` 134.8 -> 25-45 us (x 3 = -0.3 ms) | > 60: 3 blocks cannot pull 3 MB; split the row over blocks (two-stage argmax) |
+| E1' | engine A/B base vs candidate, spec k = 2, 20 prompts: 68.72 -> 70.3-71.5 tok/s, ids equal on the stable prompts, drafted/accepted equal | < 69.5: the window gaps absorb the kernel time saved; read the ktrace gap per window |
