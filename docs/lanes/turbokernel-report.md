@@ -294,3 +294,16 @@ Byte test against the m = 1 kernel: `kernels/test_turbo_rows` PASS (36 arms, eve
 section 4 tables, m = 1 / 2 / 3 / 4 on both FFN shapes for the shipped and the new kernel. ISA lottery: the three megakernel code objects
 byte-equal across arms. No minimum-gain bar applied (the brief); the next pool is named in section 2 (barrier share of the stage, the
 m = 1 megakernel phase balance) and in the kernel-level numbers (gate m = 3 at 621 GB/s against 808 at m = 1).
+
+## 7. Receipts for the merge gate
+
+- `./run-tests.sh` under gpu-wait on this worktree at commit 2b52654 (kernel tree f9fa87a + docs), pack `.work/engine-pack-q4`, engine
+  `.work/engine` built from the same tree: **run-tests rc=0**, last line `PASS run-tests: all tests, pack .work/engine-pack-q4`
+  (log `.work/turbokernel/run-tests2/run-tests.log`, `rc.txt` = rc=0). The first run (`run-tests/`) was INCOMPLETE rc=3 with every
+  pack-free test PASS: the state-layer test needs `.work/engine`, which lane-prep does not build.
+- P21 captures: before `.work/turbokernel/ww-q4rowb/` (q4rowb gate, engine-t0-4f4dc20), after `.work/turbokernel/ww-turbo2/` (amar_turbo_rows
+  gate, engine-t1-f9fa87a); JSON in the primary checkout `.work/kfacts/ww/amar_matmul_skinny_q4rowb.json`, `amar_turbo_rows.json`.
+- Kernel census: 160 kernels, 71 in registry, 0 orphans (`docs/KERNELS.md` regenerated). `tools/kernel-facts.sh` regenerated.
+- GPU time: baseline 4 jobs + determinism 1 + profile 1 + kernel trace 1 + ATT 4 + ww 3 + bench 4 + A/B 2 (+ 2 refused at admission,
+  + 2 dead on a chain script bug, no GPU minute spent) + run-tests 2. gpu-wait stats --days 1: last 1d: 421 jobs (346 ok / 72 failed / 3 cancelled), gpu busy 449m, median queue wait 2s;RUNS  OK FAIL  WALL~  TOTAL VRAM~  WAIT~ REPO           CMD;   2   1    1    66s   395s  17.9     1s turbokernel    turbo-run-tests;   1   1    0   381s   381s  17.7    78s turbobake      run-tests-job.sh;
+- Not merged (the brief). Board card ticked, Brain note `~/Brain/mojo/mojo-baro/2026-11-02-turbokernel-lane.md`, memory `turbokernel-lane-landed`.
