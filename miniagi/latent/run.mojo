@@ -51,7 +51,7 @@ struct Rng(Movable):
         self.task = Int(getenv("LAT_TASK", "0"))
         self.rules = List[Int]()
         for x in getenv("LAT_RULES", "").split(","):
-            if len(x) > 0:
+            if x.byte_length() > 0:
                 self.rules.append(Int(String(x)))
 
     def next(mut self) -> UInt64:
