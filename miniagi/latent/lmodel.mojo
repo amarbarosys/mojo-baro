@@ -6,12 +6,12 @@ from lops import *
 from layout import TileTensor, row_major
 from linalg.matmul import matmul as lmatmul
 
-comptime V = 32
+comptime V = get_defined_int["LAT_V", 32]()
 comptime D = DM
 comptime H = get_defined_int["LAT_H", 4]()
 comptime HD = D // H
 comptime FF = D * 43 // 16
-comptime L = 2
+comptime L = get_defined_int["LAT_L", 2]()
 comptime NTH = 7
 comptime DD = D * D
 comptime DF = D * FF
@@ -91,6 +91,8 @@ struct Model[exact: Bool = False](Movable):
     var db: F
     var dff: F
     var part: F
+    var perm: DeviceBuffer[DType.int32]
+    var start: DeviceBuffer[DType.int32]
     var w16: DeviceBuffer[DType.bfloat16]
     var t16: DeviceBuffer[DType.bfloat16]
     var a16: DeviceBuffer[DType.bfloat16]
@@ -100,13 +102,15 @@ struct Model[exact: Bool = False](Movable):
     var sn: DeviceBuffer[DType.float32]
 
     def __init__(out self, ctx: DeviceContext, b: Int) raises:
-        comptime assert D % 256 == 0 and D % H == 0 and D // H <= 64 and V == 32
+        comptime assert D % 256 == 0 and D % H == 0 and D // H <= 64
         self.b = b
         self.sg = False
         self.itemp = 1
         var R = SMAX * b
         var per = 12 * R * D + 2 * R + 3 * R * FF + b * H * SMAX * SMAX
-        var total = L * per + (L + 1) * R * D + R + 2 * R * V + R + 7 * R * D + 3 * R * FF
+        var total = L * per + (L + 1) * R * D + R + 2 * R * V + R + 7 * R * D + 3 * R * FF + ceildiv(R, RC) * D + (0 if V > 32 else ceildiv(R, EC) * V * D) + b * V
+        self.perm = ctx.enqueue_create_buffer[DType.int32](R)
+        self.start = ctx.enqueue_create_buffer[DType.int32](V // 32 + 1)
         self.mem = ctx.enqueue_create_buffer[DType.float32](total)
         ctx.enqueue_memset(self.mem, 0)
         self.top = 0
@@ -131,7 +135,7 @@ struct Model[exact: Bool = False](Movable):
         self.ctmp = base
         self.w16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
-        self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * FF)
+        self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, V))
         self.sp = base
         var tab = rope_tables(SMAX, HD, 10000)
         self.cs = ctx.enqueue_create_buffer[DType.float32](len(tab[0]))
@@ -157,9 +161,28 @@ struct Model[exact: Bool = False](Movable):
         self.da = self.take(R * FF)
         self.db = self.take(R * FF)
         self.dff = self.take(R * FF)
-        self.part = self.take(max(ceildiv(R, RC) * D, ceildiv(R, EC) * V * D))
+        self.part = self.take(ceildiv(R, RC) * D if V > 32 else max(ceildiv(R, RC) * D, ceildiv(R, EC) * V * D))
         self.sp = self.take(b * V)
         self.ctmp = self.take(R * D)
+
+    def sort_ids(self, ctx: DeviceContext, ids: List[Int32]) raises:
+        """Counting sort of token positions by id // 32, for embed_sort_k. One segment only (text arm)."""
+        var n = len(ids)
+        var cnt = List[Int32](length=V // 32 + 1, fill=0)
+        for t in range(n):
+            if ids[t] >= 0:
+                cnt[Int(ids[t]) // 32 + 1] += 1
+        for c in range(V // 32):
+            cnt[c + 1] += cnt[c]
+        var pos = cnt.copy()
+        var perm = List[Int32](length=Int(SMAX) * self.b, fill=0)
+        for t in range(n):
+            if ids[t] >= 0:
+                var c = Int(ids[t]) // 32
+                perm[Int(pos[c])] = Int32(t)
+                pos[c] += 1
+        upload(ctx, self.perm, perm)
+        upload(ctx, self.start, cnt)
 
     def take(mut self, n: Int) -> F:
         var p = F(unsafe_from_address=Int(self.mem.unsafe_ptr())).unsafe_offset(self.top)
@@ -341,9 +364,13 @@ struct Model[exact: Bool = False](Movable):
             var r1 = segs[i + 1]
             self.bwd_seg(ctx, p, g, r0, r1)
             var nr = (r1 - r0) * b
-            ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr),
-                grid_dim=(ceildiv(nr, EC), D // 256), block_dim=256)
-            ctx.enqueue_function[colsum_k](self.part, g, Int32(ceildiv(nr, EC)), Int32(V * D), grid_dim=grid(V * D), block_dim=THREADS)
+            comptime if V > 32:
+                ctx.enqueue_function[embed_sort_k](I(unsafe_from_address=Int(self.perm.unsafe_ptr())), I(unsafe_from_address=Int(self.start.unsafe_ptr())),
+                    ids, self.dx, g, grid_dim=(V // 32, D // 256), block_dim=256)
+            else:
+                ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr),
+                    grid_dim=(ceildiv(nr, EC), D // 256), block_dim=256)
+                ctx.enqueue_function[colsum_k](self.part, g, Int32(ceildiv(nr, EC)), Int32(V * D), grid_dim=grid(V * D), block_dim=THREADS)
             var j = 0
             for r in range(S):
                 if kinds[r] == PSE:
