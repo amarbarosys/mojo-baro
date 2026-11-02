@@ -203,3 +203,31 @@ not the totals, are the receipt here.
   `.work/rowbw/run-tests/arm.txt`). The `FAIL 1000 / 1000` lines inside the log are the corruption mutants of the state tests proving their
   checkers go red; the summary lines read `FAIL: 0 (none)`.
 - `tools/ci-checks.sh` on the lane tree: `all non-GPU checks passed` (`.work/rowbw/ci-checks.log`).
+
+## 4. Engine A/B (E1'), job rowbw-ab, `.work/rowbw/ab-r0r2/` (`arm.txt`, `base.log`, `cand.log`), `bench/ab-resident.sh`
+
+Same job, two resident arms, 20 mtp-prompts, 64 tokens, spec k = 2 per request, `BARO_MEGA=1 BARO_SPEC=1` both arms, TMAX 16384,
+pack bc7a6cf2 (q4). Arm A `engine-base-7d75b2e` (sha 42420b4ffa56fe92, the shipped tree a4eb549 + docs, `BARO_TURBO=1`), arm B
+`engine-cand-beab99e` (sha 7d7aea5b3ccdb9ed, + R0/R2). Read-backs per arm: `BARO_TURBO: True`, `BARO_MEGA: True`, `BARO_SPEC: True`,
+fail word 0, vram_max 21.67 GB, gtt_max 0.6 GB, power cap 290 W, 1-min load 5.7 at start and 7.0 / 7.9 max during the arms (above the
+4 the harness calls clean; `LOAD_START_MAX=12` was passed and is in `arm.txt`). Drafted / accepted 1071 / 734 (base) vs 1072 / 733 (cand).
+
+| | base | candidate | ratio |
+|---|---|---|---|
+| 20-prompt median tok/s_gen (P4) | 65.73 | **67.76** | **1.031** |
+| per prompt, 18 stable prompts | | | 1.015 to 1.031, every one faster |
+| p01-water (first prompt, cold clocks in the base arm) | 40.12 | 67.18 | 1.675, the known cold-first-prompt artifact |
+| p06-translate | 69.38 | 68.34 | 0.985, ids differ from token 27 (not comparable) |
+| identity (generated ids equal) | | | 19/20, p06-translate FAIL |
+
+E1' MISSED on the absolute (band 70.3-71.5; both arms ran 4% under the 68.72 reference, whose job had a load of 3.5 to 4.2; this one
+ran at 6 to 8 beside other sessions' builds) and HELD on the ratio (+3.1% median, +2.3-4% predicted), in the direction and size the
+kernel receipt gives (0.9 ms of a 34.4 ms window = 2.7%). The claim is the same-job ratio, never the absolute of this job (P4).
+
+p06-translate is one of the five prompts (p03, p06, p08, p09, p17) the OrcaSAQ-27B sessions and the turbokernel lane saw flip between two
+runs of ONE binary on this shape; the rule is a same-arm control before reading a miss as a kernel bug. Control job rowbw-det-p06
+(`.work/rowbw/det-p06/`): the candidate against itself (env differs by a dummy variable) on p03, p06, p08. Result below.
+
+P21 captures for R0/R2: `bench/ww.sh` on both engines with the regex `rmsnorm_cast|argmax_pos` (`.work/rowbw/ww-small-base/`,
+`ww-small-cand/`) traced 0 waves: a 3-block kernel does not land on the one WGP SQTT samples (the wavewait skill's own caveat). The
+per-kernel averages of the two kernel traces (section 2, R0/R2 receipt) are the before/after receipt for these two kernels.
