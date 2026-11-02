@@ -46,6 +46,9 @@ The four ideas, now real work
   draw spread, every case, seed 13 PASS `3ed64bd`). Soft thoughts show no gain over text CoT at this scale;
   self-training (`star=1`) collapses to chance (smoke `4396610`). Jacobian lens readout of hidden states on
   Qwen2.5-0.5B: hop visible 27.4% vs 3.6% chance (`465b69a`).
+- **miniagi neuron hops (1.59M + W_a/W_b, 2-3 link wikinet questions): WORKS WITH A READOUT SIGNAL, NOT WITHOUT** (`miniagi/latent/PREDICTIONS-neuron.md`, `RECEIPTS-neuron.md`).
+  Frozen grid, seeds 110-112, 1500 updates, aux 0.5: real 98.3/98.9/98.8% vs shuffled 26.2/24.0/25.5% vs none 31.5/31.9/32.0% (no-lookup ceiling 31.8%); bar met 3 of 3.
+  Real with aux 0 stays at 32% (1500 updates, lr 1e-3) and 28% at 4500 updates, lr 3e-4 (seed 110): the lookup does not train from answer loss alone. fp32 path = torch oracle at 1e-4; bf16 path 7% off, UNVERIFIED.
 - **Latent recurrence: UNVERIFIED, no signal yet.** `BARO_BI_RECURRENCE_STEPS` (09-28) was read and printed only.
   `BARO_LATENT_COT_STEPS` in `serve/spark.mojo` is a real loop but needs a model trained for it. The frozen
   latent ladder (run40b, receipt `exchange/receipts/latent-ladder/`): CoT 77.5, latent R8k32 75.0, no-CoT 70.0,
