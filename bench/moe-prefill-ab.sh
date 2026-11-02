@@ -19,8 +19,8 @@ rp=${ROCPROF:-/opt/rocm/bin/rocprofv3}
 sa=$(sha256sum "$a" | cut -c1-16); sb=$(sha256sum "$b" | cut -c1-16)
 [ "$sa" != "$sb" ] || { echo "FAIL setup: both arms hash $sa"; exit 1; }
 mkdir -p "$out/prompts"
-tr -s ' \n' '\n' < bench/prefill-prompts/p16384.tokens | grep . | head -n $((np * len)) | awk -v d="$out/prompts" -v L="$len" \
-  '{ f = sprintf("%s/q%02d.tokens", d, int((NR - 1) / L) + 1); printf "%s%s", (((NR - 1) % L) ? " " : ""), $1 > f; if (NR % L == 0) printf "\n" > f }'
+tr -s ' \n' '\n' < bench/prefill-prompts/p16384.tokens | awk -v d="$out/prompts" -v L="$len" -v NP="$np" \
+  'NF && NR <= NP * L { f = sprintf("%s/q%02d.tokens", d, int((NR - 1) / L) + 1); printf "%s%s", (((NR - 1) % L) ? " " : ""), $1 > f; if (NR % L == 0) printf "\n" > f }'
 [ "$(ls "$out"/prompts | wc -l)" = "$np" ] || { echo "FAIL setup: wanted $np prompt files"; exit 1; }
 tenv=(BARO_TIER=64 BARO_TIER_PINNED=1 BARO_SPEC=0 BARO_MEGA=0 BARO_CKPT=0 BARO_TMAX=16384)
 echo "A=$a sha=$sa B=$b sha=$sb pack=$pack np=$np len=$len env=${tenv[*]} load=$(cut -d' ' -f1-3 /proc/loadavg) commit=$(git rev-parse --short HEAD)" | tee "$out/arm.txt"
@@ -74,7 +74,7 @@ for arm in A B; do
   "$rp" --kernel-trace --output-format csv -d "$d" -o tr -- env "${tenv[@]}" BARO_PACK="$pack" BARO_PROMPT=bench/prefill-prompts/p1024.tokens "$eng" > "$d/run.log" 2>&1 \
     || { echo "FAIL trace $arm: engine exit"; exit 1; }
   grep -q '^GENERATED' "$d/run.log" || { echo "FAIL trace $arm: no GENERATED"; exit 1; }
-  csv=$(find "$d" -name '*kernel_trace.csv' | head -1)
+  csv=$(find "$d" -name '*kernel_trace.csv' -print -quit)
   awk -F, -v k="$kern" -v arm="$arm" 'NR == 1 { for (i = 1; i <= NF; i++) { if ($i == "Start_Timestamp") st = i; if ($i == "End_Timestamp") en = i }; next }
     index($0, k) { n++; s += $en - $st } END { if (!st || !en || !n) { print "FAIL trace " arm ": no timestamp columns or no " k " rows"; exit 1 }
     printf "%s %s launches %d total_us %.0f\n", arm, k, n, s / 1e3 }' "$csv" | tee -a "$out/arm.txt"
