@@ -17,7 +17,7 @@ after the stage (`0x1a64`, 1006), the barrier before it (`0x1924`, 597), then th
 against about 560 VALU cycles per chunk. Named limiter: serialized latencies inside the chunk (weights behind the stage), not FMA
 count and not the barrier alone.
 
-## 1. Plan and frozen predictions (written before the first GPU job, commit `PLAN_COMMIT`)
+## 1. Plan and frozen predictions (written before the first GPU job, commit `8ae4d81`)
 
 Method per the brief: wavewait on the top rows, limiter per row, one kernel lever at a time, byte test against the m = 1 kernel
 (`kernels/test_turbo_rows`), kernel bench `bench/bench_turbo_rows` (P5 receipt m = 1..4), same-job engine A/B over the 20
