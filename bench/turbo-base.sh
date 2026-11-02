@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # usage: bench/turbo-base.sh ENGINE PACK SPEC OUTDIR   (SPEC = 0|1)
+# The 1-min load gate is 12 here (other lanes' gpu-room jobs are CPU-heavy and their load lingers after they end;
+# the gpu room serializes them against this job): read load_max per arm in arm.txt, above 4 the arm is suspect.
 # Clean decode baseline for one pack: launch (BARO_MEGA=0) vs megakernel (BARO_MEGA=1), resident arms over all 20
 # mtp-prompts (bench/ab-resident.sh), spec per request as SPEC. One gpu-wait job. Read-backs added on top of
 # ab-resident's: pack kind (kq trunk line matches the pack's index), TMAX 16384, spec per done line (a no-spec
@@ -14,7 +16,7 @@ fi
 rs=false; [ "$spec" = 1 ] && rs=true
 kq=False; grep -q ' q4_k ' "$pack/index.txt" && kq=True
 mkdir -p "$out"
-env BARO_PACK="$pack" BARO_TMAX=16384 SEQ=0 REQ_SPEC=$rs PROMPTS='bench/mtp-prompts/p[0-9][0-9]-*.tokens' \
+env BARO_PACK="$pack" BARO_TMAX=16384 SEQ=0 REQ_SPEC=$rs LOAD_START_MAX="${LOAD_START_MAX:-12}" PROMPTS='bench/mtp-prompts/p[0-9][0-9]-*.tokens' \
   bench/ab-resident.sh "$eng" "$out" "BARO_MEGA=0 BARO_SPEC=$spec" "BARO_MEGA=1 BARO_SPEC=$spec" launch mega \
   | tee "$out/ab.out" || { echo "FAIL ab-resident: see $out/ab.out"; exit 1; }
 for a in launch mega; do
