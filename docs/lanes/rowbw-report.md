@@ -231,3 +231,42 @@ runs of ONE binary on this shape; the rule is a same-arm control before reading 
 P21 captures for R0/R2: `bench/ww.sh` on both engines with the regex `rmsnorm_cast|argmax_pos` (`.work/rowbw/ww-small-base/`,
 `ww-small-cand/`) traced 0 waves: a 3-block kernel does not land on the one WGP SQTT samples (the wavewait skill's own caveat). The
 per-kernel averages of the two kernel traces (section 2, R0/R2 receipt) are the before/after receipt for these two kernels.
+
+### Same-arm control (job rowbw-det-p06, `.work/rowbw/det-p06/`, candidate vs candidate, env differs by `BARO_DUMMY=1`, p03 / p06 / p08)
+
+| prompt | c1 vs c2 ids | first differing token |
+|---|---|---|
+| p03-story | DIFFER | 24 |
+| p06-translate | equal | |
+| p08-sql | DIFFER | 49 |
+
+One binary against itself flipped two of the three near-tie prompts. For p06 the id sequences across every run on disk split into two
+attractors that part at token 27: sequence A = this A/B's base arm, the turbokernel lane's `ab-spec` t0 (TURBO off) and t1 (TURBO on,
+kernels identical to this base); sequence B = this A/B's candidate, both control runs, and the turbokernel lane's `base-q4-spec1` launch
+and mega arms (unmodified kernels). Both attractors occur in binaries without the R0/R2 change, so the 19/20 is the shape's run-to-run
+flip (standing hypothesis from the turbokernel report: a read of memory nobody wrote at this shape), not an effect of the candidate.
+Identity verdict: equal on every stable prompt (19/20), the one miss reproduced by the same-arm control population.
+
+## 5. Verdict
+
+- **Shipped:** `kernels/elementwise.mojo` R0 (`amar_rmsnorm_cast`, 4 loads in flight per thread, both passes) and R2 (`amar_argmax_pos`,
+  8 loads in flight), bit-exact by construction; kernel trace 9.4 -> 4.8 us and 134.8 -> 39.6 us; engine same-job median ratio **1.031**
+  (65.73 -> 67.76 tok/s_gen under a host load of 6-8; 18 of 18 stable prompts between 1.015 and 1.031). Against the lane's reference
+  68.72 (load 3.5-4.2) the expected clean-box number is about 70.8; it is NOT measured here and is not claimed.
+- **Not reached:** the brief's target, the m = 3 window GEMV rows from 605-626 toward 700 GB/s. Four frozen single-variable levers on
+  `amar_turbo_rows` (weight-load issue point, f32 LDS stage, waves per block 16 and 4, next-chunk weight prefetch), nine variants, every
+  one bit-exact and every one slower (sections 2 A1, L2, L3, A2). The shipped kernel is the local optimum of this structure. The arithmetic
+  that survives: VALU issue (54 us) and bytes (52 us) each sit at 65% of their ceiling inside the measured 83 us, so the loss is overlap,
+  and the one overlap lever that stays untested (two N rows per wave, the mega-kq winner) costs 48 accumulator VGPRs on a kernel that just
+  lost a wave for 27 and 39. Named for the next lane, not run here.
+- **Head rows:** the m = 3 head instance already runs at 698 GB/s and the m = 1 draft head at 902; the brief's 1054 us figure was the
+  q4rowb instance, the turbo instance reads 1024.5 us (census). No head-specific lever was run (H1 not opened: the head is the same kernel).
+- **Not taken:** R1 (rmsnorm fold into the residual add), the GEMV -> reduce fold (brief: at most 1.04x), `ssm_delta_step` (48 x 26.9 us,
+  not a GEMV row), the barrier phase balance of the m = 1 megakernel (no-spec path).
+- GPU time: census 2, byte test + bench 4, wavewait 5 (3 + 2 empty), A/B 1, control 1, run-tests 1 = 14 jobs, no job lost to a harness
+  error (every gate script dry-ran on the CPU first). `gpu-wait stats --days 1` at report time: last 1d: 502 jobs (410 ok / 79 failed / 13
+  cancelled), gpu busy 538m, median queue wait 11s (box-wide, every session).
+- Receipts: `docs/lanes/rowbw-loaded.md`, this report's run records, `.work/rowbw/` (ktrace-base, ktrace-cand, rows1-4, ww-base-gate /
+  down / head3, ww-small-base / cand, ab-r0r2, det-p06, run-tests, isa-rows1, isa-rows2), captures JSON `.work/rowbw/ww-base-gate/ww.json`,
+  `.work/rowbw/ww-base-down/ww.json`, `.work/rowbw/ww-base-head3/ww.json`. Brief mirrored at `.work/briefs/rowbw.md`.
+- Not merged (the brief). `lane-merge --report docs/lanes/rowbw-report.md lane-rowbw` result appended below.
