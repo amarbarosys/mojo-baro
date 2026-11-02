@@ -89,7 +89,8 @@ kmodel=$(jq -r '.["baro.kernel.model"] // empty' "$out/meta.json")
 # qwen4exp: the harness serve/q4x.mojo comes from git at the gguf commit; the
 # baked shard 1 is its own pack (its -0000N-of- siblings sit beside it), and the
 # rebuilt engine must print the reference ids exactly.
-if grep -qx q4x_kernels.mojo "$out/FILES"; then
+# q4x_kernels.mojo also enters every qwen35 closure (gemv_kq imports it), so window.mojo tells the two apart.
+if grep -qx q4x_kernels.mojo "$out/FILES" && ! grep -qx window.mojo "$out/FILES"; then
   kcommit=$(jq -r '.["baro.kernel.commit"]' "$out/meta.json")
   git show "$kcommit:serve/q4x.mojo" > "$out/q4x_main.mojo" || { echo "no serve/q4x.mojo at gguf commit $kcommit"; exit 1; }
   ./.venv/bin/mojo build "$out/q4x_main.mojo" -I "$out" -I "$out/tools" -o .work/q4x-closure 2>&1 | grep -E "error" -A3 && exit 1 || true
