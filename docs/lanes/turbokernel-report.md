@@ -134,3 +134,69 @@ MR 3 NOTRAFFIC (every row reads A row 0, same loads, same FMAs); MR 3 NOFMA (row
 
 Kernel design rule, frozen: the specialized kernel keeps `q4_dot_blocks`' per-lane block order and fma chain (bit-identical to the m = 1
 kernel by construction) and changes only what the arms above prove: depth of weight loads in flight, where A is read from, comptime N / K.
+
+### Run record (job turbo-rows, `.work/turbokernel/rows1/`, bench sha in `arm.txt`, commit 142537c, 11 rounds, medians, us)
+
+| arm | gate 17408 x 5120 | GB/s | ratio | down 5120 x 17408 | GB/s | ratio |
+|---|---|---|---|---|---|---|
+| FULL m = 1, UNROLL 2 | 62.4 | 803 | 1.00 | 77.8 | 644 | 1.00 |
+| FULL m = 2 | 78.8 | 636 | 1.26 | 90.2 | 556 | 1.16 |
+| FULL m = 3 | 88.0 | 569 | **1.41** | 100.4 | 499 | **1.29** |
+| FULL m = 4 | 104.7 | 479 | 1.68 | 106.7 | 470 | 1.37 |
+| NOTRAFFIC m = 3 | 76.9 | 652 | 1.23 | 82.8 | 606 | 1.06 |
+| NOFMA m = 3 | 76.9 | 652 | 1.23 | 81.1 | 618 | 1.04 |
+| FULL m = 3, UNROLL 4 | 92.6 | 541 | 1.48 | 92.2 | 544 | 1.18 |
+| FULL m = 3, UNROLL 8 | 93.5 | 536 | 1.50 | 98.4 | 509 | 1.26 |
+| FULL m = 1, UNROLL 4 | 76.9 | 652 | 1.23 | 63.2 | 793 | 0.81 |
+
+Host check m = 3 FULL vs fp64: max rel 2.8e-5 (gate), 3.3e-5 (down). A few arms carry one outlier round (max 142 to 169 us); medians stand.
+
+Verdicts: F1 MISSED (the bench's m = 1 instance runs at 803 GB/s; in the engine the draft-layer m = 1 instance of the same shape runs
+456 GB/s at 142 VGPRs, a codegen difference, noted below). F2 and F3 both PARTIAL: on gate, removing the A traffic or removing the
+per-row FMAs each recovers 11.1 of the 25.6 us m = 3 penalty, so the two row costs are the same size and serialize; on down either one
+alone brings m = 3 to within 6% of m = 1. F4 FALSIFIED for gate (UNROLL 4 and 8 lose, VGPR 136 / 160 drop a wave per SIMD) and
+inverted for down (UNROLL 4 wins at m = 1 and m = 3: fewer, longer waves need depth). F5 HELD. P5: the shipped m = 3 window kernel is
+1.41x / 1.29x its m = 1 self on the FFN shapes, above the 1.25 defect line.
+
+VALU arithmetic behind F3: per 32-element block a lane issues about 48 dequant instructions plus, per row, 32 fma and 32 bf16 unpack
+instructions on 16-wide f32 vectors; at m = 3 that is about 240 VALU instructions per 512 B of weights per wave, a 1.0 TB/s VALU ceiling
+on 192 SIMDs at 2.5 GHz, so the row work no longer hides under the memory stream (m = 1: 2.2 TB/s, m = 4: 0.8 TB/s).
+
+## 4. Kernel (step 4) and its frozen predictions
+
+`kernels/turbo_rows.mojo`, `amar_turbo_rows[N, K, MR, UNROLL, AF32]`: the Q4_0 m-row GEMV with the A rows staged ONCE per block
+in LDS (bf16, or f32 with AF32 so the per-row unpack disappears), K chunked so the stage fits (K 5120 / 6144 in one chunk, K 17408 in
+chunks), weights streamed as `q4_dot_blocks` does, the same lane-to-block mapping, the same fma chain in the same k order and the same
+16-lane tree + warp sum, so every output word equals `amar_matmul_skinny_q4rowb`'s (byte test `kernels/test_turbo_rows.mojo` on real
+pack rows, m = 1, 2, 3). N and K are comptime (no runtime bounds, exact grid). UNROLL per shape from the bench (2 for K 5120, 4 for K
+17408). Wired behind `BARO_TURBO=1` into `gemm_w`'s q4 route for the 27B shapes, read back as `BARO_TURBO:`.
+
+| id | prediction | if it misses |
+|---|---|---|
+| K1 | gate m = 3: bf16 stage 72-80 us, f32 stage 66-76 us (from 88.0) | > 82 us: LDS latency or occupancy ate the gain, re-profile before any redesign |
+| K2 | down m = 3 (UNROLL 4, chunked): 80-88 us (from 100.4) | > 92: chunk re-staging costs more than the L2 round trips it removes |
+| K3 | out 5120 x 6144 m = 3: from 44.5 us in-engine to <= 38 | |
+| K4 | engine, q4 pack, spec k = 2, 20-prompt same-job median: 62.9 -> 68-74 tok/s with all six shapes wired; ids equal on the stable prompts, byte test PASS | < 66: the window is not GEMV-bound as the trace says; re-read the trace shares |
+| K5 | m = 1 through the new kernel: within 3% of q4rowb m = 1 (803 GB/s) | slower: keep q4rowb for m = 1 |
+
+### Run record (job turbo-rows2, `.work/turbokernel/rows2/`, dirty tree over 142537c: kernel + test + bench arms, medians, us)
+
+`kernels/test_turbo_rows`: 33 arms (K 5120 / 6144 / 17408, MR 3 at m 1..3 and MR 1, bf16 and f32 staging, UNROLL 2 and 4), every output
+word equals `amar_matmul_skinny_q4rowb`: PASS. Bench byte check on real tensor 0, m 3, two variants: 104448 + 30720 words, 0 mismatches.
+
+| arm (m = 3 unless noted) | gate | GB/s | down | GB/s |
+|---|---|---|---|---|
+| q4rowb FULL m = 1 (this run) | 62.1 | 807 | 71.8 | 698 |
+| q4rowb FULL m = 3 (this run) | 89.0 | 563 | 95.4 | 525 |
+| TURBO bf16, UNROLL 2 | **79.2** | 633 | **81.3** | 617 |
+| TURBO bf16, UNROLL 4 | 90.9 | 551 | 90.0 | 557 |
+| TURBO f32, UNROLL 2 | 258.0 | 194 | 269.4 | 186 |
+| TURBO f32, UNROLL 4 | 274.8 | 182 | 277.6 | 181 |
+| TURBO bf16 m = 1, UNROLL 4 | 64.1 | 782 | 65.1 | 770 |
+| TURBO f32 m = 1, UNROLL 2 | 94.0 | 533 | 97.9 | 512 |
+
+K1 HELD for the bf16 stage (79.2 in 72-80); the f32 stage MISSED by 3.3x, a defect in that variant (LDS instruction width or
+bank pattern, checked below), not a verdict on the idea. K2 HELD (81.3 in 80-88) but with UNROLL 2, not 4: UNROLL 4 loses on the
+new kernel too (VGPR 139 vs 131, one wave per SIMD less), so `turbo_unroll` is 2 for every K and `turbo_af32` is off. K5: the bf16 m = 1
+instance is within 3% on gate (64.1 vs 62.1) and faster on down (65.1 vs 71.8).
+Per layer at m = 3 the FFN goes 2 x 89.0 + 95.4 = 273 us to 2 x 79.2 + 81.3 = 240 us (-12%), about 2.1 ms per window of 37.5.

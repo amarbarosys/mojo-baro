@@ -18,6 +18,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from matmul_skinny import amar_matmul_skinny_q4rowb, bf16x16_to_f32, ROW_WAVES, ROW_THREADS
 from matmul import dtype
+from turbo_rows import amar_turbo_rows
 
 comptime NT = 8
 comptime MMAX = 4
@@ -153,7 +154,11 @@ def launch[
     var Q = TileTensor(qb, Sh.q_layout)
     var S = TileTensor(sb, Sh.s_layout)
     var P = TileTensor(p_d, Sh.p_layout)
-    comptime if ABL == 0:
+    comptime if ABL >= 10:
+        comptime AF = (ABL % 10) == 1
+        ctx.enqueue_function[amar_turbo_rows[N, K, MR, UNROLL, AF, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
+            A, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    elif ABL == 0:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[UNROLL, MR, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
             A, Q, S, P, Int32(MR), Int32(N), Int32(K), grid_dim=ceildiv(N, ROW_WAVES), block_dim=ROW_THREADS)
     else:
@@ -215,6 +220,28 @@ def host_check[N: Int, K: Int](ctx: DeviceContext, w_h: HostBuffer[u8], a_h: Hos
         raise Error("FAIL host check: max rel " + String(worst))
 
 
+def byte_check[N: Int, K: Int](ctx: DeviceContext, a_d: DeviceBuffer[bf16], w_d: DeviceBuffer[u8], p_d: DeviceBuffer[f32]) raises:
+    var pr_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
+    var pt_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
+    launch[N, K, 2, 3, 0](ctx, a_d, w_d, 0, p_d)
+    ctx.enqueue_copy(dst_buf=pr_h, src_buf=p_d)
+    ctx.synchronize()
+    var bad = 0
+    comptime for v in range(2):
+        comptime if v == 0:
+            launch[N, K, 2, 3, 11](ctx, a_d, w_d, 0, p_d)
+        else:
+            launch[N, K, 4, 3, 10](ctx, a_d, w_d, 0, p_d)
+        ctx.enqueue_copy(dst_buf=pt_h, src_buf=p_d)
+        ctx.synchronize()
+        for i in range(3 * N):
+            if bitcast[u32](pr_h[i]) != bitcast[u32](pt_h[i]):
+                bad += 1
+    print("byte check turbo vs q4rowb, tensor 0, m 3, two variants:", 2 * 3 * N, "words, mismatches", bad)
+    if bad != 0:
+        raise Error("FAIL byte check: turbo kernel differs from q4rowb")
+
+
 def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String) raises:
     comptime Sh = Shape[N, K]
     var w_h = ctx.enqueue_create_host_buffer[u8](NT * Sh.TB)
@@ -244,6 +271,13 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     _ = arm[N, K, 4, 3, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
     _ = arm[N, K, 8, 3, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
     _ = arm[N, K, 4, 1, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
+    byte_check[N, K](ctx, a_d, w_d, p_d)
+    _ = arm[N, K, 2, 3, 11](ctx, tensor + " TURBO-f32", a_d, w_d, p_d, base)
+    _ = arm[N, K, 2, 3, 10](ctx, tensor + " TURBO-bf16", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 3, 10](ctx, tensor + " TURBO-bf16", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 3, 11](ctx, tensor + " TURBO-f32", a_d, w_d, p_d, base)
+    _ = arm[N, K, 2, 1, 11](ctx, tensor + " TURBO-f32", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 1, 10](ctx, tensor + " TURBO-bf16", a_d, w_d, p_d, base)
 
 
 def main() raises:

@@ -1367,6 +1367,7 @@ def main() raises:
         if getenv("BARO_MEGA_WIN", "0") == "1":
             raise Error("kq pack: the window megakernel reads q4/q8 only; unset BARO_MEGA_WIN")
     print("BARO_MEGA:", mega)
+    print("BARO_TURBO:", TURBO)
     var kvtab_mode = getenv("BARO_KVTAB", "identity")
     var mega_win = getenv("BARO_MEGA_WIN", "0") == "1"
     print("BARO_MEGA_WIN:", mega_win)

@@ -47,6 +47,50 @@ from dattn import dattn_nsplit
 from mega import DATT_NLD
 from cert_hook import CertHook
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
+from turbo_rows import amar_turbo_rows
+from std.sys import get_defined_int
+
+comptime TURBO = get_defined_int["BARO_TURBO", 0]() == 1
+
+
+@always_inline
+def turbo_ok[N: Int, K: Int]() -> Bool:
+    return N % ROW_WAVES == 0 and K % (32 * WARP_SIZE) == 0
+
+
+@always_inline
+def turbo_unroll[K: Int]() -> Int:
+    return 2
+
+
+@always_inline
+def turbo_af32[K: Int]() -> Bool:
+    return False
+
+
+def gemm_turbo[
+    N: Int, K: Int, AL: TensorLayout, PL: TensorLayout
+](
+    ctx: DeviceContext,
+    A: TileTensor[bf16, AL, MutAnyOrigin],
+    wbuf: DeviceBuffer[DType.uint8], o: Int,
+    P: TileTensor[f32, PL, MutAnyOrigin],
+    m: Int,
+) raises:
+    comptime q_l = row_major[N, K // 2]()
+    comptime s_l = row_major[N, K // 32]()
+    comptime U = turbo_unroll[K]()
+    comptime AF = turbo_af32[K]()
+    var Wq = tens_q4q(ctx, wbuf, o, N * K, q_l)
+    var Ws = tens_q4s(ctx, wbuf, o, N * K, s_l)
+    if m == 1:
+        ctx.enqueue_function[amar_turbo_rows[N, K, 1, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    elif m == 2:
+        ctx.enqueue_function[amar_turbo_rows[N, K, 2, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    elif m == 3:
+        ctx.enqueue_function[amar_turbo_rows[N, K, 3, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    else:
+        ctx.enqueue_function[amar_turbo_rows[N, K, 4, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
 from prefill_rows import kq_gemm_lds
 
 
@@ -375,6 +419,10 @@ def gemm_w[
     if kind == GT_Q4K or kind == GT_Q6K:
         gemm_kq[N, K](ctx, A, wbuf, o, kind, P, m)
     elif kind == 1:
+        comptime if TURBO and turbo_ok[N, K]():
+            if m <= 4:
+                gemm_turbo[N, K](ctx, A, wbuf, o, P, m)
+                return
         gemm_q4(ctx, A, tens_q4q(ctx, wbuf, o, N * K, row_major[N, K // 2]()), tens_q4s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
     else:
         gemm_q8(ctx, A, tens_q8q(ctx, wbuf, o, N * K, row_major[N, K]()), tens_q8s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
