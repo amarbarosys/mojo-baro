@@ -149,7 +149,7 @@ if [ "$kmodel" = "qwen35moe" ]; then
   tools/check-tokens.sh "$moeref" "$out/run.log"
   exit
 fi
-if grep -qx moe.mojo "$out/FILES" && ! grep -qx window.mojo "$out/FILES"; then
+if grep -qx moe.mojo "$out/FILES" && ! grep -qxE 'window.mojo|spark_kernels.mojo' "$out/FILES"; then
   # qwen35moe kernels-only bake (no engine closure in the file); the closure rebuilds the parity test from the embedded
   # kernels and checks blk.0 of THIS gguf against the numpy oracle (tools/moe-ref.py).
   kcommit=$(jq -r '.["baro.kernel.commit"]' "$out/meta.json")
