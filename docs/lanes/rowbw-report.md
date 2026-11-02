@@ -1,7 +1,7 @@
 # Lane rowbw: window GEMV rows toward 700 GB/s (Qwen3.8-27B Turbo, spec k = 2, q4 pack)
 
 Brief `.work/briefs/rowbw.md` (primary checkout). Branch `lane-rowbw`, worktree `mojo-baro-lanes/rowbw`, Mojo 1.2.0 (2016d0cd, main `.venv`).
-Model `~/Models/qwen3.8-27b-turbo-fcf-mtp-q4_K_M/...-BARO-a4eb549.gguf`, pack `~/.cache/baro/qwen35-eec459db896e8bc6/packs/bc7a6cf2...` (q4, 17.20 GB).
+Model `~/Models/qwen3.8-27b-turbo-fcf-mtp-q4_K_M/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q4_K_M-BARO-a4eb549.gguf`, pack `~/.cache/baro/qwen35-eec459db896e8bc6/packs/bc7a6cf2...` (q4, 17.20 GB).
 Loaded list: `docs/lanes/rowbw-loaded.md`. Starting point: `docs/lanes/turbokernel-report.md`, 68.72 tok/s (20-prompt median, `BARO_TURBO=1`, job turbo-ab-spec).
 
 ## 0. Starting point, from the turbokernel report and its captures (no GPU minute spent)
