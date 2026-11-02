@@ -44,10 +44,15 @@ comptime P0 = 2 * NSYM + 2
 struct Rng(Movable):
     var s: UInt64
     var task: Int
+    var rules: List[Int]
 
     def __init__(out self, seed: Int) raises:
         self.s = UInt64(seed) * 0x9E3779B97F4A7C15 + 1
         self.task = Int(getenv("LAT_TASK", "0"))
+        self.rules = List[Int]()
+        for x in getenv("LAT_RULES", "").split(","):
+            if len(x) > 0:
+                self.rules.append(Int(String(x)))
 
     def next(mut self) -> UInt64:
         self.s ^= self.s << 13
@@ -104,13 +109,16 @@ def fill(mut rng: Rng, arm: String, kinds: List[Int], b: Int, mut ids: List[Int3
     var S = len(kinds)
     var f = List[Int](length=NSYM, fill=0)
     for i in range(b):
+        var rule = rng.task
+        if len(rng.rules) > 0:
+            rule = rng.rules[rng.below(len(rng.rules))]
         for s in range(NSYM):
             f[s] = rng.below(NSYM)
         var x = rng.below(NSYM)
         var c = List[Int](length=HOPS, fill=0)
         var cur = x
         for h in range(HOPS):
-            cur = hop_rule(f[cur], rng.task)
+            cur = hop_rule(f[cur], rule)
             c[h] = cur
         for h in range(HOPS):
             chain[i * HOPS + h] = c[h]
@@ -120,7 +128,7 @@ def fill(mut rng: Rng, arm: String, kinds: List[Int], b: Int, mut ids: List[Int3
         for s in range(NSYM):
             ids[(2 * s) * b + i] = Int32(s)
             ids[(2 * s + 1) * b + i] = Int32(f[s])
-        ids[(2 * NSYM) * b + i] = Q
+        ids[(2 * NSYM) * b + i] = Int32(20 + rule) if len(rng.rules) > 0 else Q
         ids[(2 * NSYM + 1) * b + i] = Int32(x)
         if arm == "nocot":
             ids[P0 * b + i] = ANS
