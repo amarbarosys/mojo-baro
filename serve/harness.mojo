@@ -3,6 +3,7 @@ and kernels/test_prefix.mojo. Moved verbatim out of engine.mojo main (M1a);
 no decode-path code lives here.
 """
 from std.os import getenv
+from std.sys import exit
 from tune import load_tune
 from expert_tier import ExpertTier
 from std.collections import Dict
@@ -310,21 +311,57 @@ def kv_pool_seqs() raises -> Int:
     return max(SEQ_CAP, atol(getenv("BARO_KV_SHARE", "0")))
 
 
-def find_drm_vram_used() -> String:
-    var best_path = String("")
+def find_drm_dev() -> String:
+    var best = String("")
     var max_total: Int = 0
     for i in range(8):
-        var tot_path = "/sys/class/drm/card" + String(i) + "/device/mem_info_vram_total"
-        var used_path = "/sys/class/drm/card" + String(i) + "/device/mem_info_vram_used"
+        var dev = "/sys/class/drm/card" + String(i) + "/device/"
         try:
-            with open(tot_path, "r") as f:
+            with open(dev + "mem_info_vram_total", "r") as f:
                 var tot = atol(f.read().strip())
                 if tot > max_total:
                     max_total = tot
-                    best_path = used_path
+                    best = dev
         except:
             pass
-    return best_path
+    return best
+
+
+def find_drm_vram_used() -> String:
+    var dev = find_drm_dev()
+    return dev + "mem_info_vram_used" if dev != "" else String("")
+
+
+def gtt_used() -> Int:
+    var dev = find_drm_dev()
+    if dev == "":
+        return -1
+    try:
+        with open(dev + "mem_info_gtt_used", "r") as f:
+            return atol(f.read().strip())
+    except:
+        return -1
+
+
+def gtt_check(stage: String, base: Int) -> Int:
+    if base < 0:
+        return base
+    var now = gtt_used()
+    if now < 0:
+        return base
+    var limit = 1073741824
+    try:
+        limit = atol(getenv("BARO_GTT_WARN_BYTES", "1073741824"))
+    except:
+        pass
+    var grown = now - base
+    if grown <= limit:
+        return base
+    print("WARN gtt: stage", stage, "bytes spilled", grown, "(gtt_used", now, "was", base, "limit", limit, "): a resident pack or buffer may sit in system memory, decode can slow 10x")
+    if getenv("BARO_GTT_REFUSE", "0") == "1":
+        print("FAIL gtt: BARO_GTT_REFUSE=1 and", grown, "bytes in GTT at", stage)
+        exit(3)
+    return now
 
 
 def print_vram_log(stage: String):

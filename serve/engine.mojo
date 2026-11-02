@@ -1321,6 +1321,8 @@ def main() raises:
         print("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT: unset (defaulting to 2%)")
     else:
         print("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT:", vram_pool_pct)
+    var gtt_base = gtt_used()
+    print("GTT: card", find_drm_dev(), "gtt_used", gtt_base)
     print_vram_log("before_device_context")
     var ctx = DeviceContext()
     print_vram_log("after_device_context")
@@ -1334,6 +1336,7 @@ def main() raises:
     var packdir = getenv("BARO_PACK", ".work/engine-pack-q4")
     var pack = load_pack(ctx, packdir)
     print_vram_log("after_pack_load")
+    gtt_base = gtt_check("after_pack_load", gtt_base)
     if mega and IS_MOE and pack.down_q6 != (1 << 34) | (1 << 38) | (1 << 39):
         raise Error("BARO_MEGA=1: the MoE persistent kernel hard-codes q6_k down layers 34/38/39 (kernels/mega_moe.mojo); this pack's differ")
     var wbuf = pack.wbuf
@@ -1492,6 +1495,7 @@ def main() raises:
         print("BARO_FORCE:", force_path, " (", len(force_env), "ids )")
     var bufs = alloc_bufs(ctx, pack, tmax)
     print_vram_log("after_alloc_bufs")
+    gtt_base = gtt_check("after_alloc_bufs", gtt_base)
     print("BARO_MOE_DOT:", bufs.moe_dot)
     var kvtab = PageTable(bufs.tpages)
     if kvtab_mode == "reverse":
@@ -1626,6 +1630,7 @@ def main() raises:
     var ipc_next = 0
     var ipc_opens = 0
     while True:
+        gtt_base = gtt_check("request", gtt_base)
         var prompt = List[Int]()
         var gen_n = GEN_N
         var spec = spec_env
@@ -2574,6 +2579,7 @@ def main() raises:
         # against any external baseline.
         print("tokens:", n_gen, " prefill_s:", prefill_s, " decode_s:", decode_s)
         print("tok/s_total:", Float64(n_gen) / dt, " tok/s_gen:", Float64(n_gen - 1) / decode_s if n_gen > 1 else 0.0)
+        gtt_base = gtt_check("after_request", gtt_base)
         var line = String("")
         for i in range(len(generated)):
             line += String(generated[i]) + " "
