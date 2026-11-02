@@ -102,7 +102,7 @@ gaps per window (tracer included). Instances mapped by grid size (q4rowb grid = 
 
 One `q4rowb` dispatch of 123 ms (N = 5120, prefill, 14 siblings at 72 us) is a stall outlier, excluded.
 
-SQTT (`bench/turbo-att.sh`, wavewait `lane-spillcost` 3239982, JSON in the primary checkout `.work/kfacts/ww/turbo27-*.json`):
+SQTT (`bench/turbo-att.sh`, wavewait `lane-spillcost` 3239982, JSON `.work/kfacts/ww/turbo27-q4-mega_token-m1.json`, `turbo27-q4-q4rowb-m3-ffn_gate-17408x5120.json`, `turbo27-q4-q4rowb-m3-ffn_down-5120x17408.json`, `turbo27-q4-q4rowb-m3-out-5120x6144.json`, copies in the primary checkout's `.work/kfacts/ww/`):
 
 | dispatch | waves traced | vmcnt wait | VALU | LDS | barrier | spill | hot loop |
 |---|---|---|---|---|---|---|---|
@@ -269,8 +269,8 @@ anything else keeps `gemm_q4` -> `amar_matmul_skinny_q4rowb`. Default off: the k
 
 P21 after-capture of the final kernel: `.work/turbokernel/ww-turbo2/` (engine-t1-f9fa87a, `bench/ww.sh 'turbo_rows'`, iteration 1500,
 gate instance e2f712799355194d, dispatch 19210, 90 waves, 1.99 M cycles vs the before capture's 2.08 M on the same WGP sample):
-vmcnt wait 32.1%, VALU 32.9%, barrier 21.8%, lgkmcnt 7.0%, LDS 1.3%, spill 0%. JSON copied to the primary checkout as
-`.work/kfacts/ww/amar_turbo_rows.json` (and the before capture as `amar_matmul_skinny_q4rowb.json`). The remaining pool in this
+vmcnt wait 32.1%, VALU 32.9%, barrier 21.8%, lgkmcnt 7.0%, LDS 1.3%, spill 0%. JSON `.work/kfacts/ww/amar_turbo_rows.json` and the
+before capture `.work/kfacts/ww/amar_matmul_skinny_q4rowb.json` (here and in the primary checkout). The remaining pool in this
 kernel is the barrier share (the serial per-chunk stage); the pipelined form that attacked it lost on registers (v2 above), so the
 next attempt must stage with fewer live registers (e.g. the stage issued by one wave while the others compute, or smaller chunks
 with the barrier count traded against LDS size).
@@ -302,7 +302,7 @@ m = 1 megakernel phase balance) and in the kernel-level numbers (gate m = 3 at 6
   (log `.work/turbokernel/run-tests2/run-tests.log`, `rc.txt` = rc=0). The first run (`run-tests/`) was INCOMPLETE rc=3 with every
   pack-free test PASS: the state-layer test needs `.work/engine`, which lane-prep does not build.
 - P21 captures: before `.work/turbokernel/ww-q4rowb/` (q4rowb gate, engine-t0-4f4dc20), after `.work/turbokernel/ww-turbo2/` (amar_turbo_rows
-  gate, engine-t1-f9fa87a); JSON in the primary checkout `.work/kfacts/ww/amar_matmul_skinny_q4rowb.json`, `amar_turbo_rows.json`.
+  gate, engine-t1-f9fa87a); JSON `.work/kfacts/ww/amar_matmul_skinny_q4rowb.json` and `.work/kfacts/ww/amar_turbo_rows.json` (here and in the primary checkout).
 - Kernel census: 160 kernels, 71 in registry, 0 orphans (`docs/KERNELS.md` regenerated). `tools/kernel-facts.sh` regenerated.
 - GPU time: baseline 4 jobs + determinism 1 + profile 1 + kernel trace 1 + ATT 4 + ww 3 + bench 4 + A/B 2 (+ 2 refused at admission,
   + 2 dead on a chain script bug, no GPU minute spent) + run-tests 2. gpu-wait stats --days 1: last 1d: 421 jobs (346 ok / 72 failed / 3 cancelled), gpu busy 449m, median queue wait 2s;RUNS  OK FAIL  WALL~  TOTAL VRAM~  WAIT~ REPO           CMD;   2   1    1    66s   395s  17.9     1s turbokernel    turbo-run-tests;   1   1    0   381s   381s  17.7    78s turbobake      run-tests-job.sh;
