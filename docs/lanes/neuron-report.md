@@ -14,7 +14,7 @@ neuron rows), UNVERIFIED, no bf16 gradient claim.
 
 - Toolchain: lane `.venv` is a real `uv sync` Mojo 1.2.0 venv (not committed, ignored). The engine for the state layer was built
   with it (`.work/engine`); `serve/target/release/baro-serve` is a symlink to the primary build (ignored).
-- run-tests: `./run-tests.sh` under `gpu-wait run --timeout 2400`, BARO_PACK = primary `.work/engine-pack-q4`, rc=0.
+- run-tests: `./run-tests.sh` under `gpu-wait run --timeout 2400`, BARO_PACK = the primary checkout q4 pack (set by env, not in this lane), rc=0.
   Log: `.work/neuron/run-tests.log` (last line `rc=0`).
 - First attempt ended rc=3 (state layer skipped, no engine in the lane): `.work/neuron/run-tests-first-rc3.log`. Fixed by building the
   engine, not by changing the gate. Every pack-free test passed in both runs; no failure on this lane.
