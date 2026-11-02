@@ -10,6 +10,7 @@ from matmul import dtype
 from matmul_skinny import bf16x16_to_f32, ROW_WAVES, ROW_THREADS
 
 comptime QV = 16
+comptime STR = 20
 comptime u8 = DType.uint8
 comptime u32 = DType.uint32
 comptime f16 = DType.float16
@@ -17,18 +18,13 @@ comptime bf16 = DType.bfloat16
 
 
 @always_inline
-def turbo_stride[AF32: Bool]() -> Int:
-    return 36 if AF32 else 20
-
-
-@always_inline
-def turbo_lds_dwords[K: Int, MR: Int, UNROLL: Int, AF32: Bool]() -> Int:
-    return MR * (WARP_SIZE * UNROLL) * turbo_stride[AF32]()
+def turbo_lds_dwords[MR: Int, UNROLL: Int]() -> Int:
+    return MR * (WARP_SIZE * UNROLL) * STR
 
 
 @__llvm_metadata(`rocdl.flat_work_group_size`=StaticTuple[Int32, 1](Int32(ROW_THREADS)))
 def amar_turbo_rows[
-    N: Int, K: Int, MR: Int, UNROLL: Int, AF32: Bool,
+    N: Int, K: Int, MR: Int, UNROLL: Int,
     ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,
 ](
     A: TileTensor[bf16, ALayout, MutAnyOrigin],
@@ -42,11 +38,9 @@ def amar_turbo_rows[
     comptime NB = K // 32
     comptime KCB = WARP_SIZE * UNROLL
     comptime NCH = (NB + KCB - 1) // KCB
-    comptime STR = turbo_stride[AF32]()
-    comptime HALF = 16 if AF32 else 8
     comptime ITEMS = MR * KCB * 2
-    var lds = stack_allocation[u32, address_space = AddressSpace.SHARED](row_major[turbo_lds_dwords[K, MR, UNROLL, AF32]()]())
-    var lp = lds.ptr
+    var lds = stack_allocation[u32, address_space = AddressSpace.SHARED](row_major[turbo_lds_dwords[MR, UNROLL]()]())
+    var bp = lds.ptr.unsafe_bitcast[Scalar[bf16]]()
     var M = Int(m)
     var tid = Int(thread_idx.x)
     var lane = Int(lane_id())
@@ -62,14 +56,8 @@ def amar_turbo_rows[
             var r = it // (2 * KCB)
             var rem = it % (2 * KCB)
             var b = rem // 2
-            var h = rem % 2
             if r < M and cb + b < NB:
-                var a = rebind[SIMD[bf16, QV]](Av[r, (cb + b) * 2 + h])
-                var o = (r * KCB + b) * STR + h * HALF
-                comptime if AF32:
-                    lp.unsafe_bitcast[Scalar[dtype]]().unsafe_offset(o).store(bf16x16_to_f32(a))
-                else:
-                    lp.unsafe_bitcast[Scalar[bf16]]().unsafe_offset(o * 2).store(a)
+                bp.unsafe_offset((r * KCB + b) * STR * 2 + (rem % 2) * QV).store(rebind[SIMD[bf16, QV]](Av[r, (cb + b) * 2 + rem % 2]))
             it += ROW_THREADS
         barrier()
         var bytes_u = Array[SIMD[u8, QV], UNROLL](uninitialized=True)
@@ -92,17 +80,9 @@ def amar_turbo_rows[
                 var lb = u * WARP_SIZE + lane
                 comptime for r in range(MR):
                     if r < M:
-                        var o = (r * KCB + lb) * STR
-                        var a_lo: SIMD[dtype, QV]
-                        var a_hi: SIMD[dtype, QV]
-                        comptime if AF32:
-                            var fp = lp.unsafe_bitcast[Scalar[dtype]]()
-                            a_lo = fp.unsafe_offset(o).load[width=QV]()
-                            a_hi = fp.unsafe_offset(o + HALF).load[width=QV]()
-                        else:
-                            var bp = lp.unsafe_bitcast[Scalar[bf16]]()
-                            a_lo = bf16x16_to_f32(bp.unsafe_offset(o * 2).load[width=QV]())
-                            a_hi = bf16x16_to_f32(bp.unsafe_offset((o + HALF) * 2).load[width=QV]())
+                        var o = (r * KCB + lb) * STR * 2
+                        var a_lo = bf16x16_to_f32(bp.unsafe_offset(o).load[width=QV]())
+                        var a_hi = bf16x16_to_f32(bp.unsafe_offset(o + QV).load[width=QV]())
                         acc[r] = fma(wlo, a_lo, fma(whi, a_hi, acc[r]))
     comptime for r in range(MR):
         if r < M:

@@ -63,11 +63,6 @@ def turbo_unroll[K: Int]() -> Int:
     return 2
 
 
-@always_inline
-def turbo_af32[K: Int]() -> Bool:
-    return False
-
-
 def gemm_turbo[
     N: Int, K: Int, AL: TensorLayout, PL: TensorLayout
 ](
@@ -80,17 +75,16 @@ def gemm_turbo[
     comptime q_l = row_major[N, K // 2]()
     comptime s_l = row_major[N, K // 32]()
     comptime U = turbo_unroll[K]()
-    comptime AF = turbo_af32[K]()
     var Wq = tens_q4q(ctx, wbuf, o, N * K, q_l)
     var Ws = tens_q4s(ctx, wbuf, o, N * K, s_l)
     if m == 1:
-        ctx.enqueue_function[amar_turbo_rows[N, K, 1, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+        ctx.enqueue_function[amar_turbo_rows[N, K, 1, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif m == 2:
-        ctx.enqueue_function[amar_turbo_rows[N, K, 2, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+        ctx.enqueue_function[amar_turbo_rows[N, K, 2, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif m == 3:
-        ctx.enqueue_function[amar_turbo_rows[N, K, 3, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+        ctx.enqueue_function[amar_turbo_rows[N, K, 3, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     else:
-        ctx.enqueue_function[amar_turbo_rows[N, K, 4, U, AF, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+        ctx.enqueue_function[amar_turbo_rows[N, K, 4, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
 from prefill_rows import kq_gemm_lds
 
 

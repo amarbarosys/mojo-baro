@@ -3,7 +3,7 @@ FFN shapes of the q4 pack (gate 17408 x 5120, down 5120 x 17408), real blk.0..7 
 shape, above twice the Infinity Cache), median of 11 rounds of 8 launches after 3 warm passes. Arms per shape: FULL at
 MR 1, 2, 3, 4; MR 3 NOTRAFFIC (every row reads A row 0) and NOFMA (rows 1, 2 load A, only row 0 accumulates) through a
 bench-local copy of q4_dot_blocks with an ABL knob; the real kernel at UNROLL 4 and 8 (depth, bit-identical by
-construction). The MR 3 FULL arm is checked on tensor 0 against an fp64 host dot over the dequantized rows.
+construction); amar_turbo_rows (ABL 10) at MR 3 UNROLL 2 / 4 and MR 1, 2, 4, byte-checked against q4rowb on tensor 0. The MR 3 FULL arm is checked on tensor 0 against an fp64 host dot over the dequantized rows.
 Frozen predictions: docs/lanes/turbokernel-report.md section 3.  env BARO_PACK = the q4 pack dir.
 """
 from std.math import ceildiv, fma
@@ -155,8 +155,7 @@ def launch[
     var S = TileTensor(sb, Sh.s_layout)
     var P = TileTensor(p_d, Sh.p_layout)
     comptime if ABL >= 10:
-        comptime AF = (ABL % 10) == 1
-        ctx.enqueue_function[amar_turbo_rows[N, K, MR, UNROLL, AF, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
+        ctx.enqueue_function[amar_turbo_rows[N, K, MR, UNROLL, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
             A, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif ABL == 0:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[UNROLL, MR, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
@@ -229,7 +228,7 @@ def byte_check[N: Int, K: Int](ctx: DeviceContext, a_d: DeviceBuffer[bf16], w_d:
     var bad = 0
     comptime for v in range(2):
         comptime if v == 0:
-            launch[N, K, 2, 3, 11](ctx, a_d, w_d, 0, p_d)
+            launch[N, K, 2, 3, 10](ctx, a_d, w_d, 0, p_d)
         else:
             launch[N, K, 4, 3, 10](ctx, a_d, w_d, 0, p_d)
         ctx.enqueue_copy(dst_buf=pt_h, src_buf=p_d)
@@ -272,12 +271,11 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     _ = arm[N, K, 8, 3, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
     _ = arm[N, K, 4, 1, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
     byte_check[N, K](ctx, a_d, w_d, p_d)
-    _ = arm[N, K, 2, 3, 11](ctx, tensor + " TURBO-f32", a_d, w_d, p_d, base)
-    _ = arm[N, K, 2, 3, 10](ctx, tensor + " TURBO-bf16", a_d, w_d, p_d, base)
-    _ = arm[N, K, 4, 3, 10](ctx, tensor + " TURBO-bf16", a_d, w_d, p_d, base)
-    _ = arm[N, K, 4, 3, 11](ctx, tensor + " TURBO-f32", a_d, w_d, p_d, base)
-    _ = arm[N, K, 2, 1, 11](ctx, tensor + " TURBO-f32", a_d, w_d, p_d, base)
-    _ = arm[N, K, 4, 1, 10](ctx, tensor + " TURBO-bf16", a_d, w_d, p_d, base)
+    _ = arm[N, K, 2, 3, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 1, 3, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 2, 2, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 2, 4, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
 
 
 def main() raises:

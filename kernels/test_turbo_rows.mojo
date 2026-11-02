@@ -1,6 +1,6 @@
 """amar_turbo_rows (kernels/turbo_rows.mojo) byte test against amar_matmul_skinny_q4rowb, the window kernel it replaces:
-random Q4_0 rows at the 27B K values (5120, 6144, 17408) with N = 64, bf16 and f32 LDS staging, UNROLL 2 and 4, m = 1, 2, 3
-under MR 3 and m = 1 under MR 1. Every output word must equal the reference's (same fma chain, same lane order); the first
+random Q4_0 rows at the 27B K values (5120, 6144, 17408) with N = 64, UNROLL 2 and 4, m = 1, 2, 3 under MR 3 and MR 4,
+m = 2 under MR 2 and m = 1 under MR 1 (every window width the engine dispatches). Every output word must equal the reference's (same fma chain, same lane order); the first
 mismatch fails loudly with shape, arm, row and both words.
 """
 from std.math import ceildiv
@@ -30,7 +30,7 @@ struct Lcg:
         return self.s >> 33
 
 
-def check[K: Int, MR: Int, UNROLL: Int, AF32: Bool](ctx: DeviceContext, m: Int, mut rng: Lcg) raises -> Int:
+def check[K: Int, MR: Int, UNROLL: Int](ctx: DeviceContext, m: Int, mut rng: Lcg) raises -> Int:
     comptime QB = N * K // 2
     comptime NS = N * (K // 32)
     comptime a_l = row_major[MMAX, K]()
@@ -62,7 +62,7 @@ def check[K: Int, MR: Int, UNROLL: Int, AF32: Bool](ctx: DeviceContext, m: Int, 
     var S = TileTensor(s_d, s_l)
     ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, MR, type_of(a_l), type_of(q_l), type_of(s_l), type_of(p_l)]](
         A, Q, S, TileTensor(pr_d, p_l), Int32(m), Int32(N), Int32(K), grid_dim=ceildiv(N, ROW_WAVES), block_dim=ROW_THREADS)
-    ctx.enqueue_function[amar_turbo_rows[N, K, MR, UNROLL, AF32, type_of(a_l), type_of(q_l), type_of(s_l), type_of(p_l)]](
+    ctx.enqueue_function[amar_turbo_rows[N, K, MR, UNROLL, type_of(a_l), type_of(q_l), type_of(s_l), type_of(p_l)]](
         A, Q, S, TileTensor(pt_d, p_l), Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     var pr_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
     var pt_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
@@ -79,12 +79,12 @@ def check[K: Int, MR: Int, UNROLL: Int, AF32: Bool](ctx: DeviceContext, m: Int, 
                 nz += 1
             if a != b:
                 if bad == 0:
-                    print("FAIL K", K, "MR", MR, "UNROLL", UNROLL, "AF32", AF32, "m", m, "row", r, "col", n, "ref", pr_h[r * N + n], "turbo", pt_h[r * N + n])
+                    print("FAIL K", K, "MR", MR, "UNROLL", UNROLL, "m", m, "row", r, "col", n, "ref", pr_h[r * N + n], "turbo", pt_h[r * N + n])
                 bad += 1
     if nz == 0:
         print("FAIL K", K, "m", m, ": reference output all zero, test void")
         return 1
-    print("K", K, " MR", MR, " UNROLL", UNROLL, " AF32", AF32, " m", m, ": ", m * N, "words, mismatches", bad)
+    print("K", K, " MR", MR, " UNROLL", UNROLL, " m", m, ": ", m * N, "words, mismatches", bad)
     return bad
 
 
@@ -96,11 +96,12 @@ def main() raises:
     comptime for ks in range(3):
         comptime K = 5120 if ks == 0 else (6144 if ks == 1 else 17408)
         for m in range(1, 4):
-            bad += check[K, 3, 2, True](ctx, m, rng)
-            bad += check[K, 3, 2, False](ctx, m, rng)
-            bad += check[K, 3, 4, False](ctx, m, rng)
-        bad += check[K, 1, 2, True](ctx, 1, rng)
-        bad += check[K, 1, 4, False](ctx, 1, rng)
+            bad += check[K, 3, 2](ctx, m, rng)
+            bad += check[K, 3, 4](ctx, m, rng)
+            bad += check[K, 4, 2](ctx, m, rng)
+        bad += check[K, 2, 2](ctx, 2, rng)
+        bad += check[K, 1, 2](ctx, 1, rng)
+        bad += check[K, 1, 4](ctx, 1, rng)
     if bad != 0:
         raise Error("FAIL test_turbo_rows: " + String(bad) + " mismatching words")
     print("PASS test_turbo_rows: every word equals amar_matmul_skinny_q4rowb")

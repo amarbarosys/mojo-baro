@@ -200,3 +200,59 @@ bank pattern, checked below), not a verdict on the idea. K2 HELD (81.3 in 80-88)
 new kernel too (VGPR 139 vs 131, one wave per SIMD less), so `turbo_unroll` is 2 for every K and `turbo_af32` is off. K5: the bf16 m = 1
 instance is within 3% on gate (64.1 vs 62.1) and faster on down (65.1 vs 71.8).
 Per layer at m = 3 the FFN goes 2 x 89.0 + 95.4 = 273 us to 2 x 79.2 + 81.3 = 240 us (-12%), about 2.1 ms per window of 37.5.
+
+### Megakernel barrier cost on the 27B (Mario's question, capture `att-mega` dispatch 3789, 4 waves of blocks >= NH_V)
+
+s_barrier: 37 pcs, 26.39 M cycles = 11.2% of the dispatch (spill 0.1%). The costly ones, each once per layer per wave:
+
+| barrier pc | avg cycles | issues per wave | share | phase (by the adjacent loops) | shape arithmetic |
+|---|---|---|---|---|---|
+| 0x179a0 | 19635 | 64 | 2.1% | after FFN gate+up | 2176 row groups / 96 blocks = 22.67: a third of the blocks idle one step of 23 (4%) plus stragglers |
+| 0x18ba0 | 18152 | 64 | 2.0% | after FFN down | 640 groups / 96 = 6.67: a third idle one step of 7 (14%) |
+| 0x1429c | 24087 | 48 (SSM layers) | 2.0% | after the delta scan | 48 heads on 96 blocks, half the grid idle; the kq instance already moved z here (lane mega-barrier), the q4 instance has not |
+| 0x1551c | 9284 | 64 | 1.0% | SSM/attn out projection | 640 groups / 96, as the down |
+| 0x118ac, 0xc2dc | 18043, 25168 | 24, 16 | 0.7 + 0.7% | attention layers | 28 heads on 96 blocks |
+| rest (31 pcs) | | | 2.7% | | |
+
+Reading: the 27B shapes divide badly by 96 (5120 / 8 = 640 and 6144 / 8 = 768 row groups; 768 is exact, 640 and 2176 are not), and
+the SSM delta leaves half the grid idle on this path. The recoverable part is about half of the 11.2% (the delta phase by the z move the
+kq instance already has, bit-exact; the 640-group phases need either a finer work unit or split work for the remainder step). This is the
+m = 1 no-spec path (44.4 tok/s); the lane's winning path (spec) never enters the megakernel, so it is recorded here as the next lever for
+no-spec decode, not taken in this lane.
+
+### P21 captures (bench/ww.sh, wavewait pin 927b2b3, iteration 1500 of the matching kernel, spec run on the q4 pack)
+
+| capture | kernel | dispatch | waves | vmcnt wait | VALU | lgkmcnt | barrier | spill |
+|---|---|---|---|---|---|---|---|---|
+| before, `.work/turbokernel/ww-q4rowb/` (engine-t0-4f4dc20, `-D BARO_TURBO=0`) | `q4rowb[2,3]` FFN gate, hash 79507b81e054c1a1 | iteration 1500 | 88 | 69% | 24% | 1.5% | 0 | 0 |
+| after v1, `.work/turbokernel/ww-turbo/` (engine-t1-4f4dc20, `-D BARO_TURBO=1`) | `amar_turbo_rows` gate instance, dispatch 19210 | 90 | 32.2% | 34.5% | 6.8% | **20.4%** | 0 |
+
+Reading of v1: the L2 round trips are gone (vmcnt 69 -> 32%) and the block barriers around the LDS stage took their place (20%): v1
+staged each chunk serially (load A, store, barrier) with no weight load in flight. v2 (double-buffered LDS, the next chunk's A loads
+issued beside the weight loads, one barrier per chunk) is the response; its receipt follows (job turbo-rows3).
+
+The first A/B chain (jobs turbo-ab-spec, turbo-ab-m1launch, engines t0/t1 at 4f4dc20) was REFUSED by `bench/ab-resident.sh`'s load gate:
+1-minute load 55.9 and 17.6 at admission (other sessions' builds), no arm ran, no number recorded. Re-queued behind a load wait.
+
+### v2 (double-buffered LDS, next chunk's A loads beside the weight loads, one barrier per chunk): REJECTED (job turbo-rows3)
+
+Byte test PASS (36 arms), byte check PASS, but at m = 3 it is slower than v1: gate 86.6 us (v1 79.2, same-run q4rowb 88.2), down 86.9
+(v1 81.3, q4rowb 101.0). ISA: the MR 3 instance went 131 -> 146 VGPRs and the LDS doubled (30 KB; MR 4 60 KB = one block per WGP). The
+pipeline's held registers cost more occupancy than the barrier it removed. m = 1 and m = 2 through v2 were good (62.2, 69.1 vs q4rowb
+62.4, 78.8), so the m = 2 window (end of generation) gains either way. Kernel returned to the v1 structure, f32 variant deleted
+(P20), one more arm added: UNROLL 1 (fewer live registers, the question is whether a fourth wave per SIMD returns).
+
+### Final kernel receipt (job turbo-rows4, v1 structure, bf16 stage, single buffer, UNROLL 2; medians, us)
+
+| arm | gate | GB/s | vs q4rowb same m | down | GB/s | vs q4rowb same m |
+|---|---|---|---|---|---|---|
+| q4rowb m = 1 / m = 3 (this run) | 62.0 / 90.6 | 808 / 553 | | 78.1 / 100.7 | 642 / 498 | |
+| TURBO m = 3 | **80.8** | 621 | 0.89x | **82.7** | 606 | 0.82x |
+| TURBO m = 3, UNROLL 1 | 82.4 | 608 | | 83.4 | 601 | |
+| TURBO m = 1 | 62.1 | 807 | 1.00x | 63.7 | 788 | 0.82x |
+| TURBO m = 2 | 63.8 | 786 | 0.81x (q4rowb m = 2 78.8, run 1) | 66.4 | 755 | 0.74x (90.2) |
+| TURBO m = 4 | 98.3 | 510 | 0.94x (104.7) | 98.1 | 511 | 0.92x (106.7) |
+
+Byte test 36 arms PASS, bench byte check PASS. VGPR: MR 1 94, MR 2 147, MR 3 131, MR 4 139 (q4rowb MR 3: 126); no spills. UNROLL 1 did not
+return the fourth wave (131 -> 119 VGPRs is still over 128 at MR 3... it reads 119 at MR 1 only), so the MR 3 instance runs 3 waves per SIMD
+either way and wins on the LDS staging alone. Per FFN layer at m = 3: 273 -> 244 us (-10.6%); per 3-row window about 1.9 ms of 37.5.
