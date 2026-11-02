@@ -2,7 +2,7 @@
 
 ARM: cot (EXPR = S1 ; S2 ; ... ; N END, loss on every token after =) or nocot (EXPR = N END). Generator and checker: arithgen.mojo.
 k=v: fams=0,1 (training families), test=2 (families scored, comma list), n=5 (operands), S=40 (rows), lr=1e-3, warmup=50, decay=1,
-     every=0 (val eval interval), evaln=512, neval=2048 (untouched test stream per family), wd=0.01, clip=1, init=PATH.
+     every=0 (val eval interval), evaln=512, neval=2048 (untouched test stream per family), wd=0.01, clip=1, init=PATH, freeze=1 (embedding and layer 0 get no gradient; needs wd=0).
 Scoring: the model decodes greedily from the prompt (EXPR =) with its own tokens fed back; the checker `value` of the prompt expression
 must equal the number the model wrote before END. Val stream seed 10000+SEED, test stream 20000+SEED, train stream SEED.
 """
@@ -12,7 +12,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
 from lmodel import *
-from lops import CH, sumsq_k, clip_k, adamw_k
+from lops import CH, sumsq_k, clip_k, adamw_k, zero_k
 import arithgen as ag
 
 
@@ -157,6 +157,7 @@ def main() raises:
     var evaln = 512
     var neval = 2048
     var initp = String("")
+    var freeze = 0
     for i in range(6, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -187,6 +188,8 @@ def main() raises:
             clipn = Float32(Float64(val))
         elif key == "init":
             initp = val
+        elif key == "freeze":
+            freeze = (V * D + LAYER) * Int(val)
         else:
             raise Error("FAIL arg: " + String(a[i]))
     if S > SMAX:
@@ -251,6 +254,8 @@ def main() raises:
         upload(ctx, bf.wb, bf.wts)
         ctx.enqueue_memset(gb, 0)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
+        if freeze > 0:
+            ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
         ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
         ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
         var t = Float64(it + 1)
