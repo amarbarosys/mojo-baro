@@ -93,3 +93,28 @@ narrow LDS loads before the GPU job.
 | L2a | gate m = 3 80.8 -> 66-74 us, down 82.7 -> 68-76, byte test PASS; MR 3 VGPR <= 131 | > 80 us with the ISA clean: the LDS pipe (48 b128 per chunk per wave) or the bigger stage is the new wall; read lgkmcnt and barrier in the after-capture |
 | L2b | UNROLL 1 f32 (13.8 KB LDS) within 3% of UNROLL 2 f32 | UNROLL 1 >= 5% faster: LDS size caps residency at 27.6 KB; ship UNROLL 1 |
 | L2c | m = 1 through PF 1 within 3% of bf16 PF 0 (not VALU-bound at m = 1) | slower: route m = 1 to PF 0, m >= 2 to PF 1 |
+
+### L2 (job rowbw-rows2, `.work/rowbw/rows2/`): MISSED on every shape, variant deleted
+
+Byte test PASS (every arm, f32 stage bit-equal). ISA before the job: 48 `ds_load_b128`, 4 `ds_store_b128`, no narrow LDS op, VALU per
+chunk 723 -> 541, MR 3 VGPR 131 -> 131, LDS 15 -> 27.6 KB (UNROLL 1: 13.8 KB, 120 VGPRs). Bench medians (us), m = 3 gate / down:
+bf16 shipped 83.3 / 82.2; f32 UNROLL 2 95.1 / 93.2; f32 UNROLL 1 87.4 / 90.3; MR 4 f32 120.5 / 118.1 against 100.1 / 96.9; MR 1 and
+MR 2 unchanged (62.3 / 64.3). The band was 66-74: 25% less VALU made the kernel 12-15% slower, so VALU issue is not the limiter either.
+
+Reading of A1 + L2 together, with the MR scaling of the bf16 kernel (MR 1 62.5, MR 2 64.2, MR 3 83.3, MR 4 100.1 us; LDS 5 / 10 / 15 /
+20 KB per block; VGPR 94 / 110 / 131 / 147): the kernel falls off between MR 2 and MR 3, where the per-block LDS stage crosses the point
+at which the blocks resident per WGP drop (an LDS allocation is held by the block until its slowest wave ends, so wave skew inside a block
+keeps blocks resident with idle waves). The f32 stage (27.6 KB) and the earlier v2 (30 KB) lost for the same reason; UNROLL 1 bf16
+(7.5 KB) is the one arm that was not slower. Hypothesis H-LDS: residency per SIMD is capped by LDS bytes per row of the stage, not by
+VGPRs and not by VALU.
+
+### L3 frozen before its job: waves per block (`WV`, default 8)
+
+One stage of MR x 64 blocks per block, shared by WV rows: 16 waves per block halves the LDS bytes per row (15 KB per 16 rows);
+4 waves per block doubles it. Bit-exact by construction (the per-row work is untouched; only the block -> row mapping changes).
+Arms: WV 16 and WV 4 (control) at MR 3 on both FFN shapes, WV 16 at MR 1, 2, 4.
+
+| id | prediction | if it misses |
+|---|---|---|
+| L3a | H-LDS: WV 16 gate m = 3 83 -> 70-78 us, down 82 -> 70-78; WV 4 slower (88-100): monotone in LDS per row | WV 16 not faster and WV 4 not slower: H-LDS falsified, residency is not LDS-capped; next lever is bytes in flight per wave (two rows per wave) |
+| L3b | WV 16 at MR 1 within 3% of WV 8 (memory-bound already) | |
