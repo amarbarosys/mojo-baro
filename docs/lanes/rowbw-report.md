@@ -270,3 +270,12 @@ Identity verdict: equal on every stable prompt (19/20), the one miss reproduced 
   down / head3, ww-small-base / cand, ab-r0r2, det-p06, run-tests, isa-rows1, isa-rows2), captures JSON `.work/rowbw/ww-base-gate/ww.json`,
   `.work/rowbw/ww-base-down/ww.json`, `.work/rowbw/ww-base-head3/ww.json`. Brief mirrored at `.work/briefs/rowbw.md`.
 - Not merged (the brief). `lane-merge --report docs/lanes/rowbw-report.md lane-rowbw` result appended below.
+
+### lane-merge receipt
+
+`lane-merge --report docs/lanes/rowbw-report.md lane-rowbw`, run 1 (`.work/rowbw/lane-merge.log`, at 874c95b): worktree OK, branch 11 commits
+ahead, trial merge clean, report found, wavewait capture named, run-tests receipt present, ci-checks passed; FAIL receipts on the one
+abbreviated model path. Run 2 (`.work/rowbw/lane-merge2.log`, at ed2791c, the path written in full): receipts 24/24 exist, run-tests
+receipt present, ci-checks passed, trial merge clean; `FAIL branch: nothing ahead of main` because main had taken the branch meanwhile:
+Mario merged lane-rowbw into main as c553d58 ("merge lane-rowbw: rmsnorm_cast and argmax_pos overlap, same-job 1.031") at 18:44 on
+2026-11-02. The lane did not merge itself (the brief).
