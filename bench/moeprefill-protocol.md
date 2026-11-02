@@ -46,3 +46,17 @@ Predictions (frozen):
 Falsifiers: P2 ratio above 0.8 means the loads were not the cost (then wavewait the kernel before any second attempt); any
 differing byte is a bug in the rewrite, not a tolerance question; P4 outside 0.96 to 1.02 means something else moved.
 Adoption: the kernel lands if P3 holds and P2 or P5 shows a gain; P4 is reported as measured (no minimum-gain bar).
+
+## Verdict (2026-11-02, after the runs; receipts `.work/moeprefill/` on the lane)
+
+| prediction | band | measured | verdict |
+|---|---|---|---|
+| P1 old kernel us/launch | 11000 to 16000 | 20856 (median of 11 x 20) | MISS high: standalone cold weights, 1023 rows vs 896 in the trace |
+| P2 new kernel us/launch, ratio | 4000 to 8000, 0.3 to 0.6 | 4674, 0.224 | absolute HIT, ratio MISS low |
+| P3 byte test | 0 differing bytes | bench 0 of 8380416 bytes; test_moe_rows 18 outputs bit-exact | HIT |
+| P4 engine A/B tier 20 x 768 | B/A 0.98 to 1.00, ids 20/20 | median 0.9500 -> 0.9246 s, B/A 0.9732, paired 0.9715, B faster 20/20, ids equal 20/20 | ratio MISS low (gain shows), identity HIT |
+| P5 in-engine kernel receipt | drops by the P2 ratio | 3 launches 45571 -> 12878 us (0.283), p1024 GENERATED equal | HIT |
+
+Adopted: the kernel lands (`652d4c7`). The copy-bound reading of the chunk was too strong: 25 ms of kernel time removed bought
+25 ms of wall, so at 767 rows the staging copy does not fully hide the kernels. The remaining MoE prefill wall is still about
+0.9 s per chunk of which the kernels are now about 0.29 s. Arm A sha 585935a85bb3f3c4, arm B 9d1f6750676687a7, same job.
