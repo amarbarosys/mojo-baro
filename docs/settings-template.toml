@@ -1015,6 +1015,22 @@ doc = "1 enables live sysfs VRAM logging at engine init, prefill, and decode exi
 models = ["qwen35", "qwen35moe"]
 group = "debug"
 
+[settings.BARO_GTT_WARN_BYTES]
+kind = "env"
+type = "int"
+default = "1073741824"
+doc = "GTT growth in bytes (mem_info_gtt_used of the card with the largest vram_total) since the last check that prints one WARN gtt line naming the stage and bytes; checks run before the device context, after pack load, after buffer allocation and around each request, never inside decode."
+models = ["qwen35", "qwen35moe"]
+group = "debug"
+
+[settings.BARO_GTT_REFUSE]
+kind = "env"
+type = "int"
+default = "0"
+doc = "1 makes the GTT warning fatal: prints FAIL gtt and exits 3, so a pack that spilled to system memory never reaches a timed run."
+models = ["qwen35", "qwen35moe"]
+group = "debug"
+
 [settings.BARO_EXPERTS]
 kind = "env"
 type = "path"
