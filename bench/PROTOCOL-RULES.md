@@ -358,3 +358,7 @@ a 440-token note). A team arm is compared with a solo arm on the same task, and 
 solo arm fails with thinking on; otherwise no gain can show (two short chains: solo 4 of 4).
 
 Why: the speaker step alone (0.32 s against 0.63 s) hid that the state path was slower overall.
+
+## P21 Wavewait capture on every kernel change
+
+A lane that changes a kernel runs `bench/ww.sh` before and after and names the captures in its report. SQTT samples one WGP and perturbs timing, so it explains, it never decides. Spill and barrier shares come from `--by-class`; grid barrier polling comes from `--loops`.
