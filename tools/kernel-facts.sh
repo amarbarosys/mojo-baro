@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One fact file per amar_ kernel in docs/kernel-facts/, one neuron each through repo-net.
 # Sources: docs/KERNELS.md (file, roles, callers), ISA receipts under exchange/receipts or .work (args), docs/BASELINE.md, git log.
-# usage: tools/kernel-facts.sh [ISA_RECEIPT...]
+# usage: tools/kernel-facts.sh [ISA_RECEIPT...]; wavewait DIR --json saved as .work/kfacts/ww/<kernel>.json adds the cycle share line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=docs/kernel-facts; rm -rf "$O"; mkdir -p "$O"
@@ -22,6 +22,8 @@ while IFS=$'\t' read -r k f roles used; do
       END { c = 0; for (x in s) c++; if (!c) { print "ISA: not in any receipt, unknown."; exit }
         printf "ISA, max over instances in %d receipts: vgpr %d, sgpr %d, vgpr spills %d, sgpr spills %d, LDS bytes %d, scratch bytes %d.\n", c, m["vgpr_count"], m["sgpr_count"], m["vgpr_spill_count"], m["sgpr_spill_count"], m["group_segment_fixed_size"], m["private_segment_fixed_size"]
         print (m["vgpr_spill_count"] + m["sgpr_spill_count"] > 0 ? "Spills: yes." : "Spills: none measured.") }' "$isa"
+    w=${KERNEL_FACTS_WW:-.work/kfacts/ww}/$k.json
+    [ -f "$w" ] && jq -r '"Wavewait capture: spill \(.classes.spill.share)% of cycles, barrier \(.classes.barrier.share)%, total \(.grand) cycles."' "$w"
     m=$(grep -n -F "$k" docs/BASELINE.md | head -3 | cut -c1-220 || true)
     [ -n "$m" ] && { echo "Measured in docs/BASELINE.md:"; echo "$m"; }
     echo "Recent commits on the file:"; git log -3 --format='%h %s' -- "kernels/$f" | cut -c1-100
