@@ -380,6 +380,14 @@ doc = "Run the speculative verify window through the megakernel instead of the l
 models = ["qwen35"]
 group = "speed"
 
+[settings.BARO_TURBO]
+kind = "build"
+type = "bool"
+default = "0"
+doc = "Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows staged once per block in LDS; same words as the q4rowb path, 1.124x on the 27B Turbo spec path. Build flag -D BARO_TURBO=1, read back as BARO_TURBO:."
+models = ["qwen35"]
+group = "speed"
+
 [settings.BARO_PREFILL]
 kind = "env"
 type = "bool"

@@ -374,6 +374,27 @@ hipBLASLt is 0.65 R at 2.9 GHz. The gap is 13% clock (energy per FLOP)
 and 19% issue. Five levers were raced in Round 7 and none kept; details
 and receipts in `bench/wmma-fp16-protocol.md`.
 
+## Qwen3.8-27B Turbo decode (2026-11-02, lane turbokernel, `docs/lanes/turbokernel-report.md`)
+
+Qwen3.8-27B-TurboFCFusion Q4_K_M (qwen35, H 5120, 64 layers, NQH 24, NH_V 48, FFN 17408, MTP head), engine built with the bake's shape
+flags (`-D BARO_H=5120 -D BARO_N_LAYERS=64 -D BARO_NQH=24 -D BARO_FFN=17408 -D BARO_SSM_NH_V=48 -D BARO_YARN=0`), 20 mtp-prompts, 64 tokens,
+f32 KV, TMAX 16384, resident arms (`bench/turbo-base.sh`, `bench/ab-resident.sh`):
+
+| path | q4 pack (`--q4`, 17.2 GB) | kq trunk (`--kq`, 18.2 GB) |
+|---|---|---|
+| launch m = 1 | 38.15 | 34.42 |
+| megakernel m = 1 | 44.40 (1.164x launch) | 34.47 (1.002x) |
+| spec k = 2, launch window | 62.38 / mega 62.88 | VOID: the MTP draft reads q4/q8 only |
+| **spec k = 2 with `-D BARO_TURBO=1`** | **68.72** vs 61.12 same job (1.124x, ids 19/20) | - |
+
+Byte floor 17.2 GB per token on the kq trunk (55.8 tok/s at 960 GB/s), 14.7 GB on the q4 pack after the host-side embedding. The m = 3
+window is row-scaling-bound: `amar_matmul_skinny_q4rowb[2,3]` costs 1.41x / 1.29x its m = 1 self on the FFN shapes (P5 receipt
+`bench/bench_turbo_rows.mojo`); `kernels/turbo_rows.mojo` (`amar_turbo_rows`, the A rows staged once per block in LDS, same fma chain,
+every word equal, `kernels/test_turbo_rows.mojo`) takes gate 90.6 -> 80.8 us and down 100.7 -> 82.7 us at m = 3. Opt-in by build flag,
+the bake carries it in `baro.run.build.flags`. Known on this shape: p03/p08-class prompts flip between two runs of ONE binary (same-arm
+repeat `.work/turbokernel/det-q4-mega/`), so identity is read on the stable prompts and the kernel-level byte test is the strict check;
+the megakernel's barrier share is 11.2% (5120 / 8 = 640 row groups over 96 blocks, the delta scan on 48 of 96 blocks), the next m = 1 lever.
+
 ## Megakernel decode path (default since 2026-09-06, `BARO_MEGA=1`)
 
 Decode at m=1 without spec runs as ONE persistent launch per token
