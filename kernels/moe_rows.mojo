@@ -602,6 +602,7 @@ def moe_down_combine[
     O[t, c] = rebind[O.ElementType](out)
 
 
+@__llvm_metadata(`rocdl.flat_work_group_size`=StaticTuple[Int32, 1](Int32(MOE_THREADS)))
 def moe_down_q6k_grouped[
     MR: Int, FFN: Int,
     HLayout: TensorLayout, GLayout: TensorLayout, PLayout: TensorLayout, DLayout: TensorLayout,
@@ -614,6 +615,7 @@ def moe_down_q6k_grouped[
     n: Int32,
 ):
     comptime assert Hb.flat_rank == 2 and GE.flat_rank == 1 and GP.flat_rank == 1 and D.flat_rank == 2
+    comptime assert FFN % Q6K == 0
     var c = Int(block_idx.x) * MOE_WAVES + Int(thread_idx.x) // WARP_SIZE
     var N = Int(n)
     if c >= N:
@@ -629,13 +631,32 @@ def moe_down_q6k_grouped[
     comptime for u in range(MR):
         var p = Int(rebind[Scalar[i32]](GP[g * MR + u]))
         rows[u] = p if p >= 0 else p0
+    var lane = Int(lane_id())
+    var sidx = lane // 16
     var acc = Array[Scalar[f32], MR](fill=0)
-    var k = Int(lane_id())
-    while k < FFN:
-        var v = q6k_value(WD, row_base, k)
+    comptime for b in range(FFN // Q6K):
+        var base = row_base + b * Q6K_BYTES
+        var h = Array[Scalar[f32], 8 * MR](fill=0)
         comptime for u in range(MR):
-            acc[u] += rebind[Scalar[bf16]](Hb[rows[u], k]).cast[f32]() * v
-        k += WARP_SIZE
+            comptime for i in range(8):
+                h[8 * u + i] = rebind[Scalar[bf16]](Hb[rows[u], b * Q6K + lane + 32 * i]).cast[f32]()
+        var ql = Array[Int, 4](fill=0)
+        comptime for t in range(4):
+            ql[t] = Int(WD[unsafe_offset=base + 64 * (t // 2) + lane + 32 * (t % 2)])
+        var qh0 = Int(WD[unsafe_offset=base + 128 + lane])
+        var qh1 = Int(WD[unsafe_offset=base + 160 + lane])
+        var s64 = bitcast[DType.uint64, 2](WD.unsafe_offset(base + 192).load[width=16]())
+        var dbits = Int(WD[unsafe_offset=base + 208]) | (Int(WD[unsafe_offset=base + 209]) << 8)
+        var d = bitcast[f16, 1](SIMD[u16, 1](UInt16(dbits)))[0].cast[f32]()
+        comptime for i in range(8):
+            var qlv = ql[2 * (i // 4) + (i % 2)]
+            var qhv = qh1 if i // 4 == 1 else qh0
+            var q = ((qlv >> (4 * ((i % 4) // 2))) & 0x0F) | (((qhv >> (2 * (i % 4))) & 0x03) << 4)
+            var scb = Int((s64[i // 4] >> UInt64(8 * (sidx + 2 * (i % 4)))) & 0xFF)
+            scb = scb - 256 if scb >= 128 else scb
+            var v = d * Scalar[f32](scb) * Scalar[f32](q - 32)
+            comptime for u in range(MR):
+                acc[u] += h[8 * u + i] * v
     comptime for u in range(MR):
         var dot = warp.sum(acc[u])
         var p = Int(rebind[Scalar[i32]](GP[g * MR + u]))

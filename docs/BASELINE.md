@@ -761,6 +761,32 @@ chunked runs: cause found in lane open3 (2026-10-18), the card is full (23.4 of 
 Next pool at short context (trace): launch-floor gaps 4.2 ms/token over 1244 dispatches, host waits after the router 2.4 ms/token, memcopies 3.0 ms/token.
 
 
+## MoE prefill q6_k down kernel and the two prefill traces (2026-11-02, lane moeprefill, `bench/moeprefill-protocol.md`)
+
+Traces (`bench/prefill-trace.sh`, p1024 minus p0128, one 1023-row chunk, receipts `.work/moeprefill/tr-*` on the lane):
+- **MoE tier prefill is staging-copy-bound, not kernel-bound.** qwen35moe, tier-split pack, `BARO_TIER=64`, TMAX 16384:
+  prefill_s 2.306 s for 1023 rows and 1.636 s for 127 rows, so about 1.5 s per chunk is the 18.3 GB expert staging copy
+  (`expert_tier.stage_layer`, about 12 GB/s). The chunk's prefill kernels sum to about 0.31 s (14% of the wall). Top kernels per
+  896 rows: `amar_ssm_delta_rows` 65.0 ms (30 launches), `moe_down_q6k_grouped` 38.5 ms (3 launches), trunk `matmul_prefill_lds`
+  52 ms, `moe_wmma_q4k_grouped` 38.8 ms (gate/up + down), shared expert rows 42.6 ms, `moe_pairs_group` 23.0 ms, router 11.2 ms.
+  `BARO_PF_GEMM=exact` costs 1328 ms per 896 rows (gate/up grouped 540, q8d rows 403, down grouped 197).
+- **kq dense prefill** (Ornith Q4_K_M, 1023 rows): prefill_s 0.252 s, `amar_matmul_prefill_kq` 139 of 165 ms of prefill kernel
+  time (84%), 87 ms of the wall outside kernels.
+- The whiteboard's "MoE G2 resident 2860 tok/s at 1k" (2026-09-27) ran `.work/engine-pack-q4` (6.6 GB, a dense pack) per its
+  own arm file; no resident MoE prefill speed has been measured. Resident does not fit next to the desktop (21 GB pack, 24 GB card).
+
+Lever landed (`652d4c7`): `moe_down_q6k_grouped` (the three q6_k down layers of every prefill chunk, default path) decoded one
+element per `q6k_value` call; it now loads 4 ql, 2 qh, the 16 scales and d once per 256-block per wave32 lane and keeps the m=1
+`q6k_row_dot` element order and value expression. `bench/bench_moe_q6k_rows.mojo` at the chunk shape (1023 tokens, 1279 groups,
+random Q6_K bytes): 0 differing bytes against `amar_moe_down_q6k`, **20856 -> 4674 us per launch (0.22x)**; `kernels/test_moe_rows.mojo`
+18 outputs bit-exact; ISA 163 VGPRs, 0 spills, workgroup size annotated. Engine A/B `bench/moe-prefill-ab.sh` (tier mode, 20
+prompts x 768 tokens, ABBA, same job): prefill_s median **0.9500 -> 0.9246 s, B/A 0.9732, paired median 0.9715, B faster on 20/20
+prompts, 16 ids equal on all four runs of all 20 prompts**; in-engine rocprofv3 receipt for the three launches 45571 -> 12878 us (0.28x),
+p1024 GENERATED equal across arms. Frozen predictions: P2 absolute band hit, ratio band 0.3 to 0.6 missed low
+(0.22); P4 band 0.98 to 1.00 missed low (0.973, the copy overlaps less than assumed); P1 missed high (20.9 ms standalone vs 12.8 ms
+in-engine per layer). Decode m=1 kernels untouched. Open: the exact delta scan (24% of MoE prefill kernel time, latency-bound serial
+chain, bit-exact by order), the staging copy rate, and `moe_pairs_group` (one block per layer, 0.6 ms).
+
 ## MoE expert cache capacity diagnostic (2026-10-21)
 
 A direct tier-only probe measured 22.35% expert misses and 0.1196 GiB fetched per decode step at ~5.5k context with cap64. Cap128 cut the long-request miss rate to 5.34% warm and used 10,443,816,960 B of cache. A/B token IDs matched, but the observed B/A 0.3753 speed ratio is void: this boot's PCIe root link was at 2.5 GT/s. `./run-tests.sh` stopped at a profile/pack mismatch in two attempts. No performance claim is supported; see [`exchange/lane-moe-miss-report.md`](../exchange/lane-moe-miss-report.md).
