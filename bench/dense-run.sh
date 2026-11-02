@@ -5,7 +5,7 @@
 # PROMPTS=glob limits the set (quick runs, P18: a verdict needs the full 20 and at least 15 exercised).
 # LLAMA_CACHE=dir caches the llama.cpp reference tokens per (gguf sha, ids sha) (P17); ours is never cached.
 # DEFS="-D K=V ..." extra mojo build defines for the engine (an arm knob: print it in the arm file).
-# Run inside gpu-wait; engine and llama-server never overlap. LLAMA_NGL: reference layers on the GPU, default 99 under 8 GB, else 0.
+# Run inside gpu-wait; engine and llama-server never overlap. LLAMA_NGL: reference layers on the GPU, default 0 (CPU); a GPU reference differs from CPU on 6 of 8 prompts, so LLAMA_NGL=99 is exploratory only.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 GGUF=$1; PACK=$2; PROFILE=$3; OUT=${4:-.work/dense/run}; PORT=${5:-8099}
@@ -31,7 +31,7 @@ done
 ok tok "20/20 tokenized"
 
 echo "== llama.cpp: start server (CPU reference, f32 KV: GPU f16+FA was 0.7 relL2 off f64, open3 item 2) =="
-ngl=${LLAMA_NGL:-$([ "$(stat -Lc %s "$GGUF")" -lt 8000000000 ] && echo 99 || echo 0)}; echo "reference ngl $ngl"
+ngl=${LLAMA_NGL:-0}; echo "reference ngl $ngl"
 ~/llama.cpp/build/bin/llama-server -m "$GGUF" -c 16384 -ngl "$ngl" -fa off -ctk f32 -ctv f32 \
   -b 2048 -ub 512 -t 16 --host 127.0.0.1 --port "$PORT" > "$OUT/llama-server.log" 2>&1 &
 LPID=$!
