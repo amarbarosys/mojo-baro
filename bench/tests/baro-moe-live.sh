@@ -9,6 +9,7 @@
 # 2026-10-12 and the compositor's ring resets crashed the box. TIERPACK = pack.bin + experts.bin (tools/pack-split-experts.py).
 # usage: bench/tests/baro-moe-live.sh MODEL-BARO.gguf TIERPACK [KVQ]      (queues itself under gpu-wait)
 set -euo pipefail
+export BARO_NEURONS=0
 cd "$(dirname "$0")/../.."
 model=${1:?usage: baro-moe-live.sh MODEL-BARO.gguf TIERPACK [KVQ]}; tier=${2:?TIERPACK}; kvq=${3:-int8}
 [ -f "$tier/experts.bin" ] || { echo "FAIL pack: $tier has no experts.bin; resident MoE serving is refused"; exit 1; }

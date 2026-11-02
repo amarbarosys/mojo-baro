@@ -244,6 +244,7 @@ verify)
   ;;
 
 serve)
+  export BARO_NEURONS=${BARO_NEURONS:-1}
   t0=$(date +%s)
   idjson=$("$py" "$here/tools/model-id.py" "$model" --json 2>"$work/model-id.err") || die "$(cat "$work/model-id.err")"
   echo "$idjson" > "$work/model-id.json"
@@ -407,6 +408,7 @@ PYEOF
   ;;
 
 run)
+  export BARO_NEURONS=${BARO_NEURONS:-1}
   # Run mode needs the harness FROM THE FILE. Without it there is nothing to
   # build a runnable engine from, and taking it from git would make this mode
   # need the checkout, which is exactly what it exists to avoid.

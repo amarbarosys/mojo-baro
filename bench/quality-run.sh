@@ -7,6 +7,7 @@
 # commit + inputs, P17; NOT the $HOME/iTools/bin/refcache shim, which now points to an incompatible rewrite with
 # a different CLI); the ours arm always runs. Any failure prints FAIL <step> and exits non-zero (P16).
 set -euo pipefail
+export BARO_NEURONS=0
 cd "$(dirname "$0")/.."
 KEY=$1; QUICK=${QUICK:-0}
 bench/preflight.sh --check

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One real prompt through `tools/baro serve` or `run`, the way a user meets it. Run under gpu-wait.
 set -euo pipefail
+export BARO_NEURONS=0
 model=${1:?usage: baro-smoke.sh MODEL.gguf [PORT] [serve|run]}
 port=${2:-8791}
 mode=${3:-serve}

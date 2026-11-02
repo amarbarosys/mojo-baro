@@ -9,6 +9,7 @@
 # warm line) before any request; FAILs if a request errors or the resident pack spills to GTT.
 # Env: PERSONA (chat template, default the pinned regescore persona), REPS (3), N (256 tokens).
 set -euo pipefail
+export BARO_NEURONS=0
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 profile=${1:?usage: serve-profile-smoke.sh PROFILE OUT_DIR}
