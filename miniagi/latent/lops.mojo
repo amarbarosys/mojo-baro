@@ -464,7 +464,7 @@ comptime CH = 256
 
 
 def zero_k(g: F, n32: Int32):
-    var i = Int(global_idx.x) * THREADS + Int(thread_idx.x)
+    var i = Int(global_idx.x)
     if i < Int(n32):
         g[unsafe_offset=i] = 0
 

@@ -12,7 +12,8 @@ for s in 110 111 112; do
     env LAT_TASK=$t $R text 1000 256 $s $d 4096 init=$CK/seed$s/params.f32 freeze=1 wd=0 $T > $d/log 2>&1 || { echo "FAIL spec $s $t"; exit 1; }
     python3 -I -c "
 import sys;a=open('$CK/seed$s/params.f32','rb').read();b=open('$d/params.f32','rb').read()
-n=[i for i in range(0,len(a),4) if a[i:i+4]!=b[i:i+4]];print('frozen_prefix_bytes',n[0] if n else -1,len(a))" >> $d/log
+F=(32*256+0);n=[i for i in range(0,len(a),4) if a[i:i+4]!=b[i:i+4]];print('frozen_prefix_bytes',n[0] if n else -1,len(a))" >> $d/log
+    [ "$(grep frozen_prefix $d/log | cut -d' ' -f2)" -gt 1000000 ] || { echo "FAIL frozen $s $t"; exit 1; }
     o=$(( t % 10 + 1 ))
     env LAT_TASK=$o $R text 0 256 $s - 4096 init=$d/params.f32 $A > $d/cross 2>&1 || { echo "FAIL cross $s $t"; exit 1; }
     printf '%s\t%s\tspec\t%s\n%s\t%s\tcross\t%s\n' $s $t "$(acc $d/log)" $s $t "$(acc $d/cross)" >> $O/res.tsv
