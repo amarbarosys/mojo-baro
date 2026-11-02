@@ -362,3 +362,23 @@ Why: the speaker step alone (0.32 s against 0.63 s) hid that the state path was 
 ## P21 Wavewait capture on every kernel change
 
 A lane that changes a kernel runs `bench/ww.sh` before and after and names the captures in its report. SQTT samples one WGP and perturbs timing, so it explains, it never decides. Spill and barrier shares come from `--by-class`; grid barrier polling comes from `--loops`.
+
+## P25. A kernel lane baselines every path of the model before it touches the kernel the brief names
+
+Before any kernel work on a model, one clean run covers each pack kind x each decode path x spec on and off, 20 prompts,
+every parameter read back (P1). The kernel target is the hottest kernel family of the WINNING path's trace, not the suspect
+the brief names.
+
+Why: the turbokernel brief (2026-11-02) named the kq megakernel regression as the prime suspect. The baseline showed the kq
+trunk refuses MTP (the draft head reads q4/q8 only) and reads 34.4 tok/s on both paths, while the q4 pack with spec reads
+62.9; the lever was the launch path's m = 3 window GEMV (55% of the step at 570 GB/s), a kernel the brief did not mention.
+
+## P26. An identity miss on a shape is read against a same-arm repeat before it is called a kernel defect
+
+When an A/B reports n - k of n prompts identical, the candidate is not blamed until the SAME arm, run twice (one binary, one
+env), agrees with itself on the failing prompts. A prompt that flips between two runs of one binary is a property of the
+shape, recorded as such; the kernel-level byte test against the reference kernel is the strict check for the change.
+
+Why: on the 27B Turbo shape p03-story and p08-sql differed between the megakernel and launch arms (18/20); the megakernel run
+twice differed on p03 too (`.work/turbokernel/det-q4-mega/`). OrcaSAQ-27B sessions had seen the same prompts vary. Blaming the
+new kernel for those prompts would have been wrong twice; the 9B never shows this.
