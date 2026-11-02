@@ -5,7 +5,7 @@ from std.os import getenv, setenv
 from std.sys import has_accelerator, get_defined_int
 from std.time import perf_counter_ns
 from max.algorithm import parallelize
-from max.gpu.host import DeviceContext, DeviceBuffer
+from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from attn import KVQ, KVT, KVPAGE, KVPAD
 from elementwise import amar_rmsnorm_cast, amar_tok_copy, amar_rmsnorm
@@ -34,6 +34,21 @@ from profile import (
     ACTIVATION_GELU, TMAX, ROPE_FREQS,
 )
 from gguf_reader import GGUFModel
+
+
+def ablate_project(ctx: DeviceContext, x_d: DeviceBuffer[f32], h: HostBuffer[f32], mut prev: List[Float32], lam: Float32, v: Pointer[Float32, _]) raises:
+    """Applies dW = -lam v v^T W to the output y just added to X; prev becomes the new X."""
+    ctx.enqueue_copy(dst_buf=h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+    ctx.synchronize()
+    var p = h.unsafe_ptr()
+    var d: Float32 = 0
+    for j in range(H):
+        d += v[j] * (p[j] - prev[j])
+    for j in range(H):
+        p[j] -= lam * v[j] * d
+        prev[j] = p[j]
+    ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False), src_buf=h)
+    ctx.synchronize()
 
 
 comptime f32 = DType.float32
@@ -551,6 +566,17 @@ def main() raises:
     var dump_logits_path = getenv("BARO_DUMP_LOGITS", "")
     var dump_layers_path = getenv("BARO_DUMP_LAYERS", "")
     var dump_layers = dump_layers_path != ""
+    # BARO_ABLATE file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H].
+    var ablate_path = getenv("BARO_ABLATE", "")
+    var ablate = ablate_path != ""
+    var abl_b = List[UInt8]()
+    if ablate:
+        abl_b = open(ablate_path, "r").read_bytes()
+        if len(abl_b) != (2 * N_LAYERS + N_LAYERS * H) * 4:
+            raise Error("BARO_ABLATE: wrong file size")
+    var abl_lam = abl_b.unsafe_ptr().unsafe_bitcast[Float32]()
+    var abl_prev = List[Float32](length=H, fill=0.0)
+    var abl_h = ctx.enqueue_create_host_buffer[f32](H)
     var force = List[Int]()
     var force_path = getenv("BARO_FORCE", "")
     if force_path != "":
@@ -635,7 +661,7 @@ def main() raises:
     var att_split = att_split_min < TMAX
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
     var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
-    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0"
+    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0" and not ablate
     var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes() if pf_on else 1)
     ctx.synchronize()
 
@@ -880,6 +906,11 @@ def main() raises:
 
 
                 var swa = (i % SWA_PERIOD) != SWA_FULL_PHASE
+                if ablate:
+                    ctx.enqueue_copy(dst_buf=abl_h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+                    ctx.synchronize()
+                    for j in range(H):
+                        abl_prev[j] = abl_h.unsafe_ptr()[j]
                 var AttnNorm = wf(ctx, wbuf, off[e], H, h_l)
                 var FfnNorm = wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l)
                 ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
@@ -912,6 +943,8 @@ def main() raises:
                 else:
                     ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
                 gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
+                if ablate:
+                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)
                 ctx.enqueue_function[k_rms](X, FfnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
@@ -919,6 +952,8 @@ def main() raises:
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
                     gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
+                if ablate:
+                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)
                 if dump_layers and pos == n_prompt - 1:
