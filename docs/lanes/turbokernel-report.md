@@ -307,3 +307,5 @@ m = 1 megakernel phase balance) and in the kernel-level numbers (gate m = 3 at 6
 - GPU time: baseline 4 jobs + determinism 1 + profile 1 + kernel trace 1 + ATT 4 + ww 3 + bench 4 + A/B 2 (+ 2 refused at admission,
   + 2 dead on a chain script bug, no GPU minute spent) + run-tests 2. gpu-wait stats --days 1: last 1d: 421 jobs (346 ok / 72 failed / 3 cancelled), gpu busy 449m, median queue wait 2s;RUNS  OK FAIL  WALL~  TOTAL VRAM~  WAIT~ REPO           CMD;   2   1    1    66s   395s  17.9     1s turbokernel    turbo-run-tests;   1   1    0   381s   381s  17.7    78s turbobake      run-tests-job.sh;
 - Not merged (the brief). Board card ticked, Brain note `~/Brain/mojo/mojo-baro/2026-11-02-turbokernel-lane.md`, memory `turbokernel-lane-landed`.
+- `lane-merge --report docs/lanes/turbokernel-report.md lane-turbokernel`: **READY: lane-turbokernel -> main** (log `.work/turbokernel/lane-merge3.log`;
+  the WARN gate-off names the arms that run a knob off, one arm per knob by design). Not merged, as the brief asks.
