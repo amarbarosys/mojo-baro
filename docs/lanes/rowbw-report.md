@@ -39,3 +39,57 @@ stable prompts (p03-story flips run to run on this shape: same-arm control befor
 Kernel design rule, frozen: `amar_turbo_rows` keeps `q4_dot_blocks`' per-lane block order and fma chain and the 16-lane tree +
 warp sum; levers change only when loads are issued and how the LDS stage is synchronized. Losing variants are deleted (P20), not kept
 as knobs.
+
+## 2. Run record
+
+### S0 census (job rowbw turbo-ktrace, `.work/rowbw/ktrace-base/`, engine `engine-base-7d75b2e` sha 2f3a..., `BARO_TURBO: True`, p01 n = 200 under the tracer 63.9 tok/s)
+
+`bench/turbo-ktrace.sh` (new, committed): rocprofv3 kernel trace of one resident spec run, `wavewait rank`, per-instance table by grid size (`inst.txt`).
+110176 dispatches, 2748.6 ms in kernels = 34.4 ms per window (80 windows); the `amar_turbo_rows` instances are 82% of kernel time.
+
+| instance (grid / 32 = N) | VGPR alloc | per window | avg us | GB/s |
+|---|---|---|---|---|
+| gate, up 17408 x 5120, MR 3 | 136 | 128 | 80.0 | 626 |
+| down 5120 x 17408, MR 3 | 136 | 64 | 81.8 | 613 |
+| ssm_out / attn_out 5120 x 6144, MR 3 | 136 | 64 | 40.4 | 438 |
+| qkv 10240 x 5120, MR 3 | 136 | 48 | 51.1 | 577 |
+| z 6144 x 5120, MR 3 | 136 | 48 | 35.6 | 497 |
+| attn q 12288 x 5120, MR 3 | 136 | 16 | 60.2 | 588 |
+| head 248320 x 5120, MR 3 (verify) | 136 | 1.65 | 1024.5 | 698 |
+| head MR 1 (draft) | 96 | 1.16 | 792.9 | 902 |
+| head MR 2 (window tail) | 112 | 0.18 | 803.7 | 890 |
+| draft layer gate/up MR 1 | 152 | 4.8 | 111.9 | 448 |
+| rmsnorm_cast | 24 | 140 | 9.4 | |
+| ssm_delta_step | 256 | 48 | 26.9 | |
+| argmax_pos (3 blocks over 248320) | 24 | 3 | 134.8 | |
+
+C1 HELD on every row but the head: gate 80.0 (band 78-84), down 81.8 (80-86), out 40.4 (34-42), window 34.4 ms (31-35), GEMV share 82%
+(>= 70%); head MR 3 1024.5 us MISSED its 800-960 band (q4rowb 1054 -> turbo 1024, 3%; the head instance was already at 698 GB/s). Small
+kernels seen on the way: `rmsnorm_cast` (one block per row, 20 serial strided loads, 9.4 us for 60 KB) and `argmax_pos` (3 blocks for
+3 x 248320 logits, 135 us = 22 GB/s) are latency-serialized loops, 1.7 ms of the 34.4; recorded as levers R0/R2 below the GEMV rows.
+
+### A1 (job rowbw-rows1, `.work/rowbw/rows1/`, test + bench sha in `arm.txt`): MISSED, variants deleted
+
+`kernels/test_turbo_rows` PASS, 63 arms (PF 1 and PF 2 bit-equal to q4rowb). Bench medians (us), gate / down at m = 3: shipped 82.1 / 80.2;
+PF 1 (weight loads hoisted above the chunk's first barrier) 92.1 / 88.1 at 158 VGPRs; PF 2 (also the stage unrolled) 85.0 / 81.6 at 129
+VGPRs. Both slower, the band was 66-76. Falsifier read: not the wave count alone (PF 2 kept 129 VGPRs and still lost), so the vmcnt waits
+of the shipped kernel are queueing behind a saturated pipe, not exposed latency; moving the issue point cannot buy bandwidth here.
+
+ISA of the shipped MR 3 chunk body (`.work/rowbw/isa-rows1/body-a535e0cb73f23c84.s`, 936 lines): per chunk about 600 VALU issues,
+of which 256 fma lane-ops (121 `v_fma_f32` + 70 `v_fmac` + 33 `v_dual_fmac`), about 190 `v_and`/`v_lshlrev` and about 100 `v_dual_mov`
+for the bf16 -> f32 unpack of the A rows (3 rows x 2 blocks x 2 halves x 16 lanes, plus the `interleave`), 64 `v_cvt_f32_ubyte`;
+24 `ds_load_b128` (already the wide form), 2 barriers. The A unpack is about half the VALU work per weight byte and it is paid per row.
+
+### L2 frozen before its job: f32 LDS stage (`PF 1`, stride 36 dwords, `alignment=16` loads and stores)
+
+The unpack moves into the stage (once per block per chunk, 1.5 items per thread) and the dot loop reads f32 straight from LDS: VALU per
+chunk about 600 -> about 320, `ds_load_b128` 24 -> 48, LDS per block MR 3: 15 -> 27.6 KB (UNROLL 2) or 13.8 KB (UNROLL 1, 6 chunks on
+K 5120). Bit-exact by construction (bf16 -> f32 is exact, same fma chain). The previous lane's f32 variant ran 3.3x slower (258 us) and
+was dropped as "a defect in that variant"; this one is checked on the CPU first: the dumped ISA must show 48 `ds_load_b128` and no
+narrow LDS loads before the GPU job.
+
+| id | prediction | if it misses |
+|---|---|---|
+| L2a | gate m = 3 80.8 -> 66-74 us, down 82.7 -> 68-76, byte test PASS; MR 3 VGPR <= 131 | > 80 us with the ISA clean: the LDS pipe (48 b128 per chunk per wave) or the bigger stage is the new wall; read lgkmcnt and barrier in the after-capture |
+| L2b | UNROLL 1 f32 (13.8 KB LDS) within 3% of UNROLL 2 f32 | UNROLL 1 >= 5% faster: LDS size caps residency at 27.6 KB; ship UNROLL 1 |
+| L2c | m = 1 through PF 1 within 3% of bf16 PF 0 (not VALU-bound at m = 1) | slower: route m = 1 to PF 0, m >= 2 to PF 1 |
