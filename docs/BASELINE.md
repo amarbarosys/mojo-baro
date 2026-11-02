@@ -386,6 +386,7 @@ f32 KV, TMAX 16384, resident arms (`bench/turbo-base.sh`, `bench/ab-resident.sh`
 | megakernel m = 1 | 44.40 (1.164x launch) | 34.47 (1.002x) |
 | spec k = 2, launch window | 62.38 / mega 62.88 | VOID: the MTP draft reads q4/q8 only |
 | **spec k = 2 with `-D BARO_TURBO=1`** | **68.72** vs 61.12 same job (1.124x, ids 19/20) | - |
+| **+ R0/R2 small kernels (rowbw)** | same job 67.76 vs 65.73 (1.031x, host load 6-8, ids 19/20, the miss is a same-arm flip) | clean-box number not measured |
 
 Byte floor 17.2 GB per token on the kq trunk (55.8 tok/s at 960 GB/s), 14.7 GB on the q4 pack after the host-side embedding. The m = 3
 window is row-scaling-bound: `amar_matmul_skinny_q4rowb[2,3]` costs 1.41x / 1.29x its m = 1 self on the FFN shapes (P5 receipt
