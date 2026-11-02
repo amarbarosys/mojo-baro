@@ -147,6 +147,31 @@ kmodel=$(kvget baro.kernel.model)
 # qwen35moe-family checkpoint of another size compiles its own engine.
 shape_dflags() { "$py" "$here/tools/model-id.py" "$model" --json | jq -r '.fields | to_entries[] | select(.key != "BARO_MODEL" and (.key | startswith("BARO_"))) | "-D \(.key)=\(.value)"' | tr '\n' ' '; kvget baro.run.build.flags; }
 [ -n "$commit" ] || die "not a BARO file: no baro.kernel.commit"
+ensure_tokenizer() {
+  local packdir=$1
+  # Text endpoints need tokenizer.json + tokenizer-meta.json in the pack. Built
+  # from the GGUF by tools/gguf-tokenizer-json.mojo (byte-level BPE); for any
+  # other tokenizer (SPM, spark2_5) the meta is still written and a shipped
+  # hf/tokenizer.json next to the model is copied in.
+  if [ ! -s "$packdir/tokenizer.json" ] || [ ! -s "$packdir/tokenizer-meta.json" ]; then
+    tj=$here/.work/gguf-tokenizer-json
+    # rebuilt when older than its source or the toolchain: a 09-30 binary outlived the 10-09 Mojo upgrade, lost
+    # libKGENCompilerRTShared.so, and every pack built after that had no tokenizer (chat 503, 2026-10-12)
+    { [ -x "$tj" ] && [ "$tj" -nt "$here/tools/gguf-tokenizer-json.mojo" ] && [ "$tj" -nt "$(readlink -f "$here/.venv/bin/mojo")" ]; } || "$here/.venv/bin/mojo" build "$here/tools/gguf-tokenizer-json.mojo" -I "$here" -I "$here/serve" -o "$tj" > "$work/tokjson-build.log" 2>&1 \
+      || die "tokenizer tool build FAILED, see $work/tokjson-build.log"
+    if ! "$tj" "$model" "$packdir" > "$work/tokjson.log" 2>&1; then
+      shipped=$(dirname "$model")/hf/tokenizer.json
+      if [ -s "$shipped" ]; then
+        cp "$shipped" "$packdir/tokenizer.json"
+        echo "tokenizer: $(head -1 "$work/tokjson.log"); copied $shipped"
+      else
+        echo "tokenizer: none ($(head -1 "$work/tokjson.log")); text endpoints will return 503, token-id requests work"
+      fi
+    fi
+  fi
+  [ -s "$packdir/tokenizer.json" ] && echo "tokenizer: $packdir/tokenizer.json"
+}
+
 # The file's own pack builder into DIR (baro.run.pack.tool + baro.run.src.<tool>, gguf-extract.py for a Python
 # tool, baro.run.pack.deps for a Mojo tool's import closure), falling back to the checkout per file; prints its path.
 # A file with no baro.run.pack.tool predates the KV and was packed by engine-pack.py.
@@ -358,27 +383,7 @@ PYEOF
     echo "tune: $(grep -c . "$packdir/tune.txt") rows from baro.tune.pf"
   fi
 
-  # Text endpoints need tokenizer.json + tokenizer-meta.json in the pack. Built
-  # from the GGUF by tools/gguf-tokenizer-json.mojo (byte-level BPE); for any
-  # other tokenizer (SPM, spark2_5) the meta is still written and a shipped
-  # hf/tokenizer.json next to the model is copied in.
-  if [ ! -s "$packdir/tokenizer.json" ] || [ ! -s "$packdir/tokenizer-meta.json" ]; then
-    tj=$here/.work/gguf-tokenizer-json
-    # rebuilt when older than its source or the toolchain: a 09-30 binary outlived the 10-09 Mojo upgrade, lost
-    # libKGENCompilerRTShared.so, and every pack built after that had no tokenizer (chat 503, 2026-10-12)
-    { [ -x "$tj" ] && [ "$tj" -nt "$here/tools/gguf-tokenizer-json.mojo" ] && [ "$tj" -nt "$(readlink -f "$here/.venv/bin/mojo")" ]; } || "$here/.venv/bin/mojo" build "$here/tools/gguf-tokenizer-json.mojo" -I "$here" -I "$here/serve" -o "$tj" > "$work/tokjson-build.log" 2>&1 \
-      || die "tokenizer tool build FAILED, see $work/tokjson-build.log"
-    if ! "$tj" "$model" "$packdir" > "$work/tokjson.log" 2>&1; then
-      shipped=$(dirname "$model")/hf/tokenizer.json
-      if [ -s "$shipped" ]; then
-        cp "$shipped" "$packdir/tokenizer.json"
-        echo "tokenizer: $(head -1 "$work/tokjson.log"); copied $shipped"
-      else
-        echo "tokenizer: none ($(head -1 "$work/tokjson.log")); text endpoints will return 503, token-id requests work"
-      fi
-    fi
-  fi
-  [ -s "$packdir/tokenizer.json" ] && echo "tokenizer: $packdir/tokenizer.json"
+  ensure_tokenizer "$packdir"
 
   total_s=$(( $(date +%s) - t0 ))
   echo "receipt: id=$id engine=$([ $built = 1 ] && echo miss || echo hit) pack=$([ $pbuilt = 1 ] && echo miss || echo hit) elapsed_s=$total_s"
@@ -407,9 +412,11 @@ run)
   # need the checkout, which is exactly what it exists to avoid.
   src=$work/src
   rm -rf "$src"; mkdir -p "$src"
-  harness=$(jq -r '.["baro.run.src.engine.mojo"] // empty' "$meta")
-  [ -n "$harness" ] || die "this file carries no baro.run.src.engine.mojo, so it cannot run itself; use: baro verify $model"
-  printf '%s' "$harness" > "$src/engine.mojo"
+  hpath=$(kvget baro.run.harness.path); hpath=${hpath:-serve/engine.mojo}
+  hname=$(basename "$hpath")
+  harness=$(jq -r --arg k "baro.run.src.$hname" '.[$k] // empty' "$meta")
+  [ -n "$harness" ] || die "this file carries no baro.run.src.$hname, so it cannot run itself; use: baro verify $model"
+  printf '%s' "$harness" > "$src/$hname"
   jq -r '.["baro.kernel.files"]' "$meta" | tr ',' '\n' > "$src/FILES"
   while read -r f; do
     [ -n "$f" ] || continue
@@ -423,7 +430,7 @@ run)
   extra=0
   for k in $(jq -r 'keys[] | select(startswith("baro.run.src.")) | select(endswith(".mojo"))' "$meta"); do
     n=${k#baro.run.src.}
-    [ "$n" = "engine.mojo" ] && continue
+    [ "$n" = "$hname" ] && continue
     jq -r --arg k "$k" '.[$k]' "$meta" > "$src/$n"
     extra=$((extra + 1))
   done
@@ -432,7 +439,9 @@ run)
   mojo=$here/.venv/bin/mojo
   [ -x "$mojo" ] || die "no $mojo; run 'uv sync' in the checkout first (the pinned toolchain is max[all]==26.5.0)"
   accel=(--target-accelerator "${BARO_TARGET_ACCELERATOR:-gfx1100}")
-  dflag="${kmodel:+-D BARO_MODEL=$kmodel }$(shape_dflags)"
+  dflag=""
+  [ "$hname" = "engine.mojo" ] && dflag="${kmodel:+-D BARO_MODEL=$kmodel }$(shape_dflags)"
+  [ "$hname" = "spark.mojo" ] && dflag="-D WMMA_TB=1 -D WMMA_C_F16=0"
   # An engine already built from THIS file's harness is reused. Compiling is
   # minutes of CPU, and the GPU rule (docs/NEXT-PLAN.md) says a gate holds the
   # card for minutes, not for a build: `baro run --no-serve` does the CPU half
@@ -443,7 +452,7 @@ run)
   else
     echo "building engine (model ${kmodel:-qwen35}) ..."
     # shellcheck disable=SC2086
-    "$mojo" build "${accel[@]}" "$src/engine.mojo" -I "$src" $dflag -o "$work/engine" > "$work/build.log" 2>&1
+    "$mojo" build "${accel[@]}" "$src/$hname" -I "$src" $dflag -o "$work/engine" > "$work/build.log" 2>&1
     [ -x "$work/engine" ] || { grep -m3 error "$work/build.log"; die "engine build FAILED, see $work/build.log"; }
     printf '%s' "$esha" > "$work/engine.harness.sha"
   fi
@@ -460,6 +469,7 @@ run)
         || { tail -5 "$work/pack.log"; die "pack build FAILED, see $work/pack.log"; }
     fi
   fi
+  ensure_tokenizer "$pack"
   echo "pack: $pack ($(wc -l < "$pack/index.txt") tensors)"
 
   [ $serve = 1 ] || { echo "--no-serve: stopping after build"; exit 0; }
