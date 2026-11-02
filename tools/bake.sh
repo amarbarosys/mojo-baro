@@ -58,6 +58,11 @@ if [ -n "${BARO_TUNE_TABLE:-}" ]; then
   [ -s "$BARO_TUNE_TABLE" ] || { echo "FAIL tune: BARO_TUNE_TABLE=$BARO_TUNE_TABLE is empty or missing" >&2; exit 1; }
   tune_args=("--kv=baro.tune.pf=$(cat "$BARO_TUNE_TABLE")")
 fi
+# MTP block of the file, and the measured draft stats when given (BARO_MTP_STATS='{"k":2,"drafted":N,"accepted":N}')
+./.venv/bin/mojo build tools/mtp-receipt.mojo -I tools -o .work/mtp-receipt >/dev/null || { echo "FAIL mtp-receipt: build" >&2; exit 1; }
+mtp=$(.work/mtp-receipt "$src") || { echo "FAIL mtp-receipt: $src" >&2; exit 1; }
+[ -z "$mtp" ] || tune_args+=("--kv=baro.mtp=$mtp")
+[ -z "${BARO_MTP_STATS:-}" ] || tune_args+=("--kv=baro.mtp.stats=$BARO_MTP_STATS")
 echo "baking $dst from $src at $(git rev-parse --short HEAD), arch $arch"
 ./.venv/bin/python3 tools/gguf-embed.py "$src" "$dst" $(tools/embed-files.py --arch "$arch" "${profile_args[@]}") \
   --run-harness="$harness" \
