@@ -95,6 +95,21 @@ def main() raises:
     ctx.enqueue_copy(dst_buf=gh, src_buf=dG_d)
     ctx.enqueue_copy(dst_buf=mh, src_buf=dM_d)
     ctx.synchronize()
+    var small = 0
+    var big = 0
+    var maxrel = Float64(0)
+    for i in range(T * H):
+        var a = Float64(gh[i])
+        var m = Float64(mh[i])
+        if a != m:
+            var rel = abs(a - m) / max(abs(m), 1e-30)
+            if rel < 1e-5:
+                small += 1
+            else:
+                big += 1
+            if rel > maxrel:
+                maxrel = rel
+    print("diff elements: rounding-level", small, "larger", big, "max rel", maxrel, "first grouped/m1:", gh[0], mh[0], gh[1], mh[1], gh[H], mh[H])
     differ("down_q6k_grouped vs m=1", gh.unsafe_ptr().unsafe_bitcast[UInt8](), mh.unsafe_ptr().unsafe_bitcast[UInt8](), T * H * 4)
 
     var med: List[Float64] = []
