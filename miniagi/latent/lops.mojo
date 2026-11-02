@@ -463,6 +463,12 @@ def colsum_k(src: F, dst: F, b32: Int32, d32: Int32):
 comptime CH = 256
 
 
+def zero_k(g: F, n32: Int32):
+    var i = Int(global_idx.x) * THREADS + Int(thread_idx.x)
+    if i < Int(n32):
+        g[unsafe_offset=i] = 0
+
+
 def sumsq_k(g: F, part: F, n32: Int32):
     var c = global_idx.x
     var n = Int(n32)

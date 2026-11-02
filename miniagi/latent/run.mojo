@@ -16,7 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
-     tail=0 (lr after the horizon; Adam moments and step counter continue),
+     freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
      train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters).
 Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen, its own argmax fed back); the
@@ -24,12 +24,13 @@ HIT metric is latent stage 7 / text gen / nocot / pause answer accuracy on a val
 the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax readout at rows P0..P0+6 vs c[j].
 """
 from std.sys import argv
+from std.os import getenv
 from std.math import log, sqrt, cos, ceildiv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
 from lmodel import *
-from lops import CH, sumsq_k, clip_k, adamw_k, ema_k
+from lops import CH, sumsq_k, clip_k, adamw_k, ema_k, zero_k
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -42,9 +43,11 @@ comptime P0 = 2 * NSYM + 2
 
 struct Rng(Movable):
     var s: UInt64
+    var task: Int
 
-    def __init__(out self, seed: Int):
+    def __init__(out self, seed: Int) raises:
         self.s = UInt64(seed) * 0x9E3779B97F4A7C15 + 1
+        self.task = Int(getenv("LAT_TASK", "0"))
 
     def next(mut self) -> UInt64:
         self.s ^= self.s << 13
@@ -86,6 +89,16 @@ def layout(arm: String, stage: Int, gen: Bool = False, feed: Int = LAT, short: B
     return k^
 
 
+def hop_rule(v: Int, task: Int) -> Int:
+    """LAT_TASK: 0 plain f; 1-4 add 1,3,5,7; 5-10 xor 1,2,4,8,3,6 after each lookup (mod 16)."""
+    if task == 0:
+        return v
+    if task <= 4:
+        return (v + 2 * task - 1) % NSYM
+    var k = (1, 2, 4, 8, 3, 6)
+    return v ^ [k[0], k[1], k[2], k[3], k[4], k[5]][task - 5]
+
+
 def fill(mut rng: Rng, arm: String, kinds: List[Int], b: Int, mut ids: List[Int32], mut tgt: List[Int32], mut chain: List[Int]):
     """Position-major: row r * b + i is position r of sequence i."""
     var S = len(kinds)
@@ -97,7 +110,7 @@ def fill(mut rng: Rng, arm: String, kinds: List[Int], b: Int, mut ids: List[Int3
         var c = List[Int](length=HOPS, fill=0)
         var cur = x
         for h in range(HOPS):
-            cur = f[cur]
+            cur = hop_rule(f[cur], rng.task)
             c[h] = cur
         for h in range(HOPS):
             chain[i * HOPS + h] = c[h]
@@ -325,6 +338,7 @@ def go[exact: Bool]() raises:
     var temp = 1.0
     var ft = 0
     var ftlr = 3e-4
+    var freeze = 0
     var emafrom = 300
     var floor = 0.0
     var tail = 0.0
@@ -367,6 +381,8 @@ def go[exact: Bool]() raises:
             temp = Float64(val)
         elif key == "ft":
             ft = Int(val)
+        elif key == "freeze":
+            freeze = (V * D + LAYER) * Int(val)
         elif key == "ftlr":
             ftlr = Float64(val)
         elif key == "ema":
@@ -502,6 +518,8 @@ def go[exact: Bool]() raises:
         upload(ctx, bf.tb, bf.tgt)
         ctx.enqueue_memset(gb, 0)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
+        if freeze > 0:
+            ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
         ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
         ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
         var t = Float64(it + 1)
