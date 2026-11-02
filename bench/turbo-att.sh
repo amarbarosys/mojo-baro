@@ -2,7 +2,8 @@
 # usage: bench/turbo-att.sh ENGINE PACK OUTDIR MEGA [ITER] [PROMPT] [SPEC]
 # wavewait SQTT capture of one WARM decode step of the engine on PACK (MEGA=1: the ITER-th amar_mega_token
 # dispatch, default 12, prompt-file run; MEGA=0: every kernel of a 20 ms window ATT_WIN s (default 6) into a resident
-# (BARO_SERVE=1) run that generates NGEN tokens (default 400) with spec per request = SPEC, so the window lands in decode).
+# (BARO_SERVE=1) run that generates NGEN tokens (default 400) with spec per request = SPEC, so the window lands in decode;
+# ATT_KERN=regex instead traces the ITER-th dispatch of every kernel whose mangled name matches, warm, in that same run).
 # Wraps ~/Projects/mojo/wavewait/tools/att-capture.sh (CU 3, SE mask 0x1, 256 MB buffer, its own gpu-wait job).
 # Read-backs: BARO_MEGA / TMAX / pack kind lines in OUTDIR/engine.log, trace size vs buffer from att-capture.
 set -euo pipefail
@@ -13,6 +14,7 @@ kq=False; grep -q ' q4_k ' "$pack/index.txt" && kq=True
 mkdir -p "$out"; [ -z "$(ls -A "$out/run" 2>/dev/null)" ] || { echo "FAIL att: $out/run not empty"; exit 1; }
 extra="--kernel-iteration-range [$it-$it]"; kern='amar_mega_token'
 if [ "$mg" = 0 ]; then kern='.*'; extra="-P ${ATT_WIN:-6}:0.02:1"; fi
+if [ -n "${ATT_KERN:-}" ]; then kern=$ATT_KERN; extra="--kernel-iteration-range [$it-$it]"; fi
 ngen=${NGEN:-400}; rs=false; [ "$spec" = 1 ] && rs=true
 printf '{"id":1,"prompt":[%s],"n":%d,"spec":%s}\n' "$(tr -s ' \n' ',,' < "bench/mtp-prompts/$p.tokens" | sed 's/,$//')" "$ngen" "$rs" > "$out/req.jsonl"
 echo "eng=$(sha256sum "$eng" | cut -c1-16) pack=$pack kq=$kq mega=$mg spec=$spec iter=$it prompt=$p kernel=$kern extra='$extra' commit=$(git rev-parse --short HEAD)" | tee "$out/arm.txt"
