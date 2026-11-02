@@ -1,0 +1,41 @@
+# Lane rowbw: window GEMV rows toward 700 GB/s (Qwen3.8-27B Turbo, spec k = 2, q4 pack)
+
+Brief `.work/briefs/rowbw.md` (primary checkout). Branch `lane-rowbw`, worktree `mojo-baro-lanes/rowbw`, Mojo 1.2.0 (2016d0cd, main `.venv`).
+Model `~/Models/qwen3.8-27b-turbo-fcf-mtp-q4_K_M/...-BARO-a4eb549.gguf`, pack `~/.cache/baro/qwen35-eec459db896e8bc6/packs/bc7a6cf2...` (q4, 17.20 GB).
+Loaded list: `docs/lanes/rowbw-loaded.md`. Starting point: `docs/lanes/turbokernel-report.md`, 68.72 tok/s (20-prompt median, `BARO_TURBO=1`, job turbo-ab-spec).
+
+## 0. Starting point, from the turbokernel report and its captures (no GPU minute spent)
+
+Winning path: launch path, spec k = 2, m = 3 window plus two draft-head passes; every dense projection and the head go through
+`amar_turbo_rows[N, K, MR, 2]` (A rows staged once per block in LDS, bf16, 64 blocks of K per chunk, two barriers per chunk).
+Per 3-row window about 34 ms against a 15.3 ms byte floor; the FFN rows are 64 x (2 x 80.8 + 82.7) = 15.6 ms of it at 606-621 GB/s.
+
+Shipped-kernel wavewait (`.work/turbokernel/ww-turbo2/`, gate instance, 90 waves, 3 chunks per wave): barrier 21.8%, vmcnt 32.1%,
+VALU 32.9%, lgkmcnt 7.0%, spill 0. Per chunk per wave the trace reads: the A staging load wait (`0x1a38`, 721 cycles), the barrier
+after the stage (`0x1a64`, 1006), the barrier before it (`0x1924`, 597), then the weight loads are ISSUED and waited on
+(`0x1b48` 1701 + `0x1b54` 488). The weight stream of a chunk never overlaps its own staging or the barriers: about 4500 stall cycles
+against about 560 VALU cycles per chunk. Named limiter: serialized latencies inside the chunk (weights behind the stage), not FMA
+count and not the barrier alone.
+
+## 1. Plan and frozen predictions (written before the first GPU job, commit `PLAN_COMMIT`)
+
+Method per the brief: wavewait on the top rows, limiter per row, one kernel lever at a time, byte test against the m = 1 kernel
+(`kernels/test_turbo_rows`), kernel bench `bench/bench_turbo_rows` (P5 receipt m = 1..4), same-job engine A/B over the 20
+mtp-prompts (P4) with identity, `bench/ww.sh` after every kernel change (P21), isa-receipt spills on every build. No minimum-gain bar;
+adoption rule per lever: byte test PASS, faster at m = 3 on both FFN shapes, engine median ratio above 1.00 with ids equal on the
+stable prompts (p03-story flips run to run on this shape: same-arm control before reading a miss).
+
+| step | what | prediction | if it misses |
+|---|---|---|---|
+| S0 | fresh census: `bench/turbo-ktrace.sh` on the base engine (tree a4eb549 + docs, `BARO_TURBO=1`), resident spec run p01 n = 200, `wavewait rank` + per-instance table by grid size | C1: gate/up 78-84 us, down 80-86, out 5120 x 6144 34-42, head verify (m = 3) 800-960 us, draft head m = 1 unchanged class (about 800 us), rmsnorm_cast 140 per window about 9 us each; window 31-35 ms, GEMV rows >= 70% of kernel time | window > 37 ms or GEMV share < 60%: the gap, not the rows, is the pool; re-read before any kernel edit |
+| S1 | `bench/ww.sh` on the base engine: gate MR 3, down MR 3, head MR 3 (instances by hash from S0) | W1: gate reproduces the ww-turbo2 shape (barrier >= 18%, vmcnt >= 28%, weight waits after the second barrier); down (9 chunks) has a higher barrier share than gate; head MR 3 (N = 248320) same shape as gate | barrier < 10% on gate: the earlier capture was perturbed, re-read the limiter |
+| A1 | kernel lever 1: issue the chunk's weight loads (bytes + scales, UNROLL 2) before the chunk's first barrier, so they are in flight across the A staging and both barriers; same fma chain | gate m = 3 80.8 -> 66-76 us, down 82.7 -> 68-78; MR 3 VGPR <= 140, spill 0; byte test PASS (36 arms) | > 78 us: the longer live range dropped a wave per SIMD or the aggregate stream is already the limit; read vmcnt vs barrier in the after-capture before any other change |
+| A2 | if A1 held and barrier share stays > 10%: weight loads one chunk ahead (depth 2 chunks, +UNROLL x 5 VGPR) | a further -5 to -10% on gate | flat or slower: the register cost; keep A1 |
+| B1 | single barrier per chunk: LDS double buffer (2 x 15 KB at MR 3), no A-row pipelining (v2 held the next chunk's A loads in registers and lost on VGPR) | -4 to -8% on gate against the A-result, VGPR within +4 | slower: LDS 30 KB per block caps blocks per WGP below the register-allowed waves; reject, keep the single buffer |
+| E1 | engine A/B, same job, 20 prompts, base engine vs candidate (`AB_ENGINE_B`), spec k = 2 | 68.72 -> 71.5-75.5 tok/s (FFN rows 15.6 ms x -12% plus head and out rows), ids equal on the stable prompts, drafted/accepted equal | < 70.5: the window is less GEMV-bound than the census says (host gaps, launch floor); go to the gap census |
+| H1 | head and draft rows (the single largest dispatch, 1.65 + 1.16 per window): lever named after S0/S1 | decided after S1, frozen in the run record before its job | |
+| R1 | `rmsnorm_cast` x 128 per window folded into the residual-add kernel that precedes it (one block per row, same sum-of-squares order): only if XS-S | -0.5 to -0.8 ms per window (+1.5-2.5%), bit-exact | not bit-exact or larger than S: drop |
+
+Kernel design rule, frozen: `amar_turbo_rows` keeps `q4_dot_blocks`' per-lane block order and fma chain and the 16-lane tree +
+warp sum; levers change only when loads are issued and how the LDS stage is synchronized. Losing variants are deleted (P20), not kept
+as knobs.
