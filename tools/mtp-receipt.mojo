@@ -27,20 +27,21 @@ def main() raises:
     var total = 0
     var count = 0
     var h = UInt64(0xcbf29ce484222325)
-    with open(path, "r") as f:
-        for n in m.tensor_names:
-            if not n.startswith(pre):
-                continue
-            var off = m.tensor_off[n]
-            var end = fsize - m.data_start
-            for e in ends:
-                if e > off and e < end:
-                    end = e
-            _ = f.seek(m.data_start + off)
-            var b = f.read_bytes(end - off)
-            for i in range(len(b)):
-                h = (h ^ UInt64(b[i])) * 0x100000001b3
-            s += ("," if count > 0 else "") + '["' + n + '",' + String(m.tensor_type[n]) + "," + String(end - off) + "]"
-            total += end - off
-            count += 1
+    var f = open(path, "r")
+    for n in m.tensor_names:
+        if not n.startswith(pre):
+            continue
+        var off = m.tensor_off[n]
+        var end = fsize - m.data_start
+        for e in ends:
+            if e > off and e < end:
+                end = e
+        _ = f.seek(m.data_start + off)
+        var b = f.read_bytes(end - off)
+        for i in range(len(b)):
+            h = (h ^ UInt64(b[i])) * 0x100000001b3
+        s += ("," if count > 0 else "") + '["' + n + '",' + String(m.tensor_type[n]) + "," + String(end - off) + "]"
+        total += end - off
+        count += 1
+    f.close()
     print(s + '],"count":' + String(count) + ',"bytes":' + String(total) + ',"fnv1a64":"' + hex(h) + '"}')
