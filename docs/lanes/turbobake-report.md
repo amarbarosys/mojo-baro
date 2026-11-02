@@ -39,4 +39,8 @@ The brief had these reversed. Turbo is above the control. Both arms ran engine `
 
 GPU time: about 6 minutes in three `gpu-wait` jobs (reference ids, verify, run), estimated from the job wall times, not metered. Limit was 15.
 
+## run-tests
+
+run-tests: `RUN_ALL=1 ./run-tests.sh` under `gpu-wait run --timeout 5400` (timeout taken from the moeprefill lane's full run, which finished under it; this tree has no pass-cache markers, so every test ran), rc=0, log .work/turbobake/run-tests.log (last line rc=0, before it "PASS run-tests: all tests, pack /home/mario/Projects/mojo/mojo-baro/.work/engine-pack-q4", 137 PASS lines, "FAIL: 0 (none)", 0 SKIP). Job held the card 381 s (gpu-wait wall), 479 s from launch including the queue wait behind the turbokernel lane. State engine `.work/engine` built from this tree at c71dbdc (9B shape, default flags); kq pack and dense pack from the primary checkout. The bake itself is not part of run-tests: its checks are the table above.
+
 Not done: 20-prompt throughput, peak VRAM, tool calls, agreement on the baked commit's engine, a `baro.hw.*` receipt.
