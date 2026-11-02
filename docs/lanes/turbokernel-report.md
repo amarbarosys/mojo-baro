@@ -256,3 +256,41 @@ pipeline's held registers cost more occupancy than the barrier it removed. m = 1
 Byte test 36 arms PASS, bench byte check PASS. VGPR: MR 1 94, MR 2 147, MR 3 131, MR 4 139 (q4rowb MR 3: 126); no spills. UNROLL 1 did not
 return the fourth wave (131 -> 119 VGPRs is still over 128 at MR 3... it reads 119 at MR 1 only), so the MR 3 instance runs 3 waves per SIMD
 either way and wins on the LDS staging alone. Per FFN layer at m = 3: 273 -> 244 us (-10.6%); per 3-row window about 1.9 ms of 37.5.
+
+## 5. Wiring and how to turn it on
+
+`serve/window.mojo`: `comptime TURBO = get_defined_int["BARO_TURBO", 0]() == 1`. In `gemm_w`'s Q4_0 route (the window path's GEMV for
+every dense projection, the draft layer and the LM head) a q4 weight with N % 8 == 0 and K % 1024 == 0 and m <= 4 goes to
+`amar_turbo_rows[N, K, m, 2]` (comptime N and K from the call site, one instance per shape and width; 40 instances on this model);
+anything else keeps `gemm_q4` -> `amar_matmul_skinny_q4rowb`. Default off: the knob is a build flag so a bake carries it in
+`baro.run.build.flags` (`-D BARO_TURBO=1`) and the 9B packs are untouched until measured there. Read-back: the engine prints
+`BARO_TURBO: True|False` next to `BARO_MEGA:`. The megakernel code objects are byte-equal between the two builds (sha of the three
+`amar_mega_token` instances compared, so the m = 1 no-spec path is the same binary in both arms).
+
+P21 after-capture of the final kernel: `.work/turbokernel/ww-turbo2/` (engine-t1-f9fa87a, `bench/ww.sh 'turbo_rows'`, iteration 1500,
+gate instance e2f712799355194d, dispatch 19210, 90 waves, 1.99 M cycles vs the before capture's 2.08 M on the same WGP sample):
+vmcnt wait 32.1%, VALU 32.9%, barrier 21.8%, lgkmcnt 7.0%, LDS 1.3%, spill 0%. JSON copied to the primary checkout as
+`.work/kfacts/ww/amar_turbo_rows.json` (and the before capture as `amar_matmul_skinny_q4rowb.json`). The remaining pool in this
+kernel is the barrier share (the serial per-chunk stage); the pipelined form that attacked it lost on registers (v2 above), so the
+next attempt must stage with fewer live registers (e.g. the stage issued by one wave while the others compute, or smaller chunks
+with the barrier count traded against LDS size).
+
+## 6. Same-job A/B (step 5), tree f9fa87a, q4 pack, 20 mtp-prompts, resident arms, `bench/ab-resident.sh` with `AB_ENGINE_B`
+
+Arms: t0 = `engine-t0-f9fa87a` (`-D BARO_TURBO=0`, sha 5341a557cff845b2), t1 = `engine-t1-f9fa87a` (`-D BARO_TURBO=1`, sha f46fccdc4908cb29),
+same tree, same env string per job; read-backs `BARO_TURBO: False` / `True`, `BARO_MEGA`, `BARO_SPEC`, fail word 0, TMAX 16384, per-request
+spec counts in the done lines. Jobs `turbo-ab-spec` and `turbo-ab-m1launch` (`.work/turbokernel/ab-spec/`, `ab-m1launch/`).
+
+| path | t0 median tok/s_gen | t1 median | ratio | per prompt | identity | drafted / accepted | load_max t0 / t1 |
+|---|---|---|---|---|---|---|---|
+| spec k = 2 (`BARO_MEGA=1 BARO_SPEC=1`), the winning path | 61.12 | **68.72** | **1.124** | every prompt faster, 1.032 to 1.266 | 19/20 (p03-story, the run-to-run unstable prompt) | 1074 / 733 vs 1075 / 732 | 3.50 / 4.17 |
+| launch m = 1 (`BARO_MEGA=0 BARO_SPEC=0`) | 38.64 | 39.63 | 1.026 | 17 prompts 1.008 to 1.031, three t0 outliers (p12 31.2) | 19/20 (p03-story) | 0 | 8.48 / 7.19 (suspect: host load, launch path) |
+
+K4 HELD (68.72 in 68-74). K5 HELD (m = 1 within 3%, faster). The brief's clean baseline for the same path was 62.88 (job 2 above, the
+tree before the merge of main), so the model goes **62.9 -> 68.7 tok/s on its best path**, and the identity miss is the same prompt the
+same-arm repeat already showed flipping between two runs of one binary (section 1).
+
+Byte test against the m = 1 kernel: `kernels/test_turbo_rows` PASS (36 arms, every word), in `run-tests.sh`. Row-scaling receipt (P5):
+section 4 tables, m = 1 / 2 / 3 / 4 on both FFN shapes for the shipped and the new kernel. ISA lottery: the three megakernel code objects
+byte-equal across arms. No minimum-gain bar applied (the brief); the next pool is named in section 2 (barrier share of the stage, the
+m = 1 megakernel phase balance) and in the kernel-level numbers (gate m = 3 at 621 GB/s against 808 at m = 1).
