@@ -549,6 +549,8 @@ def main() raises:
     # read from), one profile-agnostic capture path for the distribution test.
     # Off by default, no effect on any existing path.
     var dump_logits_path = getenv("BARO_DUMP_LOGITS", "")
+    var dump_layers_path = getenv("BARO_DUMP_LAYERS", "")
+    var dump_layers = dump_layers_path != ""
     var force = List[Int]()
     var force_path = getenv("BARO_FORCE", "")
     if force_path != "":
@@ -919,6 +921,11 @@ def main() raises:
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)
+                if dump_layers and pos == n_prompt - 1:
+                    ctx.enqueue_copy(dst_buf=semantic_hidden_h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+                    ctx.synchronize()
+                    with open(dump_layers_path, "a") as f:
+                        f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
             if pos >= n_prompt - 1:
                 ctx.enqueue_function[k_rms](X, OutNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 if semantic_dump_path != "":
