@@ -16,7 +16,7 @@ import torch.nn.functional as F
 
 import os
 D = int(os.environ.get("LAT_D", "256"))
-V, FF, L, NTH, EPS, THETA = 32, D * 43 // 16, 2, 7, 1e-6, 10000.0
+V, FF, L, NTH, EPS, THETA = int(os.environ.get("LAT_V", "32")), D * 43 // 16, int(os.environ.get("LAT_L", "2")), 7, 1e-6, 10000.0
 H = int(os.environ.get("LAT_H", "4"))
 HD = D // H
 LAYER = 2 * D + 4 * D * D + 3 * D * FF
@@ -122,7 +122,9 @@ def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     g = torch.Generator().manual_seed(int(os.environ.get("ORACLE_SEED", "7")))
-    if CASE == "cert":
+    if CASE == "text":
+        b, kinds, aux_w = 12, [TOK] * 41, 0.0
+    elif CASE == "cert":
         b, kinds, aux_w = 12, [TOK] * 34 + [SOFT] * NTH, 0.0
     else:
         b, kinds, aux_w = 3, [TOK] * 7 + [LAT, LAT, PSE, TOK, LAT, SOFT, SOFT, TOK], 0.5
@@ -134,8 +136,8 @@ def main():
             w["g1"].copy_(1 + 0.1 * torch.randn(D, generator=g))
             w["g2"].copy_(1 + 0.1 * torch.randn(D, generator=g))
         flat[GF:GF + D] = 1 + 0.1 * torch.randn(D, generator=g)
-        ids = torch.randint(0, 21, (b, S), generator=g)
-        tgt = torch.randint(0, 21, (b, S), generator=g)
+        ids = torch.randint(0, min(V, 21) if V == 32 else V, (b, S), generator=g)
+        tgt = torch.randint(0, min(V, 21) if V == 32 else V, (b, S), generator=g)
         for r in range(S):
             if kinds[r] != TOK:
                 ids[:, r] = -1

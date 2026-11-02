@@ -53,6 +53,8 @@ def run[exact: Bool](ctx: DeviceContext, CASE: String, tol: Float64, dump: Strin
     upload(ctx, tb, tgt)
     ctx.enqueue_memset(gb, 0)
     var m = Model[exact](ctx, b)
+    comptime if V > 32:
+        m.sort_ids(ctx, ids)
     m.itemp = 1 / load(CASE + "temp.f32")[0]
     var p = F(unsafe_from_address=Int(pb.unsafe_ptr()))
     var g = F(unsafe_from_address=Int(gb.unsafe_ptr()))
@@ -76,7 +78,7 @@ def run[exact: Bool](ctx: DeviceContext, CASE: String, tol: Float64, dump: Strin
         loss += Float64(x)
     var ok = wok and abs(loss - Float64(wl)) <= tol * abs(Float64(wl))
     print("PASS" if ok else "FAIL", "loss exact" if exact else "loss bf16", loss, "want", wl)
-    var names = ["embed", "layer0", "layer1", "final_gain", "pause"]
+    var names = ["embed", "layer0", "layersN", "final_gain", "pause"]
     var bounds = [0, V * D, V * D + LAYER, GF, PAUSE, NP]
     for s in range(5):
         var err: Float64 = 0
