@@ -7,5 +7,3 @@ run-tests: ./run-tests.sh under gpu-wait (timeout 5580 s), rc=0, log .work/gtt/r
 Feature checks (bench/gtt-check.sh on the dense pack, TMAX 16384): default env no WARN exit 0; BARO_GTT_WARN_BYTES=1 WARN exit 0; plus BARO_GTT_REFUSE=1 FAIL exit 3 with no GENERATED. MoE pack: 21 GB real spill reported and exit 3. Receipts: .work/gtt/run1, .work/gtt/spill, .work/gtt/fit.
 
 Unverified: no decode-speed A/B against an unpatched binary; tier/zero-copy paths not run; no spill-then-slowdown run.
-
-Full lane report with numbers: .work/briefs/gtt-report.md in the primary checkout (local-only, not cited as a receipt).
