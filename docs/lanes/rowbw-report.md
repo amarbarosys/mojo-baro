@@ -194,3 +194,12 @@ R0a HELD (4.8 in 3-5), R2a HELD (39.6 in 25-45): about 0.9 ms of the 34.4 ms of 
 construction (same per-thread order); the engine identity gate is the check (A/B below). The run-to-run total kernel time of the two
 traces differs by 3% in the other direction (2749 vs 2845 ms, the turbo rows moved with the host load of 31), so the per-kernel averages,
 not the totals, are the receipt here.
+
+## 3. Receipts for the merge gate
+
+- `./run-tests.sh` under gpu-wait on this worktree at commit ca46a0c (kernel tree beab99e + docs), `RUN_ALL=1` (0 cached), pack
+  `.work/engine-pack-q4`, default engine `.work/engine` built from the same tree: **run-tests rc=0**, last line
+  `PASS run-tests: all tests, pack .work/engine-pack-q4` (log `.work/rowbw/run-tests/run-tests.log`, `.work/rowbw/run-tests/rc.txt` = rc=0,
+  `.work/rowbw/run-tests/arm.txt`). The `FAIL 1000 / 1000` lines inside the log are the corruption mutants of the state tests proving their
+  checkers go red; the summary lines read `FAIL: 0 (none)`.
+- `tools/ci-checks.sh` on the lane tree: `all non-GPU checks passed` (`.work/rowbw/ci-checks.log`).
