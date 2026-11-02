@@ -118,3 +118,41 @@ Arms: WV 16 and WV 4 (control) at MR 3 on both FFN shapes, WV 16 at MR 1, 2, 4.
 |---|---|---|
 | L3a | H-LDS: WV 16 gate m = 3 83 -> 70-78 us, down 82 -> 70-78; WV 4 slower (88-100): monotone in LDS per row | WV 16 not faster and WV 4 not slower: H-LDS falsified, residency is not LDS-capped; next lever is bytes in flight per wave (two rows per wave) |
 | L3b | WV 16 at MR 1 within 3% of WV 8 (memory-bound already) | |
+
+### S1 captures (`bench/ww.sh` on `engine-base-7d75b2e`, `.work/rowbw/ww-base-{gate,down,head3}/`, wavewait pin 927b2b3)
+
+| capture | waves | vmcnt | lgkmcnt | VALU | barrier | spill | top stalls per chunk (avg cycles) |
+|---|---|---|---|---|---|---|---|
+| gate MR 3 (hash e2f71279, iteration 1500) | 92 | 30.8% | 16.6% | 30.3% | 16.7% | 0 | weight wait 1842, stage lgkmcnt(0) 2800 x 1 per wave, barriers 860 + 534, A wait 769 |
+| down MR 3 (896bd05a, iteration 700) | 26 | 31.9% | 7.7% | 37.0% | 16.9% | 0 | weight wait 1752, barriers 762 + 555, A wait 545 |
+| head MR 3 (3f5c92c2, iteration 20) | 1292 | 23.6% | 6.7% | 40.4% | 22.5% | 0 | barriers 833 + 698, weight wait 1134, A wait 457 |
+
+W1 HELD on the gate (barrier 16.7 against >= 18 predicted, vmcnt 30.8, the weight wait sits after the second barrier as in ww-turbo2);
+the down instance did not carry a higher barrier share than the gate (MISSED that detail); the head has the highest VALU and barrier
+shares of the three and the lowest vmcnt. All three instances show the same shape: a third of a wave's cycles are VALU, a third memory
+waits, a sixth barriers.
+
+### L3 (job rowbw-rows3, `.work/rowbw/rows3/`): MISSED both ways, H-LDS falsified, variant deleted
+
+Byte test PASS (every arm). Bench medians (us) m = 3 gate / down: WV 8 (shipped) 82.8 / 80.2; WV 16 86.1 / 84.4; WV 4 86.3 / 83.9;
+UNROLL 1 WV 16 83.8 / 84.5. Both directions slower, so residency is not capped by LDS bytes per row. Three single-variable misses
+(load issue point, VALU count, LDS per row) on the same kernel.
+
+### The arithmetic the three misses leave standing
+
+Gate GEMV at m = 3: 17408 rows x 2.5 chunks x about 600 wave-instructions per chunk = 26 M wave-instructions; 192 SIMDs x 2.5 GHz
+issue them in about 54 us; the byte floor is 52 us (50.1 MB at 960 GB/s); measured 83 us. VALU and memory each run at about 65% of
+their ceiling, so the kernel is bound by neither alone but by their overlap: inside a chunk a wave issues its weight loads only after
+the second barrier, waits for them, then does all its VALU, and the chunk barriers hold a block's 8 waves in lockstep, so a block's VALU
+phase and memory phase alternate instead of overlapping. A1 kept that serialization (its hoisted loads were waited for before the stage).
+L2 cut VALU but doubled the LDS stream. L3 changed how many waves march together. None put weight bytes in flight during the FMAs.
+
+### A2 frozen before its job: next chunk's weight loads in flight across this chunk's FMAs (`PRE 1`)
+
+The weight loads (UNROLL blocks + scales, about 10 VGPRs) for chunk c + 1 are issued right after chunk c's second barrier, before
+chunk c's dequant and FMAs; chunk 0's loads are issued before the loop. Same fma chain, same lane order, bit-exact by construction.
+
+| id | prediction | if it misses |
+|---|---|---|
+| A2a | gate m = 3 83 -> 70-78 us, down 80 -> 70-77, byte test PASS, MR 3 VGPR <= 144 | > 80 us: the overlap model is wrong as well; stop the m = 3 kernel levers here, record the four misses, take the small-kernel levers (R0, R2) and report |
+| A2b | m = 1 and m = 2 within 3% of PRE 0 | |
