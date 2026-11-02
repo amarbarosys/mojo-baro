@@ -5,13 +5,14 @@
 # each process warms up on p0128 first; every request's 16 greedy ids are compared across all four runs (identity on every
 # timed run), prefill_s comes from the engine's done line. Then one rocprofv3 kernel trace per arm on p1024 (one-shot) for the
 # per-kernel receipt. Read-back: ready tmax, prefill_rows and cached per request, the tier line, no fail word. Equal shas refuse.
-# env: NP=20 prompts, LEN=768 tokens, VRAM=14, KERNEL=moe_down_q6k_grouped (receipt filter).
+# env: NP=20 prompts, LEN=768 tokens, VRAM=14, KERNEL=moe_down_q6k_grouped (receipt filter), SKIP_AB=1 reuses OUT's arm logs and
+# runs only the trace receipt (after a trace-step failure; the verdict is then recomputed from the existing logs).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 a=$1 b=$2 pack=$3 out=$4
 np=${NP:-20}; len=${LEN:-768}; kern=${KERNEL:-moe_down_q6k_grouped}
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
-  exec gpu-wait run --vram "${VRAM:-14}" --timeout 1200 --label "moe-prefill-ab" -- env NP="$np" LEN="$len" KERNEL="$kern" "$0" "$@"
+  exec gpu-wait run --vram "${VRAM:-14}" --timeout 1200 --label "moe-prefill-ab" -- env NP="$np" LEN="$len" KERNEL="$kern" SKIP_AB="${SKIP_AB:-0}" "$0" "$@"
 fi
 rp=${ROCPROF:-/opt/rocm/bin/rocprofv3}
 [ -x "$rp" ] || { echo "FAIL setup: no rocprofv3 at $rp"; exit 1; }
@@ -37,7 +38,8 @@ run_arm() { # arm engine tag
   ! grep -qiE 'NOT-RESIDENT|fail word: [1-9]|Unhandled exception' "$log" || { echo "FAIL $tag: fail word"; exit 1; }
   echo "$tag sha=$(sha256sum "$eng" | cut -c1-16) binary ran: $(grep -c '"done":true' "$log") done lines" >> "$out/arm.txt"
 }
-run_arm A "$a" A1; run_arm B "$b" B1; run_arm B "$b" B2; run_arm A "$a" A2
+if [ "${SKIP_AB:-0}" = 1 ]; then echo "SKIP_AB=1: arm runs reused from $out, verdict below is from those logs" | tee -a "$out/arm.txt"
+else run_arm A "$a" A1; run_arm B "$b" B1; run_arm B "$b" B2; run_arm A "$a" A2; fi
 python3 -I - "$out" "$np" "$len" <<'PY'
 import json, sys, statistics as st
 out, np_, L = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -75,7 +77,7 @@ for arm in A B; do
     || { echo "FAIL trace $arm: engine exit"; exit 1; }
   grep -q '^GENERATED' "$d/run.log" || { echo "FAIL trace $arm: no GENERATED"; exit 1; }
   csv=$(find "$d" -name '*kernel_trace.csv' -print -quit)
-  awk -F, -v k="$kern" -v arm="$arm" 'NR == 1 { for (i = 1; i <= NF; i++) { if ($i == "Start_Timestamp") st = i; if ($i == "End_Timestamp") en = i }; next }
+  awk -F, -v k="$kern" -v arm="$arm" 'NR == 1 { for (i = 1; i <= NF; i++) { gsub(/"/, "", $i); if ($i == "Start_Timestamp") st = i; if ($i == "End_Timestamp") en = i }; next }
     index($0, k) { n++; s += $en - $st } END { if (!st || !en || !n) { print "FAIL trace " arm ": no timestamp columns or no " k " rows"; exit 1 }
     printf "%s %s launches %d total_us %.0f\n", arm, k, n, s / 1e3 }' "$csv" | tee -a "$out/arm.txt"
 done
