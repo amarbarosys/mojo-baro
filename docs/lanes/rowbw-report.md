@@ -181,3 +181,16 @@ and the strict-greater argmax scan see the same sequence; bit-exact by construct
 | R0a | kernel trace on the candidate: `rmsnorm_cast` 9.4 -> 3-5 us (x 140 = -0.6 to -0.9 ms per window of 34.4) | > 6 us: the kernel is launch-floor bound at 3 blocks; the lever is then the fold into the residual add (R1), not run here |
 | R2a | `argmax_pos` 134.8 -> 25-45 us (x 3 = -0.3 ms) | > 60: 3 blocks cannot pull 3 MB; split the row over blocks (two-stage argmax) |
 | E1' | engine A/B base vs candidate, spec k = 2, 20 prompts: 68.72 -> 70.3-71.5 tok/s, ids equal on the stable prompts, drafted/accepted equal | < 69.5: the window gaps absorb the kernel time saved; read the ktrace gap per window |
+
+### R0 / R2 kernel receipt (job rowbw turbo-ktrace on the candidate, `.work/rowbw/ktrace-cand/`, engine `engine-cand-beab99e` sha 7d7aea5b, tree beab99e clean)
+
+| kernel | per window | base avg us | candidate avg us | per window saved |
+|---|---|---|---|---|
+| `amar_rmsnorm_cast` (3 rows) | 140 | 9.4 | **4.8** | 0.64 ms |
+| `amar_rmsnorm_cast` (1 row, draft) | 7 | 9.6 | 5.5 | 0.03 ms |
+| `amar_argmax_pos` (3 x 248320) | 3 | 134.8 | **39.6** | 0.29 ms |
+
+R0a HELD (4.8 in 3-5), R2a HELD (39.6 in 25-45): about 0.9 ms of the 34.4 ms of kernels per window (2.7%). Both bit-exact by
+construction (same per-thread order); the engine identity gate is the check (A/B below). The run-to-run total kernel time of the two
+traces differs by 3% in the other direction (2749 vs 2845 ms, the turbo rows moved with the host load of 31), so the per-kernel averages,
+not the totals, are the receipt here.
