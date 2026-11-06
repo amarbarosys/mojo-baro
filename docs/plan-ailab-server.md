@@ -97,6 +97,9 @@ the target row is not moved after it.
 ## Runner notes for wQQ:p1 (street-sim side, no edit here)
 
 - Keep `--max-inflight` >= bodies: on any HTTP error `ask_openai` re-asks WITHOUT tools.
+- With `tools` and `tool_choice` auto, baro-serve (and llama `/completion`) can emit a tool name that is not in
+  the list (P4 s14-r3: `beg`); llama's chat path blocks it with a lazy grammar. The runner then calls the bridge
+  with an unknown tool. Candidate server item: constrain the call name to the request's tool list (S).
 - `ask_openai` sends no `temperature`: llama-server then samples at its default 0.8, baro-serve decodes greedy.
   The same cast gives different behaviour per backend. For clones, set `temperature` (and a per-body `seed`, so a
   run can be replayed) in the body; baro-serve samples per row in multi-session mode.
