@@ -1264,3 +1264,43 @@ default = "0"
 doc = "Use the shared exp (kernels/bexp.mojo) so the GPU kernel and the CPU path give the same bits."
 models = ["qwen35"]
 group = "build"
+
+[settings.BARO_BRAIN_ASK]
+kind = "server-env"
+type = "string"
+default = "$HOME/iTools/bin/brain-ask"
+doc = "Path of the brain-ask binary BARO_NEURONS retrieval runs (3 s timeout, top hits capped at 1500 chars)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS]
+kind = "server-env"
+type = "bool"
+default = "0"
+doc = "1 = a non-streaming chat request without tools of its own gets a brain_ask retrieval loop; the request field neurons:false turns it off per request."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS_INBOX]
+kind = "server-env"
+type = "string"
+default = "$HOME/Brain/mojo/mojo-baro/checked-answers.md"
+doc = "File POST /v1/neurons appends a checked answer to; an unchecked answer is refused."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS_NET]
+kind = "server-env"
+type = "string"
+default = "text"
+doc = "The brain-ask --net mode BARO_NEURONS retrieval uses (text or results)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WIRE_PACK]
+kind = "server-env"
+type = "string"
+default = ".work/ailab/pack-kq"
+doc = "Test only (serve/src/wire_test.rs): the pack directory whose tokenizer.json and chat template render the recorded ask_openai bodies; a missing path fails the test."
+models = ["all"]
+group = "serving"
