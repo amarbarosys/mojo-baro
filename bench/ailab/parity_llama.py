@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """P4 helper (called by parity-llama.sh): answer parity of baro-serve against llama-server on the runner's own requests.
 
-  gen     --llama URL --out DIR [--states DIR] [--n 20]   drive street-sim's ask_openai (fake game) with llama-server (--parallel 1)
-                                                          as the model; every post becomes a unit: the exact floored body bytes,
-                                                          prompt ids, llama's greedy completion ids (/completion return_tokens),
-                                                          its parsed tool call. Round 2+ bodies carry llama's own replies.
+  gen     --llama URL --out DIR [--states DIR] [--n 20 | --only s14,s05]   drive street-sim's ask_openai (fake game) with llama-server (--parallel 1)
+                                                          as the model; every post becomes a unit: the exact greedy body bytes,
+                                                          prompt ids, ONE unconstrained /completion generation (ids, text, calls
+                                                          parsed from the text; llama's chat path adds a lazy tool grammar and is
+                                                          not reproducible against it). Round 2+ bodies carry that reply.
   burst   --url URL --units DIR --out DIR --kind llama|ours [--ids]   the same body bytes, one round at a time, all states of
                                                           the round at once (lockstep); records call, ids, http code.
   fctl    --url URL --units DIR --out DIR                 forced control: llama --parallel 20, one-token argmax per position of the p1 ids.
@@ -48,6 +49,34 @@ def norm_call(msg):
     return out
 
 
+CALL = re.compile(r"<tool_call>\s*<function=([^>\s]+)>(.*?)</function>\s*</tool_call>", re.S)
+PARAM = re.compile(r"<parameter=([^>\s]+)>\n?(.*?)\n?</parameter>", re.S)
+
+
+def parse_calls(text):
+    """[(name, args)] from Qwen3.5 XML tool-call text, like baro-serve's parser: a parameter value is JSON when it parses, else the string.
+    Unknown tool names are kept (llama's chat grammar would hide them; neither /completion nor baro-serve constrains)."""
+    out = []
+    for name, body in CALL.findall(text):
+        args = {}
+        for k, v in PARAM.findall(body):
+            try:
+                args[k] = json.loads(v)
+            except ValueError:
+                args[k] = v
+        out.append([name, args])
+    return out
+
+
+def message_of(text):
+    """The assistant message of one unconstrained generation: prose before the first call, then its parsed calls."""
+    calls = parse_calls(text)
+    msg = {"role": "assistant", "content": text.split("<tool_call>")[0]}
+    if calls:
+        msg["tool_calls"] = [{"id": f"call_{i + 1}", "type": "function", "function": {"name": n, "arguments": json.dumps(a)}} for i, (n, a) in enumerate(calls)]
+    return msg
+
+
 def prompt_ids(llama, raw):
     b = json.loads(raw)
     p = post(llama + "/apply-template", {k: b[k] for k in ("messages", "tools", "chat_template_kwargs")})["prompt"]
@@ -73,27 +102,25 @@ def greedy_body(body):
     return json.dumps(b).encode()
 
 
-def cmd_gen(llama, out, states, n):
-    items = C.load_states(states)[:n]
+def cmd_gen(llama, out, states, n, only=None):
+    items = C.load_states(states)
+    items = [i for i in items if i[0] in only.split(",")] if only else items[:n]
     os.makedirs(f"{out}/units", exist_ok=True)
     for item in items:
         def responder(k, body, sid=item[0]):
             raw = greedy_body(body)
-            ch, usage, _ = chat(llama, raw)
             ids = prompt_ids(llama, raw)
             ref, text = completion_ids(llama, ids)
+            if not ref:
+                sys.exit(f"FAIL gen: {sid} k={k}: /completion returned no ids")
             uid = f"{sid}-r{k + 1}"
             open(f"{out}/units/{uid}.body.json", "wb").write(raw)
-            json.dump({"prompt_ids": ids, "ref_ids": ref, "text": text, "call": norm_call(ch["message"]),
-                       "chat_completion_tokens": usage}, open(f"{out}/units/{uid}.ref.json", "w"))
-            return ch["message"]
+            json.dump({"prompt_ids": ids, "ref_ids": ref, "text": text, "call": parse_calls(text)}, open(f"{out}/units/{uid}.ref.json", "w"))
+            return message_of(text)
         C.capture_state(item, responder)
     units = sorted(f[:-9] for f in os.listdir(f"{out}/units") if f.endswith(".ref.json"))
-    bad = [u for u in units if (lambda r: r["chat_completion_tokens"] not in (None, len(r["ref_ids"]), len(r["ref_ids"]) + 1))(
-        json.load(open(f"{out}/units/{u}.ref.json")))]
-    print(f"gen: {len(items)} states, {len(units)} units (requests), chat/completion token count disagreements: {len(bad)} {bad[:5]}")
-    if bad:
-        sys.exit("FAIL gen: /completion ids do not match the chat reply's token count (void reference)")
+    nocall = [u for u in units if not json.load(open(f"{out}/units/{u}.ref.json"))["call"]]
+    print(f"gen: {len(items)} states, {len(units)} units (requests), one /completion generation per unit (ids, text and calls from it); units without a tool call: {len(nocall)}")
 
 
 def cmd_burst(url, units, out, kind, ids):
@@ -108,10 +135,12 @@ def cmd_burst(url, units, out, kind, ids):
         raw = open(f"{units}/{u}.body.json", "rb").read()
         rec, t0 = {"http": 0, "call": [], "ids": []}, time.time()
         try:
-            ch, usage, cached = chat(url, raw)
-            rec.update(http=200, call=norm_call(ch["message"]), text=ch["message"].get("content") or "", ids=ch.get("tokens") or [], cached=cached)
-            if ids:
-                rec["ids"] = completion_ids(url, json.load(open(f"{units}/{u}.ref.json"))["prompt_ids"])[0]
+            if kind == "llama":  # the control repeats the reference's own path: one /completion, calls parsed from its text
+                cids, text = completion_ids(url, json.load(open(f"{units}/{u}.ref.json"))["prompt_ids"])
+                rec.update(http=200, call=parse_calls(text), text=text, ids=cids)
+            else:
+                ch, usage, cached = chat(url, raw)
+                rec.update(http=200, call=norm_call(ch["message"]), text=ch["message"].get("content") or "", ids=ch.get("tokens") or [], cached=cached)
         except Exception as e:  # recorded, the compare step names it
             rec["error"] = str(e)[:200]
             rec["http"] = getattr(e, "code", 0)
@@ -271,7 +300,7 @@ def main():
         else:
             opt[a[i][2:]], i = a[i + 1], i + 2
     if cmd == "gen":
-        cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)))
+        cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)), opt.get("only"))
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
     elif cmd == "fctl":

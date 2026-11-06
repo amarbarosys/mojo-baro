@@ -17,7 +17,9 @@ for i, x in enumerate(a):
 
 
 def ids_of(text):
-    return [b % 250 + 1 for b in text.encode()[::7]]
+    # first id carries the number of tool messages in the prompt (the stub's /apply-template writes "T<n>|"), so /completion can answer per round
+    n = int(text[1:text.index("|")]) if text[:1] == "T" and "|" in text else 0
+    return [500 + n] + [b % 250 + 1 for b in text.encode()[::7]]
 
 
 class H(BaseHTTPRequestHandler):
@@ -43,12 +45,14 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/apply-template":
-            self.send({"prompt": json.dumps(d["messages"])})
+            self.send({"prompt": f'T{sum(1 for m in d["messages"] if m["role"] == "tool")}|' + json.dumps(d["messages"])})
         elif self.path == "/tokenize":
             self.send({"tokens": ids_of(d["content"])})
         elif self.path == "/completion":
             p = d["prompt"] if isinstance(d["prompt"], list) else ids_of(d["prompt"])
-            self.send({"tokens": [(x * 3) % 250 + 1 for x in p[:min(12, d.get("n_predict", 12))]], "content": "stub"})
+            text = ("<tool_call>\n<function=state>\n</function>\n</tool_call>" if p[0] == 500
+                    else "<tool_call>\n<function=hold>\n<parameter=action>\nmove_forward\n</parameter>\n<parameter=seconds>\n2.0\n</parameter>\n</function>\n</tool_call>")
+            self.send({"tokens": [(x * 3) % 250 + 1 for x in p[:min(12, d.get("n_predict", 12))]], "content": text})
         elif self.path == "/v1/chat/completions":
             n_tool = sum(1 for m in d["messages"] if m["role"] == "tool")
             name, args = ("state", {}) if n_tool == 0 else ("hold", {"action": "move_forward", "seconds": 2.0})
