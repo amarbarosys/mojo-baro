@@ -109,6 +109,12 @@ impl Text {
     /// template variables (A5 `chat_template_kwargs`, e.g. Qwen/Qwythos's
     /// `enable_thinking`), merged into the render context so the caller
     /// never needs to know the template's own variable names.
+    /// True when the chat template writes tool calls in the Qwen3.5 XML wire
+    /// (`<function=NAME>` / `<parameter=P>`), false for the JSON wire.
+    pub fn tool_wire_xml(&self) -> bool {
+        self.meta.chat_template.as_deref().is_some_and(|t| t.contains("<function="))
+    }
+
     pub fn apply_chat_template(
         &self, messages: &[ChatMessage], tools: Option<&Value>, template_kwargs: Option<&Value>,
     ) -> Result<String, String> {
