@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# usage: bench/ailab/parity-llama.sh OUT        env: QUICK=N (first N of the 20 states, default 20), DRY=1 (stubs, CPU only)
+# usage: bench/ailab/parity-llama.sh OUT        env: QUICK=N (first N of the 20 states, default 20), DRY=1 (stubs, CPU only),
+#        EXPLORE=1 (skip bench/preflight.sh --check; the verdict can never be PASS: exit 3 at best)
 # P4 answer parity of baro-serve against llama-server on the runner's own requests (docs/plan-ailab-server.md, P4).
 # ONE gpu-wait job runs every arm in turn (the job re-execs itself under `gpu-wait run`; DRY=1 skips the queue):
 #   1 llama-server --parallel 1, greedy, drives street-sim's ask_openai (fake game): the units = request bytes (max_tokens 16000),
@@ -16,8 +17,9 @@ out=${1:?usage: parity-llama.sh OUT}; quick=${QUICK:-20}; dry=${DRY:-0}; export 
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 GW=$HOME/.local/bin/gpu-wait; self=$(realpath "$0")
 if [ "$dry" != 1 ] && [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
-  bench/preflight.sh --check || { echo "FAIL preflight: bench/preflight.sh --check (no GPU job queued)"; exit 1; }
-  exec "$GW" run --timeout 3600 --vram 20 --label ailab-parity-llama -- env QUICK="$quick" "$self" "$out"
+  if [ "${EXPLORE:-0}" = 1 ]; then echo "EXPLORE=1: bench/preflight.sh --check skipped, the verdict is capped at UNVERIFIED (exit 3)"
+  else bench/preflight.sh --check || { echo "FAIL preflight: bench/preflight.sh --check (no GPU job queued; EXPLORE=1 for an exploratory run)"; exit 1; }; fi
+  exec "$GW" run --timeout 3600 --vram 20 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
 fi
 mkdir -p "$out"
 pack=${PACK:-.work/ailab/pack-kq}; ours_port=${OURS_PORT:-18435}
@@ -31,7 +33,7 @@ else
 fi
 [ -e "$pack/pack.bin" ] || [ "$dry" = 1 ] || { echo "FAIL preflight: no pack at $pack"; exit 1; }
 vram() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | sort -n | tail -1; }
-{ echo "gate=parity-llama quick=$quick dry=$dry ngl=$ngl commit=$(git rev-parse --short HEAD) dirty='$(git status --short | grep -v '^??' | tr '\n' ' ')'"
+{ echo "gate=parity-llama quick=$quick dry=$dry explore=${EXPLORE:-0} ngl=$ngl commit=$(git rev-parse --short HEAD) dirty='$(git status --short | grep -v '^??' | tr '\n' ' ')'"
   echo "engine_multi=$eng sha=$(sha256sum "$eng" | cut -c1-16) engine_single=$feng sha=$(sha256sum "$feng" | cut -c1-16) pack=$pack"
   echo "vram_used_start_mib=$(( $(vram) / 1048576 )) job=${GPU_WAITING_ROOM_JOB:-none} bodies=floored to max_tokens 16000, BARO_TMAX 20480"; } | tee "$out/arm.txt"
 srvdirs=(); spid=""
@@ -92,7 +94,7 @@ step forcejl-ref $PL forcejl --units "$out/units" --src ref --out "$out/forced-r
 step force-ref force_run "$out/forced-ref.jsonl" "$out/forced-ref.log"
 step forcejl-own $PL forcejl --units "$out/units" --src "$out/ours20" --out "$out/forced-own.jsonl"
 step force-own force_run "$out/forced-own.jsonl" "$out/forced-own.log"
-full=""; if [ "$quick" = 20 ] && [ "$dry" != 1 ]; then full="--full"; fi
+full=""; if [ "$quick" = 20 ] && [ "$dry" != 1 ] && [ "${EXPLORE:-0}" != 1 ]; then full="--full"; fi
 set +e
 $PL compare --units "$out/units" --ctl "$out/l20" --ours "$out/ours20" --own1 "$out/ours1" --forced "$out/forced-ref.log" --own "$out/forced-own.log" $full 2>&1 | tee "$out/verdict.txt"
 rc=${PIPESTATUS[0]}
