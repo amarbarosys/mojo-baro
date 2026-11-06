@@ -1526,7 +1526,7 @@ async fn neuron_hits(query: &str) -> String {
 const NEURON_ROUNDS: usize = 3;
 
 async fn chat_completions(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
-    let parse = |b: Value| serde_json::from_value::<ChatReq>(b).map_err(|e| bad(&e.to_string()));
+    let parse = |b: Value| serde_json::from_value::<ChatReq>(b).map_err(|e| bad(e.to_string()));
     let on = std::env::var("BARO_NEURONS").as_deref() == Ok("1");
     let looped = on
         && body.get("neurons") != Some(&json!(false))
