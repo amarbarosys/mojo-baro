@@ -62,12 +62,21 @@ def chat(url, raw):
     return j["choices"][0], j.get("usage", {}).get("completion_tokens"), (j.get("timings") or {}).get("cached")
 
 
+def greedy_body(body):
+    """The bytes both arms receive: max_tokens floored to 16000 and temperature 0. The runner sends NO temperature, so llama-server
+    samples at its own default (0.8, top_k 40, top_p 0.95) and baro-serve decodes greedily: without this the two arms, and two calls
+    to llama itself, answer differently (QUICK=2 first run: chat and /completion on one prompt disagreed on 4 of 6 units)."""
+    b = json.loads(C.floor_body(json.dumps(body).encode()))
+    b["temperature"] = 0
+    return json.dumps(b).encode()
+
+
 def cmd_gen(llama, out, states, n):
     items = C.load_states(states)[:n]
     os.makedirs(f"{out}/units", exist_ok=True)
     for item in items:
         def responder(k, body, sid=item[0]):
-            raw = C.floor_body(json.dumps(body).encode())
+            raw = greedy_body(body)
             ch, usage, _ = chat(llama, raw)
             ids = prompt_ids(llama, raw)
             ref, text = completion_ids(llama, ids)
