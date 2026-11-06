@@ -10,10 +10,13 @@
   forcejl --units DIR --src ref|DIR2 --out FILE           engine wire lines with "force" = those ids (one resident process).
   compare --units DIR --ctl DIR --ours DIR --forced LOG [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
 
-Bar (docs/plan-ailab-server.md, frozen before any run): tool name equal on >= control count - 1 (control = llama --parallel 20
-vs --parallel 1); teacher-forced agreement of llama's ids through our engine: mean >= control mean - 1 pp and min >= control min
-- 3 pp, where control agreement of a unit = matching prefix of the --parallel 20 ids over the --parallel 1 ids / their length
-(a lower bound on teacher-forced agreement: llama has no per-token force). Greedy text equality is reported, never the verdict.
+Bar (docs/plan-ailab-server.md, frozen before any run), ONE metric on both sides: a unit's greedy agreement is the matching prefix
+of an arm's ids over llama --parallel 1's ids, divided by the length of llama's ids. Control = llama --parallel 20 vs --parallel 1,
+candidate = baro-serve N=20 vs llama --parallel 1. Pass: tool name equal on >= control count - 1; candidate mean >= control mean - 1 pp
+and candidate min >= control min - 3 pp. Teacher-forced agreement of llama's ids through our single-session engine is REPORTED (it
+answers a different question: per-position argmax, re-anchored after a flip), never a bar term. Greedy id equality is reported too.
+(First version of this bar compared ours forced against a prefix control: two metrics, an early flip lowers the prefix, so the control
+sat lower and the bar was easier for us. Driver caught it before any run.)
 """
 import json, os, re, sys, threading, time, urllib.request
 
@@ -150,13 +153,15 @@ def cmd_compare(units, ctl, ours, forced, own, own1, full):
     oa = sum(o[u]["call"] == ref[u]["call"] for u in uids)
     pre = lambda a, b: next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))  # noqa: E731
     ctl_agree = [100.0 * pre(c[u]["ids"], ref[u]["ref_ids"]) / max(1, len(ref[u]["ref_ids"])) for u in uids]
+    ours_agree = [100.0 * pre(o[u]["ids"], ref[u]["ref_ids"]) / max(1, len(ref[u]["ref_ids"])) for u in uids]
     fa = agreement(forced, len(uids))
-    (cm, cmin), (fm, fmin) = stats(ctl_agree), stats(fa)
+    (cm, cmin), (om, omin), (fm, fmin) = stats(ctl_agree), stats(ours_agree), stats(fa)
     eq_text = sum(o[u]["ids"] == ref[u]["ref_ids"] for u in uids if o[u]["ids"])
     lines = [f"units {len(uids)} (states x rounds), rounds {sorted({int(u.split('-r')[1]) for u in uids})}",
              f"tool name equal: control {cn}/{len(uids)}, ours {on}/{len(uids)} (bar: ours >= control - {NAME_MARGIN}); name+args equal ours {oa}/{len(uids)}",
-             f"teacher-forced agreement ours vs llama ids: mean {fm:.2f}% min {fmin:.2f}%; control (llama --parallel 20 prefix match): mean {cm:.2f}% min {cmin:.2f}%",
-             f"bar: mean >= {cm - MEAN_MARGIN:.2f}%, min >= {cmin - MIN_MARGIN:.2f}%; greedy ids equal ours {eq_text}/{len(uids)} (reported, not the verdict)"]
+             f"greedy prefix match vs llama --parallel 1 ids: ours N=20 mean {om:.2f}% min {omin:.2f}%; control (llama --parallel 20) mean {cm:.2f}% min {cmin:.2f}%",
+             f"bar: ours mean >= {cm - MEAN_MARGIN:.2f}%, min >= {cmin - MIN_MARGIN:.2f}%; whole-answer ids equal ours {eq_text}/{len(uids)} (reported)",
+             f"teacher-forced agreement of llama's ids through our single-session engine (REPORTED, not a bar term): mean {fm:.2f}% min {fmin:.2f}%"]
     if own:
         oc = agreement(own, len(uids))
         lines.append(f"instrument control: ours multi-session ids forced through the single-session engine: mean {sum(oc) / len(oc):.2f}% min {min(oc):.2f}% (reads 100% unless restore points differ)")
@@ -170,10 +175,10 @@ def cmd_compare(units, ctl, ours, forced, own, own1, full):
             bad.append(f"own identity: {len(mism)} mismatches of {len(same)} comparable")
     if on < cn - NAME_MARGIN:
         bad.append(f"tool name {on} < control {cn} - {NAME_MARGIN}")
-    if fm < cm - MEAN_MARGIN:
-        bad.append(f"mean {fm:.2f} < {cm - MEAN_MARGIN:.2f}")
-    if fmin < cmin - MIN_MARGIN:
-        bad.append(f"min {fmin:.2f} < {cmin - MIN_MARGIN:.2f}")
+    if om < cm - MEAN_MARGIN:
+        bad.append(f"mean {om:.2f} < {cm - MEAN_MARGIN:.2f}")
+    if omin < cmin - MIN_MARGIN:
+        bad.append(f"min {omin:.2f} < {cmin - MIN_MARGIN:.2f}")
     print("\n".join(lines))
     if bad:
         sys.exit("FAIL answer parity: " + "; ".join(bad))
