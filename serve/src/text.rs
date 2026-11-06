@@ -6,9 +6,45 @@
 use std::path::Path;
 
 use minijinja::Environment;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokenizers::Tokenizer;
+
+/// Python `json.dumps` layout (`", "` and `": "`, insertion order, raw UTF-8): what HF and llama.cpp
+/// templates get from `tojson`. minijinja's own filter is compact and HTML-escapes `<`, `>`, `&`, `'`.
+struct PyJson;
+
+impl serde_json::ser::Formatter for PyJson {
+    fn begin_array_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        if first { Ok(()) } else { w.write_all(b", ") }
+    }
+    fn begin_object_key<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        if first { Ok(()) } else { w.write_all(b", ") }
+    }
+    fn begin_object_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        w.write_all(b": ")
+    }
+    /// Shortest round-trip digits like Python's `repr`, exponent spelled `e+22` / `e-07`.
+    fn write_f64<W: ?Sized + std::io::Write>(&mut self, w: &mut W, value: f64) -> std::io::Result<()> {
+        let s = format!("{value:?}");
+        match s.split_once('e') {
+            Some((m, e)) => {
+                let (sign, d) = e.strip_prefix('-').map_or(("+", e), |d| ("-", d));
+                write!(w, "{m}e{sign}{d:0>2}")
+            }
+            None => w.write_all(s.as_bytes()),
+        }
+    }
+}
+
+fn py_tojson(v: minijinja::Value) -> Result<minijinja::Value, minijinja::Error> {
+    let mut buf = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, PyJson);
+    v.serialize(&mut ser)
+        .map_err(|e| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e.to_string()))?;
+    let s = String::from_utf8(buf).map_err(|e| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e.to_string()))?;
+    Ok(minijinja::Value::from_safe_string(s))
+}
 
 #[derive(Debug, Default, Deserialize)]
 struct Meta {
@@ -141,6 +177,7 @@ impl Text {
         let mut env = Environment::new();
         minijinja_contrib::add_to_environment(&mut env);
         env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+        env.add_filter("tojson", py_tojson);
         env.add_template("chat", tpl).map_err(|e| format!("chat_template: {e}"))?;
         let msgs: Vec<Value> = messages
             .iter()
@@ -475,5 +512,24 @@ mod tests {
         let with = t.render(&msgs, false, Some(&tools), None).unwrap();
         assert_eq!(without, "no tools");
         assert_eq!(with, "1 tools");
+    }
+
+    /// Expected strings are Python `json.dumps(x, ensure_ascii=False)` output (HF's `tojson`), not llama.cpp's,
+    /// which prints floats with 6 digits (`123456789.0` -> `1.23457e+08`, `1.0` -> `1`).
+    #[test]
+    fn tojson_is_python_json_dumps() {
+        let v = serde_json::json!({"z": "é→😀", "a": ["<b>&'\"\\/\t\n\u{1}\u{7f}", 1, 2.5, null, true, {}, []], "é": {"k": -3}});
+        let got = py_tojson(minijinja::Value::from_serialize(&v)).unwrap().to_string();
+        let want = format!(
+            "{}{}{}",
+            r#"{"z": "é→😀", "a": ["<b>&'\"\\/\t\n\u0001"#, "\u{7f}", r#"", 1, 2.5, null, true, {}, []], "é": {"k": -3}}"#
+        );
+        assert_eq!(got, want);
+        let f: Value = serde_json::from_str("[1.0, 0.1, -0.0, 100.0, 123456789.0, 3.14159265358979, 1e22, 1e-07, 1e16, 1e15, 0.0001, 0.00001, 1.5e300, -2.5e-10]").unwrap();
+        let got = py_tojson(minijinja::Value::from_serialize(&f)).unwrap().to_string();
+        assert_eq!(
+            got,
+            "[1.0, 0.1, -0.0, 100.0, 123456789.0, 3.14159265358979, 1e+22, 1e-07, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 1.5e+300, -2.5e-10]"
+        );
     }
 }

@@ -493,7 +493,7 @@ async fn worker(
                         }
                         EngineMsg::Ipc { id, value } => {
                             if let Some(out) = active.remove(&id) {
-                                let _ = out.send(Event::Ipc(value));
+                                let _ = out.send(Event::Ipc(*value));
                                 queued.fetch_sub(1, Ordering::SeqCst);
                                 order.retain(|queued_id| *queued_id != id);
                                 *current.lock().await = order.front().copied();

@@ -205,7 +205,7 @@ pub enum EngineMsg {
     /// for resume, or as the sole response for fork.
     LatentResponse(Box<LatentResponseData>),
     /// T3b: the one reply to an IPC op (`ipc_op` set); ends request `id`.
-    Ipc { id: u64, value: Value },
+    Ipc { id: u64, value: Box<Value> },
     /// Anything else: engine diagnostics, or a line that failed validation.
     Log(String),
 }
@@ -289,7 +289,7 @@ pub fn parse_line(line: &str) -> EngineMsg {
     // Latent fork/resume response: {"latent_id":"...","tokens":N,"bytes":M}
     // tokens and bytes are optional (present for fork, absent for resume)
     if v.get("ipc_op").is_some() {
-        return EngineMsg::Ipc { id, value: v };
+        return EngineMsg::Ipc { id, value: Box::new(v) };
     }
     if v.get("latent_id").is_some() {
         let latent_id = v.get("latent_id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -527,7 +527,7 @@ mod tests {
         };
         assert_eq!(
             r.line(),
-            "{\"id\":4,\"prompt\":[1],\"n\":8,\"spec\":false,\"stop\":[],\"ckpt\":[],\"temperature\":0.7,\"schema\":{\"properties\":{\"a\":{\"type\":\"string\"}},\"type\":\"object\"},\"reasoning\":false}\n"
+            "{\"id\":4,\"prompt\":[1],\"n\":8,\"spec\":false,\"stop\":[],\"ckpt\":[],\"temperature\":0.7,\"schema\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}}},\"reasoning\":false}\n"
         );
     }
 
