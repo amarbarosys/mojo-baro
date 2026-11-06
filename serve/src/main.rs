@@ -24,6 +24,8 @@ mod state;
 mod text;
 mod vision;
 mod web;
+#[cfg(test)]
+mod wire_test;
 
 use std::convert::Infallible;
 use std::path::PathBuf;

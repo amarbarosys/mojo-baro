@@ -121,6 +121,7 @@ impl Engine {
         }
         // The engine dies with baro-serve, even a SIGKILL of it while the engine is stuck mid-decode and never
         // reads the stdin EOF: an orphaned engine holds the card's VRAM (bench/ailab/serve-selftest.sh kill-stuck).
+        // PDEATHSIG fires when the spawning THREAD exits, not the process: spawn only from main's block_on, never spawn_blocking.
         let parent = std::process::id() as libc::pid_t;
         // SAFETY: only async-signal-safe calls (prctl, getppid) run between fork and exec.
         unsafe {
