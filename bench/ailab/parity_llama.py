@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""P4 helper (called by parity-llama.sh): answer parity of baro-serve against llama-server on the runner's own requests.
+
+  gen     --llama URL --out DIR [--states DIR] [--n 20]   drive street-sim's ask_openai (fake game) with llama-server (--parallel 1)
+                                                          as the model; every post becomes a unit: the exact floored body bytes,
+                                                          prompt ids, llama's greedy completion ids (/completion return_tokens),
+                                                          its parsed tool call. Round 2+ bodies carry llama's own replies.
+  burst   --url URL --units DIR --out DIR --kind llama|ours [--ids]   the same body bytes, one round at a time, all states of
+                                                          the round at once (lockstep); records call, ids, http code.
+  forcejl --units DIR --src ref|DIR2 --out FILE           engine wire lines with "force" = those ids (one resident process).
+  compare --units DIR --ctl DIR --ours DIR --forced LOG [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
+
+Bar (docs/plan-ailab-server.md, frozen before any run): tool name equal on >= control count - 1 (control = llama --parallel 20
+vs --parallel 1); teacher-forced agreement of llama's ids through our engine: mean >= control mean - 1 pp and min >= control min
+- 3 pp, where control agreement of a unit = matching prefix of the --parallel 20 ids over the --parallel 1 ids / their length
+(a lower bound on teacher-forced agreement: llama has no per-token force). Greedy text equality is reported, never the verdict.
+"""
+import json, os, re, sys, threading, time, urllib.request
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import capture as C  # noqa: E402
+
+
+def post(url, d, raw=False, timeout=900):
+    """Real HTTP even while capture_state has faked urllib.request.urlopen (the responder runs inside the fake)."""
+    r = urllib.request.Request(url, d if raw else json.dumps(d).encode(), {"Content-Type": "application/json"})
+    return json.load(C.REAL_URLOPEN(r, timeout=timeout))
+
+MEAN_MARGIN, MIN_MARGIN, NAME_MARGIN = 1.0, 3.0, 1
+
+
+def norm_call(msg):
+    """[(tool name, parsed args)] of an assistant message."""
+    out = []
+    for c in (msg or {}).get("tool_calls") or []:
+        try:
+            a = json.loads(c["function"].get("arguments") or "{}")
+        except ValueError:
+            a = {"_unparsed": c["function"].get("arguments")}
+        out.append([c["function"]["name"], a])
+    return out
+
+
+def prompt_ids(llama, raw):
+    b = json.loads(raw)
+    p = post(llama + "/apply-template", {k: b[k] for k in ("messages", "tools", "chat_template_kwargs")})["prompt"]
+    return post(llama + "/tokenize", {"content": p, "add_special": True, "parse_special": True})["tokens"]
+
+
+def completion_ids(llama, ids):
+    j = post(llama + "/completion", {"prompt": ids, "n_predict": 16000, "temperature": 0, "top_k": 1, "return_tokens": True})
+    return j["tokens"], j.get("content", "")
+
+
+def chat(url, raw):
+    j = post(url + "/v1/chat/completions", raw, raw=True)
+    return j["choices"][0], j.get("usage", {}).get("completion_tokens"), (j.get("timings") or {}).get("cached")
+
+
+def cmd_gen(llama, out, states, n):
+    items = C.load_states(states)[:n]
+    os.makedirs(f"{out}/units", exist_ok=True)
+    for item in items:
+        def responder(k, body, sid=item[0]):
+            raw = C.floor_body(json.dumps(body).encode())
+            ch, usage, _ = chat(llama, raw)
+            ids = prompt_ids(llama, raw)
+            ref, text = completion_ids(llama, ids)
+            uid = f"{sid}-r{k + 1}"
+            open(f"{out}/units/{uid}.body.json", "wb").write(raw)
+            json.dump({"prompt_ids": ids, "ref_ids": ref, "text": text, "call": norm_call(ch["message"]),
+                       "chat_completion_tokens": usage}, open(f"{out}/units/{uid}.ref.json", "w"))
+            return ch["message"]
+        C.capture_state(item, responder)
+    units = sorted(f[:-9] for f in os.listdir(f"{out}/units") if f.endswith(".ref.json"))
+    bad = [u for u in units if (lambda r: r["chat_completion_tokens"] not in (None, len(r["ref_ids"]), len(r["ref_ids"]) + 1))(
+        json.load(open(f"{out}/units/{u}.ref.json")))]
+    print(f"gen: {len(items)} states, {len(units)} units (requests), chat/completion token count disagreements: {len(bad)} {bad[:5]}")
+    if bad:
+        sys.exit("FAIL gen: /completion ids do not match the chat reply's token count (void reference)")
+
+
+def cmd_burst(url, units, out, kind, ids):
+    os.makedirs(out, exist_ok=True)
+    uids = sorted(f[:-10] for f in os.listdir(units) if f.endswith(".body.json"))
+    by_round = {}
+    for u in uids:
+        by_round.setdefault(int(u.split("-r")[1]), []).append(u)
+    codes = []
+
+    def one(u):
+        raw = open(f"{units}/{u}.body.json", "rb").read()
+        rec, t0 = {"http": 0, "call": [], "ids": []}, time.time()
+        try:
+            ch, usage, cached = chat(url, raw)
+            rec.update(http=200, call=norm_call(ch["message"]), text=ch["message"].get("content") or "", ids=ch.get("tokens") or [], cached=cached)
+            if ids:
+                rec["ids"] = completion_ids(url, json.load(open(f"{units}/{u}.ref.json"))["prompt_ids"])[0]
+        except Exception as e:  # recorded, the compare step names it
+            rec["error"] = str(e)[:200]
+            rec["http"] = getattr(e, "code", 0)
+        rec["secs"] = round(time.time() - t0, 2)
+        json.dump(rec, open(f"{out}/{u}.json", "w"))
+        codes.append(rec["http"])
+    for k in sorted(by_round):
+        ts = [threading.Thread(target=one, args=(u,)) for u in by_round[k]]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    bad = sum(1 for c in codes if c != 200)
+    print(f"burst {kind}: {len(codes)} requests, rounds {sorted(by_round)}, non-200: {bad}")
+    if bad:
+        sys.exit(f"FAIL burst {kind}: {bad} requests not HTTP 200 (see {out}/*.json)")
+
+
+def cmd_forcejl(units, src, out):
+    uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
+    with open(out, "w") as f:
+        for i, u in enumerate(uids):
+            ref = json.load(open(f"{units}/{u}.ref.json"))
+            ids = ref["ref_ids"] if src == "ref" else json.load(open(f"{src}/{u}.json"))["ids"]
+            if not ids and os.environ.get("DRY") == "1":
+                ids = [1]  # dry run: the stub engine answers nothing; never in a real run
+            if not ids:
+                sys.exit(f"FAIL forcejl: {u} has no ids in {src}")
+            f.write(json.dumps({"id": i, "prompt": ref["prompt_ids"], "n": len(ids), "spec": False, "stop": [], "ckpt": [], "force": ids}) + "\n")
+    print(f"forcejl: {len(uids)} lines -> {out}")
+
+
+def agreement(log, n):
+    rows = [(int(a), int(b)) for a, b in re.findall(r"forced agreement: (\d+) / (\d+)", open(log).read())]
+    if len(rows) != n:
+        sys.exit(f"FAIL compare VOID: {len(rows)} agreement lines in {log} for {n} requests")
+    return [100.0 * a / b if b else 0.0 for a, b in rows]
+
+
+def stats(x):
+    return sum(x) / len(x), min(x)
+
+
+def cmd_compare(units, ctl, ours, forced, own, own1, full):
+    uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
+    ref = {u: json.load(open(f"{units}/{u}.ref.json")) for u in uids}
+    c = {u: json.load(open(f"{ctl}/{u}.json")) for u in uids}
+    o = {u: json.load(open(f"{ours}/{u}.json")) for u in uids}
+    names = lambda r: [x[0] for x in r["call"]]  # noqa: E731
+    cn = sum(names(c[u]) == names(ref[u]) for u in uids)
+    on = sum(names(o[u]) == names(ref[u]) for u in uids)
+    oa = sum(o[u]["call"] == ref[u]["call"] for u in uids)
+    pre = lambda a, b: next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))  # noqa: E731
+    ctl_agree = [100.0 * pre(c[u]["ids"], ref[u]["ref_ids"]) / max(1, len(ref[u]["ref_ids"])) for u in uids]
+    fa = agreement(forced, len(uids))
+    (cm, cmin), (fm, fmin) = stats(ctl_agree), stats(fa)
+    eq_text = sum(o[u]["ids"] == ref[u]["ref_ids"] for u in uids if o[u]["ids"])
+    lines = [f"units {len(uids)} (states x rounds), rounds {sorted({int(u.split('-r')[1]) for u in uids})}",
+             f"tool name equal: control {cn}/{len(uids)}, ours {on}/{len(uids)} (bar: ours >= control - {NAME_MARGIN}); name+args equal ours {oa}/{len(uids)}",
+             f"teacher-forced agreement ours vs llama ids: mean {fm:.2f}% min {fmin:.2f}%; control (llama --parallel 20 prefix match): mean {cm:.2f}% min {cmin:.2f}%",
+             f"bar: mean >= {cm - MEAN_MARGIN:.2f}%, min >= {cmin - MIN_MARGIN:.2f}%; greedy ids equal ours {eq_text}/{len(uids)} (reported, not the verdict)"]
+    if own:
+        oc = agreement(own, len(uids))
+        lines.append(f"instrument control: ours multi-session ids forced through the single-session engine: mean {sum(oc) / len(oc):.2f}% min {min(oc):.2f}% (reads 100% unless restore points differ)")
+    bad = []
+    if own1:  # own identity: ours at N=20 vs ours at N=1, same prompt, equal restore point (timings.cached) only
+        o1 = {u: json.load(open(f"{own1}/{u}.json")) for u in uids}
+        same = [u for u in uids if o[u].get("cached") == o1[u].get("cached")]
+        mism = [u for u in same if o[u]["ids"] != o1[u]["ids"]]
+        lines.append(f"own identity ours N=20 vs N=1: {len(same) - len(mism)}/{len(same)} equal at equal restore point, {len(uids) - len(same)} at different restore points (no reference), mismatches {mism[:5]}")
+        if mism or not same:
+            bad.append(f"own identity: {len(mism)} mismatches of {len(same)} comparable")
+    if on < cn - NAME_MARGIN:
+        bad.append(f"tool name {on} < control {cn} - {NAME_MARGIN}")
+    if fm < cm - MEAN_MARGIN:
+        bad.append(f"mean {fm:.2f} < {cm - MEAN_MARGIN:.2f}")
+    if fmin < cmin - MIN_MARGIN:
+        bad.append(f"min {fmin:.2f} < {cmin - MIN_MARGIN:.2f}")
+    print("\n".join(lines))
+    if bad:
+        sys.exit("FAIL answer parity: " + "; ".join(bad))
+    if not full:
+        print("UNVERIFIED answer parity: quick or dry run, bar met on the subset only")
+        sys.exit(3)
+    print("PASS answer parity: bar met on the full set")
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        sys.exit(__doc__)
+    cmd, opt, i = a[0], {}, 1
+    while i < len(a):
+        if a[i] in ("--ids", "--full"):
+            opt[a[i][2:]], i = True, i + 1
+        else:
+            opt[a[i][2:]], i = a[i + 1], i + 2
+    if cmd == "gen":
+        cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)))
+    elif cmd == "burst":
+        cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
+    elif cmd == "forcejl":
+        cmd_forcejl(opt["units"], opt["src"], opt["out"])
+    elif cmd == "compare":
+        cmd_compare(opt["units"], opt["ctl"], opt["ours"], opt["forced"], opt.get("own"), opt.get("own1"), bool(opt.get("full")))
+    else:
+        sys.exit(f"FAIL args: unknown command {cmd}")
+
+
+if __name__ == "__main__":
+    main()

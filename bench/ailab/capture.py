@@ -22,6 +22,7 @@ STREET = os.environ.get("STREET_SIM", "/home/mario/Projects/street-sim")
 sys.path.insert(0, f"{STREET}/tools")
 import ailab_run as R  # noqa: E402  read only
 
+REAL_URLOPEN = urllib.request.urlopen  # capture_state swaps urllib.request.urlopen for the fake: a responder that talks HTTP uses this
 HOMES = f"{REPO}/.work/ailab/capture-home"
 ACTION_NAMES = ["move_forward", "move_back", "move_left", "move_right", "interact", "jump", "sprint"]
 USER = re.compile(r"You are (.+?)\. Backstory: (\w+)\.\nState: (\{.*\})\nEvents since.*?Your diary, last lines:\n- (.*)\n- (.*)\nChoose", re.S)
@@ -101,7 +102,7 @@ def capture_state(item, responder, port=7910):
     h = f"{HOMES}/{sid}"
     fake_home(h, diary, [diary[0]] if i % 2 else [])
     blog = install_bridge({port: state})
-    fk, real = Fake(responder), urllib.request.urlopen
+    fk, real = Fake(responder), REAL_URLOPEN
     urllib.request.urlopen = fk.urlopen
     try:
         b = {"name": name, "backend": "openai", "url": "http://fake.local/v1", "backstory": back}
