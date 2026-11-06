@@ -176,9 +176,13 @@ engine's pending list. Per loop the engine admits into free slots, runs every pe
 read-only, the partial page copied, the SSM state copied into its slot), takes further pages one at
 a time as it decodes, and frees them at `done`.
 
-- A request whose prompt pages do not fit in the pool answers `{"id":ID,"error":"kv pool full: ..."}`
-  before any GPU work; `baro-serve` maps it, and a full HTTP queue, to `429`. A slot that cannot get
-  its next page mid-decode ends with `kv pool exhausted at pos N` (`502`).
+- Admission takes pages for the prompt plus `BARO_SEQS_RESERVE` (512) decode tokens. When they are not
+  free while other requests run, the line waits in the engine's queue until pages free up (no
+  checkpoint is evicted for it); with nothing else running the engine evicts checkpoints and, if that
+  is not enough, answers `{"id":ID,"error":"kv pool full: ..."}` (`429`). `baro-serve --max-inflight Q`
+  (64) is the hard bound: past Q requests waiting or running, a new one gets `429` before it reaches the
+  engine. A slot that outgrows its reserve and cannot get its next page ends with
+  `kv pool exhausted at pos N` (`502`).
 - Served per slot: prompt, `n`, `stop`, `ckpt`, `temperature`/`top_p`/`top_k`/`min_p`/`seed`
   (device sampler per row, same seed and counter as the single-sequence path). Refused with an error
   line: `schema`, `embeds`, `embed`, `hidden`, `logits_topk`, `top_logprobs`, penalties, state

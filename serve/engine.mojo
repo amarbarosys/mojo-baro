@@ -1055,7 +1055,8 @@ def drain_stdin(mut pending: List[String]) raises:
 
 def pair_admit(
     ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, line: String, slot: Int, tmax: Int,
-    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], lazy: Bool = False,
+    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], mut deferred: Bool, lazy: Bool = False,
+    defer_full: Bool = False,
 ) raises -> Optional[PairSeq]:
     var req_id = 0
     var prompt = List[Int]()
@@ -1091,12 +1092,23 @@ def pair_admit(
     var ckpt_idx = chain.lookup(prompt, len(prompt))
     var cached = chain.pos_of(ckpt_idx)
     chain.touch(ckpt_idx)
-    # lazy (BARO_SEQS > 2): pages for the prompt now, the rest one page at a time as it decodes.
-    var need = min(bufs.tpages, ceildiv(len(prompt) + (1 if lazy else req_n) + KMAX + 1, KVPAGE))
+    # lazy (BARO_SEQS > 2): pages for the prompt plus BARO_SEQS_RESERVE decode tokens now (a burst that cannot
+    # all fit is refused here, HTTP 429, instead of failing mid-decode), the rest one page at a time.
+    var reserve = min(req_n, atol(getenv("BARO_SEQS_RESERVE", "512")))
+    var need = min(bufs.tpages, ceildiv(len(prompt) + (reserve if lazy else req_n) + KMAX + 1, KVPAGE))
+    if defer_full and chain.free_pages() < need - (cached // KVPAGE if ckpt_idx >= 0 else 0):
+        # Waiting costs nothing; evicting checkpoints (the shared prefix among them) to squeeze in would.
+        deferred = True
+        return None
     try:
         chain.map_pages(ctx, ckpt_idx, cached, need, bufs.kc_d, bufs.vc_d, bufs.kvtab_h, bufs.kvtab_d, bufs.tpages, slot)
     except e:
         chain.lives[slot] = List[Int32]()
+        if defer_full:
+            # Another request holds pages it frees at done: the caller keeps this line queued instead of refusing
+            # a request that fits a moment later.
+            deferred = True
+            return None
         print(err_line(req_id, "kv pool full: " + String(e)))
         return None
     var t_restore = perf_counter_ns()
@@ -1260,7 +1272,8 @@ def serve_pair(
                 if len(active) == 1 and active[0].slot == 0:
                     slot = 1
                 ctx.enqueue_memset(bufs.ctr_d, 0)
-                var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env)
+                var no_defer = False
+                var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, no_defer)
                 if adm:
                     active.append(adm.take())
                     print("pair: admitted id", active[len(active) - 1].id, "slot", slot, "in flight", len(active))
@@ -1347,6 +1360,7 @@ def serve_seqs(
     var n_rows = 0
     var loops = 0
     var active = List[PairSeq]()
+    var n_deferred = 0
     var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
     ctx.synchronize()
     var eof = False
@@ -1360,6 +1374,7 @@ def serve_seqs(
         elif not eof:
             drain_stdin(pending)
         var keep = List[String]()
+        var blocked = False
         for li in range(len(pending)):
             var line = pending[li].copy()
             var ck = json_key(line, "cancel")
@@ -1372,17 +1387,22 @@ def serve_seqs(
             if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
                 print(err_line(0, "BARO_SEQS>2: control line not served in multi-sequence mode"))
                 continue
-            if len(active) < nseq:
+            if len(active) < nseq and not blocked:
                 var used = List[Bool](length=nseq, fill=False)
                 for ai in range(len(active)):
                     used[active[ai].slot] = True
                 var slot = 0
                 while used[slot]:
                     slot += 1
-                var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, lazy=True)
+                var deferred = False
+                var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, deferred, lazy=True, defer_full=len(active) > 0)
                 if adm:
                     active.append(adm.take())
                     print("seqs: admitted id", active[len(active) - 1].id, "slot", slot, "in flight", len(active))
+                elif deferred:
+                    n_deferred += 1
+                    blocked = True
+                    keep.append(line^)
             else:
                 keep.append(line^)
         pending = keep^
@@ -1480,6 +1500,7 @@ def serve_seqs(
                 if hist_n[r] > 0:
                     hs += " r" + String(r) + ":" + String(hist_n[r]) + "x" + String(Float64(Int(Float64(hist_ms[r]) / 1e4 / Float64(hist_n[r]))) / 100.0) + "ms"
             print("seqs step ms by rows:", hs)
+            print("seqs: admissions deferred for pages", n_deferred)
             print("seqs time: loops", loops, " prefill steps", n_pf, " ms", Float64(t_pf) / 1e6, " decode steps", n_dec, " ms", Float64(t_dec) / 1e6, " rows", n_rows, " ms/step", Float64(t_dec) / 1e6 / Float64(max(1, n_dec)), " rows/step", Float64(n_rows) / Float64(max(1, n_dec)))
         var ai = len(active) - 1
         while ai >= 0:

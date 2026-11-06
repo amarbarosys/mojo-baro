@@ -1,7 +1,7 @@
 # Multi-session serve (street-sim AI lab), 2026-11-06
 
-One Ornith-1.5-9B kq engine serves 32 sessions at 1.99x the aggregate tok/s of the serial server and 2.9x
-llama-server `--parallel 32`, with each session's greedy ids equal to the single-session engine's at the same
+One Ornith-1.5-9B kq engine serves 32 sessions at 1.71x the aggregate tok/s of the serial server and 2.6x
+llama-server `--parallel 32` (fresh game states), with each session's greedy ids equal to the single-session engine's at the same
 restore point. Brief: `briefs/2026-11-06-multi-session-serve.md`; report
 `briefs/2026-11-06-multi-session-serve-report.md`.
 
@@ -45,24 +45,27 @@ engine loop:  admit -> prefill one request (restore shared prefix: copy SSM stat
   argmax: per-row descriptor `(pos, page base, state base)`, row = `block_idx.y`, m = 1 arithmetic.
 - P6 harness before kernel: first the batched loop with N serial m = 1 launches per step (identity and
   scheduler), then the row kernels one at a time, each with a byte test against m = 1.
-- Memory: the pool is `--kv-pool P` x TMAX tokens (size it from measured free VRAM); a slot holds pages for its
-  prompt at admission and takes one more page as it reaches it. A prompt whose pages do not fit is refused with
-  429 before any GPU work; a slot that cannot get its next page mid-decode ends with a 502. Pages are freed at
-  `done`. Each slot's SSM ring has 2 entries (`-D BARO_SLOTS=2`, 100 MB per slot) instead of 9 (453 MB).
+- Memory: the pool is `--kv-pool P` x TMAX tokens (size it from measured free VRAM); a slot takes pages for its
+  prompt plus a 512-token decode reserve at admission and one more page whenever it reaches one. A request that
+  does not fit waits in the engine until pages free; `--max-inflight` (64) is the hard bound, 429 past it, and a
+  request that cannot fit even alone is refused with 429. Pages are freed at `done`. Each slot's SSM ring has 2 entries (`-D BARO_SLOTS=2`, 100 MB per slot) instead of 9 (453 MB).
 
 ## Measured (Ornith-1.5-9B Q4_K_M kq pack, 20 game states, lockstep bursts, `bench/ailab/`)
 
-| N | serial baro-serve tok/s (p50 / p95 s) | multi-session (p50 / p95) | llama-server --parallel N |
+Fresh state per request (the game never repeats one), fresh server per N:
+
+| N | serial baro-serve tok/s (p50 / p95 s) | multi-session (p50 / p95) | llama-server --parallel N (p50 / p95) |
 |---|---|---|---|
-| 1 | 63.8 (0.51 / 0.66) | 61.3 (0.53 / 0.68) | 69.4 (0.77 / 1.04) |
-| 4 | 66.0 (1.18 / 2.09) | 102.7 (1.23 / 1.34) | 54.0 (4.00 / 4.68) |
-| 16 | 66.1 (4.12 / 7.87) | 129.6 (3.96 / 4.19) | 64.1 (12.58 / 16.96) |
-| 32 | 66.8 (8.47 / 15.48) | 132.8 (7.75 / 8.20) | 46.4 (40.42 / 42.36) |
+| 1 | 63.8 (0.51 / 0.66) | 61.3 (0.53 / 0.69) | 70.6 (0.76 / 0.99) |
+| 4 | 65.7 (1.06 / 2.15) | 99.3 (1.25 / 1.44) | 52.5 (3.86 / 4.58) |
+| 16 | 67.0 (4.52 / 8.04) | 118.4 (4.59 / 4.78) | 52.4 (17.03 / 18.43) |
+| 32 | 65.9 (8.69 / 15.58) | 112.5 (9.32 / 9.80) | 42.5 (39.97 / 41.72) |
 
 Decode step time is linear in rows: 12.0 ms at 1 row, 34.6 at 8, 69.1 at 16, 138.3 at 32 (about 3.1 ms per
 extra row; groups of 8 because the step scratch holds `MROWS` = 8 rows). The rows GEMV reads the weights once
 per group but is far from weight-bound: the next lever (an extra row costs 26% of an m = 1 step).
-Prefill is a third of engine time in a burst (one WMMA prefill per request after the shared-prefix restore).
+With fresh states prefill is 58% of engine time at N = 32 (5.2 s of 9.0 s: one WMMA prefill of ~270 rows per
+request after the shared-prefix restore): batching a burst's prefills is the larger lever.
 
 ## Phases and checks
 

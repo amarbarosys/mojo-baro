@@ -58,6 +58,9 @@ struct App {
     /// The last submitted prompt: its common prefix with the next one is
     /// sent as a checkpoint hint (`check_and_submit`).
     last_prompt: std::sync::Mutex<Vec<u32>>,
+    /// `--max-inflight Q`: requests waiting or running in the engine past which a new one gets 429 (the
+    /// multi-session engine queues the rest itself while it waits for KV pages, so this is the hard bound).
+    max_inflight: usize,
     metrics: turn::Metrics,
 }
 
@@ -98,6 +101,8 @@ struct Opts {
     /// `--kv-pool P`: KV pool of P x TMAX tokens shared by the N sessions (`BARO_KV_POOL`);
     /// a request whose prompt pages do not fit is refused with 429.
     kv_pool: Option<u32>,
+    /// `--max-inflight Q` (default 64): see `App::max_inflight`.
+    max_inflight: usize,
     /// `--warm`: prefill the chat template's own prefix once before serving
     /// (`warm`), so the first request restores it instead of prefilling it.
     warm: bool,
@@ -123,6 +128,7 @@ fn parse_opts() -> Result<Opts, String> {
         engine_env: Vec::new(),
         parallel: 1,
         kv_pool: None,
+        max_inflight: 64,
         warm: false,
         warm_tools: None,
         warm_save: None,
@@ -139,6 +145,7 @@ fn parse_opts() -> Result<Opts, String> {
             "--port" => o.port = val("--port")?.parse().map_err(|e| format!("--port: {e}"))?,
             "--audio-only" => o.audio_only = true,
             "--parallel" => o.parallel = val("--parallel")?.parse().map_err(|e| format!("--parallel: {e}"))?,
+            "--max-inflight" => o.max_inflight = val("--max-inflight")?.parse().map_err(|e| format!("--max-inflight: {e}"))?,
             "--kv-pool" => o.kv_pool = Some(val("--kv-pool")?.parse().map_err(|e| format!("--kv-pool: {e}"))?),
             "--warm" => o.warm = true,
             "--warm-tools" => {
@@ -158,7 +165,7 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P]");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -252,7 +259,7 @@ async fn main() {
     let dflt = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
     eprintln!("sampling defaults: top_k {} top_p {} min_p {}", dflt("BARO_DEFAULT_TOP_K"), dflt("BARO_DEFAULT_TOP_P"), dflt("BARO_DEFAULT_MIN_P"));
     let audio = audio::AudioSidecar::from_env();
-    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, last_prompt: Default::default(), metrics: turn::Metrics::default() });
+    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
     if opts.warm {
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
             Some(Err(e)) => {
@@ -603,6 +610,9 @@ fn compute_stop(app: &App, user_stop: Option<StopParam>) -> Vec<Vec<u32>> {
 
 fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<Event>), ApiError> {
     let tmax = app.engine.limits.tmax;
+    if app.engine.queue_depth() >= app.max_inflight {
+        return Err(ApiError::Plain(StatusCode::TOO_MANY_REQUESTS, format!("{} requests in flight (--max-inflight)", app.max_inflight)));
+    }
     if g.prompt.is_empty() {
         return Err(bad("prompt is empty"));
     }

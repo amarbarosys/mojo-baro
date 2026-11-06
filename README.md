@@ -171,11 +171,15 @@ the OpenAI API: `/v1/chat/completions` and `/v1/completions` with SSE
 streaming, `/v1/models`, `/v1/cancel`, `/v1/fork`, `/tokenize`, `/detokenize`,
 `/health`, plus an Ollama-compatible API.
 
-- Tool calls come back in the OpenAI `tool_calls` shape. `response_format` with
-  a JSON schema is enforced by a device token mask.
+- Tool calls come back in the OpenAI `tool_calls` shape; `tool_choice` takes
+  `auto`, `none`, `required` or a named function. `response_format` with a JSON
+  schema is enforced by a device token mask.
 - Each message boundary is checkpointed, so a follow-up turn prefills only the
   new message.
-- One request decodes at a time.
+- One request decodes at a time, except on a dense K-quant pack with
+  `--parallel N`: N sessions share one weight copy and the shared prompt prefix,
+  and decode together in batched steps (past the KV pool: HTTP 429).
+  [`docs/design/multi-session-serve.md`](docs/design/multi-session-serve.md).
 
 `tools/baro chat` is a terminal client. The contract between server and engine
 is [`serve/PROTOCOL.md`](serve/PROTOCOL.md).

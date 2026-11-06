@@ -731,6 +731,14 @@ doc = "BARO_SEQS > 2: all = run every pending prefill before the next decode ste
 models = ["qwen35"]
 group = "serve"
 
+[settings.BARO_SEQS_RESERVE]
+kind = "env"
+type = "int"
+default = "512"
+doc = "BARO_SEQS > 2: decode tokens of KV pages a request must get at admission besides its prompt (capped at its n). While other requests run, a request that cannot get them waits in the engine queue; alone, it is refused (kv pool full, HTTP 429). Pages past the reserve are taken as the slot decodes."
+models = ["qwen35"]
+group = "serve"
+
 [settings.BARO_SEQS_ROWS]
 kind = "env"
 type = "bool"
