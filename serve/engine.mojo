@@ -1136,7 +1136,7 @@ def pair_admit(
     return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, prefill_done=False, cancelled=False, stopped=False, pair_steps=0)
 
 
-def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_before: Int, ckpt_cap: Int, toks_h: HostBuffer[DType.int32], tmax: Int) raises:
+def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_before: Int, ckpt_cap: Int, toks_h: HostBuffer[DType.int32], tmax: Int, save_end: Bool = True) raises:
     var np = len(q.prompt)
     if len(q.force) > 0 and pos_before >= np - 1:
         if q.st.pos != pos_before + 1:
@@ -1151,7 +1151,7 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
             ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, q.view.toks_d.unsafe_ptr().unsafe_offset(q.st.pos), 1, owning=False), src_buf=one)
             ctx.synchronize()
     if ckpt_cap > 0 and q.st.pos > q.cached and q.st.pos < np:
-        if q.st.pos == np - 1 or q.st.pos % CKPT_PERIOD == 0:
+        if (q.st.pos == np - 1 and save_end) or q.st.pos % CKPT_PERIOD == 0:
             chain.save(ctx, q.view.convstate_d, q.view.sstate_d, q.st.ring, q.st.pos, q.prompt, False, False, q.slot)
         else:
             var hi = hint_index(q.ckpt_hints, q.st.pos)
@@ -1331,6 +1331,21 @@ def serve_seqs(
     var trace = getenv("BARO_PAIR_TRACE", "0") == "1"
     var rows_on = getenv("BARO_SEQS_ROWS", "1") == "1"
     print("seqs: rows step", rows_on, " group", MROWS)
+    var timing = getenv("BARO_SEQS_TIME", "0") == "1"
+    # BARO_CKPT_END=0: no prompt-end checkpoint (a 50 MB copy per request that only an identical prompt reuses;
+    # every request then restores at the shared prefix). BARO_SEQS_PF=one: one prefill step per loop instead of
+    # draining every prefilling request before the decode step (lockstep bursts want full decode batches).
+    var save_end = getenv("BARO_CKPT_END", "1") == "1"
+    var pf_all = getenv("BARO_SEQS_PF", "all") == "all"
+    print("seqs: ckpt_end", save_end, " prefill", "all" if pf_all else "one")
+    var hist_ms = List[Int](length=nseq + 1, fill=0)
+    var hist_n = List[Int](length=nseq + 1, fill=0)
+    var t_pf = 0
+    var t_dec = 0
+    var n_pf = 0
+    var n_dec = 0
+    var n_rows = 0
+    var loops = 0
     var active = List[PairSeq]()
     var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
     ctx.synchronize()
@@ -1377,7 +1392,11 @@ def serve_seqs(
         for ai in range(len(active)):
             if active[ai].st.pos + 1 < active[ai].cfg.n_prompt and pf < 0:
                 pf = ai
-        if pf >= 0:
+        if timing:
+            ctx.synchronize()
+        var t_a = perf_counter_ns()
+        while pf >= 0:
+            n_pf += 1
             var pos_before = active[pf].st.pos
             if len(active[pf].ckpt_hints) > 0 and active[pf].st.pos < active[pf].pf_rows:
                 var step_cfg = active[pf].cfg.copy()
@@ -1388,7 +1407,21 @@ def serve_seqs(
             if trace:
                 ctx.synchronize()
                 print("seqs trace: pf step id", active[pf].id, " slot", active[pf].slot, " pos", pos_before, "->", active[pf].st.pos, " in flight", len(active))
-            pair_after_step(ctx, active[pf], chain, pos_before, ckpt_cap, toks_h, tmax)
+            pair_after_step(ctx, active[pf], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+            var was = pf
+            pf = -1
+            if pf_all:
+                for ai in range(len(active)):
+                    if active[ai].st.pos + 1 < active[ai].cfg.n_prompt and pf < 0:
+                        pf = ai
+            if pf < 0:
+                pf = was
+                break
+        if timing:
+            ctx.synchronize()
+        var t_b = perf_counter_ns()
+        if pf >= 0:
+            t_pf += Int(t_b - t_a)
         var dec = List[Int]()
         for ai in range(len(active)):
             if ai == pf or active[ai].st.pos + 1 < active[ai].cfg.n_prompt:
@@ -1408,7 +1441,7 @@ def serve_seqs(
                 var pos_before = active[ai].st.pos
                 step_window(ctx, active[ai].view, active[ai].cfg, active[ai].st)
                 active[ai].pair_steps += 1
-                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax)
+                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
         var g0 = 0
         while rows_on and g0 < len(dec):
             var g1 = min(len(dec), g0 + MROWS)
@@ -1416,12 +1449,14 @@ def serve_seqs(
             var poss = List[Int]()
             var rings = List[Int]()
             var ids = List[Int]()
+            var samples = List[SampleParams]()
             for di in range(g0, g1):
+                samples.append(active[dec[di]].cfg.sample.copy())
                 views.append(active[dec[di]].view.copy())
                 poss.append(active[dec[di]].st.pos)
                 rings.append(active[dec[di]].st.ring)
                 ids.append(active[dec[di]].id)
-            step_rows(ctx, bufs, views, poss, rings, ids, proto_cfg.att_split)
+            step_rows(ctx, bufs, views, poss, rings, ids, proto_cfg.att_split, samples)
             for di in range(g0, g1):
                 var ai = dec[di]
                 var pos_before = active[ai].st.pos
@@ -1429,8 +1464,23 @@ def serve_seqs(
                 active[ai].st.pos_prev = pos_before
                 active[ai].st.pos = pos_before + 1
                 active[ai].pair_steps += 1
-                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax)
+                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
             g0 = g1
+        if timing and len(dec) > 0:
+            ctx.synchronize()
+            t_dec += Int(perf_counter_ns() - t_b)
+            n_dec += 1
+            n_rows += len(dec)
+            hist_ms[len(dec)] += Int(perf_counter_ns() - t_b)
+            hist_n[len(dec)] += 1
+        loops += 1
+        if timing and loops % 64 == 0:
+            var hs = String("")
+            for r in range(1, nseq + 1):
+                if hist_n[r] > 0:
+                    hs += " r" + String(r) + ":" + String(hist_n[r]) + "x" + String(Float64(Int(Float64(hist_ms[r]) / 1e4 / Float64(hist_n[r]))) / 100.0) + "ms"
+            print("seqs step ms by rows:", hs)
+            print("seqs time: loops", loops, " prefill steps", n_pf, " ms", Float64(t_pf) / 1e6, " decode steps", n_dec, " ms", Float64(t_dec) / 1e6, " rows", n_rows, " ms/step", Float64(t_dec) / 1e6 / Float64(max(1, n_dec)), " rows/step", Float64(n_rows) / Float64(max(1, n_dec)))
         var ai = len(active) - 1
         while ai >= 0:
             if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:

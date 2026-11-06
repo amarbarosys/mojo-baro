@@ -703,8 +703,56 @@ group = "state"
 kind = "env"
 type = "int"
 default = "1"
-doc = "Sequences in flight on one engine (1 or 2). 2 = the pair loop (serve_pair): two requests decode in one R = 2 megakernel launch, prefill exclusive; needs -D BARO_SEQ_CAP=2, BARO_KV_SHARE > 0, the MoE profile and BARO_MEGA=1 (exchange/mega2-report.md)."
-models = ["qwen35moe"]
+doc = "Sequences in flight on one engine. 2 on the MoE profile = the pair loop (serve_pair): two requests decode in one R = 2 megakernel launch, prefill exclusive; needs -D BARO_SEQ_CAP=2, BARO_KV_SHARE > 0 and BARO_MEGA=1 (exchange/mega2-report.md). N > 2 on a dense pack = serve_seqs: N slots, decode steps of up to 8 rows (serve/rows.mojo), prefix pages shared; needs -D BARO_SEQ_CAP>=N and BARO_KV_SHARE > 0 (baro-serve --parallel N sets both knobs; docs/design/multi-session-serve.md)."
+models = ["qwen35", "qwen35moe"]
+group = "serve"
+
+[settings.BARO_KV_POOL]
+kind = "env"
+type = "int"
+default = "0"
+doc = "KV pool size in sequences of TMAX, set outright (0 = max(SEQ_CAP, BARO_KV_SHARE)). BARO_SEQS > 2 slots take pages as they decode, so the pool is sized by VRAM; a request whose prompt pages do not fit is refused (kv pool full, HTTP 429). baro-serve --kv-pool P."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_CKPT_END]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2: save the prompt-end checkpoint of every request (a CONV+SSM state copy, ~50 MB, reused only by an identical prompt). 0 skips it."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_PF]
+kind = "env"
+type = "string"
+default = "all"
+doc = "BARO_SEQS > 2: all = run every pending prefill before the next decode step (full decode batches for lockstep bursts); one = one prefill step per loop."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_ROWS]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2: decode the slots in batched steps of up to 8 rows (serve/rows.mojo step_rows). 0 = one step_window per slot (A/B arm)."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_ROWS_GEMV]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2: K-quant GEMMs of a batched step read the weights once for all rows (amar_gemv_kq_rows, byte-equal per row to the m = 1 kernel). 0 = one m = 1 GEMV per row (A/B arm)."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_TIME]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "BARO_SEQS > 2: synchronize around prefill and decode steps and print the split plus step ms by row count every 64 loops (instrument; adds host syncs)."
+models = ["qwen35"]
 group = "serve"
 
 [settings.BARO_PAIR_TRACE]

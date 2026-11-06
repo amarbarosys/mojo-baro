@@ -13,6 +13,8 @@ from layout import TileTensor, TensorLayout, row_major
 from registry import *
 from window import WindowBufs, gemm_w, row_f32, row_bf16, tens_f32, tens_bf16, tok_line, is_attn
 from dattn import dattn_nsplit
+from sample import SAMP_THREADS
+from serve_proto import SampleParams
 from gemv_kq import amar_gemv_kq_rows, GT_Q4K, GT_Q6K
 
 
@@ -42,7 +44,7 @@ def gemm_rows[
 
 def step_rows(
     ctx: DeviceContext, mut b: WindowBufs, views: List[WindowBufs], pos: List[Int], ring: List[Int],
-    ids: List[Int], att_split: Int,
+    ids: List[Int], att_split: Int, samples: List[SampleParams],
 ) raises:
     var m = len(views)
     var rows_gemv = getenv("BARO_ROWS_GEMV", "1") == "1"
@@ -148,8 +150,19 @@ def step_rows(
     var Pv = TileTensor(b.p_v_d, p_v)
     gemm_rows[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pv, m, rows_gemv)
     ctx.enqueue_function[r_head](Pv, TileTensor(b.logits_d, vm_layout), Int32(m), Int32(VOCAB), grid_dim=ceildiv(m * VOCAB, 256), block_dim=256)
+    var SampTok = TileTensor(b.dtok_d, dtok_layout)
+    var SampProb = TileTensor(b.hmax_d, dtok_layout)
     for r in range(m):
-        ctx.enqueue_function[argmax_k](row_f32(ctx, b.logits_d, r * VOCAB, VOCAB, vm_layout), TileTensor(views[r].toks_d, toks_layout), Int32(VOCAB), Int32(pos[r] + 1), grid_dim=1, block_dim=256)
+        var Lr = row_f32(ctx, b.logits_d, r * VOCAB, VOCAB, vm_layout)
+        var Tr = TileTensor(views[r].toks_d, toks_layout)
+        ref sp = samples[r]
+        if sp.temperature > 0:
+            ctx.enqueue_function[sample_row_k](
+                Lr, SampTok, SampProb, Int32(VOCAB), Float32(sp.temperature), Int32(sp.top_k), Float32(sp.top_p), Float32(sp.min_p),
+                sp.seed, UInt64(pos[r]), grid_dim=1, block_dim=SAMP_THREADS)
+            ctx.enqueue_function[tokcp_k](SampTok, Tr, Int32(0), Int32(pos[r] + 1), Int32(1), grid_dim=1, block_dim=32)
+        else:
+            ctx.enqueue_function[argmax_k](Lr, Tr, Int32(VOCAB), Int32(pos[r] + 1), grid_dim=1, block_dim=256)
         ctx.enqueue_copy(dst_buf=b.stream_h.create_sub_buffer[DType.int32](r, 1), src_buf=DeviceBuffer[DType.int32](ctx, views[r].toks_d.unsafe_ptr().unsafe_offset(pos[r] + 1), 1, owning=False))
     ctx.synchronize()
     for r in range(m):

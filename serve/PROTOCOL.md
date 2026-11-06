@@ -163,6 +163,31 @@ Verified: three back-to-back requests (no-spec, spec, no-spec) on the q4
 pack each reproduce `ref-tokens-64.txt` (`tools/test_server.sh`,
 `.work/lane/gate1.log`).
 
+## Multi-session engine (`BARO_SEQS=N`, N > 2, dense packs)
+
+`baro-serve --parallel N [--kv-pool P]` starts the engine with `BARO_SEQS=N`, `BARO_KV_SHARE=1`
+and `BARO_KV_POOL=P`; the engine must be built `-D BARO_SEQ_CAP>=N` (`-D BARO_SLOTS=2` keeps the
+SSM ring at two entries per slot: 32 slots hold 3.2 GB of recurrent state instead of 14.5 GB). The
+wire is unchanged: every request line is admitted at once, `tok`/`done`/`error` lines carry their
+id, and lines of different ids interleave. Up to N requests hold a slot each; more wait in the
+engine's pending list. Per loop the engine admits into free slots, runs every pending prefill
+(`BARO_SEQS_PF=all`), then one decode step for every decoding slot in groups of up to 8 rows
+(`serve/rows.mojo`). Each request restores the longest prefix checkpoint (its KV pages shared
+read-only, the partial page copied, the SSM state copied into its slot), takes further pages one at
+a time as it decodes, and frees them at `done`.
+
+- A request whose prompt pages do not fit in the pool answers `{"id":ID,"error":"kv pool full: ..."}`
+  before any GPU work; `baro-serve` maps it, and a full HTTP queue, to `429`. A slot that cannot get
+  its next page mid-decode ends with `kv pool exhausted at pos N` (`502`).
+- Served per slot: prompt, `n`, `stop`, `ckpt`, `temperature`/`top_p`/`top_k`/`min_p`/`seed`
+  (device sampler per row, same seed and counter as the single-sequence path). Refused with an error
+  line: `schema`, `embeds`, `embed`, `hidden`, `logits_topk`, `top_logprobs`, penalties, state
+  save/load, control lines. No speculation, no megakernel.
+- Identity: a request's ids equal the single-sequence engine's ids for the same prompt **and the same
+  restore point** (`timings.cached`). A deeper restore (an identical earlier prompt left a prompt-end
+  checkpoint) replays fewer rows through the kq WMMA prefill and can flip a near-tie, on either engine.
+  Gate: `bench/ailab/` (`baseline.sh`, `parity.sh` keyed on state and restore point, `burst.sh`).
+
 Streaming costs one host copy + synchronize per generated token on the
 non-spec path (spec mode reuses the accept-window copies it already
 makes): about 0.5% of tok/s_gen on the 5-token receipt prompt.
