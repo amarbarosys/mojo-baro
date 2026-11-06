@@ -21,7 +21,7 @@ The server mode landed today on `main` (`fbc65fc`..`61aa3a0`, lane baro-serve `w
 ## Gaps this plan closes
 
 1. **The gates ran a stand-in prompt.** `bench/ailab/states/` uses `rules.txt` and a hand-made tool set with a
-   required `reason` field. The real runner (`tools/ailab_run.py`, `ask_openai`) sends: system = `MANUAL`
+   required `reason` field. The real runner (street-sim's `ailab_run.py`, `ask_openai`) sends: system = `MANUAL`
    (`ailab_manual.manual()`: `data/ailab/guide.md` + key table, 7,190 bytes, identical for every clone), user =
    persona + `Now: {state json}` + handbook and diary tail, tools = `game_mcp.TOOLS` (minus `screenshot`,
    `backstory`) + `learn`, no `required`, `max_tokens` 200, thinking off, and a tool loop of up to 4 rounds
