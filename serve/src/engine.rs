@@ -119,6 +119,21 @@ impl Engine {
                 cmd.env(k, v);
             }
         }
+        // The engine dies with baro-serve, even a SIGKILL of it while the engine is stuck mid-decode and never
+        // reads the stdin EOF: an orphaned engine holds the card's VRAM (bench/ailab/serve-selftest.sh kill-stuck).
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe calls (prctl, getppid) run between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::getppid() != parent {
+                    return Err(std::io::Error::other("baro-serve exited during engine spawn"));
+                }
+                Ok(())
+            });
+        }
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

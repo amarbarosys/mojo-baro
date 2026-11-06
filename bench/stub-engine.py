@@ -7,6 +7,7 @@ Prints the knob lines a job reads back (BARO_TIER lines only when BARO_TIER is
 set), the ready line, and an empty done line per request; every request line
 baro-serve sends is appended to FAKE_OUT, so the dry run can check what the
 engine would have received (prompt length, sampling fields, checkpoint hints).
+STUB_STUCK=1 keeps the stub alive after stdin EOF (lifecycle checks); BARO_SEQS=N echoes the multi-session line.
 Knobs it does not print must fail the job's read-back: that proves the gate.
 """
 import json
@@ -21,6 +22,8 @@ print("BARO_PREFILL: True  chunk", os.environ.get("BARO_PREFILL_C", "1024"), " m
 print("BARO_SPEC: False")
 print(json.dumps({"ready": True, "tmax": int(os.environ.get("BARO_TMAX", "8192")), "mrows": 8, "kmax": 8,
                   "spec_k": 0, "pack": os.environ["BARO_PACK"]}), flush=True)
+if os.environ.get("BARO_SEQS"):  # multi-session echo, printed after the ready line like serve/engine.mojo
+    print("BARO_SEQS:", os.environ["BARO_SEQS"], flush=True)
 for line in sys.stdin:
     out.write(line)
     out.flush()
@@ -29,3 +32,6 @@ for line in sys.stdin:
     except ValueError:
         rid = 0
     print(json.dumps({"id": rid, "done": True, "n": 0, "prefill_s": 0.0, "decode_s": 0.0, "tok_s": 0.0}), flush=True)
+if os.environ.get("STUB_STUCK"):  # an engine that ignores stdin EOF (mid-decode hang): only PDEATHSIG or a kill ends it
+    import time
+    time.sleep(600)
