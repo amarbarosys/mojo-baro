@@ -22,6 +22,7 @@ if [ "$dry" != 1 ] && [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   exec "$GW" run --timeout 3600 --vram 20 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
 fi
 mkdir -p "$out"
+export LLAMA_ENV=$out/llama.env  # this gate's own llama state file: never another job's
 pack=${PACK:-.work/ailab/pack-kq}; ours_port=${OURS_PORT:-18435}
 tmax=${TMAX:-24576}  # runner prompts are 4.0-4.6K tokens; with max_tokens 16000 TMAX 20480 answers 400 past 4480 (P4 quick, 2026-11-06)
 if [ "$dry" = 1 ]; then
@@ -48,7 +49,7 @@ PL="python3 bench/ailab/parity_llama.py"
 step() { local n=$1; shift; "$@" > "$out/$n.log" 2>&1 || { tail -5 "$out/$n.log"; echo "FAIL $n: see $out/$n.log"; exit 1; }; tail -2 "$out/$n.log"; }
 llama_arm() {  # name parallel -> up, arm line into arm.txt
   step "up-$1" bench/ailab/llama.sh up --ngl "$ngl" --parallel "$2" --port 18462
-  { echo "arm $1: $(cat .work/ailab/llama.arm | cut -c1-400)"; } >> "$out/arm.txt"
+  { echo "arm $1: $(cut -c1-400 "${LLAMA_ENV%.env}.arm")"; } >> "$out/arm.txt"
 }
 ours_arm() {  # name N
   local d=$out/serve-$1; srvdirs+=("$d"); mkdir -p "$d"  # serve.sh joins $PWD/$DIR: DIR must be repo-relative
@@ -80,6 +81,7 @@ step gen $PL gen --llama http://127.0.0.1:18462 --out "$out" --n "$quick"
 step down-l1 bench/ailab/llama.sh down
 llama_arm l20 20
 step burst-l20 $PL burst --kind llama --ids --url http://127.0.0.1:18462 --units "$out/units" --out "$out/l20"
+step fctl $PL fctl --url http://127.0.0.1:18462 --units "$out/units" --out "$out/fctl"
 step down-l20 bench/ailab/llama.sh down
 ours_arm n20 20
 step burst-n20 $PL burst --kind ours --url "http://127.0.0.1:$ours_port" --units "$out/units" --out "$out/ours20"
@@ -98,7 +100,7 @@ step forcejl-own $PL forcejl --units "$out/units" --src "$out/ours20" --out "$ou
 step force-own force_run "$out/forced-own.jsonl" "$out/forced-own.log"
 full=""; if [ "$quick" = 20 ] && [ "$dry" != 1 ] && [ "${EXPLORE:-0}" != 1 ]; then full="--full"; fi
 set +e
-$PL compare --units "$out/units" --ctl "$out/l20" --ours "$out/ours20" --own1 "$out/ours1" --forced "$out/forced-ref.log" --own "$out/forced-own.log" $full 2>&1 | tee "$out/verdict.txt"
+$PL compare --units "$out/units" --ctl "$out/l20" --ours "$out/ours20" --own1 "$out/ours1" --fctl "$out/fctl" --forced "$out/forced-ref.log" --own "$out/forced-own.log" $full 2>&1 | tee "$out/verdict.txt"
 rc=${PIPESTATUS[0]}
 if [ "$dry" = 1 ] && grep -q '^units ' "$out/verdict.txt"; then
   echo "DRY RUN reached the verdict (stub engine answers nothing, so the bar is not met; never a verdict)"; rc=3

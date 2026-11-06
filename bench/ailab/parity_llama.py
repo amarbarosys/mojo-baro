@@ -7,15 +7,16 @@
                                                           its parsed tool call. Round 2+ bodies carry llama's own replies.
   burst   --url URL --units DIR --out DIR --kind llama|ours [--ids]   the same body bytes, one round at a time, all states of
                                                           the round at once (lockstep); records call, ids, http code.
+  fctl    --url URL --units DIR --out DIR                 forced control: llama --parallel 20, one-token argmax per position of the p1 ids.
   negctl  --url URL --units DIR --tmax T                  the non-200 counter's negative control (expects HTTP 400).
   forcejl --units DIR --src ref|DIR2 --out FILE           engine wire lines with "force" = those ids (one resident process).
-  compare --units DIR --ctl DIR --ours DIR --forced LOG [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
+  compare --units DIR --ctl DIR --ours DIR --forced LOG --fctl DIR [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
 
 Bar (docs/plan-ailab-server.md, frozen before any run), ONE metric on both sides: a unit's greedy agreement is the matching prefix
 of an arm's ids over llama --parallel 1's ids, divided by the length of llama's ids. Control = llama --parallel 20 vs --parallel 1,
 candidate = baro-serve N=20 vs llama --parallel 1. Pass: tool name equal on >= control count - 1; candidate mean >= control mean - 1 pp
 and candidate min >= control min - 3 pp. Teacher-forced agreement of llama's ids through our single-session engine is REPORTED (it
-answers a different question: per-position argmax, re-anchored after a flip), never a bar term. Greedy id equality is reported too.
+answers a different question: per-position argmax, re-anchored after a flip); since 2026-11-07 it IS a required bar term against the forced control (llama --parallel 20, same per-position metric), added after QUICK=2 and before the FULL run. Greedy id equality is reported too.
 (First version of this bar compared ours forced against a prefix control: two metrics, an early flip lowers the prefix, so the control
 sat lower and the bar was easier for us. Driver caught it before any run.)
 """
@@ -127,6 +128,38 @@ def cmd_burst(url, units, out, kind, ids):
         sys.exit(f"FAIL burst {kind}: {bad} requests not HTTP 200 (see {out}/*.json)")
 
 
+def cmd_fctl(url, units, out):
+    """Forced control (plan, added 2026-11-07): llama --parallel 20 scored at each position of llama --parallel 1's ids, the same
+    per-position metric as our teacher-forced agreement: /completion on prompt + ids[:i], one token, temperature 0, cache_prompt on;
+    agree when that token is ids[i]. One thread per unit (up to 20 at once = the slots), positions in order so the slot's cache hits."""
+    os.makedirs(out, exist_ok=True)
+    uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
+    errs = []
+
+    def one(u):
+        r = json.load(open(f"{units}/{u}.ref.json"))
+        ids, agree, flips = r["ref_ids"], 0, []
+        try:
+            for i in range(len(ids)):
+                j = post(url + "/completion", {"prompt": r["prompt_ids"] + ids[:i], "n_predict": 1, "temperature": 0, "top_k": 1,
+                                               "return_tokens": True, "cache_prompt": True})
+                tok = (j.get("tokens") or [None])[0]
+                if tok == ids[i]:
+                    agree += 1
+                elif len(flips) < 5:
+                    flips.append([i, ids[i], tok])
+        except Exception as e:
+            errs.append(f"{u}: {str(e)[:120]}")
+        json.dump({"agree": agree, "n": len(ids), "flips": flips}, open(f"{out}/{u}.json", "w"))
+    ts = [threading.Thread(target=one, args=(u,)) for u in uids]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    tot = [json.load(open(f"{out}/{u}.json")) for u in uids]
+    print(f"fctl: {len(uids)} units, {sum(t['n'] for t in tot)} positions, agree {sum(t['agree'] for t in tot)}, errors {len(errs)} {errs[:2]}")
+    if errs:
+        sys.exit("FAIL fctl: " + errs[0])
+
+
 def cmd_negctl(url, units, tmax):
     """Instrument self-check, no engine work: a body padded past tmax - 16000 prompt tokens must be answered 400
     exceed_context_size_error by baro-serve; a 200 means the non-200 counter cannot be trusted."""
@@ -168,7 +201,7 @@ def stats(x):
     return sum(x) / len(x), min(x)
 
 
-def cmd_compare(units, ctl, ours, forced, own, own1, full):
+def cmd_compare(units, ctl, ours, forced, own, own1, fctl, full):
     uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
     ref = {u: json.load(open(f"{units}/{u}.ref.json")) for u in uids}
     c = {u: json.load(open(f"{ctl}/{u}.json")) for u in uids}
@@ -181,13 +214,18 @@ def cmd_compare(units, ctl, ours, forced, own, own1, full):
     ctl_agree = [100.0 * pre(c[u]["ids"], ref[u]["ref_ids"]) / max(1, len(ref[u]["ref_ids"])) for u in uids]
     ours_agree = [100.0 * pre(o[u]["ids"], ref[u]["ref_ids"]) / max(1, len(ref[u]["ref_ids"])) for u in uids]
     fa = agreement(forced, len(uids))
-    (cm, cmin), (om, omin), (fm, fmin) = stats(ctl_agree), stats(ours_agree), stats(fa)
+    fc = []
+    for u in uids:
+        t = json.load(open(f"{fctl}/{u}.json"))
+        fc.append(100.0 * t["agree"] / max(1, t["n"]))
+    (cm, cmin), (om, omin), (fm, fmin), (fcm, fcmin) = stats(ctl_agree), stats(ours_agree), stats(fa), stats(fc)
     eq_text = sum(o[u]["ids"] == ref[u]["ref_ids"] for u in uids if o[u]["ids"])
     lines = [f"units {len(uids)} (states x rounds), rounds {sorted({int(u.split('-r')[1]) for u in uids})}",
              f"tool name equal: control {cn}/{len(uids)}, ours {on}/{len(uids)} (bar: ours >= control - {NAME_MARGIN}); name+args equal ours {oa}/{len(uids)}",
              f"greedy prefix match vs llama --parallel 1 ids: ours N=20 mean {om:.2f}% min {omin:.2f}%; control (llama --parallel 20) mean {cm:.2f}% min {cmin:.2f}%",
              f"bar: ours mean >= {cm - MEAN_MARGIN:.2f}%, min >= {cmin - MIN_MARGIN:.2f}%; whole-answer ids equal ours {eq_text}/{len(uids)} (reported)",
-             f"teacher-forced agreement of llama's ids through our single-session engine (REPORTED, not a bar term): mean {fm:.2f}% min {fmin:.2f}%"]
+             f"teacher-forced agreement of llama's ids, per position: ours (single-session engine) mean {fm:.2f}% min {fmin:.2f}%; control (llama --parallel 20, one-token argmax) mean {fcm:.2f}% min {fcmin:.2f}%",
+             f"bar (added 2026-11-07, required): forced mean >= {fcm - MEAN_MARGIN:.2f}%, min >= {fcmin - MIN_MARGIN:.2f}%, AND the prefix term"]
     if own:
         oc = agreement(own, len(uids))
         lines.append(f"instrument control: ours multi-session ids forced through the single-session engine: mean {sum(oc) / len(oc):.2f}% min {min(oc):.2f}% (reads 100% unless restore points differ)")
@@ -209,6 +247,10 @@ def cmd_compare(units, ctl, ours, forced, own, own1, full):
         bad.append(f"mean {om:.2f} < {cm - MEAN_MARGIN:.2f}")
     if omin < cmin - MIN_MARGIN:
         bad.append(f"min {omin:.2f} < {cmin - MIN_MARGIN:.2f}")
+    if fm < fcm - MEAN_MARGIN:
+        bad.append(f"forced mean {fm:.2f} < {fcm - MEAN_MARGIN:.2f}")
+    if fmin < fcmin - MIN_MARGIN:
+        bad.append(f"forced min {fmin:.2f} < {fcmin - MIN_MARGIN:.2f}")
     print("\n".join(lines))
     if bad:
         sys.exit("FAIL answer parity: " + "; ".join(bad))
@@ -232,12 +274,14 @@ def main():
         cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)))
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
+    elif cmd == "fctl":
+        cmd_fctl(opt["url"], opt["units"], opt["out"])
     elif cmd == "negctl":
         cmd_negctl(opt["url"], opt["units"], int(opt["tmax"]))
     elif cmd == "forcejl":
         cmd_forcejl(opt["units"], opt["src"], opt["out"])
     elif cmd == "compare":
-        cmd_compare(opt["units"], opt["ctl"], opt["ours"], opt["forced"], opt.get("own"), opt.get("own1"), bool(opt.get("full")))
+        cmd_compare(opt["units"], opt["ctl"], opt["ours"], opt["forced"], opt.get("own"), opt.get("own1"), opt["fctl"], bool(opt.get("full")))
     else:
         sys.exit(f"FAIL args: unknown command {cmd}")
 

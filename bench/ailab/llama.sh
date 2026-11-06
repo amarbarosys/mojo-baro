@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: bench/ailab/llama.sh up [--ngl N] [--parallel P] [--ctx C] [--port PORT] [--gguf PATH] [--extra "FLAGS"]
 #        bench/ailab/llama.sh down | status
-# One llama-server on the Ornith gguf, detached, killed by PID. State: .work/ailab/llama.env (URL= PORT= PID= ARM=).
+# One llama-server on the Ornith gguf, detached, killed by PID. State: .work/ailab/llama.env or $LLAMA_ENV (URL= PORT= PID= ARM=).
 # --ngl 0 (default) is the CPU server (--device none, no GPU backend touched): P1 template and tokenize checks.
 # --ngl > 0 only inside a `gpu-wait run` job (GPU_WAITING_ROOM_JOB set), else FAIL: the card is never taken bare.
 # The arm is read back from the running server (/props total_slots, n_ctx) and /proc/PID/cmdline, written to
@@ -9,7 +9,7 @@
 # GPU arm flags follow the multi-session report: -fa on, --kv-unified when parallel > 1, --jinja always.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-envf=.work/ailab/llama.env
+envf=${LLAMA_ENV:-.work/ailab/llama.env}  # LLAMA_ENV: a per-run state file, so two gates never share one (a `down` kills the PID in it)
 bin=${LLAMA:-/home/mario/Projects/imports/llama.cpp/build/bin/llama-server}
 mkdir -p .work/ailab
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
@@ -54,8 +54,8 @@ up)
   slots=$(printf '%s' "$props" | jq -r '.total_slots // "?"'); nctx=$(printf '%s' "$props" | jq -r '.default_generation_settings.n_ctx // "?"')
   if [ "$slots" != "$par" ]; then kill "$pid" 2>/dev/null || true; echo "FAIL up: read back total_slots=$slots, wanted --parallel $par"; exit 1; fi
   arm="llama-server pid=$pid port=$port ngl=$ngl parallel=$par total_slots=$slots n_ctx=$nctx gguf=$gguf sha=$(sha256sum "$gguf" | cut -c1-16) cmdline=$(tr '\0' ' ' < /proc/$pid/cmdline)"
-  printf '%s\n' "$arm" > .work/ailab/llama.arm
-  printf 'URL=http://127.0.0.1:%s\nPORT=%s\nPID=%s\nARM=.work/ailab/llama.arm\n' "$port" "$port" "$pid" > "$envf"
+  printf '%s\n' "$arm" > "${envf%.env}.arm"
+  printf 'URL=http://127.0.0.1:%s\nPORT=%s\nPID=%s\nARM=%s\n' "$port" "$port" "$pid" "${envf%.env}.arm" > "$envf"
   echo "$arm"
   ;;
 down)

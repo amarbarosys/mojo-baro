@@ -48,7 +48,7 @@ class H(BaseHTTPRequestHandler):
             self.send({"tokens": ids_of(d["content"])})
         elif self.path == "/completion":
             p = d["prompt"] if isinstance(d["prompt"], list) else ids_of(d["prompt"])
-            self.send({"tokens": [(x * 3) % 250 + 1 for x in p[:12]], "content": "stub"})
+            self.send({"tokens": [(x * 3) % 250 + 1 for x in p[:min(12, d.get("n_predict", 12))]], "content": "stub"})
         elif self.path == "/v1/chat/completions":
             n_tool = sum(1 for m in d["messages"] if m["role"] == "tool")
             name, args = ("state", {}) if n_tool == 0 else ("hold", {"action": "move_forward", "seconds": 2.0})
