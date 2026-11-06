@@ -16,6 +16,9 @@
 #   TMAX (24576) KV_POOL (default ceil(N*2700/TMAX), at least 3) VRAM_GB (22) TIMEOUT (job limit, default 3600 / soak 14400)
 #   ENGINE_EXTRA ("K=V K=V" more engine env on the ours arm, e.g. BARO_SEQS_TIME=1: an instrumented arm, named in arm.txt)
 #   MIN_HEADROOM (6000, serve.sh: prompt tokens TMAX must leave beside max_tokens 16000) STATES_DIR (step.py --states, negative controls)
+#   POOLS ("3 6": one ours arm per KV pool size, labelled ours-p3, ours-p6, in the same job) PROMPT_EST (4800: worst-case prompt tokens per cold
+#   session for the pool formula) MIN_CACHED (3500: every first-round request of the burst, and of the second warm ask, must restore at least
+#   this many cached tokens, else FAIL cached; 0 disables)
 #   ARMS ("ours llama") SOAK_N SOAK_STEPS STEP_STUB=1 (CPU dry run: stub engine + stub llama-server, no queue, no GPU)
 # Exit 0 = PASS; 1 = FAIL (named); the dry run prints the same verdict lines.
 set -euo pipefail
@@ -28,17 +31,21 @@ stub=${STEP_STUB:-}
 ns=${NS:-20 32 50}; steps=${STEPS:-5}; tmax=${TMAX:-24576}; arms=${ARMS:-ours llama}
 engine=${ENGINE:-.work/ailab/engine-seqs32s2}; engine64=${ENGINE64:-.work/ailab/engine-seqs64}; pack=${PACK:-.work/ailab/pack-kq}
 vramgb=${VRAM_GB:-22}
+if [ -n "${POOLS:-}" ]; then  # one ours arm per pool size
+  na=""; for a in $arms; do if [ "$a" = ours ]; then for pl in $POOLS; do na="$na ours-p$pl"; done; else na="$na $a"; fi; done; arms=${na# }
+fi
 if [ "$soak" = 1 ]; then ns=${SOAK_N:-50}; steps=${SOAK_STEPS:-200}; arms=ours; tl=${TIMEOUT:-14400}; else tl=${TIMEOUT:-3600}; fi
 GW=${GW:-$HOME/.local/bin/gpu-wait}
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ -z "$stub" ]; then
   mkdir -p "$out"
   exec "$GW" run --timeout "$tl" --vram "$vramgb" --label ailab-step -- env NS="$ns" STEPS="$steps" TMAX="$tmax" ARMS="$arms" \
     ENGINE="$engine" ENGINE64="$engine64" PACK="$pack" KV_POOL="${KV_POOL:-}" MAX_INFLIGHT="${MAX_INFLIGHT:-}" SOAK_N="${SOAK_N:-}" SOAK_STEPS="${SOAK_STEPS:-}" \
-    ENGINE_EXTRA="${ENGINE_EXTRA:-}" MIN_HEADROOM="${MIN_HEADROOM:-}" STATES_DIR="${STATES_DIR:-}" "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
+    ENGINE_EXTRA="${ENGINE_EXTRA:-}" POOLS="${POOLS:-}" PROMPT_EST="${PROMPT_EST:-}" MIN_CACHED="${MIN_CACHED:-}" MIN_HEADROOM="${MIN_HEADROOM:-}" STATES_DIR="${STATES_DIR:-}" "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
 fi
 mkdir -p "$out"
 if [ -n "$stub" ]; then
   export STUB_VRAM=${STUB_VRAM:-1200000000} FAKE_OUT=$PWD/$out/stub-req.jsonl LLAMA=$PWD/bench/stub-llama-server.py
+  export STUB_CACHED=${STUB_CACHED:-3569}
   engine=bench/stub-engine.py; engine64=bench/stub-engine.py; : > "$FAKE_OUT"; ngl=0
 else ngl=99; fi
 vram() { if [ -n "${STUB_VRAM:-}" ]; then echo "$STUB_VRAM"; else cat /sys/class/drm/card*/device/mem_info_vram_used | sort -n | tail -1; fi; }
@@ -72,10 +79,11 @@ trap cleanup EXIT
 # KV pool sizing from the P3 arm (cycle1/arm.txt: N=20, pool 3 x 20480, warm global 16,657 MiB over idle 1,265): engine MiB =
 # 6,896 (pack.bin) + 2,749 (fixed: MAX pool, scratch, prefill workspace) + 95.4 x N (SSM ring, 100 MB per slot) + P x TMAX x 65,536 B
 # (f32 KV, 8 attention layers). pack-fit models one sequence at 40,960 B/token, which is not what the engine measured; this is.
-# P = min(ceil(N x 2700 / TMAX) [prompt tail + 512 reserve + decode, shared prefix excluded], what fits in card - idle - 512 MiB), at least 2.
+# P = min(ceil(N x (PROMPT_EST + 512) / TMAX) [worst case: nothing shared, 20 cold 4.1K-token prompts needed 20 x 32 = 640 pages > 576 and 4 x 429],
+# what fits in card - idle - 512 MiB), at least 2.
 pool_for() {
   local want cap total avail
-  want=$(( ($1 * 2700 + tmax - 1) / tmax ))
+  want=$(( ($1 * (${PROMPT_EST:-4800} + 512) + tmax - 1) / tmax ))
   if [ -n "${STUB_VRAM:-}" ]; then total=25165824000; else total=$(cat /sys/class/drm/card*/device/mem_info_vram_total | sort -n | tail -1); fi
   avail=$(( total / 1048576 - $(vram) / 1048576 - 512 - 6896 - 2749 - 954 * $1 / 10 ))
   cap=$(( avail * 1048576 / (tmax * 65536) ))
@@ -85,30 +93,40 @@ pool_for() {
   echo "pool N=$1 TMAX=$tmax: want $want, card fits $cap, using $p; predicted warm global $(( $(vram) / 1048576 + 6896 + 2749 + 954 * $1 / 10 + p * tmax * 65536 / 1048576 )) MiB of $(( total / 1048576 ))" >&2
   echo "$p"
 }
-run_arm() {  # arm n index
-  local arm=$1 n=$2 e d=$out/$1-n$2 port
+run_arm() {  # label n   (label = ours | ours-pP | llama)
+  local label=$1 n=$2 arm pool="" e d=$out/$1-n$2 port minc=${MIN_CACHED:-3500} xc=()
+  arm=${label%%-p*}; case $label in *-p*) pool=${label##*-p} ;; esac
   mkdir -p "$d"
   e=$engine; if [ "$n" -gt 32 ]; then e=$engine64; fi
   if [ "$arm" = ours ]; then
     port=$(( 18600 + n ))
     cur="ours:$d"
-    bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$(pool_for "$n")" TMAX="$tmax" PORT="$port" MIN_HEADROOM="${MIN_HEADROOM:-6000}" \
-      HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT} ${ENGINE_EXTRA:-}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$arm-n$n" "serve.sh up, see $d/up.log"; }
+    [ -n "$pool" ] || pool=$(pool_for "$n")
+    bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$pool" TMAX="$tmax" PORT="$port" MIN_HEADROOM="${MIN_HEADROOM:-6000}" \
+      HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT} ${ENGINE_EXTRA:-}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$label-n$n" "serve.sh up, see $d/up.log"; }
     cp "$d/arm.txt" "$d/arm-server.txt"
     url=$(sed -n 's/^URL=//p' "$d/serve.env"); epid=$(sed -n 's/^ENGINE_PID=//p' "$d/serve.env")
+    # warm through the runner itself (two asks, states from the far end of the set): serve.sh's warm body is a stand-in for the lifecycle check; the
+    # prefix checkpoint the burst needs is the one the runner's own requests leave. Ask 2 must already restore the shared system+tools block.
+    [ "$minc" = 0 ] || xc=(--expect-cached "$minc")
+    python3 -I bench/ailab/step.py "$url" 1 2 "$d/warm" --offset 100 ${xc[@]+"${xc[@]}"} ${xc[@]+--expect-from-step 1} ${STATES_DIR:+--states "$STATES_DIR"} > "$d/warm.log" 2>&1 \
+      || { tail -3 "$d/warm.log"; fail "$label-n$n" "warm through the runner, see $d/warm.log"; }
+    [ "$minc" = 0 ] || xc=(--expect-cached "$minc" --expect-from-step 0)
   else
     cur="llama:"
-    ctx=$(( n * 4096 )); if [ "$ctx" -lt 65536 ]; then ctx=65536; fi
+    ctx=$(( n * 8192 ))
     bench/ailab/llama.sh up --ngl "$ngl" --parallel "$n" --ctx "$ctx" --port $(( 18700 + n )) > "$d/up.log" 2>&1 \
-      || { tail -3 "$d/up.log"; fail "$arm-n$n" "llama.sh up, see $d/up.log"; }
+      || { tail -3 "$d/up.log"; fail "$label-n$n" "llama.sh up, see $d/up.log"; }
     cp .work/ailab/llama.arm "$d/arm-server.txt"
+    nctx=$(sed -n 's/.*n_ctx=\([0-9]*\).*/\1/p' "$d/arm-server.txt")
+    [ "${nctx:-0}" -ge $(( n * (${PROMPT_EST:-4800} + 1024) )) ] || fail "$label-n$n" "llama n_ctx ${nctx:-?} < N x (prompt + 1024) = $(( n * (${PROMPT_EST:-4800} + 1024) )): 'Context size has been exceeded' 500s"
     url=$(sed -n 's/^URL=//p' .work/ailab/llama.env); epid=$(sed -n 's/^PID=//p' .work/ailab/llama.env)
   fi
-  echo "arm $arm n=$n: $(head -c 300 "$d/arm-server.txt" | tr '\n' '|')" >> "$out/arm.txt"
-  python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" --pid "$epid" ${STATES_DIR:+--states "$STATES_DIR"} > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$arm-n$n" "step.py, see $d/step.log"; }
-  tail -1 "$d/step.log" | tee "$d/summary.txt"
+  echo "arm $label n=$n pool=${pool:-none}: $(head -c 300 "$d/arm-server.txt" | tr '\n' '|')" >> "$out/arm.txt"
+  python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" --pid "$epid" ${xc[@]+"${xc[@]}"} ${STATES_DIR:+--states "$STATES_DIR"} > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$label-n$n" "step.py, see $d/step.log"; }
+  grep -E '^N=' "$d/step.log" | tail -1 | tee "$d/summary.txt"
   if [ "$arm" = ours ]; then
-    bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; fail "$arm-n$n" "serve.sh down"; }
+    bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; fail "$label-n$n" "serve.sh down"; }
     cat "$d/down.log"
     grep 'seqs time:' "$d/serve.log" | tail -1 > "$d/seqs-time.txt" || :
     [ ! -s "$d/seqs-time.txt" ] || echo "engine timers (cumulative, BARO_SEQS_TIME): $(cut -c1-300 "$d/seqs-time.txt")"

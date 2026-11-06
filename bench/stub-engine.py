@@ -31,7 +31,7 @@ for line in sys.stdin:
         rid = json.loads(line).get("id", 0)
     except ValueError:
         rid = 0
-    print(json.dumps({"id": rid, "done": True, "n": 0, "prefill_s": 0.0, "decode_s": 0.0, "tok_s": 0.0}), flush=True)
+    print(json.dumps({"id": rid, "done": True, "n": 0, "prefill_s": 0.0, "decode_s": 0.0, "tok_s": 0.0, "cached": int(os.environ.get("STUB_CACHED", "0"))}), flush=True)
 if os.environ.get("STUB_STUCK"):  # an engine that ignores stdin EOF (mid-decode hang): only PDEATHSIG or a kill ends it
     import time
     time.sleep(600)

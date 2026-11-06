@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """P5/P6 oracle driver: N bodies per step through street-sim's own ask_openai, real HTTP to one server.
 
-  bench/ailab/step.py URL N STEPS OUT [--states DIR] [--warm K] [--model NAME] [--pid ENGINE_PID]
+  bench/ailab/step.py URL N STEPS OUT [--states DIR] [--warm K] [--model NAME] [--pid ENGINE_PID] [--offset K] [--expect-cached C [--expect-from-step S]]
 
-Each step starts N threads at once (lockstep, as ailab_run.py does); body b of step s takes state (s*N + b) % len(states)
+Each step starts N threads at once (lockstep, as ailab_run.py does); body b of step s takes state (K + s*N + b) % len(states), K = --offset (0)
 from bench/ailab/states-tp (a fresh state per body per step), builds its prompt with the runner's own `ask`, and runs the
 runner's `ask_openai` unmodified (street-sim imported read-only through capture.py). Two seams only: the game bridge is
 capture.install_bridge (canned replies, no socket) and urllib.request.urlopen is wrapped so every POST (a) gets its
@@ -14,7 +14,7 @@ Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_t
 rounds.tsv (per round of the tool loop: mean secs, prefill_s, decode_s, tokens), asks.tsv (step body state rounds secs
 err), steps.tsv (step wall_s asks posts errors warm sum_prefill_s sum_decode_s), vram.tsv (step engine_vram_bytes global_used_bytes; engine = sum of the drm-client VRAM in /proc/PID/fdinfo), summary.txt (one line, also printed).
 The first --warm steps run but are left out of the summary. Env STUB_VRAM replaces the sysfs VRAM read (CPU dry runs), STUB_VRAM_GROW adds that many bytes per step.
-Exit 0 = ran every step; the verdict (errors, 429, p95) belongs to the caller (step.sh).
+Exit 3 = --expect-cached failed (first-round requests from step S restored fewer than C cached tokens). Exit 0 = ran every step; the verdict (errors, 429, p95) belongs to the caller (step.sh).
 """
 import glob, io, json, os, sys, threading, time, urllib.error, urllib.request
 
@@ -109,7 +109,7 @@ def main():
     if len(a) < 4:
         sys.exit(__doc__)
     url, n, steps, out = a[0].rstrip("/"), int(a[1]), int(a[2]), a[3]
-    sd, warm, model, pid = f"{HERE}/states-tp", 0, "local", 0
+    sd, warm, model, pid, exp_cached, exp_from, off = f"{HERE}/states-tp", 0, "local", 0, 0, 0, 0
     i = 4
     while i < len(a):
         if a[i] == "--states":
@@ -120,6 +120,12 @@ def main():
             model, i = a[i + 1], i + 2
         elif a[i] == "--pid":
             pid, i = int(a[i + 1]), i + 2
+        elif a[i] == "--offset":
+            off, i = int(a[i + 1]), i + 2
+        elif a[i] == "--expect-cached":
+            exp_cached, i = int(a[i + 1]), i + 2
+        elif a[i] == "--expect-from-step":
+            exp_from, i = int(a[i + 1]), i + 2
         else:
             sys.exit(f"FAIL args: unknown {a[i]}")
     items = C.load_states(sd)
@@ -134,7 +140,7 @@ def main():
         res = [None] * n
 
         def body(b):
-            item = items[(s * n + b) % len(items)]
+            item = items[(off + s * n + b) % len(items)]
             sid, name, back, st, diary = item
             k = int(sid[1:])
             state = C.runner_state(k, st, diary)
@@ -187,6 +193,13 @@ def main():
             f"completion_tok_mean={sum(p[7] for p in pk) / max(1, len(pk)):.1f}")
     open(f"{out}/summary.txt", "w").write(summ + "\n")
     print(summ)
+    if exp_cached:  # the shared system+tools prefix must be restored from a checkpoint, not prefilled again: a cold burst overflows the KV pool
+        low = [p for p in posts if p[0] >= exp_from and p[3] == 1 and p[4] == 200 and p[10] < exp_cached]
+        if low:
+            print(f"FAIL cached: {len(low)} of {len([p for p in posts if p[0] >= exp_from and p[3] == 1])} first-round requests from step {exp_from} restored fewer than {exp_cached} tokens "
+                  f"(cached {sorted(p[10] for p in low)[:8]}); the shared prefix checkpoint is missing", flush=True)
+            sys.exit(3)
+        print(f"cached ok: every first-round request from step {exp_from} restored >= {exp_cached} tokens")
 
 
 if __name__ == "__main__":
