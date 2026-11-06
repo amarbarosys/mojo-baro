@@ -92,6 +92,9 @@ the target row is not moved after it.
 ## Runner notes for wQQ:p1 (street-sim side, no edit here)
 
 - Keep `--max-inflight` >= bodies: on any HTTP error `ask_openai` re-asks WITHOUT tools.
+- `ask_openai` sends no `temperature`: llama-server then samples at its default 0.8, baro-serve decodes greedy.
+  The same cast gives different behaviour per backend. For clones, set `temperature` (and a per-body `seed`, so a
+  run can be replayed) in the body; baro-serve samples per row in multi-session mode.
 - 102 of 104 llama.cpp answers called `state` although the state is in the prompt: one round per ask is spent
   reading what the prompt already holds.
 - Wall time of the run: the runner sleeps `step_seconds` of wall time per step. If a game day is 17,280 steps
