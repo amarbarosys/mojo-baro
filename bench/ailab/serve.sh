@@ -156,7 +156,9 @@ up)
   h_tmax=$(jq -r .limits.tmax <<<"$health"); h_spec=$(jq -r .limits.spec_k <<<"$health")
   {
     echo "date=$(date -Is) commit=$(git rev-parse --short HEAD) label=ailab-serve job=$job queue=$queue"
-    echo "server=$server sha=$(sha256sum "$server" | cut -c1-16) engine=$eexe sha=$esha engine_pid=$epid"
+    stale=$(find serve/src serve/Cargo.toml serve/Cargo.lock -type f -newer "$server" | tr '\n' ' ')
+    echo "server=$server sha=$(sha256sum "$server" | cut -c1-16) built=$(date -r "$server" -Is) head=$(git rev-parse --short HEAD) src_newer_than_binary='${stale:-none}'"
+    echo "engine=$eexe sha=$esha engine_pid=$epid"
     echo "pack=$(jq -r .pack <<<"$health") identity_sha=$(sha256sum "$pack/identity.json" | cut -c1-16) index_sha=$(sha256sum "$pack/index.txt" 2> /dev/null | cut -c1-16)"
     echo "want: N=$n kv_pool=$kvp tmax=$tmax max_inflight=$mi spec=0 extra='$extra'"
     echo "engine_environ: BARO_SEQS=$e_seqs BARO_TMAX=$e_tmax BARO_SPEC=$e_spec BARO_KV_POOL=$e_pool BARO_KV_SHARE=$e_share BARO_KVQ=${e_kvq:-f32(unset)}"

@@ -53,7 +53,7 @@ done
   echo "date=$(date -Is) commit=$(git rev-parse --short HEAD) dirty='$(git status --short -- serve bench | tr '\n' ' ')'"
   echo "mode=$([ "$soak" = 1 ] && echo soak || echo step) stub=${stub:-0} ns='$ns' steps=$steps tmax=$tmax arms='$arms' ngl=$ngl job=${GPU_WAITING_ROOM_JOB:-none}"
   echo "scripts: step.sh $(sha256sum bench/ailab/step.sh | cut -c1-12) step.py $(sha256sum bench/ailab/step.py | cut -c1-12) serve.sh $(sha256sum bench/ailab/serve.sh | cut -c1-12)"
-  echo "server sha=$(sha256sum serve/target/release/baro-serve | cut -c1-16) pack_identity=$(sha256sum "$pack/identity.json" | cut -c1-16)"
+  echo "server sha=$(sha256sum serve/target/release/baro-serve | cut -c1-16) built=$(date -r serve/target/release/baro-serve -Is) src_newer_than_binary='$(find serve/src serve/Cargo.toml serve/Cargo.lock -type f -newer serve/target/release/baro-serve | tr '\n' ' ')' pack_identity=$(sha256sum "$pack/identity.json" | cut -c1-16)"
   echo "power_cap_uw=$(cat /sys/class/drm/card*/device/hwmon/hwmon*/power1_cap 2> /dev/null | head -1 || echo n/a) vram_idle_mib=$(( $(vram) / 1048576 ))"
 } | tee "$out/arm.txt"
 cur=""   # "ours:DIR" or "llama:" of the arm that is up
