@@ -23,6 +23,7 @@ from registry import *
 
 
 from window import *
+from rows import step_rows
 from harness import *
 from prefix import *
 from moe_pack import parse_moe_index, resolve_plain
@@ -1054,7 +1055,7 @@ def drain_stdin(mut pending: List[String]) raises:
 
 def pair_admit(
     ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, line: String, slot: Int, tmax: Int,
-    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int],
+    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], lazy: Bool = False,
 ) raises -> Optional[PairSeq]:
     var req_id = 0
     var prompt = List[Int]()
@@ -1090,8 +1091,14 @@ def pair_admit(
     var ckpt_idx = chain.lookup(prompt, len(prompt))
     var cached = chain.pos_of(ckpt_idx)
     chain.touch(ckpt_idx)
-    var need = min(bufs.tpages, ceildiv(len(prompt) + req_n + KMAX + 1, KVPAGE))
-    chain.map_pages(ctx, ckpt_idx, cached, need, bufs.kc_d, bufs.vc_d, bufs.kvtab_h, bufs.kvtab_d, bufs.tpages, slot)
+    # lazy (BARO_SEQS > 2): pages for the prompt now, the rest one page at a time as it decodes.
+    var need = min(bufs.tpages, ceildiv(len(prompt) + (1 if lazy else req_n) + KMAX + 1, KVPAGE))
+    try:
+        chain.map_pages(ctx, ckpt_idx, cached, need, bufs.kc_d, bufs.vc_d, bufs.kvtab_h, bufs.kvtab_d, bufs.tpages, slot)
+    except e:
+        chain.lives[slot] = List[Int32]()
+        print(err_line(req_id, "kv pool full: " + String(e)))
+        return None
     var t_restore = perf_counter_ns()
     if ckpt_idx >= 0:
         chain.restore(ctx, view.convstate_d, view.sstate_d, 0, ckpt_idx)
@@ -1304,6 +1311,126 @@ def serve_pair(
             var pos_before = active[0].st.pos
             step_window(ctx, active[0].view, active[0].cfg, active[0].st)
             pair_after_step(ctx, active[0], chain, pos_before, ckpt_cap, toks_h, tmax)
+        var ai = len(active) - 1
+        while ai >= 0:
+            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+                pair_finish(ctx, active[ai], chain, bufs)
+                _ = active.pop(ai)
+            ai -= 1
+
+
+def serve_seqs(
+    ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, mut pending: List[String], tmax: Int,
+    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int,
+) raises:
+    # BARO_SEQS=N > 2 on a dense pack (docs/design/multi-session-serve.md): N requests in flight,
+    # one slot each (own conv/SSM ring, own page list; prefix pages shared read-only through the
+    # checkpoint chain). Each loop: admit into free slots, one prefill step for the oldest
+    # prefilling request, then one decode step for every decoding request. A request's ids do
+    # not depend on N: every step is that slot's own m = 1 step_window.
+    var trace = getenv("BARO_PAIR_TRACE", "0") == "1"
+    var rows_on = getenv("BARO_SEQS_ROWS", "1") == "1"
+    print("seqs: rows step", rows_on, " group", MROWS)
+    var active = List[PairSeq]()
+    var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
+    ctx.synchronize()
+    var eof = False
+    while not eof or len(active) > 0:
+        if len(active) == 0 and len(pending) == 0 and not eof:
+            var line_in = read_line(0)
+            if not line_in:
+                eof = True
+            else:
+                pending.append(line_in.value())
+        elif not eof:
+            drain_stdin(pending)
+        var keep = List[String]()
+        for li in range(len(pending)):
+            var line = pending[li].copy()
+            var ck = json_key(line, "cancel")
+            var cid = 0
+            if ck >= 0 and json_int(line, ck, cid):
+                for ai in range(len(active)):
+                    if active[ai].id == cid:
+                        active[ai].cancelled = True
+                continue
+            if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
+                print(err_line(0, "BARO_SEQS>2: control line not served in multi-sequence mode"))
+                continue
+            if len(active) < nseq:
+                var used = List[Bool](length=nseq, fill=False)
+                for ai in range(len(active)):
+                    used[active[ai].slot] = True
+                var slot = 0
+                while used[slot]:
+                    slot += 1
+                var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, lazy=True)
+                if adm:
+                    active.append(adm.take())
+                    print("seqs: admitted id", active[len(active) - 1].id, "slot", slot, "in flight", len(active))
+            else:
+                keep.append(line^)
+        pending = keep^
+        if len(active) == 0:
+            continue
+        var pf = -1
+        for ai in range(len(active)):
+            if active[ai].st.pos + 1 < active[ai].cfg.n_prompt and pf < 0:
+                pf = ai
+        if pf >= 0:
+            var pos_before = active[pf].st.pos
+            if len(active[pf].ckpt_hints) > 0 and active[pf].st.pos < active[pf].pf_rows:
+                var step_cfg = active[pf].cfg.copy()
+                step_cfg.pf_chunk = min(step_cfg.pf_chunk, next_ckpt_stop(active[pf].ckpt_hints, active[pf].st.pos, active[pf].pf_rows) - active[pf].st.pos)
+                step_window(ctx, active[pf].view, step_cfg, active[pf].st)
+            else:
+                step_window(ctx, active[pf].view, active[pf].cfg, active[pf].st)
+            if trace:
+                ctx.synchronize()
+                print("seqs trace: pf step id", active[pf].id, " slot", active[pf].slot, " pos", pos_before, "->", active[pf].st.pos, " in flight", len(active))
+            pair_after_step(ctx, active[pf], chain, pos_before, ckpt_cap, toks_h, tmax)
+        var dec = List[Int]()
+        for ai in range(len(active)):
+            if ai == pf or active[ai].st.pos + 1 < active[ai].cfg.n_prompt:
+                continue
+            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+                continue
+            try:
+                chain.grow(ctx, active[ai].slot, min(bufs.tpages, ceildiv(active[ai].st.pos + 2, KVPAGE)), bufs.kvtab_h, bufs.kvtab_d, bufs.tpages)
+            except e:
+                print(err_line(active[ai].id, "kv pool exhausted at pos " + String(active[ai].st.pos) + ": " + String(e)))
+                active[ai].cancelled = True
+                continue
+            dec.append(ai)
+        if not rows_on:
+            for di in range(len(dec)):
+                var ai = dec[di]
+                var pos_before = active[ai].st.pos
+                step_window(ctx, active[ai].view, active[ai].cfg, active[ai].st)
+                active[ai].pair_steps += 1
+                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax)
+        var g0 = 0
+        while rows_on and g0 < len(dec):
+            var g1 = min(len(dec), g0 + MROWS)
+            var views = List[WindowBufs]()
+            var poss = List[Int]()
+            var rings = List[Int]()
+            var ids = List[Int]()
+            for di in range(g0, g1):
+                views.append(active[dec[di]].view.copy())
+                poss.append(active[dec[di]].st.pos)
+                rings.append(active[dec[di]].st.ring)
+                ids.append(active[dec[di]].id)
+            step_rows(ctx, bufs, views, poss, rings, ids, proto_cfg.att_split)
+            for di in range(g0, g1):
+                var ai = dec[di]
+                var pos_before = active[ai].st.pos
+                active[ai].st.ring = (active[ai].st.ring + 1) % SLOTS
+                active[ai].st.pos_prev = pos_before
+                active[ai].st.pos = pos_before + 1
+                active[ai].pair_steps += 1
+                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax)
+            g0 = g1
         var ai = len(active) - 1
         while ai >= 0:
             if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
@@ -1570,8 +1697,8 @@ def main() raises:
         ckpt_cap = 1
     var chain = Chain(ctx, ckpt_cap, packdir)
     if atol(getenv("BARO_KV_SHARE", "0")) > 0:
-        if SEQ_CAP > 2:
-            raise Error("BARO_KV_SHARE pages slots 0-1 over the whole pool: build with -D BARO_SEQ_CAP=1 or 2")
+        if SEQ_CAP > 2 and atol(getenv("BARO_SEQS", "1")) <= 2:
+            raise Error("BARO_KV_SHARE pages slots 0-1 over the whole pool: build with -D BARO_SEQ_CAP=1 or 2 (or serve BARO_SEQS>2)")
         chain.npages = kv_pool_seqs() * bufs.tpages
         chain.share_reset(ctx, bufs.kvtab_h, bufs.kvtab_d, bufs.tpages)
     print("BARO_KV_SHARE: pages", chain.npages)
@@ -1614,6 +1741,13 @@ def main() raises:
             raise Error("BARO_SEQS=2 needs -D BARO_SEQ_CAP=2, BARO_KV_SHARE>0, the MoE profile and BARO_MEGA=1")
         var proto_cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=False, spec_dbg=spec_dbg, expert_trace=False, serve=True, req_id=0, prof=False, pf2=False, pf3=False, pf4=False, dump=False, dump4=False, dump_layer=0, mega=mega, att_split=att_split, mega_win=False, dot3=dot3, pf_chunk=pf_chunk, pf_rows=0, pf_tail=0, n_total=0, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=0, sample=default_sample_params(), dump_pen=False, mrope=False, inject=False)
         serve_pair(ctx, bufs, chain, pending, tmax, pf_on, pf_min, proto_cfg, force_env, ckpt_cap)
+        return
+    if serve and seqs_mode > 2:
+        if seqs_mode > SEQ_CAP or chain.npages == 0 or IS_MOE:
+            raise Error("BARO_SEQS=N>2 needs a dense pack, -D BARO_SEQ_CAP>=N and BARO_KV_SHARE>0 (pool: BARO_KV_POOL)")
+        var proto_cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=False, spec_dbg=spec_dbg, expert_trace=False, serve=True, req_id=0, prof=False, pf2=False, pf3=False, pf4=False, dump=False, dump4=False, dump_layer=0, mega=False, att_split=att_split, mega_win=False, dot3=dot3, pf_chunk=pf_chunk, pf_rows=0, pf_tail=0, n_total=0, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=0, sample=default_sample_params(), dump_pen=False, mrope=False, inject=False)
+        print("seqs: N", seqs_mode, " slots", SEQ_CAP, " kv pages", chain.npages, " mega False spec False")
+        serve_seqs(ctx, bufs, chain, pending, tmax, pf_on, pf_min, proto_cfg, force_env, ckpt_cap, seqs_mode)
         return
 
     # --- request loop: one prompt from the file (BARO_SERVE=0, then exit) or

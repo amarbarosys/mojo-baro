@@ -92,6 +92,12 @@ struct Opts {
     /// processes, each with its own `--engine-env`. `KEY=` (empty value)
     /// unsets KEY.
     engine_env: Vec<(String, String)>,
+    /// `--parallel N` (N > 1): N requests decode at once in one engine (`BARO_SEQS=N`,
+    /// docs/design/multi-session-serve.md); the engine must be built `-D BARO_SEQ_CAP>=N`.
+    parallel: usize,
+    /// `--kv-pool P`: KV pool of P x TMAX tokens shared by the N sessions (`BARO_KV_POOL`);
+    /// a request whose prompt pages do not fit is refused with 429.
+    kv_pool: Option<u32>,
     /// `--warm`: prefill the chat template's own prefix once before serving
     /// (`warm`), so the first request restores it instead of prefilling it.
     warm: bool,
@@ -115,6 +121,8 @@ fn parse_opts() -> Result<Opts, String> {
         port: 8080,
         audio_only: false,
         engine_env: Vec::new(),
+        parallel: 1,
+        kv_pool: None,
         warm: false,
         warm_tools: None,
         warm_save: None,
@@ -130,6 +138,8 @@ fn parse_opts() -> Result<Opts, String> {
             "--host" => o.host = val("--host")?,
             "--port" => o.port = val("--port")?.parse().map_err(|e| format!("--port: {e}"))?,
             "--audio-only" => o.audio_only = true,
+            "--parallel" => o.parallel = val("--parallel")?.parse().map_err(|e| format!("--parallel: {e}"))?,
+            "--kv-pool" => o.kv_pool = Some(val("--kv-pool")?.parse().map_err(|e| format!("--kv-pool: {e}"))?),
             "--warm" => o.warm = true,
             "--warm-tools" => {
                 o.warm = true;
@@ -148,7 +158,7 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]...");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -173,7 +183,7 @@ async fn main() {
         }
     }
 
-    let opts = match parse_opts() {
+    let mut opts = match parse_opts() {
         Ok(o) => o,
         Err(e) => {
             eprintln!("baro-serve: {e}");
@@ -199,6 +209,17 @@ async fn main() {
         eprintln!("tokenizer: none ({} missing); text endpoints disabled", tok_path.display());
         None
     };
+    if opts.parallel > 1 {
+        let set = |k: &str| opts.engine_env.iter().any(|(e, _)| e == k);
+        let mut add = vec![("BARO_SEQS".to_string(), opts.parallel.to_string())];
+        if !set("BARO_KV_SHARE") {
+            add.push(("BARO_KV_SHARE".into(), "1".into()));
+        }
+        if let Some(p) = opts.kv_pool {
+            add.push(("BARO_KV_POOL".into(), p.to_string()));
+        }
+        opts.engine_env.extend(add);
+    }
     let pool_size = std::env::var("BARO_POOL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);
     let engine = if opts.audio_only {
         eprintln!("audio-only: no LLM engine spawned, no pack loaded");
@@ -616,7 +637,7 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
             g.prompt.clone(), n, g.spec, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
             g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(),
         )
-        .map_err(|e| ApiError::Plain(StatusCode::SERVICE_UNAVAILABLE, e))
+        .map_err(|e| ApiError::Plain(if e.starts_with("queue full") { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::SERVICE_UNAVAILABLE }, e))
 }
 
 /// `--warm`: one request whose prompt is the chat template around a
@@ -807,6 +828,9 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             // was "rejected before any GPU work" -- true exactly when no Tok
             // arrived first, which is the client-error (400) case; an error
             // after generation started is a mid-request engine failure (502).
+            Event::Error(e) if acc.tokens.is_empty() && e.starts_with("kv pool full") => {
+                return Err(ApiError::Plain(StatusCode::TOO_MANY_REQUESTS, format!("engine: {e}")))
+            }
             Event::Error(e) if acc.tokens.is_empty() => return Err(ApiError::Plain(StatusCode::BAD_REQUEST, format!("engine: {e}"))),
             Event::Error(e) => return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, format!("engine: {e}"))),
             // Latent fork/resume confirmation - ignore for regular completion
