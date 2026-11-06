@@ -4,15 +4,24 @@
 # gets state ((r*N + b) % 20) + 1 from bench/ailab/states/) and waits for all N before the next round.
 # Writes OUTDIR/r<round>-b<body>.json (response), OUTDIR/lat.tsv (round body state http_code seconds completion_tokens),
 # OUTDIR/summary.txt (N, requests, wall s, aggregate completion tok/s, p50/p95 latency s, errors).
+# Env: STATE_DIR (bench/ailab/states), STATES ("1 2 ... 20") = the state order (request i gets STATES[i % len]); SAMPLE ("T TOP_K SEED") turns
+# every request into a sampled one (default: the states' own temperature 0).
 # Exit 0 = every request HTTP 200 with a choice; 1 = any failure (named on stdout).
 set -euo pipefail
 [ $# -eq 4 ] || { echo "FAIL usage: load.sh URL N ROUNDS OUTDIR"; exit 1; }
 url=$1; n=$2; rounds=$3; out=$4
 here=$(cd "$(dirname "$0")" && pwd)
+read -r -a order <<<"${STATES:-$(seq -s ' ' 1 20)}"
+sample=${SAMPLE:-}
 mkdir -p "$out"; : > "$out/lat.tsv"
 one() {  # round body
   local r=$1 b=$2 s f t0 t1 code
-  s=$(( (r * n + b) % 20 + 1 )); f=$(printf '%s/states/s%02d.json' "$here" "$s")
+  s=${order[$(( (r * n + b) % ${#order[@]} ))]}; f=$(printf '%s/s%02d.json' "${STATE_DIR:-$here/states}" "$s")
+  if [ -n "$sample" ]; then
+    read -r st sk ss <<<"$sample"
+    jq --argjson t "$st" --argjson k "$sk" --argjson sd "$ss" '.temperature = $t | .top_k = $k | .seed = $sd' "$f" > "$out/body-r$r-b$b.json"
+    f=$out/body-r$r-b$b.json
+  fi
   t0=$(date +%s.%N)
   code=$(curl -s -o "$out/r$r-b$b.json" -w '%{http_code}' -H 'content-type: application/json' --data-binary @"$f" \
     --max-time 900 "$url/v1/chat/completions" || echo 000)

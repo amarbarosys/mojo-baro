@@ -5,7 +5,8 @@
 #   baro  = baro-serve + ENGINE + PACK (BARO_TMAX 20480: prompt ~1.8K + max_tokens 16000), one server for every N
 #   llama = llama-server --parallel N on the same GGUF, restarted per N
 # Env: ARMS ("baro llama"), NS ("1 4 16 32"), ENGINE, PACK, GGUF, LLAMA, BARO_ENV (extra K=V for the engine),
-#      BARO_ARGS (extra baro-serve flags, e.g. "--parallel 16 --kv-pool 2").
+#      BARO_ARGS (extra baro-serve flags, e.g. "--parallel 16 --kv-pool 2"), ROUNDS1 (rounds at N=1, default 20);
+#      load.sh reads STATES and SAMPLE from the environment.
 # Writes OUTDIR/arm.txt (identity + read-back), OUTDIR/<arm>-n<N>/ (load.sh output), OUTDIR/table.tsv.
 # Exit 0 all arms ran clean, 1 any failure (FAIL <step>: <reason>).
 set -euo pipefail
@@ -19,7 +20,7 @@ llama=${LLAMA:-$HOME/llama.cpp/build/bin/llama-server}
 server=serve/target/release/baro-serve
 port=18431
 vram() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | sort -n | tail -1; }
-rounds() { case $1 in 1) echo 20 ;; 4) echo 5 ;; *) echo $(( (32 + $1 - 1) / $1 )) ;; esac; }
+rounds() { case $1 in 1) echo "${ROUNDS1:-20}" ;; 4) echo 5 ;; *) echo $(( (32 + $1 - 1) / $1 )) ;; esac; }
 pid=""
 stop() { [ -z "$pid" ] && return 0; kill -- -"$pid" 2>/dev/null || true
   for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -57,7 +58,7 @@ for arm in $arms; do
     echo "baro health=$(jq -c .limits <<<"$h")" >> "$out/arm.txt"
     grep -E "(BARO_TMAX|BARO_MEGA|BARO_KVQ|BARO_SPEC|BARO_SEQS|BARO_KV_SHARE|seqs: N)|kv dtype|mega:" "$log" | head -16 | sed 's/^/baro log: /' >> "$out/arm.txt" || true
     [ "$(jq -r .limits.tmax <<<"$h")" -ge 20480 ] || { echo "FAIL arm: baro tmax $(jq -r .limits.tmax <<<"$h") < 20480 (prompt + max_tokens 16000)"; exit 1; }
-    bench/ailab/load.sh "http://127.0.0.1:$port" 1 1 "$out/baro-warm" > /dev/null
+    STATE_DIR="$PWD/bench/ailab/states" STATES=1 SAMPLE= bench/ailab/load.sh "http://127.0.0.1:$port" 1 1 "$out/baro-warm" > /dev/null
     for n in $ns; do bench/ailab/load.sh "http://127.0.0.1:$port" "$n" "$(rounds "$n")" "$out/baro-n$n"; row baro "$n" "$out/baro-n$n"; done
     ! grep -q "NOT-RESIDENT" "$log" || { echo "FAIL fail-word: NOT-RESIDENT in $log"; exit 1; }
     echo "baro vram_loaded=$(vram)" >> "$out/arm.txt"
@@ -72,7 +73,7 @@ for arm in $arms; do
         -c 65536 $kvu --parallel "$n" --host 127.0.0.1 --port "$port" > "$log" 2>&1 & pid=$!
       up "$log"
       echo "llama n=$n $kvu read-back: $(grep -m3 -E "n_slots|n_ctx_seq|kv_unified" "$log" | tr '\n' ' ' | cut -c1-300)" >> "$out/arm.txt"
-      bench/ailab/load.sh "http://127.0.0.1:$port" 1 1 "$out/llama-warm-n$n" > /dev/null
+      STATE_DIR="$PWD/bench/ailab/states" STATES=1 SAMPLE= bench/ailab/load.sh "http://127.0.0.1:$port" 1 1 "$out/llama-warm-n$n" > /dev/null
       bench/ailab/load.sh "http://127.0.0.1:$port" "$n" "$(rounds "$n")" "$out/llama-n$n"; row llama "$n" "$out/llama-n$n"
       echo "llama n=$n vram_loaded=$(vram)" >> "$out/arm.txt"
       stop

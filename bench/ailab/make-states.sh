@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# usage: bench/ailab/make-states.sh   (re)writes bench/ailab/states/s01..s20.json, deterministic.
+# usage: bench/ailab/make-states.sh [COUNT DIR]   (re)writes DIR/s01..sCOUNT.json, deterministic (default 20 states/).
+# The 20 states are the parity set; `make-states.sh 104 states-tp` is the throughput set (one fresh state per request).
 # Each file is one OpenAI chat request: the shared rules prefix (rules.txt) as system, one body's state
 # (street-sim agent_bridge.gd _state shape + events + diary tail) as user, the ailab tool set, thinking off.
 set -euo pipefail
 cd "$(dirname "$0")"
 command -v jq >/dev/null || { echo "FAIL deps: jq missing"; exit 1; }
-mkdir -p states
+count=${1:-20}; dir=${2:-states}
+mkdir -p "$dir"
 names=(Ada Bram Cleo Dov Esme Fynn Gia Hugo Ines Jory Kaya Lev Mira Nils Odette Pavel Quinn Rosa Sami Tove)
 backs=(evicted ex_prisoner runaway addict migrant)
 kinds=(Players Npcs Police Cars Containers)
@@ -27,8 +29,8 @@ tools=$(jq -n '
    t("say";"Say one short sentence out loud.";{text:{type:"string"}};["text"]),
    t("diary";"Write one line in your diary.";{text:{type:"string"}};["text"])]')
 rules=$(cat rules.txt)
-for i in $(seq 0 19); do
-  n=${names[$i]}; b=${backs[$((i % 5))]}
+for i in $(seq 0 $((count - 1))); do
+  n=${names[$((i % 20))]}; [ "$i" -lt 20 ] || n="$n $((i / 20 + 1))"; b=${backs[$((i % 5))]}
   hour=$(( (i * 7 + 5) % 24 ))
   near='[]'
   for k in 0 1 2; do
@@ -46,9 +48,9 @@ for i in $(seq 0 19); do
   d1=${diaries[$((i % 6))]}; d2=${diaries[$(( (i + 2) % 6 ))]}
   user=$(printf 'You are %s. Backstory: %s.\nState: %s\nEvents since your last action:\n- %s\n- %s\nYour diary, last lines:\n- %s\n- %s\nChoose your next action.' \
     "$n" "$b" "$state" "$ev1" "$ev2" "$d1" "$d2")
-  f=$(printf 'states/s%02d.json' $((i + 1)))
+  f=$(printf '%s/s%02d.json' "$dir" $((i + 1)))
   jq -n --arg sys "$rules" --arg user "$user" --argjson tools "$tools" '{
     model:"ornith", messages:[{role:"system",content:$sys},{role:"user",content:$user}], tools:$tools,
     tool_choice:"required", max_tokens:16000, temperature:0, chat_template_kwargs:{enable_thinking:false}}' > "$f"
 done
-ls states/*.json | wc -l | xargs -I{} echo "wrote {} states"
+ls "$dir"/*.json | wc -l | xargs -I{} echo "wrote {} states in $dir"
