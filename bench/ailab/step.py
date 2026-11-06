@@ -12,7 +12,7 @@ HTTP status, seconds and usage. A non-200 the runner swallows (it re-asks WITHOU
 posts.tsv. Step wall = the slowest body's ask.
 Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_tok), asks.tsv (step body state rounds secs
 err), steps.tsv (step wall_s asks posts errors), vram.tsv (step used_bytes), summary.txt (one line, also printed).
-The first --warm steps run but are left out of the summary. Env STUB_VRAM replaces the sysfs VRAM read (CPU dry runs).
+The first --warm steps run but are left out of the summary. Env STUB_VRAM replaces the sysfs VRAM read (CPU dry runs), STUB_VRAM_GROW adds that many bytes per step.
 Exit 0 = ran every step; the verdict (errors, 429, p95) belongs to the caller (step.sh).
 """
 import glob, io, json, os, sys, threading, time, urllib.error, urllib.request
@@ -27,9 +27,9 @@ rec_lock = threading.Lock()
 posts = []
 
 
-def vram():
-    if os.environ.get("STUB_VRAM"):
-        return int(os.environ["STUB_VRAM"])
+def vram(step=0):
+    if os.environ.get("STUB_VRAM"):  # STUB_VRAM_GROW: bytes added per step, the soak verdict's negative control
+        return int(os.environ["STUB_VRAM"]) + step * int(os.environ.get("STUB_VRAM_GROW", "0"))
     v = [int(open(p).read()) for p in glob.glob("/sys/class/drm/card*/device/mem_info_vram_used")]
     return max(v) if v else -1
 
@@ -116,7 +116,7 @@ def main():
         errs = sum(1 for r in res if r[5])
         stepfile.write(f"{s}\t{wall}\t{len(res)}\t{sum(r[3] for r in res)}\t{errs}\t{int(s < warm)}\n")
         stepfile.flush()
-        vfile.write(f"{s}\t{vram()}\n")
+        vfile.write(f"{s}\t{vram(s)}\n")
         vfile.flush()
         print(f"step {s}: wall {wall} s, {n} asks, {errs} errors", flush=True)
     with open(f"{out}/posts.tsv", "w") as f:
