@@ -7,6 +7,7 @@
                                                           its parsed tool call. Round 2+ bodies carry llama's own replies.
   burst   --url URL --units DIR --out DIR --kind llama|ours [--ids]   the same body bytes, one round at a time, all states of
                                                           the round at once (lockstep); records call, ids, http code.
+  negctl  --url URL --units DIR --tmax T                  the non-200 counter's negative control (expects HTTP 400).
   forcejl --units DIR --src ref|DIR2 --out FILE           engine wire lines with "force" = those ids (one resident process).
   compare --units DIR --ctl DIR --ours DIR --forced LOG [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
 
@@ -18,7 +19,7 @@ answers a different question: per-position argmax, re-anchored after a flip), ne
 (First version of this bar compared ours forced against a prefix control: two metrics, an early flip lowers the prefix, so the control
 sat lower and the bar was easier for us. Driver caught it before any run.)
 """
-import json, os, re, sys, threading, time, urllib.request
+import json, os, re, sys, threading, time, urllib.error, urllib.request
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,6 +127,22 @@ def cmd_burst(url, units, out, kind, ids):
         sys.exit(f"FAIL burst {kind}: {bad} requests not HTTP 200 (see {out}/*.json)")
 
 
+def cmd_negctl(url, units, tmax):
+    """Instrument self-check, no engine work: a body padded past tmax - 16000 prompt tokens must be answered 400
+    exceed_context_size_error by baro-serve; a 200 means the non-200 counter cannot be trusted."""
+    uid = sorted(f[:-10] for f in os.listdir(units) if f.endswith(".body.json"))[0]
+    b = json.load(open(f"{units}/{uid}.body.json"))
+    b["messages"][-1]["content"] += " filler" * (tmax // 2)
+    try:
+        post(url + "/v1/chat/completions", json.dumps(b).encode(), raw=True)
+        sys.exit("FAIL negctl: an over-length body was answered 200, the counter is blind")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode()[:300]
+        if e.code != 400 or "exceed_context_size_error" not in body:
+            sys.exit(f"FAIL negctl: HTTP {e.code} {body}")
+    print(f"negctl: over-length body (tmax {tmax}) -> HTTP 400 exceed_context_size_error, as required")
+
+
 def cmd_forcejl(units, src, out):
     uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
     with open(out, "w") as f:
@@ -175,6 +192,10 @@ def cmd_compare(units, ctl, ours, forced, own, own1, full):
         oc = agreement(own, len(uids))
         lines.append(f"instrument control: ours multi-session ids forced through the single-session engine: mean {sum(oc) / len(oc):.2f}% min {min(oc):.2f}% (reads 100% unless restore points differ)")
     bad = []
+    n200 = sum(1 for d in (c, o) for r in d.values() if r["http"] != 200)
+    lines.append(f"non-200 posts (llama control, ours N=20): {n200} of {2 * len(uids)} (any non-200 is a FAIL: the runner re-asks without tools on an HTTPError)")
+    if n200:
+        bad.append(f"{n200} non-200 posts")
     if own1:  # own identity: ours at N=20 vs ours at N=1, same prompt, equal restore point (timings.cached) only
         o1 = {u: json.load(open(f"{own1}/{u}.json")) for u in uids}
         same = [u for u in uids if o[u].get("cached") == o1[u].get("cached")]
@@ -211,6 +232,8 @@ def main():
         cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)))
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
+    elif cmd == "negctl":
+        cmd_negctl(opt["url"], opt["units"], int(opt["tmax"]))
     elif cmd == "forcejl":
         cmd_forcejl(opt["units"], opt["src"], opt["out"])
     elif cmd == "compare":
