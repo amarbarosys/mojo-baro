@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # usage: bench/ailab/step-selftest.sh [OUTDIR]      (CPU only: stub engine + stub llama-server, no GPU)
-# Negative controls for the P6 soak verdict of step.sh: a flat run PASSes, VRAM growing 30 MB per step over a 10-step soak
-# (second half +150 MB) FAILs with "VRAM drift", growth of 5 MB per step (second half +25 MB) PASSes (under the 50 MB bar).
+# Negative controls for the P6 soak verdict of step.sh (10-step soaks, second half = steps 5..9):
+#   flat                    PASS
+#   tiny   20 kB/step       PASS (0.019 MiB/step, under the 1 GiB per 50,000 steps slope bar)
+#   slope  5 MB/step        FAIL "VRAM slope" only (second-half drift +19 MiB is under the 50 MB drift bar)
+#   leak   30 MB/step       FAIL "VRAM drift" and "VRAM slope"
 # Exit 0 = every case behaved; anything else prints FAIL <case>: <reason>.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -15,7 +18,10 @@ case_run() {  # name want_rc want_text grow
   else echo "PASS $name: rc=$rc, '$text' seen"; fi
 }
 case_run flat 0 "^PASS step" 0
-case_run small-growth 0 "^PASS step" 5000000
+case_run tiny 0 "^PASS step" 20000
+case_run slope 1 "FAIL soak: VRAM slope" 5000000
+if grep -q "FAIL soak: VRAM drift" "$out/slope.log"; then echo "FAIL slope: the drift bar fired too, the case does not isolate the slope verdict"; fails=$((fails + 1)); fi
 case_run leak 1 "FAIL soak: VRAM drift" 30000000
+if ! grep -q "FAIL soak: VRAM slope" "$out/leak.log"; then echo "FAIL leak: the slope bar did not fire"; fails=$((fails + 1)); fi
 [ "$fails" -eq 0 ] || { echo "FAIL step-selftest: $fails case(s)"; exit 1; }
 echo "PASS step-selftest"

@@ -9,7 +9,8 @@
 # server down (ours: engine gone, VRAM back to idle). Table and verdict at the end.
 # PASS (P5) = no error, no HTTP 429, no 5xx in any arm; the step-wall target (N=20 < 8 s, N=50 < 20 s, plan
 # frozen before any run) is printed as MET / MISSED and never changes the exit code (a miss means optimize, not drop).
-# PASS (P6) = 0 errors, 0 x 429, 0 x 5xx, VRAM drift <= 50 MB over the second half, ask p95 < 60 s.
+# PASS (P6) = 0 errors, 0 x 429, 0 x 5xx, VRAM drift <= 50 MB over the second half AND slope x 50,000 steps <= 1 GiB (a 3-day run),
+# ask p95 < 60 s.
 # Env: NS ("20 32 50") STEPS (5) ENGINE (.work/ailab/engine-seqs32s2; N > 32 uses ENGINE64 .work/ailab/engine-seqs64) PACK
 #   TMAX (20480) KV_POOL (default ceil(N*2700/20480), at least 3) VRAM_GB (22) TIMEOUT (job limit, default 3600 / soak 14400)
 #   ARMS ("ours llama") SOAK_N SOAK_STEPS STEP_STUB=1 (CPU dry run: stub engine + stub llama-server, no queue, no GPU)
@@ -116,8 +117,13 @@ if [ "$soak" = 1 ]; then
   d=$out/ours-n$ns/run; half=$(( steps / 2 ))
   v1=$(awk -F'\t' -v h="$half" '$1 == h - 1 {print $2}' "$d/vram.tsv"); v2=$(awk -F'\t' 'END {print $2}' "$d/vram.tsv")
   drift=$(( (v2 - v1) / 1048576 )); p95=$(field "$out/ours-n$ns/summary.txt" ask_p95)
-  echo "soak: VRAM $(( v1 / 1048576 )) -> $(( v2 / 1048576 )) MiB over the second half (drift $drift MiB), ask p95 $p95 s"
+  # slope: least squares of used bytes over step index, second half only (the allocator pool fills in the first)
+  slope=$(awk -F'\t' -v h="$half" '$1 >= h {n++; sx += $1; sy += $2; sxy += $1 * $2; sxx += $1 * $1}
+    END {d = n * sxx - sx * sx; if (n < 3 || d == 0) {print "nan"; exit} printf "%.5f", (n * sxy - sx * sy) / d / 1048576}' "$d/vram.tsv")
+  echo "soak: VRAM $(( v1 / 1048576 )) -> $(( v2 / 1048576 )) MiB over the second half (drift $drift MiB), slope $slope MiB/step (x 50000 steps = $(awk -v s="$slope" 'BEGIN {printf "%.0f", s * 50000}') MiB), ask p95 $p95 s"
   [ "$drift" -le 50 ] || { echo "FAIL soak: VRAM drift $drift MiB > 50"; fails=$((fails + 1)); }
+  # a fixed 50 MB bar over 100 steps passes 0.4 MiB/step, about 20 GB over a 3-day run of ~50,000 steps: bar = 1 GiB per 50,000 steps
+  awk -v s="$slope" 'BEGIN {exit !(s != "nan" && s * 50000 <= 1024)}' || { echo "FAIL soak: VRAM slope $slope MiB/step x 50000 steps > 1024 MiB"; fails=$((fails + 1)); }
   awk -v p="$p95" 'BEGIN {exit !(p < 60)}' || { echo "FAIL soak: ask p95 $p95 s >= 60 s"; fails=$((fails + 1)); }
 else
   for pair in "20 8" "50 20"; do
