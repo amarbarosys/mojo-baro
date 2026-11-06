@@ -1605,7 +1605,7 @@ def main() raises:
     # nothing, not even the trie build).
     var grt: Optional[GrammarRuntime] = None
     if serve:
-        print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"}")
+        print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(0 if pack_kq else kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"}")
 
     var seqs_mode = atol(getenv("BARO_SEQS", "1"))
     print("BARO_SEQS:", seqs_mode)
@@ -1833,6 +1833,11 @@ def main() raises:
             gen_n = req_n
             if req_has_spec:
                 spec = req_spec
+            if spec and pack_kq:
+                # The kq trunk has no MTP draft path (startup refuses BARO_SPEC=1); a request that asks for
+                # speculation decodes without it instead of faulting on the draft weights.
+                print("kq pack: spec requested, served without speculation")
+                spec = False
             # A1 (bench/spec-sample-protocol.md): temperature > 0 used to force
             # spec off, because accepting a draft on argmax equality under
             # sampling silently changes the output distribution. The window now
