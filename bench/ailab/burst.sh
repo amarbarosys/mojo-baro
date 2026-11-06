@@ -2,8 +2,9 @@
 # usage: gpu-wait run --timeout 1800 -- bench/ailab/burst.sh OUTDIR
 # Stability gate (briefs/2026-11-06-multi-session-serve.md): ROUNDS lockstep bursts of N chat requests
 # (bench/ailab/load.sh, default 32 x 32 = 1,024) against one baro-serve --parallel N, then a capacity probe:
-# OVER concurrent long completions on a server whose KV pool is one TMAX must see HTTP 429 for the ones that
-# do not fit and 200 for the rest, never a 5xx or a dead engine.
+# OVER (100) concurrent game requests (bench/ailab/states-tp) on --parallel 32 --kv-pool 1 --max-inflight 64:
+# the KV pool holds about 8 of them at once, so admissions wait for pages inside the engine, and requests past
+# the in-flight bound must get HTTP 429, never a 5xx or a dead engine.
 # Pass: every burst request 200, VRAM flat over the second half of the rounds (<= 16 MiB; the first rounds fill
 # the runtime's allocation pool), no engine
 # fault line, the probe sees >= 1 x 429 and >= 1 x 200 and nothing else, the server answers /health after it.
@@ -13,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$1; mkdir -p "$out"
 engine=${ENGINE:-.work/ailab/engine-seqs32s2}; pack=${PACK:-.work/ailab/pack-kq}
-n=${N:-32}; rounds=${ROUNDS:-32}; over=${OVER:-8}
+n=${N:-32}; rounds=${ROUNDS:-32}; over=${OVER:-100}
 server=serve/target/release/baro-serve
 port=18433
 vram() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | sort -n | tail -1; }
@@ -54,18 +55,21 @@ echo "burst: $(wc -l < "$out/burst-lat.tsv") requests, VRAM +$(( (v1 - v0) / 104
 ! grep -qE "Memory access fault|NOT-RESIDENT|worker stopped|kv pool exhausted" "$out/burst-serve.log" || { echo "FAIL burst: engine fault line in $out/burst-serve.log"; exit 1; }
 [ $(( (v1 - vh) / 1048576 )) -le 16 ] || { echo "FAIL burst: VRAM still growing, +$(( (v1 - vh) / 1048576 )) MiB over rounds $(( rounds / 2 ))..$rounds"; exit 1; }
 stop
-start "$out/probe-serve.log" --parallel "$over" --kv-pool 1
+start "$out/probe-serve.log" --parallel 32 --kv-pool 1 --max-inflight 64 --engine-env BARO_SEQS_TIME=1
 : > "$out/probe.tsv"
+pids=()
 for i in $(seq 1 "$over"); do
-  ( body=$(jq -n --arg p "$(for _ in $(seq 1100); do printf 'w%s ' "$i"; done)" '{prompt: $p, max_tokens: 16000, temperature: 0}')
-    code=$(curl -s -o "$out/probe-$i.json" -w '%{http_code}' -H 'content-type: application/json' -d "$body" --max-time 900 \
-      "http://127.0.0.1:$port/v1/completions" || echo 000)
+  ( f=$(printf 'bench/ailab/states-tp/s%02d.json' "$i")
+    code=$(curl -s -o "$out/probe-$i.json" -w '%{http_code}' -H 'content-type: application/json' --data-binary @"$f" \
+      --max-time 900 "http://127.0.0.1:$port/v1/chat/completions" || echo 000)
     printf '%d\t%s\t%s\n' "$i" "$code" "$(jq -c '.error.message // .usage' "$out/probe-$i.json" 2>/dev/null | cut -c1-120)" >> "$out/probe.tsv" ) &
+  pids+=($!)
 done
-wait
+wait "${pids[@]}"
 c429=$(awk -F'\t' '$2 == 429' "$out/probe.tsv" | wc -l); c200=$(awk -F'\t' '$2 == 200' "$out/probe.tsv" | wc -l)
 alive=$(curl -sf "http://127.0.0.1:$port/health" > /dev/null && echo yes || echo no)
-echo "probe: 200 x $c200, 429 x $c429, other x $((over - c200 - c429)), server alive $alive" | tee -a "$out/arm.txt"
+dfr=$(grep -o "admissions deferred for pages [0-9]*" "$out/probe-serve.log" | tail -1 | awk '{print $NF}')
+echo "probe: 200 x $c200, 429 x $c429, other x $((over - c200 - c429)), server alive $alive, admissions deferred ${dfr:-0}" | tee -a "$out/arm.txt"
 [ "$c429" -ge 1 ] && [ "$c200" -ge 1 ] && [ $((c200 + c429)) -eq "$over" ] && [ "$alive" = yes ] || { echo "FAIL probe: see $out/probe.tsv"; exit 1; }
 stop
 echo "vram_end=$(vram)" >> "$out/arm.txt"
