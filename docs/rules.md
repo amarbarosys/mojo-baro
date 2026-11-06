@@ -10,3 +10,4 @@
 - A responder that did HTTP inside `capture_state` recursed forever, because `capture_state` swaps `urllib.request.urlopen` for the fake -> real HTTP from a responder goes through `capture.REAL_URLOPEN`.
 - `serve.sh` joins `$PWD/$DIR`, so an absolute `DIR` wrote the pid file under a doubled path and `up` polled 300 s before the timeout ate the dry run -> pass a repo-relative `DIR`; a dry run pipes nothing through `tail` so a hang is visible.
 - `serve.sh up N=1` refuses (no `BARO_SEQS` echo in a one-slot server) -> the serial reference arm of a gate is a plain `baro-serve` on the single-session engine, started and killed by the gate itself.
+- A gate compared our teacher-forced agreement with a control's greedy prefix agreement (two metrics, the control's lower), so the bar was easier for us than for the control (P4 draft, caught before any run) -> a control and its candidate use the same metric, or the term is reported, not barred

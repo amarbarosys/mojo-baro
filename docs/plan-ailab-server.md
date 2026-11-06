@@ -58,8 +58,13 @@ Total for the Sonnet team (P0 to P6): about M + 4 x S + 2 x M, under 600 LOC.
 - Prompt ids (P1): 20/20 equal, no exceptions. A difference is a defect, fixed before P4 runs.
 - Tool call: ours vs llama-server same tool name on >= the control's count minus 1 (control = llama-server
   `--parallel 1` vs `--parallel 20`).
-- Teacher-forced agreement, ours vs llama-server: mean >= control mean - 1 pp, and min >= control min - 3 pp.
-- Greedy text equality is reported, never the verdict (repo rule: identity gates are teacher-forced).
+- Greedy prefix agreement (matching prefix of the completion ids over llama `--parallel 1`'s length), ours N = 20
+  vs llama `--parallel 1`: mean >= control mean - 1 pp, and min >= control min - 3 pp. Control = llama
+  `--parallel 20` vs `--parallel 1`, the SAME metric.
+- Teacher-forced agreement of llama's ids through our engine is reported, not a bar term: llama-server cannot be
+  teacher-forced, so no control on that metric exists. (Amended 2026-11-06 before any P4 run: the first draft of
+  the gate compared our teacher-forced agreement with the control's greedy prefix agreement, two metrics; the
+  prefix one is lower after any early flip, so that bar was easier for us than for the control.)
 - Own identity at N = 20: 0 mismatches at equal restore point.
 
 ## Throughput target (P5), frozen before any run
