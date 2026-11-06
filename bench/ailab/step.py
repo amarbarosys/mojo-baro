@@ -10,7 +10,7 @@ capture.install_bridge (canned replies, no socket) and urllib.request.urlopen is
 max_tokens raised to 16000 (repo floor; answers are 34 to 60 tokens, the cap does not bind) and (b) is recorded with its
 HTTP status, seconds and usage. A non-200 the runner swallows (it re-asks WITHOUT tools on an HTTPError) still shows in
 posts.tsv. Step wall = the slowest body's ask.
-Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_tok prefill_s decode_s cached prefill_rows: the server's own timers),
+Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_tok prefill_s decode_s cached prefill_rows err: the server's own timers, err = HTTP error body),
 rounds.tsv (per round of the tool loop: mean secs, prefill_s, decode_s, tokens), asks.tsv (step body state rounds secs
 err), steps.tsv (step wall_s asks posts errors warm sum_prefill_s sum_decode_s), vram.tsv (step engine_vram_bytes global_used_bytes; engine = sum of the drm-client VRAM in /proc/PID/fdinfo), summary.txt (one line, also printed).
 The first --warm steps run but are left out of the summary. Env STUB_VRAM replaces the sysfs VRAM read (CPU dry runs), STUB_VRAM_GROW adds that many bytes per step.
@@ -66,9 +66,9 @@ def vram(step=0, pid=0):
     return (proc_vram(pid) if pid else -1), (max(v) if v else -1)
 
 
-def note_post(code, secs, ptok, ctok, pre=0.0, dec=0.0, cached=0, rows=0):
+def note_post(code, secs, ptok, ctok, pre=0.0, dec=0.0, cached=0, rows=0, err=""):
     with rec_lock:
-        posts.append((local.step, local.body, local.state, local.round, code, secs, ptok, ctok, pre, dec, cached, rows))
+        posts.append((local.step, local.body, local.state, local.round, code, secs, ptok, ctok, pre, dec, cached, rows, err))
     local.round += 1
 
 
@@ -79,7 +79,11 @@ def shim(real):
         try:
             raw = real(req, timeout=timeout).read()
         except urllib.error.HTTPError as e:
-            note_post(e.code, round(time.time() - t0, 3), 0, 0)
+            try:  # the runner swallows this (it re-asks WITHOUT tools); the body says why (e.g. exceed_context)
+                why = e.read().decode("utf-8", "replace")[:160].replace("\t", " ").replace("\n", " ")
+            except Exception:
+                why = ""
+            note_post(e.code, round(time.time() - t0, 3), 0, 0, err=why)
             raise
         except Exception:
             note_post("EXC", round(time.time() - t0, 3), 0, 0)
@@ -175,10 +179,11 @@ def main():
     walls = [float(l.split("\t")[1]) for l in open(f"{out}/steps.tsv") if int(l.split("\t")[5]) == 0]
     pk = [p for p in posts if p[0] >= warm]
     code = lambda c: sum(1 for p in pk if str(p[4]) == c)  # noqa: E731
-    n5 = sum(1 for p in pk if str(p[4]).isdigit() and int(p[4]) >= 500)
+    n5 = sum(1 for p in pk if str(p[4]).isdigit() and 500 <= int(p[4]))
+    n4 = sum(1 for p in pk if str(p[4]).isdigit() and 400 <= int(p[4]) < 500 and int(p[4]) != 429)
     summ = (f"N={n} steps={steps - warm} step_median={pct(walls, 0.5):.3f} step_max={max(walls):.3f} ask_p50={pct([r[4] for r in keep], 0.5):.3f} "
             f"ask_p95={pct([r[4] for r in keep], 0.95):.3f} asks={len(keep)} posts={len(pk)} rounds_mean={sum(r[3] for r in keep) / max(1, len(keep)):.2f} "
-            f"errors={sum(1 for r in keep if r[5])} http429={code('429')} http5xx={n5} exc={code('EXC')} "
+            f"errors={sum(1 for r in keep if r[5])} http429={code('429')} http4xx={n4} http5xx={n5} exc={code('EXC')} "
             f"completion_tok_mean={sum(p[7] for p in pk) / max(1, len(pk)):.1f}")
     open(f"{out}/summary.txt", "w").write(summ + "\n")
     print(summ)

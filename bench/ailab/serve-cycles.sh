@@ -2,15 +2,15 @@
 # usage: bench/ailab/serve-cycles.sh OUTDIR       P3 GPU check: up -> 20 asks -> down, CYCLES (3) times, one gpu-wait job
 # Each cycle: serve.sh up (QUEUE=none inside this job; arm read back from the running engine), one lockstep step of N (20)
 # bodies through the runner's own ask_openai (bench/ailab/step.py, P0 bodies), serve.sh down (engine child gone, VRAM within
-# 100 MB of the idle before `up`). PASS = every cycle: 0 errors / 429 / 5xx, down ok, and the VRAM after each down within
+# 100 MB of the idle before `up`). PASS = every cycle: 0 errors / 429 / 4xx / 5xx, down ok, and the VRAM after each down within
 # 100 MB of the idle before the first up.
-# Env: CYCLES (3) N (20) ENGINE PACK TMAX (20480) KV_POOL (3) VRAM_GB (20) TIMEOUT (900) STEP_STUB=1 (CPU dry run, no queue)
+# Env: CYCLES (3) N (20) ENGINE PACK TMAX (24576) KV_POOL (3) VRAM_GB (20) TIMEOUT (900) STEP_STUB=1 (CPU dry run, no queue)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ $# -eq 1 ] || { echo "FAIL usage: serve-cycles.sh OUTDIR"; exit 1; }
 out=$1
 case $out in /*) echo "FAIL args: OUTDIR must be relative to the repo root"; exit 1 ;; esac
-cycles=${CYCLES:-3}; n=${N:-20}; tmax=${TMAX:-20480}; kvp=${KV_POOL:-3}
+cycles=${CYCLES:-3}; n=${N:-20}; tmax=${TMAX:-24576}; kvp=${KV_POOL:-3}
 engine=${ENGINE:-.work/ailab/engine-seqs32s2}; pack=${PACK:-.work/ailab/pack-kq}
 GW=${GW:-$HOME/.local/bin/gpu-wait}
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ -z "${STEP_STUB:-}" ]; then
@@ -36,9 +36,9 @@ for c in $(seq "$cycles"); do
   bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; echo "FAIL cycle$c: serve.sh down"; exit 1; }
   up=""
   now=$(vram)
-  bad=$(( $(sed -n 's/.*\berrors=\([0-9]*\).*/\1/p' <<<"$sum") + $(sed -n 's/.*http429=\([0-9]*\).*/\1/p' <<<"$sum") + $(sed -n 's/.*http5xx=\([0-9]*\).*/\1/p' <<<"$sum") ))
+  bad=$(( $(sed -n 's/.*\berrors=\([0-9]*\).*/\1/p' <<<"$sum") + $(sed -n 's/.*http429=\([0-9]*\).*/\1/p' <<<"$sum") + $(sed -n 's/.*http5xx=\([0-9]*\).*/\1/p' <<<"$sum") + $(sed -n 's/.*http4xx=\([0-9]*\).*/\1/p' <<<"$sum") ))
   echo "cycle $c: $sum | $(cat "$d/down.log") | vram_after_mib=$(( now / 1048576 ))" | tee -a "$out/arm.txt"
-  if [ "$bad" -ne 0 ]; then echo "FAIL cycle$c: $bad error/429/5xx"; fails=$((fails + 1)); fi
+  if [ "$bad" -ne 0 ]; then echo "FAIL cycle$c: $bad error/429/4xx/5xx"; fails=$((fails + 1)); fi
   if [ $(( now - idle0 )) -gt 104857600 ]; then echo "FAIL cycle$c: VRAM $(( now / 1048576 )) MiB vs idle $(( idle0 / 1048576 )) MiB"; fails=$((fails + 1)); fi
 done
 [ "$fails" -eq 0 ] || { echo "FAIL serve-cycles: $fails problem(s)"; exit 1; }

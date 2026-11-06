@@ -6,6 +6,10 @@
 #   slope  5 MB/step        FAIL "VRAM slope" only (second-half drift +19 MiB is under the 50 MB drift bar)
 #   leak   30 MB/step       FAIL "VRAM drift" and "VRAM slope"
 #   desktop 0 engine growth, 30 MB/step growth of the CARD only (a browser opening): PASS, the global slope is only printed
+# Window headroom (the runner swallows HTTP 400 exceed_context by re-asking WITHOUT tools; 20480 left 4,480 prompt tokens):
+#   guard      TMAX 20480: serve.sh refuses ("leaves 4480 prompt tokens")
+#   toolong    TMAX 20480 with the guard bypassed (MIN_HEADROOM=0), states padded past 4,480 tokens: the 400 reaches the table, FAIL
+#   padded-ok  TMAX 24576, the same padded states: PASS (the control: the padding alone is not the failure)
 # Exit 0 = every case behaved; anything else prints FAIL <case>: <reason>.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -26,5 +30,21 @@ case_run leak 1 "FAIL soak: VRAM drift" 30000000
 if ! grep -q "FAIL soak: VRAM slope" "$out/leak.log"; then echo "FAIL leak: the slope bar did not fire"; fails=$((fails + 1)); fi
 case_run desktop 0 "^PASS step" 0 30000000
 if ! grep -q "^soak global.*slope 28" "$out/desktop.log"; then echo "FAIL desktop: the global slope line is missing or wrong"; fails=$((fails + 1)); fi
+pad=$out/states-pad; mkdir -p "$pad"
+filler=$(printf 'alpha beta gamma delta %.0s' $(seq 160))
+for i in 01 02; do
+  jq --arg pad "$filler " '.messages[1].content |= sub("Your diary, last lines:\n- "; "Your diary, last lines:\n- " + $pad)' bench/ailab/states-tp/s$i.json > "$pad/s$i.json"
+done
+case_step() {  # name want_rc want_text tmax headroom
+  local name=$1 want=$2 text=$3 rc=0
+  STEP_STUB=1 NS=2 STEPS=1 ARMS=ours TMAX="$4" MIN_HEADROOM="$5" STATES_DIR="$PWD/$pad" bench/ailab/step.sh "$out/$name" > "$out/$name.log" 2>&1 || rc=$?
+  if [ "$rc" -ne "$want" ] || ! grep -q "$text" "$out/$name.log" "$out/$name"/ours-n2/up.log 2> /dev/null; then
+    echo "FAIL $name: rc=$rc (want $want), text '$text' not found in $out/$name.log"; fails=$((fails + 1))
+  else echo "PASS $name: rc=$rc, '$text' seen"; fi
+}
+case_step guard 1 "leaves 4480 prompt tokens" 20480 6000
+case_step toolong 1 "^FAIL ours n=2" 20480 0
+case_step padded-ok 0 "^PASS step" 24576 6000
+if ! awk -F'\t' '$5 == 400' "$out/toolong/ours-n2/run/posts.tsv" | grep -q exceed; then echo "FAIL toolong: no HTTP 400 exceed_context row in posts.tsv"; fails=$((fails + 1)); fi
 [ "$fails" -eq 0 ] || { echo "FAIL step-selftest: $fails case(s)"; exit 1; }
 echo "PASS step-selftest"

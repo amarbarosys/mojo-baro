@@ -7,14 +7,15 @@
 # back (ours: serve.sh arm.txt from the running engine; llama: llama.sh /props + cmdline), STEPS lockstep steps of N bodies
 # through street-sim's own ask_openai (bench/ailab/step.py, fresh state per body per step, max_tokens floored to 16000),
 # server down (ours: engine gone, VRAM back to idle). Table and verdict at the end.
-# PASS (P5) = no error, no HTTP 429, no 5xx in any arm; the step-wall target (N=20 < 8 s, N=50 < 20 s, plan
+# PASS (P5) = no error and no non-200 post (429, 4xx, 5xx) in any arm; the step-wall target (N=20 < 8 s, N=50 < 20 s, plan
 # frozen before any run) is printed as MET / MISSED and never changes the exit code (a miss means optimize, not drop).
-# PASS (P6) = 0 errors, 0 x 429, 0 x 5xx, the ENGINE process's VRAM (fdinfo, not the card: the desktop moves that) drift <= 50 MB over the second half AND slope x 50,000
+# PASS (P6) = 0 errors, 0 x 429, 0 x 4xx, 0 x 5xx, the ENGINE process's VRAM (fdinfo, not the card: the desktop moves that) drift <= 50 MB over the second half AND slope x 50,000
 # steps <= 1 GiB (a 3-day run); the global card number is printed as a second line,
 # ask p95 < 60 s.
 # Env: NS ("20 32 50") STEPS (5) ENGINE (.work/ailab/engine-seqs32s2; N > 32 uses ENGINE64 .work/ailab/engine-seqs64) PACK
-#   TMAX (20480) KV_POOL (default ceil(N*2700/20480), at least 3) VRAM_GB (22) TIMEOUT (job limit, default 3600 / soak 14400)
+#   TMAX (24576) KV_POOL (default ceil(N*2700/TMAX), at least 3) VRAM_GB (22) TIMEOUT (job limit, default 3600 / soak 14400)
 #   ENGINE_EXTRA ("K=V K=V" more engine env on the ours arm, e.g. BARO_SEQS_TIME=1: an instrumented arm, named in arm.txt)
+#   MIN_HEADROOM (6000, serve.sh: prompt tokens TMAX must leave beside max_tokens 16000) STATES_DIR (step.py --states, negative controls)
 #   ARMS ("ours llama") SOAK_N SOAK_STEPS STEP_STUB=1 (CPU dry run: stub engine + stub llama-server, no queue, no GPU)
 # Exit 0 = PASS; 1 = FAIL (named); the dry run prints the same verdict lines.
 set -euo pipefail
@@ -24,7 +25,7 @@ soak=0; if [ "${1:-}" = --soak ]; then soak=1; shift; fi
 out=$1   # relative to the repo root (serve.sh DIR contract)
 case $out in /*) echo "FAIL args: OUTDIR must be relative to the repo root"; exit 1 ;; esac
 stub=${STEP_STUB:-}
-ns=${NS:-20 32 50}; steps=${STEPS:-5}; tmax=${TMAX:-20480}; arms=${ARMS:-ours llama}
+ns=${NS:-20 32 50}; steps=${STEPS:-5}; tmax=${TMAX:-24576}; arms=${ARMS:-ours llama}
 engine=${ENGINE:-.work/ailab/engine-seqs32s2}; engine64=${ENGINE64:-.work/ailab/engine-seqs64}; pack=${PACK:-.work/ailab/pack-kq}
 vramgb=${VRAM_GB:-22}
 if [ "$soak" = 1 ]; then ns=${SOAK_N:-50}; steps=${SOAK_STEPS:-200}; arms=ours; tl=${TIMEOUT:-14400}; else tl=${TIMEOUT:-3600}; fi
@@ -33,7 +34,7 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ -z "$stub" ]; then
   mkdir -p "$out"
   exec "$GW" run --timeout "$tl" --vram "$vramgb" --label ailab-step -- env NS="$ns" STEPS="$steps" TMAX="$tmax" ARMS="$arms" \
     ENGINE="$engine" ENGINE64="$engine64" PACK="$pack" KV_POOL="${KV_POOL:-}" MAX_INFLIGHT="${MAX_INFLIGHT:-}" SOAK_N="${SOAK_N:-}" SOAK_STEPS="${SOAK_STEPS:-}" \
-    ENGINE_EXTRA="${ENGINE_EXTRA:-}" "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
+    ENGINE_EXTRA="${ENGINE_EXTRA:-}" MIN_HEADROOM="${MIN_HEADROOM:-}" STATES_DIR="${STATES_DIR:-}" "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
 fi
 mkdir -p "$out"
 if [ -n "$stub" ]; then
@@ -68,7 +69,22 @@ cleanup() {
   esac
 }
 trap cleanup EXIT
-pool_for() { local p=$(( ($1 * 2700 + 20479) / 20480 )); if [ "$p" -lt 3 ]; then p=3; fi; echo "${KV_POOL:-$p}"; }
+# KV pool sizing from the P3 arm (cycle1/arm.txt: N=20, pool 3 x 20480, warm global 16,657 MiB over idle 1,265): engine MiB =
+# 6,896 (pack.bin) + 2,749 (fixed: MAX pool, scratch, prefill workspace) + 95.4 x N (SSM ring, 100 MB per slot) + P x TMAX x 65,536 B
+# (f32 KV, 8 attention layers). pack-fit models one sequence at 40,960 B/token, which is not what the engine measured; this is.
+# P = min(ceil(N x 2700 / TMAX) [prompt tail + 512 reserve + decode, shared prefix excluded], what fits in card - idle - 512 MiB), at least 2.
+pool_for() {
+  local want cap total avail
+  want=$(( ($1 * 2700 + tmax - 1) / tmax ))
+  if [ -n "${STUB_VRAM:-}" ]; then total=25165824000; else total=$(cat /sys/class/drm/card*/device/mem_info_vram_total | sort -n | tail -1); fi
+  avail=$(( total / 1048576 - $(vram) / 1048576 - 512 - 6896 - 2749 - 954 * $1 / 10 ))
+  cap=$(( avail * 1048576 / (tmax * 65536) ))
+  if [ "$cap" -lt 2 ]; then echo "FAIL pool: N=$1 TMAX=$tmax leaves room for $cap KV pool units on this card (f32 KV); int8 KV needs its own engine build" >&2; exit 1; fi
+  local p=$want; if [ "$cap" -lt "$p" ]; then p=$cap; fi
+  p=${KV_POOL:-$p}
+  echo "pool N=$1 TMAX=$tmax: want $want, card fits $cap, using $p; predicted warm global $(( $(vram) / 1048576 + 6896 + 2749 + 954 * $1 / 10 + p * tmax * 65536 / 1048576 )) MiB of $(( total / 1048576 ))" >&2
+  echo "$p"
+}
 run_arm() {  # arm n index
   local arm=$1 n=$2 e d=$out/$1-n$2 port
   mkdir -p "$d"
@@ -76,7 +92,7 @@ run_arm() {  # arm n index
   if [ "$arm" = ours ]; then
     port=$(( 18600 + n ))
     cur="ours:$d"
-    bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$(pool_for "$n")" TMAX="$tmax" PORT="$port" \
+    bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$(pool_for "$n")" TMAX="$tmax" PORT="$port" MIN_HEADROOM="${MIN_HEADROOM:-6000}" \
       HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT} ${ENGINE_EXTRA:-}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$arm-n$n" "serve.sh up, see $d/up.log"; }
     cp "$d/arm.txt" "$d/arm-server.txt"
     url=$(sed -n 's/^URL=//p' "$d/serve.env"); epid=$(sed -n 's/^ENGINE_PID=//p' "$d/serve.env")
@@ -89,7 +105,7 @@ run_arm() {  # arm n index
     url=$(sed -n 's/^URL=//p' .work/ailab/llama.env); epid=$(sed -n 's/^PID=//p' .work/ailab/llama.env)
   fi
   echo "arm $arm n=$n: $(head -c 300 "$d/arm-server.txt" | tr '\n' '|')" >> "$out/arm.txt"
-  python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" --pid "$epid" > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$arm-n$n" "step.py, see $d/step.log"; }
+  python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" --pid "$epid" ${STATES_DIR:+--states "$STATES_DIR"} > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$arm-n$n" "step.py, see $d/step.log"; }
   tail -1 "$d/step.log" | tee "$d/summary.txt"
   if [ "$arm" = ours ]; then
     bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; fail "$arm-n$n" "serve.sh down"; }
@@ -109,14 +125,15 @@ done
 # verdict
 fails=0
 field() { sed -n "s/.*\b$2=\([^ ]*\).*/\1/p" "$1"; }
-printf '%-6s %-6s %12s %10s %10s %7s %7s %6s %5s\n' N arm step_median ask_p50 ask_p95 errors 429 5xx exc | tee "$out/table.txt"
+printf '%-6s %-6s %12s %10s %10s %7s %6s %6s %6s %5s\n' N arm step_median ask_p50 ask_p95 errors 429 4xx 5xx exc | tee "$out/table.txt"
 for n in $ns; do for arm in $arms; do
   s=$out/$arm-n$n/summary.txt
   [ -s "$s" ] || { echo "FAIL table: no summary for $arm n=$n"; fails=$((fails + 1)); continue; }
-  printf '%-6s %-6s %12s %10s %10s %7s %7s %6s %5s\n' "$n" "$arm" "$(field "$s" step_median)" "$(field "$s" ask_p50)" "$(field "$s" ask_p95)" \
-    "$(field "$s" errors)" "$(field "$s" http429)" "$(field "$s" http5xx)" "$(field "$s" exc)" | tee -a "$out/table.txt"
-  bad=$(( $(field "$s" errors) + $(field "$s" http429) + $(field "$s" http5xx) + $(field "$s" exc) ))
-  if [ "$bad" -ne 0 ]; then echo "FAIL $arm n=$n: $bad error/429/5xx/exc, see $out/$arm-n$n/run/asks.tsv"; fails=$((fails + 1)); fi
+  printf '%-6s %-6s %12s %10s %10s %7s %6s %6s %6s %5s\n' "$n" "$arm" "$(field "$s" step_median)" "$(field "$s" ask_p50)" "$(field "$s" ask_p95)" \
+    "$(field "$s" errors)" "$(field "$s" http429)" "$(field "$s" http4xx)" "$(field "$s" http5xx)" "$(field "$s" exc)" | tee -a "$out/table.txt"
+  # every non-200 counts: the runner re-asks WITHOUT tools after any HTTPError, so a 400 is a silently degraded ask, not an error
+  bad=$(( $(field "$s" errors) + $(field "$s" http429) + $(field "$s" http4xx) + $(field "$s" http5xx) + $(field "$s" exc) ))
+  if [ "$bad" -ne 0 ]; then echo "FAIL $arm n=$n: $bad error/429/4xx/5xx/exc, see $out/$arm-n$n/run/asks.tsv"; fails=$((fails + 1)); fi
 done; done
 if [ "$soak" = 1 ]; then
   d=$out/ours-n$ns/run; half=$(( steps / 2 ))

@@ -6,10 +6,12 @@
 # engine's echo lines, /health limits; never from the command line) and refuses a run whose read-back differs from the
 # request. Writes DIR/serve.env (URL PORT JOB PID ENGINE_PID ARM LOG IDLE_VRAM) and DIR/arm.txt. `down` sends SIGTERM,
 # waits for the job, then asserts the engine child is gone and VRAM is within 100 MB of the pre-`up` idle.
-# Knobs (K=V after `up`, or the environment): ENGINE PACK SERVER N (20) KV_POOL (3) TMAX (20480, floor 16384)
+# Knobs (K=V after `up`, or the environment): ENGINE PACK SERVER N (20) KV_POOL (3) TMAX (24576; floor 16384, and at least MIN_HEADROOM + the warm body's max_tokens 16000)
 #   MAX_INFLIGHT (64) PORT (18433) VRAM_GB (20) TIMEOUT (14400 s job limit) QUEUE (gpu|cpu|none; none = no queue, CPU
 #   dry runs only) WARM_BODY (first P0 body, else bench/ailab/states/s01.json) EXTRA ("K=V K=V" more engine env)
-#   DIR (.work/ailab) QUEUE_WAIT (3600 s) HEALTH_WAIT (900 s) STUB_VRAM (set: use this idle VRAM instead of sysfs).
+#   DIR (.work/ailab) QUEUE_WAIT (3600 s) HEALTH_WAIT (900 s) STUB_VRAM (set: use this idle VRAM instead of sysfs)
+#   MIN_HEADROOM (6000: prompt tokens the window must leave beside max_tokens 16000; the runner's real prompts are 4,041 to 4,550+ tokens,
+#   and baro-serve answers 400 exceed_context when prompt + max_tokens > TMAX: 20480 left 4,480 and the runner swallowed the 400s).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . bench/min16k.sh
@@ -20,14 +22,14 @@ case $mode in up | down | status) ;; *) echo "FAIL usage: serve.sh up [K=V ...] 
 for kv in "$@"; do
   case $kv in
     ENGINE=* | PACK=* | SERVER=* | N=* | KV_POOL=* | TMAX=* | MAX_INFLIGHT=* | PORT=* | VRAM_GB=* | TIMEOUT=* | QUEUE=* | \
-      WARM_BODY=* | EXTRA=* | DIR=* | QUEUE_WAIT=* | HEALTH_WAIT=* | STUB_VRAM=*) export "${kv?}" ;;
+      WARM_BODY=* | EXTRA=* | DIR=* | QUEUE_WAIT=* | HEALTH_WAIT=* | STUB_VRAM=* | MIN_HEADROOM=*) export "${kv?}" ;;
     *) echo "FAIL args: unknown knob '$kv'"; exit 2 ;;
   esac
 done
 dir=${DIR:-.work/ailab}; envf=$dir/serve.env
 engine=${ENGINE:-.work/ailab/engine-seqs32s2}; pack=${PACK:-.work/ailab/pack-kq}
 server=${SERVER:-serve/target/release/baro-serve}
-n=${N:-20}; kvp=${KV_POOL:-3}; tmax=${TMAX:-20480}; mi=${MAX_INFLIGHT:-64}; port=${PORT:-18433}
+n=${N:-20}; kvp=${KV_POOL:-3}; tmax=${TMAX:-24576}; mi=${MAX_INFLIGHT:-64}; port=${PORT:-18433}
 queue=${QUEUE:-gpu}; vramgb=${VRAM_GB:-20}; tlimit=${TIMEOUT:-14400}; extra=${EXTRA:-}
 qwait=${QUEUE_WAIT:-3600}; hwait=${HEALTH_WAIT:-900}
 
@@ -97,6 +99,8 @@ up)
   mkdir -p "$dir"
   jq '.max_tokens = ([.max_tokens // 0, 16000] | max)' "$warm" > "$dir/warm-body.json"  # P0 bodies carry the runner's 200: repo floor
   warm=$dir/warm-body.json; min16k "$tmax" "$(jq -r .max_tokens "$warm")"
+  head=$(( tmax - $(jq -r .max_tokens "$warm") ))
+  [ "$head" -ge "${MIN_HEADROOM:-6000}" ] || { echo "FAIL up: TMAX $tmax leaves $head prompt tokens beside max_tokens $(jq -r .max_tokens "$warm") (need ${MIN_HEADROOM:-6000}): the server answers 400 exceed_context"; exit 1; }
   idle=$(vram); pidf=$dir/serve.pid; log=$dir/serve.log; arm=$dir/arm.txt
   [ -n "$idle" ] || { echo "FAIL up: cannot read VRAM from sysfs"; exit 1; }
   rm -f "$pidf"; : > "$log"
