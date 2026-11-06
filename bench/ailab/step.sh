@@ -14,6 +14,7 @@
 # ask p95 < 60 s.
 # Env: NS ("20 32 50") STEPS (5) ENGINE (.work/ailab/engine-seqs32s2; N > 32 uses ENGINE64 .work/ailab/engine-seqs64) PACK
 #   TMAX (20480) KV_POOL (default ceil(N*2700/20480), at least 3) VRAM_GB (22) TIMEOUT (job limit, default 3600 / soak 14400)
+#   ENGINE_EXTRA ("K=V K=V" more engine env on the ours arm, e.g. BARO_SEQS_TIME=1: an instrumented arm, named in arm.txt)
 #   ARMS ("ours llama") SOAK_N SOAK_STEPS STEP_STUB=1 (CPU dry run: stub engine + stub llama-server, no queue, no GPU)
 # Exit 0 = PASS; 1 = FAIL (named); the dry run prints the same verdict lines.
 set -euo pipefail
@@ -32,7 +33,7 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ -z "$stub" ]; then
   mkdir -p "$out"
   exec "$GW" run --timeout "$tl" --vram "$vramgb" --label ailab-step -- env NS="$ns" STEPS="$steps" TMAX="$tmax" ARMS="$arms" \
     ENGINE="$engine" ENGINE64="$engine64" PACK="$pack" KV_POOL="${KV_POOL:-}" MAX_INFLIGHT="${MAX_INFLIGHT:-}" SOAK_N="${SOAK_N:-}" SOAK_STEPS="${SOAK_STEPS:-}" \
-    "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
+    ENGINE_EXTRA="${ENGINE_EXTRA:-}" "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
 fi
 mkdir -p "$out"
 if [ -n "$stub" ]; then
@@ -76,7 +77,7 @@ run_arm() {  # arm n index
     port=$(( 18600 + n ))
     cur="ours:$d"
     bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$(pool_for "$n")" TMAX="$tmax" PORT="$port" \
-      HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$arm-n$n" "serve.sh up, see $d/up.log"; }
+      HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT} ${ENGINE_EXTRA:-}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$arm-n$n" "serve.sh up, see $d/up.log"; }
     cp "$d/arm.txt" "$d/arm-server.txt"
     url=$(sed -n 's/^URL=//p' "$d/serve.env"); epid=$(sed -n 's/^ENGINE_PID=//p' "$d/serve.env")
   else
@@ -93,6 +94,9 @@ run_arm() {  # arm n index
   if [ "$arm" = ours ]; then
     bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; fail "$arm-n$n" "serve.sh down"; }
     cat "$d/down.log"
+    grep 'seqs time:' "$d/serve.log" | tail -1 > "$d/seqs-time.txt" || :
+    [ ! -s "$d/seqs-time.txt" ] || echo "engine timers (cumulative, BARO_SEQS_TIME): $(cut -c1-300 "$d/seqs-time.txt")"
+    [ ! -s "$d/run/rounds.tsv" ] || column -t -s "$(printf '\t')" "$d/run/rounds.tsv"
   else bench/ailab/llama.sh down; fi
   cur=""
 }

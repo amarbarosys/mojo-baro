@@ -10,8 +10,9 @@ capture.install_bridge (canned replies, no socket) and urllib.request.urlopen is
 max_tokens raised to 16000 (repo floor; answers are 34 to 60 tokens, the cap does not bind) and (b) is recorded with its
 HTTP status, seconds and usage. A non-200 the runner swallows (it re-asks WITHOUT tools on an HTTPError) still shows in
 posts.tsv. Step wall = the slowest body's ask.
-Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_tok), asks.tsv (step body state rounds secs
-err), steps.tsv (step wall_s asks posts errors), vram.tsv (step engine_vram_bytes global_used_bytes; engine = sum of the drm-client VRAM in /proc/PID/fdinfo), summary.txt (one line, also printed).
+Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_tok prefill_s decode_s cached prefill_rows: the server's own timers),
+rounds.tsv (per round of the tool loop: mean secs, prefill_s, decode_s, tokens), asks.tsv (step body state rounds secs
+err), steps.tsv (step wall_s asks posts errors warm sum_prefill_s sum_decode_s), vram.tsv (step engine_vram_bytes global_used_bytes; engine = sum of the drm-client VRAM in /proc/PID/fdinfo), summary.txt (one line, also printed).
 The first --warm steps run but are left out of the summary. Env STUB_VRAM replaces the sysfs VRAM read (CPU dry runs), STUB_VRAM_GROW adds that many bytes per step.
 Exit 0 = ran every step; the verdict (errors, 429, p95) belongs to the caller (step.sh).
 """
@@ -65,9 +66,9 @@ def vram(step=0, pid=0):
     return (proc_vram(pid) if pid else -1), (max(v) if v else -1)
 
 
-def note_post(code, secs, ptok, ctok):
+def note_post(code, secs, ptok, ctok, pre=0.0, dec=0.0, cached=0, rows=0):
     with rec_lock:
-        posts.append((local.step, local.body, local.state, local.round, code, secs, ptok, ctok))
+        posts.append((local.step, local.body, local.state, local.round, code, secs, ptok, ctok, pre, dec, cached, rows))
     local.round += 1
 
 
@@ -83,8 +84,13 @@ def shim(real):
         except Exception:
             note_post("EXC", round(time.time() - t0, 3), 0, 0)
             raise
-        use = json.loads(raw).get("usage") or {}
-        note_post(200, round(time.time() - t0, 3), use.get("prompt_tokens", 0), use.get("completion_tokens", 0))
+        resp = json.loads(raw)
+        use, tm = resp.get("usage") or {}, resp.get("timings") or {}
+        if "prefill_s" in tm:  # baro-serve: the engine's own prefill / decode seconds for this request
+            pre, dec, cached, rows = tm.get("prefill_s") or 0.0, tm.get("decode_s") or 0.0, tm.get("cached") or 0, tm.get("prefill_rows") or 0
+        else:  # llama-server timings
+            pre, dec, cached, rows = (tm.get("prompt_ms") or 0.0) / 1000, (tm.get("predicted_ms") or 0.0) / 1000, tm.get("cache_n") or 0, tm.get("prompt_n") or 0
+        note_post(200, round(time.time() - t0, 3), use.get("prompt_tokens", 0), use.get("completion_tokens", 0), round(pre, 4), round(dec, 4), cached, rows)
         return io.BytesIO(raw)
     return urlopen
 
@@ -147,7 +153,8 @@ def main():
         wall = round(time.time() - t0, 3)
         asks += res
         errs = sum(1 for r in res if r[5])
-        stepfile.write(f"{s}\t{wall}\t{len(res)}\t{sum(r[3] for r in res)}\t{errs}\t{int(s < warm)}\n")
+        sp = [p for p in posts if p[0] == s]
+        stepfile.write(f"{s}\t{wall}\t{len(res)}\t{sum(r[3] for r in res)}\t{errs}\t{int(s < warm)}\t{sum(p[8] for p in sp):.3f}\t{sum(p[9] for p in sp):.3f}\n")
         stepfile.flush()
         vfile.write("%d\t%d\t%d\n" % ((s,) + vram(s, pid)))
         vfile.flush()
@@ -158,6 +165,12 @@ def main():
     with open(f"{out}/asks.tsv", "w") as f:
         for r in asks:
             f.write("\t".join(str(x) for x in r) + "\n")
+    with open(f"{out}/rounds.tsv", "w") as f:  # where the time goes: per round of the tool loop, server-side timers
+        f.write("round\tposts\tmean_secs\tmean_prefill_s\tmean_decode_s\tmean_prompt_tok\tmean_completion_tok\tmean_cached\tmean_prefill_rows\n")
+        for k in sorted({p[3] for p in posts if p[0] >= warm}):
+            g = [p for p in posts if p[0] >= warm and p[3] == k]
+            m = lambda i: sum(p[i] for p in g) / len(g)  # noqa: E731
+            f.write(f"{k}\t{len(g)}\t{m(5):.3f}\t{m(8):.3f}\t{m(9):.3f}\t{m(6):.0f}\t{m(7):.1f}\t{m(10):.0f}\t{m(11):.0f}\n")
     keep = [r for r in asks if r[0] >= warm]
     walls = [float(l.split("\t")[1]) for l in open(f"{out}/steps.tsv") if int(l.split("\t")[5]) == 0]
     pk = [p for p in posts if p[0] >= warm]
