@@ -62,7 +62,12 @@ Total for the Sonnet team (P0 to P6): about M + 4 x S + 2 x M, under 600 LOC.
   vs llama `--parallel 1`: mean >= control mean - 1 pp, and min >= control min - 3 pp. Control = llama
   `--parallel 20` vs `--parallel 1`, the SAME metric.
 - Teacher-forced agreement of llama's ids through our engine is reported, not a bar term: llama-server cannot be
-  teacher-forced, so no control on that metric exists. (Amended 2026-11-06 before any P4 run: the first draft of
+  teacher-forced, so no control on that metric exists.
+- Added 2026-11-07 before the FULL run, after QUICK=2 (7 units: control prefix 25.37%, ours 22.49%, FAIL;
+  ours forced 89.63%): a second REQUIRED term, so the bar only gets stricter. Forced control = llama
+  `--parallel 20` scored at each position of llama `--parallel 1`'s ids (prompt + prefix, one token, argmax),
+  the same per-position metric as ours. Pass needs ours forced mean >= control forced mean - 1 pp and min >=
+  control forced min - 3 pp, AND the prefix term above. The prefix term stays as frozen. (Amended 2026-11-06 before any P4 run: the first draft of
   the gate compared our teacher-forced agreement with the control's greedy prefix agreement, two metrics; the
   prefix one is lower after any early flip, so that bar was easier for us than for the control.)
 - Own identity at N = 20: 0 mismatches at equal restore point.
