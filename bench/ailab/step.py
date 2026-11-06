@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """P5/P6 oracle driver: N bodies per step through street-sim's own ask_openai, real HTTP to one server.
 
-  bench/ailab/step.py URL N STEPS OUT [--states DIR] [--warm K] [--model NAME]
+  bench/ailab/step.py URL N STEPS OUT [--states DIR] [--warm K] [--model NAME] [--pid ENGINE_PID]
 
 Each step starts N threads at once (lockstep, as ailab_run.py does); body b of step s takes state (s*N + b) % len(states)
 from bench/ailab/states-tp (a fresh state per body per step), builds its prompt with the runner's own `ask`, and runs the
@@ -11,7 +11,7 @@ max_tokens raised to 16000 (repo floor; answers are 34 to 60 tokens, the cap doe
 HTTP status, seconds and usage. A non-200 the runner swallows (it re-asks WITHOUT tools on an HTTPError) still shows in
 posts.tsv. Step wall = the slowest body's ask.
 Files in OUT: posts.tsv (step body state round code secs prompt_tok completion_tok), asks.tsv (step body state rounds secs
-err), steps.tsv (step wall_s asks posts errors), vram.tsv (step used_bytes), summary.txt (one line, also printed).
+err), steps.tsv (step wall_s asks posts errors), vram.tsv (step engine_vram_bytes global_used_bytes; engine = sum of the drm-client VRAM in /proc/PID/fdinfo), summary.txt (one line, also printed).
 The first --warm steps run but are left out of the summary. Env STUB_VRAM replaces the sysfs VRAM read (CPU dry runs), STUB_VRAM_GROW adds that many bytes per step.
 Exit 0 = ran every step; the verdict (errors, 429, p95) belongs to the caller (step.sh).
 """
@@ -27,11 +27,42 @@ rec_lock = threading.Lock()
 posts = []
 
 
-def vram(step=0):
-    if os.environ.get("STUB_VRAM"):  # STUB_VRAM_GROW: bytes added per step, the soak verdict's negative control
-        return int(os.environ["STUB_VRAM"]) + step * int(os.environ.get("STUB_VRAM_GROW", "0"))
+def proc_vram(pid):
+    """VRAM bytes the process holds on amdgpu: per drm-client-id (dup'd fds share one) the first of drm-resident-vram,
+    drm-memory-vram, drm-total-vram found, summed over clients. -1 when the pid is gone or reports no VRAM key."""
+    units = {"KiB": 1024, "MiB": 1 << 20, "GiB": 1 << 30, "B": 1}
+    clients = {}
+    try:
+        names = os.listdir(f"/proc/{pid}/fdinfo")
+    except OSError:
+        return -1
+    for n in names:
+        try:
+            txt = open(f"/proc/{pid}/fdinfo/{n}").read()
+        except OSError:
+            continue
+        if "drm-driver:\tamdgpu" not in txt:
+            continue
+        kv = {}
+        for line in txt.splitlines():
+            k, _, v = line.partition(":")
+            kv[k.strip()] = v.strip()
+        for key in ("drm-resident-vram", "drm-memory-vram", "drm-total-vram"):
+            if key in kv:
+                num, _, unit = kv[key].partition(" ")
+                clients[kv.get("drm-client-id", n)] = int(num) * units.get(unit or "B", 1)
+                break
+    return sum(clients.values()) if clients else -1
+
+
+def vram(step=0, pid=0):
+    """(engine bytes, global used bytes). STUB_VRAM replaces both reads (CPU dry runs): STUB_VRAM_GROW adds bytes per step to
+    both, STUB_GLOBAL_GROW only to the global one (a desktop that grows while the engine does not): negative controls."""
+    if os.environ.get("STUB_VRAM"):
+        e = int(os.environ["STUB_VRAM"]) + step * int(os.environ.get("STUB_VRAM_GROW", "0"))
+        return e, e + step * int(os.environ.get("STUB_GLOBAL_GROW", "0"))
     v = [int(open(p).read()) for p in glob.glob("/sys/class/drm/card*/device/mem_info_vram_used")]
-    return max(v) if v else -1
+    return (proc_vram(pid) if pid else -1), (max(v) if v else -1)
 
 
 def note_post(code, secs, ptok, ctok):
@@ -68,7 +99,7 @@ def main():
     if len(a) < 4:
         sys.exit(__doc__)
     url, n, steps, out = a[0].rstrip("/"), int(a[1]), int(a[2]), a[3]
-    sd, warm, model = f"{HERE}/states-tp", 0, "local"
+    sd, warm, model, pid = f"{HERE}/states-tp", 0, "local", 0
     i = 4
     while i < len(a):
         if a[i] == "--states":
@@ -77,6 +108,8 @@ def main():
             warm, i = int(a[i + 1]), i + 2
         elif a[i] == "--model":
             model, i = a[i + 1], i + 2
+        elif a[i] == "--pid":
+            pid, i = int(a[i + 1]), i + 2
         else:
             sys.exit(f"FAIL args: unknown {a[i]}")
     items = C.load_states(sd)
@@ -116,7 +149,7 @@ def main():
         errs = sum(1 for r in res if r[5])
         stepfile.write(f"{s}\t{wall}\t{len(res)}\t{sum(r[3] for r in res)}\t{errs}\t{int(s < warm)}\n")
         stepfile.flush()
-        vfile.write(f"{s}\t{vram(s)}\n")
+        vfile.write("%d\t%d\t%d\n" % ((s,) + vram(s, pid)))
         vfile.flush()
         print(f"step {s}: wall {wall} s, {n} asks, {errs} errors", flush=True)
     with open(f"{out}/posts.tsv", "w") as f:

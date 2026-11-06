@@ -9,7 +9,8 @@
 # server down (ours: engine gone, VRAM back to idle). Table and verdict at the end.
 # PASS (P5) = no error, no HTTP 429, no 5xx in any arm; the step-wall target (N=20 < 8 s, N=50 < 20 s, plan
 # frozen before any run) is printed as MET / MISSED and never changes the exit code (a miss means optimize, not drop).
-# PASS (P6) = 0 errors, 0 x 429, 0 x 5xx, VRAM drift <= 50 MB over the second half AND slope x 50,000 steps <= 1 GiB (a 3-day run),
+# PASS (P6) = 0 errors, 0 x 429, 0 x 5xx, the ENGINE process's VRAM (fdinfo, not the card: the desktop moves that) drift <= 50 MB over the second half AND slope x 50,000
+# steps <= 1 GiB (a 3-day run); the global card number is printed as a second line,
 # ask p95 < 60 s.
 # Env: NS ("20 32 50") STEPS (5) ENGINE (.work/ailab/engine-seqs32s2; N > 32 uses ENGINE64 .work/ailab/engine-seqs64) PACK
 #   TMAX (20480) KV_POOL (default ceil(N*2700/20480), at least 3) VRAM_GB (22) TIMEOUT (job limit, default 3600 / soak 14400)
@@ -77,17 +78,17 @@ run_arm() {  # arm n index
     bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$(pool_for "$n")" TMAX="$tmax" PORT="$port" \
       HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$arm-n$n" "serve.sh up, see $d/up.log"; }
     cp "$d/arm.txt" "$d/arm-server.txt"
-    url=$(sed -n 's/^URL=//p' "$d/serve.env")
+    url=$(sed -n 's/^URL=//p' "$d/serve.env"); epid=$(sed -n 's/^ENGINE_PID=//p' "$d/serve.env")
   else
     cur="llama:"
     ctx=$(( n * 4096 )); if [ "$ctx" -lt 65536 ]; then ctx=65536; fi
     bench/ailab/llama.sh up --ngl "$ngl" --parallel "$n" --ctx "$ctx" --port $(( 18700 + n )) > "$d/up.log" 2>&1 \
       || { tail -3 "$d/up.log"; fail "$arm-n$n" "llama.sh up, see $d/up.log"; }
     cp .work/ailab/llama.arm "$d/arm-server.txt"
-    url=$(sed -n 's/^URL=//p' .work/ailab/llama.env)
+    url=$(sed -n 's/^URL=//p' .work/ailab/llama.env); epid=$(sed -n 's/^PID=//p' .work/ailab/llama.env)
   fi
   echo "arm $arm n=$n: $(head -c 300 "$d/arm-server.txt" | tr '\n' '|')" >> "$out/arm.txt"
-  python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$arm-n$n" "step.py, see $d/step.log"; }
+  python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" --pid "$epid" > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$arm-n$n" "step.py, see $d/step.log"; }
   tail -1 "$d/step.log" | tee "$d/summary.txt"
   if [ "$arm" = ours ]; then
     bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; fail "$arm-n$n" "serve.sh down"; }
@@ -115,12 +116,20 @@ for n in $ns; do for arm in $arms; do
 done; done
 if [ "$soak" = 1 ]; then
   d=$out/ours-n$ns/run; half=$(( steps / 2 ))
+  # engine column = this process's own VRAM (fdinfo of the engine child), global column = the whole card incl. the desktop
+  if [ -z "$stub" ] && [ "$(awk -F'\t' 'NR == 1 {print $2}' "$d/vram.tsv")" -le 0 ]; then
+    echo "FAIL soak: engine VRAM unreadable from /proc/<engine pid>/fdinfo (drm-resident-vram), see $d/vram.tsv"; fails=$((fails + 1))
+  fi
+  p95=$(field "$out/ours-n$ns/summary.txt" ask_p95)
+  slope() {  # column: least squares of bytes over step index, second half only (the allocator pool fills in the first)
+    awk -F'\t' -v h="$half" -v c="$1" '$1 >= h {n++; x = $1; y = $c; sx += x; sy += y; sxy += x * y; sxx += x * x}
+      END {d = n * sxx - sx * sx; if (n < 3 || d == 0) {print "nan"; exit} printf "%.5f", (n * sxy - sx * sy) / d / 1048576}' "$d/vram.tsv"
+  }
   v1=$(awk -F'\t' -v h="$half" '$1 == h - 1 {print $2}' "$d/vram.tsv"); v2=$(awk -F'\t' 'END {print $2}' "$d/vram.tsv")
-  drift=$(( (v2 - v1) / 1048576 )); p95=$(field "$out/ours-n$ns/summary.txt" ask_p95)
-  # slope: least squares of used bytes over step index, second half only (the allocator pool fills in the first)
-  slope=$(awk -F'\t' -v h="$half" '$1 >= h {n++; sx += $1; sy += $2; sxy += $1 * $2; sxx += $1 * $1}
-    END {d = n * sxx - sx * sx; if (n < 3 || d == 0) {print "nan"; exit} printf "%.5f", (n * sxy - sx * sy) / d / 1048576}' "$d/vram.tsv")
-  echo "soak: VRAM $(( v1 / 1048576 )) -> $(( v2 / 1048576 )) MiB over the second half (drift $drift MiB), slope $slope MiB/step (x 50000 steps = $(awk -v s="$slope" 'BEGIN {printf "%.0f", s * 50000}') MiB), ask p95 $p95 s"
+  g1=$(awk -F'\t' -v h="$half" '$1 == h - 1 {print $3}' "$d/vram.tsv"); g2=$(awk -F'\t' 'END {print $3}' "$d/vram.tsv")
+  drift=$(( (v2 - v1) / 1048576 )); slope=$(slope 2); gslope=$(slope 3)
+  echo "soak engine: VRAM $(( v1 / 1048576 )) -> $(( v2 / 1048576 )) MiB over the second half (drift $drift MiB), slope $slope MiB/step (x 50000 steps = $(awk -v s="$slope" 'BEGIN {printf "%.0f", s * 50000}') MiB), ask p95 $p95 s"
+  echo "soak global (card, desktop included, informational): $(( g1 / 1048576 )) -> $(( g2 / 1048576 )) MiB, drift $(( (g2 - g1) / 1048576 )) MiB, slope $gslope MiB/step"
   [ "$drift" -le 50 ] || { echo "FAIL soak: VRAM drift $drift MiB > 50"; fails=$((fails + 1)); }
   # a fixed 50 MB bar over 100 steps passes 0.4 MiB/step, about 20 GB over a 3-day run of ~50,000 steps: bar = 1 GiB per 50,000 steps
   awk -v s="$slope" 'BEGIN {exit !(s != "nan" && s * 50000 <= 1024)}' || { echo "FAIL soak: VRAM slope $slope MiB/step x 50000 steps > 1024 MiB"; fails=$((fails + 1)); }
