@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# usage: gpu-wait run --room cpu --cores 8 --mem 16 --timeout 1800 -- env PATH=$PATH HOME=$HOME bash bench/ailab/exact-selfcheck.sh UNITS OUT
+# P4b self-check of bench/ailab/exact-ref.py BEFORE it judges anyone: a CPU llama (f32 KV, greedy) continues the first 64 prompt ids of one P4 unit
+# for 40 tokens; the exact model, teacher-forced on those ids, must name the same token wherever its top-1/top-2 margin exceeds 1.0 and at >= 95%
+# of all positions, else FAIL (the oracle is wrong, or llama differs from the model more than numerics allow). Also runs the --emb bf16 variant
+# (the engine pack's embedding precision) and prints both. Model run: queue only.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+units=$(realpath "${1:?usage: exact-selfcheck.sh UNITS OUT}"); out=$(realpath -m "${2:?}")
+[ -n "${GPU_WAITING_ROOM_JOB:-}" ] || { echo "FAIL gate: not inside a gpu-wait job (--room cpu)"; exit 1; }
+mkdir -p "$out"; export LLAMA_ENV=$out/llama.env
+trap 'bench/ailab/llama.sh down > /dev/null 2>&1 || :' EXIT
+G=$HOME/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf
+unit=$(ls "$units"/*.ref.json | head -1)
+bench/ailab/llama.sh up --ngl 0 --parallel 1 --kv f32 --port 18462 > "$out/up.log" 2>&1 || { tail -3 "$out/up.log"; echo "FAIL up: see $out/up.log"; exit 1; }
+python3 -I - "$unit" "$out/short.json" <<'PY'
+import json, sys, urllib.request
+u = json.load(open(sys.argv[1])); p = u["prompt_ids"][:64]
+r = urllib.request.Request("http://127.0.0.1:18462/completion", json.dumps({"prompt": p, "n_predict": 40, "temperature": 0, "top_k": 1, "return_tokens": True}).encode(), {"Content-Type": "application/json"})
+ids = json.load(urllib.request.urlopen(r, timeout=300))["tokens"]
+json.dump({"prompt_ids": p, "ref_ids": ids}, open(sys.argv[2], "w")); print(f"llama CPU: 64 prompt ids, {len(ids)} greedy ids")
+PY
+bench/ailab/llama.sh down > /dev/null
+python3 bench/ailab/exact-ref.py --gguf "$G" --unit "$out/short.json" --out "$out/exact.json" 2> "$out/exact.err" | tail -1
+python3 bench/ailab/exact-ref.py --gguf "$G" --unit "$out/short.json" --out "$out/exact-bf16.json" --emb bf16 2> "$out/exact-bf16.err" | tail -1
+python3 -I - "$out/exact.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); P = d["positions"]
+clear = [p for p in P if p["margin"] > 1.0]; ok = sum(p["argmax"] == p["forced"] for p in clear); allok = d["agree"]
+print(f"self-check: exact vs llama: all {allok}/{len(P)} ({100*allok/len(P):.1f}%), margin > 1.0: {ok}/{len(clear)}; forced-id rank > 0 at {[p['i'] for p in P if p['forced_rank'] > 0][:10]}")
+if len(clear) == 0 or ok != len(clear) or allok < 0.95 * len(P):
+    sys.exit("FAIL self-check: the oracle does not reproduce llama where the model is clear")
+print("PASS exact-selfcheck")
+PY
