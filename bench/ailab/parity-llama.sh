@@ -16,10 +16,18 @@ cd "$(dirname "$0")/../.."
 out=${1:?usage: parity-llama.sh OUT}; quick=${QUICK:-20}; dry=${DRY:-0}; export DRY=$dry
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 GW=$HOME/.local/bin/gpu-wait; self=$(realpath "$0")
+# Knobs the queued re-run must carry: the queue starts the job in a clean environment, so every knob is passed as `env K=V` from ONE list
+# (RESUME was missing once: the rerun ran the whole pipeline, +19 GPU-min). QUEUE=stub re-execs through a fake queue (env -i) for the CPU selftest.
+fwd=(); for k in QUICK EXPLORE RESUME DRY LLAMA_KV TMAX PACK ENGINE FENGINE OURS_PORT; do if [ -n "${!k+x}" ]; then fwd+=("$k=${!k}"); fi; done
+if [ "${GPU_WAITING_ROOM_JOB:-}" = stub ] && [ "$dry" != 1 ]; then echo "FAIL queue: the fake queue marker without DRY=1 would run a real GPU job bare"; exit 1; fi
+if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ "${QUEUE:-}" = stub ] && [ "$dry" = 1 ]; then
+  f=("${fwd[@]}"); if [ "${STUB_FORWARD:-1}" = 0 ]; then f=(DRY=1); fi  # STUB_FORWARD=0: the old bug (every knob dropped), the selftest's negative control; DRY=1 always crosses: the harness is not the knob under test
+  exec env -i PATH="$PATH" HOME="$HOME" GPU_WAITING_ROOM_JOB=stub "${f[@]}" "$self" "$out"
+fi
 if [ "$dry" != 1 ] && [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   if [ "${EXPLORE:-0}" = 1 ]; then echo "EXPLORE=1: bench/preflight.sh --check skipped, the verdict is capped at UNVERIFIED (exit 3)"
   else bench/preflight.sh --check || { echo "FAIL preflight: bench/preflight.sh --check (no GPU job queued; EXPLORE=1 for an exploratory run)"; exit 1; }; fi
-  exec "$GW" run --timeout 5400 --vram 21 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
+  exec "$GW" run --timeout 5400 --vram 21 --label ailab-parity-llama -- env "${fwd[@]}" "$self" "$out"
 fi
 mkdir -p "$out"
 export LLAMA_ENV=$out/llama.env  # this gate's own llama state file: never another job's
