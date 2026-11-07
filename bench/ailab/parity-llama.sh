@@ -47,9 +47,10 @@ cleanup() {
 trap cleanup EXIT
 PL="python3 bench/ailab/parity_llama.py"
 step() { local n=$1; shift; "$@" > "$out/$n.log" 2>&1 || { tail -5 "$out/$n.log"; echo "FAIL $n: see $out/$n.log"; exit 1; }; tail -2 "$out/$n.log"; }
-llama_arm() {  # name parallel -> up, arm line into arm.txt
-  step "up-$1" bench/ailab/llama.sh up --ngl "$ngl" --parallel "$2" --port 18462
-  { echo "arm $1: $(cut -c1-400 "${LLAMA_ENV%.env}.arm")"; } >> "$out/arm.txt"
+llama_arm() {  # name parallel [extra llama.sh flags] -> up, arm line into arm.txt
+  local nm=$1 par=$2; shift 2
+  step "up-$nm" bench/ailab/llama.sh up --ngl "$ngl" --parallel "$par" --port 18462 "$@"
+  { echo "arm $nm: $(cut -c1-400 "${LLAMA_ENV%.env}.arm")"; } >> "$out/arm.txt"
 }
 ours_arm() {  # name N
   local d=$out/serve-$1; srvdirs+=("$d"); mkdir -p "$d"  # serve.sh joins $PWD/$DIR: DIR must be repo-relative
@@ -79,7 +80,7 @@ serial_down() {
 llama_arm l1 1
 step gen $PL gen --llama http://127.0.0.1:18462 --out "$out" --n "$quick"
 step down-l1 bench/ailab/llama.sh down
-llama_arm l20 20
+llama_arm l20 20 --no-unified  # one KV per slot: with --kv-unified the one-token forced control missed the prompt cache (CPU A/B: 11 of 40 positions in 420 s vs 40 in 175 s)
 step burst-l20 $PL burst --kind llama --ids --url http://127.0.0.1:18462 --units "$out/units" --out "$out/l20"
 step fctl $PL fctl --url http://127.0.0.1:18462 --units "$out/units" --out "$out/fctl"
 step down-l20 bench/ailab/llama.sh down
