@@ -16,8 +16,7 @@ print("BARO_MEGA:", "True" if os.environ.get("BARO_MEGA", "1") == "1" else "Fals
 print(json.dumps({"ready": True, "tmax": int(os.environ["BARO_TMAX"]), "mrows": 8, "kmax": 8, "spec_k": 0, "pack": os.environ["BARO_PACK"]}), flush=True)
 if os.environ.get("STUB_DEAD") == "1":
     sys.exit(0)
-if os.environ.get("BARO_SEQS"):
-    print("BARO_SEQS:", os.environ["BARO_SEQS"], flush=True)
+print("BARO_SEQS:", "7" if os.environ.get("STUB_BADSEQS") == "1" and not os.environ.get("BARO_SEQS") else os.environ.get("BARO_SEQS", "1"), flush=True)  # HEAD single prints BARO_SEQS: 1
 for line in sys.stdin:
     log.write(os.environ.get("BARO_SEQS", "-") + " " + line)
     log.flush()
@@ -55,4 +54,10 @@ if DRY=1 QUEUE=stub STUB_ENGINE="$out/stub.py" env STUB_DEAD=1 bash bench/ailab/
   echo "FAIL selftest dead: a dead engine gave exit 0"; exit 1
 fi
 grep -q '^FAIL drive-S' "$out/dead.log" || { echo "FAIL selftest dead: no 'FAIL drive-S' line"; tail -3 "$out/dead.log"; exit 1; }
-echo "PASS selftest: equal arms stay equal, a flipped token is seen and triggers Q0+M0, the wire is creator-first, a dead engine fails"
+if DRY=1 QUEUE=stub STUB_ENGINE="$out/stub.py" env STUB_BADSEQS=1 bash bench/ailab/own-identity-c0.sh "$out/badseqs" > "$out/badseqs.log" 2>&1; then
+  echo "FAIL selftest badseqs: a single arm echoing BARO_SEQS 7 passed the readback"; exit 1
+fi
+grep -q '^FAIL readback-S' "$out/badseqs.log" || { echo "FAIL selftest badseqs: no 'FAIL readback-S' line"; tail -3 "$out/badseqs.log"; exit 1; }
+grep -q 'BARO_MOE_DOT=1 BARO_TIER_ZC=1 BARO_TIER_PINNED=1' "$out/equal/arm.txt" || { echo "FAIL selftest: arm.txt lacks the explicit MOE_DOT/TIER knobs"; exit 1; }
+[ "$(grep -c '^engine environ' "$out/equal/arm.txt")" = 2 ] || { echo "FAIL selftest: arm.txt must carry the engine environ of both arms"; exit 1; }
+echo "PASS selftest: equal arms stay equal, a flipped token is seen and triggers Q0+M0, the wire is creator-first, a dead engine fails, a wrong single-arm BARO_SEQS echo fails readback-S, both arms print their environ"

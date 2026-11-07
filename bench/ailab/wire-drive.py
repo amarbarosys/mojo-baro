@@ -8,7 +8,7 @@ with `ckpt` []: both engines then restore the shared prefix from the checkpoint 
 burst request prefilled first with order-dependent hints. Writes OUT/<unit>.json ({"http","ids","cached","prefill_rows","call"}, the shape
 parity_llama.py ownid-compare reads) and OUT/engine-echo.txt (the engine's own knob lines: the read-back). Greedy (no sampling fields), the
 stop ids baro-serve sends. Exit 1 when the engine dies or a request times out."""
-import argparse, json, os, select, subprocess, sys, time
+import argparse, hashlib, json, os, select, subprocess, sys, time
 
 sys.dont_write_bytecode = True
 STOP = [[248046], [248044]]
@@ -56,13 +56,21 @@ def main():
             if len(echo) < 400:
                 echo.append(s[:200])
         ctrl = []
+        try:  # the engine's real environment, read back from /proc (a daemon-leaked knob shows here, not in our --env list)
+            raw = open(f"/proc/{p.pid}/environ", "rb").read().split(b"\0")
+            keep = sorted(x.decode() for x in raw if x.split(b"=")[0].startswith((b"BARO_", b"MODULAR_", b"HSA", b"ROC", b"HIP")))
+            open(f"{a.out}/engine-environ.txt", "w").write("\n".join(keep) + "\n")
+        except OSError:
+            open(f"{a.out}/engine-environ.txt", "w").write("unreadable\n")
         while len(ctrl) < 6 and pending():  # lines the engine prints right after ready (BARO_SEQS echo)
             ctrl.append(line(5)[:200])
         open(f"{a.out}/engine-echo.txt", "w").write("\n".join(echo + [s] + ctrl) + "\n")
         todo = [(a.creator, 1, [a.hint], True)] + [(u, a.n, [], False) for u in open(a.order).read().split()]
+        wire = hashlib.sha256()
         for rid, (u, n, hints, creator) in enumerate(todo, 1):
             prompt = json.load(open(f"{a.units}/{u}.ref.json"))["prompt_ids"]
             req = {"id": rid, "prompt": prompt, "n": n, "spec": False, "stop": STOP, "ckpt": hints}
+            wire.update((json.dumps(req) + "\n").encode())
             t0, ids, done, err = time.time(), [], None, None
             try:
                 p.stdin.write((json.dumps(req) + "\n").encode())
@@ -92,6 +100,7 @@ def main():
             if not creator:
                 json.dump(rec, open(f"{a.out}/{u}.json", "w"))
             print(f"{'creator ' if creator else ''}{u}: {len(ids)} ids, cached {rec['cached']}, {rec['secs']} s" + (f", ERROR {err}" if err else ""), flush=True)
+        open(f"{a.out}/wire.sha", "w").write(wire.hexdigest()[:16] + "\n")
     finally:
         try:
             p.stdin.close()

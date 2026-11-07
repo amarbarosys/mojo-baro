@@ -13,7 +13,7 @@ out=${1:?usage: own-identity-c0.sh OUT}; dry=${DRY:-0}; export DRY=$dry
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 GW=$HOME/.local/bin/gpu-wait; self=$(realpath "$0")
 sel=${SEL:-.work/ailab/p4c}; tmax=${TMAX:-24576}; seqs=${SEQS:-20}; cond=${COND:-1}; arms=${ARMS:-}
-fwd=(); for k in DRY SEL TMAX SEQS COND ARMS STUB_ENGINE STUB_FLIP STUB_DEAD; do if [ -n "${!k+x}" ]; then fwd+=("$k=${!k}"); fi; done
+fwd=(); for k in DRY SEL TMAX SEQS COND ARMS STUB_ENGINE STUB_FLIP STUB_DEAD STUB_BADSEQS; do if [ -n "${!k+x}" ]; then fwd+=("$k=${!k}"); fi; done
 if [ "${GPU_WAITING_ROOM_JOB:-}" = stub ] && [ "$dry" != 1 ]; then echo "FAIL queue: the fake queue marker without DRY=1 would run a real GPU job bare"; exit 1; fi
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ "${QUEUE:-}" = stub ] && [ "$dry" = 1 ]; then
   exec env -i PATH="$PATH" HOME="$HOME" GPU_WAITING_ROOM_JOB=stub "${fwd[@]}" "$self" "$out"
@@ -40,12 +40,12 @@ for f in "$sel/scored.txt" "$sel/units" "$sel/units/s01-r1.ref.json" "$sel/roles
   echo "engine_single=$eng_s sha=$(sha256sum "$eng_s" | cut -c1-16) engine_seqs=$eng_q sha=$(sha256sum "$eng_q" | cut -c1-16) pack=$pack"
   echo "units: $(wc -l < "$sel/scored.txt") scored, creator s01-r1 hint 3569 n=1, then scored.txt order, one request in flight"; } | tee "$out/arm.txt"
 common=(BARO_PACK="$pack" BARO_TMAX="$tmax" BARO_SPEC=0 BARO_MOE_DOT=1 BARO_TIER_ZC=1 BARO_TIER_PINNED=1 BARO_PREFILL=1 MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=2)
-if [ "$dry" = 1 ]; then common+=(FAKE_OUT="$out/stub-engine-requests.jsonl" STUB_CACHED=3569 STUB_FLIP="${STUB_FLIP:-0}" STUB_DEAD="${STUB_DEAD:-0}"); fi
+if [ "$dry" = 1 ]; then common+=(FAKE_OUT="$out/stub-engine-requests.jsonl" STUB_CACHED=3569 STUB_FLIP="${STUB_FLIP:-0}" STUB_DEAD="${STUB_DEAD:-0}" STUB_BADSEQS="${STUB_BADSEQS:-0}"); fi
 declare -A ENG=([S]=$eng_s [Q]=$eng_q [Q0]=$eng_q [M0]=$eng_s)
 declare -A EXTRA=([S]="BARO_SERVE=1" [M0]="BARO_SERVE=1 BARO_MEGA=0"
   [Q]="BARO_SERVE=1 BARO_SEQS=$seqs BARO_KV_SHARE=1 BARO_KV_POOL=3" [Q0]="BARO_SERVE=1 BARO_SEQS=$seqs BARO_KV_SHARE=1 BARO_KV_POOL=3 BARO_SEQS_ROWS=0")
 PL="python3 bench/ailab/parity_llama.py"
-cur=""
+cur=""; wire0=""
 cleanup() { if [ -n "$cur" ]; then kill -TERM "$cur" 2> /dev/null || :; sleep 1; kill -KILL "$cur" 2> /dev/null || :; fi; }
 trap cleanup EXIT
 run_arm() {  # name: drive the engine over its wire, read every knob back from its own echo
@@ -56,14 +56,18 @@ run_arm() {  # name: drive the engine over its wire, read every knob back from i
     || { tail -5 "$out/drive-$a.log"; echo "FAIL drive-$a: see $out/drive-$a.log"; exit 1; }
   tail -1 "$out/drive-$a.log"
   local echo_f=$out/$a/engine-echo.txt
-  if [ "$dry" != 1 ]; then  # read-back: the engine's own lines must show the arm
+  if true; then  # read-back (dry run too, so a stand-in reaches the same checks): the engine's own lines must show the arm
     case $a in
-      S | M0) grep -q 'BARO_SEQS' "$echo_f" && { echo "FAIL readback-$a: single-session arm printed a BARO_SEQS echo"; exit 1; } ;;
+      S | M0) if grep -q 'BARO_SEQS' "$echo_f"; then grep -q 'BARO_SEQS: *1$' "$echo_f" || { echo "FAIL readback-$a: single-session arm echoes a BARO_SEQS other than 1 ($echo_f)"; exit 1; }; fi ;;
       Q | Q0) grep -q "BARO_SEQS: *$seqs" "$echo_f" || { echo "FAIL readback-$a: no 'BARO_SEQS: $seqs' echo in $echo_f"; exit 1; } ;;
     esac
     case $a in M0) grep -q 'BARO_MEGA: *False' "$echo_f" || { echo "FAIL readback-$a: no 'BARO_MEGA: False' echo in $echo_f"; exit 1; } ;; esac
     grep -q "\"tmax\": *$tmax" "$echo_f" || { echo "FAIL readback-$a: ready line tmax is not $tmax ($echo_f)"; exit 1; }
   fi
+  wsha=$(cat "$out/$a/wire.sha"); echo "wire $a: request lines sha $wsha" | tee -a "$out/arm.txt"
+  if [ -n "${wire0:-}" ] && [ "$wsha" != "$wire0" ]; then echo "FAIL wire-$a: request lines differ from the first arm ($wire0 vs $wsha)"; exit 1; fi
+  wire0=$wsha
+  { echo "engine environ $a: $(tr '\n' ' ' < "$out/$a/engine-environ.txt")"; } | tee -a "$out/arm.txt"
   { echo "readback $a:"; sed 's/^/  /' "$echo_f" | cut -c1-200; } >> "$out/arm.txt"
 }
 [ -n "$arms" ] || arms="S Q"
