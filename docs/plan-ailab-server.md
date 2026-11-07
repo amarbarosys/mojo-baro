@@ -79,6 +79,10 @@ Total for the Sonnet team (P0 to P6): about M + 4 x S + 2 x M, under 600 LOC.
   14.22% vs control 40.85%, forced ours 88.57/80.37 vs control 93.74/89.29, tool name 2/7 vs 3/7. Why f32: ours is f32 KV and
   llama's own f16-KV config fails its own f32 reference at 5/7 lengths (repo CLAUDE.md, `bench/PROTOCOL-RULES.md` P14).
 - Own identity at N = 20: 0 mismatches at equal restore point.
+  Amended 2026-11-07 after P4c/P4d (c31d4d6): equal cached count is not equal checkpoint state; the state depends on
+  which request created the checkpoint (arrival order). P4 FULL's own-identity term (14/59) compared different
+  creators and is VOID; its llama terms stand. The identity gate is P4d's design: one request in flight, the same
+  creator request pinned in both arms (single vs multi-session: 0/19 mismatches, `.work/ailab/p4d-c0/`).
 
 ## Throughput target (P5), frozen before any run
 
