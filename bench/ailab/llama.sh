@@ -17,10 +17,11 @@ alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 cmd=${1:-}; shift || true
 case $cmd in
 up)
-  unified=1; ngl=0; par=1; ctx=""; port=18462; gguf=${GGUF:-$HOME/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf}; extra=""
+  kv=""; unified=1; ngl=0; par=1; ctx=""; port=18462; gguf=${GGUF:-$HOME/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf}; extra=""
   while [ $# -gt 0 ]; do
     case $1 in
       --no-unified) unified=0; shift; continue ;;
+      --kv) kv=$2 ;;
       --ngl) ngl=$2 ;; --parallel) par=$2 ;; --ctx) ctx=$2 ;; --port) port=$2 ;; --gguf) gguf=$2 ;; --extra) extra=$2 ;;
       *) echo "FAIL args: unknown $1"; exit 1 ;;
     esac
@@ -39,7 +40,9 @@ up)
   if ss -ltn 2>/dev/null | grep -q ":$port "; then echo "FAIL up: port $port in use"; exit 1; fi
   [ -n "$ctx" ] || ctx=$(( par * 8192 ))
   flags=(-m "$gguf" --host 127.0.0.1 --port "$port" --parallel "$par" -c "$ctx" --jinja -t 8 --no-webui)
-  if [ "$ngl" = 0 ]; then flags+=(--device none -ngl 0 --no-warmup); else flags+=(-ngl "$ngl" -fa on); fi
+  fa=on; if [ "$kv" = f32 ]; then fa=off; fi  # f32 K/V under flash attention is converted to f16 inside the kernel (ggml-cuda/fattn.cu need_f16_K), so f32 KV needs -fa off
+  if [ -n "$kv" ]; then flags+=(-ctk "$kv" -ctv "$kv" -lv 4); fi  # -lv 4: at the default verbosity this build prints no llama_kv_cache line, so the read-back would be blind
+  if [ "$ngl" = 0 ]; then flags+=(--device none -ngl 0 --no-warmup); else flags+=(-ngl "$ngl" -fa "$fa"); fi
   if [ "$par" -gt 1 ] && [ "$unified" = 1 ]; then flags+=(--kv-unified); fi
   log=.work/ailab/llama-$port.log
   # shellcheck disable=SC2086
@@ -52,10 +55,16 @@ up)
     sleep 0.5
   done
   if [ "$ok" != 1 ]; then kill "$pid" 2>/dev/null || true; echo "FAIL up: no /health in 300 s, see $log"; exit 1; fi
+  if [ -n "$kv" ]; then  # read-back from the server's own log, never from the command line
+    kvline=$(grep -m1 -E "K \\(${kv}\\)" "$log" || :); falin=$(grep -m1 -i "flash_attn" "$log" || :)
+    if [ -z "$kvline" ]; then kill "$pid" 2>/dev/null || true; echo "FAIL up: --kv $kv asked, the log has no 'K ($kv)' line (see $log)"; exit 1; fi
+    if [ "$ngl" != 0 ] && [ "$fa" = off ] && ! grep -qiE "flash_attn *= *disabled" "$log"; then kill "$pid" 2>/dev/null || true; echo "FAIL up: -fa off asked, the log reads: ${falin:-no flash_attn line} (see $log)"; exit 1; fi
+    echo "kv read-back: ${kvline:0:160} | ${falin:0:80}" >> "${envf%.env}.kv"
+  fi
   props=$(curl -s -m 5 "http://127.0.0.1:$port/props") || { kill "$pid" || true; echo "FAIL up: /props unreadable"; exit 1; }
   slots=$(printf '%s' "$props" | jq -r '.total_slots // "?"'); nctx=$(printf '%s' "$props" | jq -r '.default_generation_settings.n_ctx // "?"')
   if [ "$slots" != "$par" ]; then kill "$pid" 2>/dev/null || true; echo "FAIL up: read back total_slots=$slots, wanted --parallel $par"; exit 1; fi
-  arm="llama-server pid=$pid port=$port ngl=$ngl parallel=$par total_slots=$slots n_ctx=$nctx gguf=$gguf sha=$(sha256sum "$gguf" | cut -c1-16) cmdline=$(tr '\0' ' ' < /proc/$pid/cmdline)"
+  arm="llama-server pid=$pid port=$port ngl=$ngl kv=${kv:-default(f16)} fa=$([ "$ngl" = 0 ] && echo "auto(cpu, not passed)" || echo "$fa") parallel=$par total_slots=$slots n_ctx=$nctx gguf=$gguf sha=$(sha256sum "$gguf" | cut -c1-16) cmdline=$(tr '\0' ' ' < /proc/$pid/cmdline)"
   printf '%s\n' "$arm" > "${envf%.env}.arm"
   printf 'URL=http://127.0.0.1:%s\nPORT=%s\nPID=%s\nARM=%s\n' "$port" "$port" "$pid" "${envf%.env}.arm" > "$envf"
   echo "$arm"

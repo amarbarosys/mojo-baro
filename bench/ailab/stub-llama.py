@@ -6,12 +6,14 @@ deterministic function of the prompt, so two stub servers (control and reference
 import json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-a, port, par, ctx = sys.argv[1:], 18462, 1, 8192
+a, port, par, ctx, ctk = sys.argv[1:], 18462, 1, 8192, "f16"
 for i, x in enumerate(a):
     if x == "--port":
         port = int(a[i + 1])
     elif x == "--parallel":
         par = int(a[i + 1])
+    elif x == "-ctk":
+        ctk = a[i + 1]
     elif x in ("-c", "--ctx-size"):
         ctx = int(a[i + 1])
 
@@ -64,4 +66,5 @@ class H(BaseHTTPRequestHandler):
             self.send({"error": "stub"}, 404)
 
 
+print(f"0.00.000.001 I llama_kv_cache: size =  512.00 MiB (  8192 cells,   8 layers,  1/1 seqs), K ({ctk}):  256.00 MiB, V ({ctk}):  256.00 MiB", flush=True)  # the real server's line, at -lv 4
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

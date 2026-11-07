@@ -19,11 +19,13 @@ GW=$HOME/.local/bin/gpu-wait; self=$(realpath "$0")
 if [ "$dry" != 1 ] && [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   if [ "${EXPLORE:-0}" = 1 ]; then echo "EXPLORE=1: bench/preflight.sh --check skipped, the verdict is capped at UNVERIFIED (exit 3)"
   else bench/preflight.sh --check || { echo "FAIL preflight: bench/preflight.sh --check (no GPU job queued; EXPLORE=1 for an exploratory run)"; exit 1; }; fi
-  exec "$GW" run --timeout 3600 --vram 20 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
+  exec "$GW" run --timeout 3600 --vram 21 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
 fi
 mkdir -p "$out"
 export LLAMA_ENV=$out/llama.env  # this gate's own llama state file: never another job's
 pack=${PACK:-.work/ailab/pack-kq}; ours_port=${OURS_PORT:-18435}
+kvt=${LLAMA_KV:-f32}  # llama's KV cache type, f32 to match ours (llama default f16 fails its own f32 reference, CLAUDE.md); LLAMA_KV=default keeps llama-server's default
+kvf=(); if [ "$kvt" != default ]; then kvf=(--kv "$kvt"); fi
 tmax=${TMAX:-24576}  # runner prompts are 4.0-4.6K tokens; with max_tokens 16000 TMAX 20480 answers 400 past 4480 (P4 quick, 2026-11-06)
 if [ "$dry" = 1 ]; then
   export LLAMA=bench/ailab/stub-llama.py; ngl=0; eng=bench/stub-engine.py; feng=bench/ailab/stub-force.sh
@@ -37,7 +39,7 @@ fi
 vram() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | sort -n | tail -1; }
 { echo "gate=parity-llama quick=$quick dry=$dry explore=${EXPLORE:-0} ngl=$ngl commit=$(git rev-parse --short HEAD) dirty='$(git status --short | grep -v '^??' | tr '\n' ' ')'"
   echo "engine_multi=$eng sha=$(sha256sum "$eng" | cut -c1-16) engine_single=$feng sha=$(sha256sum "$feng" | cut -c1-16) pack=$pack"
-  echo "vram_used_start_mib=$(( $(vram) / 1048576 )) job=${GPU_WAITING_ROOM_JOB:-none} bodies=floored to max_tokens 16000, temperature 0, tmax=$tmax"; } | tee "$out/arm.txt"
+  echo "vram_used_start_mib=$(( $(vram) / 1048576 )) job=${GPU_WAITING_ROOM_JOB:-none} bodies=floored to max_tokens 16000, temperature 0, tmax=$tmax llama_kv=$kvt"; } | tee "$out/arm.txt"
 srvdirs=(); spid=""
 cleanup() {
   if [ -n "$spid" ]; then pkill -TERM -P "$spid" || :; kill -TERM "$spid" 2> /dev/null || :; sleep 1; kill -KILL "$spid" 2> /dev/null || :; fi
@@ -49,7 +51,7 @@ PL="python3 bench/ailab/parity_llama.py"
 step() { local n=$1; shift; "$@" > "$out/$n.log" 2>&1 || { tail -5 "$out/$n.log"; echo "FAIL $n: see $out/$n.log"; exit 1; }; tail -2 "$out/$n.log"; }
 llama_arm() {  # name parallel [extra llama.sh flags] -> up, arm line into arm.txt
   local nm=$1 par=$2; shift 2
-  step "up-$nm" bench/ailab/llama.sh up --ngl "$ngl" --parallel "$par" --port 18462 "$@"
+  step "up-$nm" bench/ailab/llama.sh up --ngl "$ngl" --parallel "$par" --port 18462 "${kvf[@]}" "$@"
   { echo "arm $nm: $(cut -c1-400 "${LLAMA_ENV%.env}.arm")"; } >> "$out/arm.txt"
 }
 ours_arm() {  # name N

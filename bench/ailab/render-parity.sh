@@ -10,7 +10,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=${1:-.work/ailab/render-parity}; mkdir -p "$out"
+out=$(realpath "$out"); export LLAMA_ENV=$out/llama.env  # this gate's own llama state file
 pack=${PACK:-.work/ailab/pack-kq}; port=${PORT:-18461}
+tmax=${TMAX:-24576}  # prompt + max_tokens 16000 must fit: the runner's prompts reach 4.7K tokens (20480 answers 400 past 4480)
 sets=${SETS:-"bench/ailab/states-run bench/ailab/states-run-tp bench/ailab/render-edge"}
 serve=serve/target/release/baro-serve
 for f in "$serve" "$pack/tokenizer.json" bench/stub-engine.py; do [ -e "$f" ] || { echo "FAIL preflight: missing $f"; exit 1; }; done
@@ -28,8 +30,8 @@ cleanup() {
 }
 trap cleanup EXIT
 : > "$out/ours-req.jsonl"
-FAKE_OUT="$PWD/$out/ours-req.jsonl" BARO_PACK="$pack" BARO_SPEC=0 \
-  setsid "$serve" --engine bench/stub-engine.py --pack "$pack" --port "$port" --engine-env BARO_TMAX=20480 \
+FAKE_OUT="$out/ours-req.jsonl" BARO_PACK="$pack" BARO_SPEC=0 \
+  setsid "$serve" --engine bench/stub-engine.py --pack "$pack" --port "$port" --engine-env BARO_TMAX=$tmax \
   > "$out/serve.log" 2>&1 < /dev/null &
 spid=$!
 ok=0
@@ -48,6 +50,6 @@ larm=$(bench/ailab/llama.sh up --ngl 0 --parallel 1) || { echo "FAIL llama: up f
   echo "commit=$(git rev-parse --short HEAD)"
 } | tee "$out/arm.txt"
 python3 bench/ailab/render_cmp.py --ours "http://127.0.0.1:$port" --fake-out "$out/ours-req.jsonl" \
-  --llama "$(sed -n 's/^URL=//p' .work/ailab/llama.env)" --out "$out" $sets 2>&1 | tee "$out/compare.log"
+  --llama "$(sed -n 's/^URL=//p' "$LLAMA_ENV")" --out "$out" $sets 2>&1 | tee "$out/compare.log"
 rc=${PIPESTATUS[0]}
 exit "$rc"

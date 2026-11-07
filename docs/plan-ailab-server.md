@@ -70,6 +70,14 @@ Total for the Sonnet team (P0 to P6): about M + 4 x S + 2 x M, under 600 LOC.
   control forced min - 3 pp, AND the prefix term above. The prefix term stays as frozen. (Amended 2026-11-06 before any P4 run: the first draft of
   the gate compared our teacher-forced agreement with the control's greedy prefix agreement, two metrics; the
   prefix one is lower after any early flip, so that bar was easier for us than for the control.)
+- Reference config (frozen 2026-11-07 before the FULL run, driver; bar unchanged): llama-server runs `-ctk f32 -ctv f32` with `-fa off`
+  (under flash attention an f32 K/V cache is converted to f16 inside the kernel, ggml-cuda `fattn.cu` need_f16_K, so f32 KV needs
+  `-fa off`), the `--parallel 20` control with one KV per slot (`--no-unified`; with `--kv-unified` the one-token control missed the
+  prompt cache: CPU A/B 11 of 40 positions in 420 s against 40 in 175 s), bodies at temperature 0, ids/text/calls from ONE
+  unconstrained `/completion` generation per unit. The server's own log is read back (`K (f32)`, flash_attn) into arm.txt.
+  QUICK=2 with llama-server's defaults (f16 KV, `--kv-unified`, 7 units, EXPLORE, UNVERIFIED) is kept for the report: prefix ours
+  14.22% vs control 40.85%, forced ours 88.57/80.37 vs control 93.74/89.29, tool name 2/7 vs 3/7. Why f32: ours is f32 KV and
+  llama's own f16-KV config fails its own f32 reference at 5/7 lengths (repo CLAUDE.md, `bench/PROTOCOL-RULES.md` P14).
 - Own identity at N = 20: 0 mismatches at equal restore point.
 
 ## Throughput target (P5), frozen before any run
