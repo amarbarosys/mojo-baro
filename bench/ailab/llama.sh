@@ -6,7 +6,8 @@
 # --ngl > 0 only inside a `gpu-wait run` job (GPU_WAITING_ROOM_JOB set), else FAIL: the card is never taken bare.
 # The arm is read back from the running server (/props total_slots, n_ctx) and /proc/PID/cmdline, written to
 # .work/ailab/llama.arm and printed; a slot count different from --parallel is FAIL.
-# GPU arm flags follow the multi-session report: -fa on, --kv-unified when parallel > 1, --jinja always.
+# GPU arm flags follow the multi-session report: -fa on, --kv-unified when parallel > 1 (--no-unified: one KV per slot, c/par each; the
+# one-token forced control needs it: with --kv-unified every id_slot request re-evaluated its whole prompt), --jinja always.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 envf=${LLAMA_ENV:-.work/ailab/llama.env}  # LLAMA_ENV: a per-run state file, so two gates never share one (a `down` kills the PID in it)
@@ -16,9 +17,10 @@ alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 cmd=${1:-}; shift || true
 case $cmd in
 up)
-  ngl=0; par=1; ctx=""; port=18462; gguf=${GGUF:-$HOME/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf}; extra=""
+  unified=1; ngl=0; par=1; ctx=""; port=18462; gguf=${GGUF:-$HOME/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf}; extra=""
   while [ $# -gt 0 ]; do
     case $1 in
+      --no-unified) unified=0; shift; continue ;;
       --ngl) ngl=$2 ;; --parallel) par=$2 ;; --ctx) ctx=$2 ;; --port) port=$2 ;; --gguf) gguf=$2 ;; --extra) extra=$2 ;;
       *) echo "FAIL args: unknown $1"; exit 1 ;;
     esac
@@ -38,7 +40,7 @@ up)
   [ -n "$ctx" ] || ctx=$(( par * 8192 ))
   flags=(-m "$gguf" --host 127.0.0.1 --port "$port" --parallel "$par" -c "$ctx" --jinja -t 8 --no-webui)
   if [ "$ngl" = 0 ]; then flags+=(--device none -ngl 0 --no-warmup); else flags+=(-ngl "$ngl" -fa on); fi
-  if [ "$par" -gt 1 ]; then flags+=(--kv-unified); fi
+  if [ "$par" -gt 1 ] && [ "$unified" = 1 ]; then flags+=(--kv-unified); fi
   log=.work/ailab/llama-$port.log
   # shellcheck disable=SC2086
   setsid "$bin" "${flags[@]}" $extra > "$log" 2>&1 < /dev/null &
