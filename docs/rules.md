@@ -41,3 +41,5 @@
 - `.work/spark-pack` and `.work/gen-profile` (prebuilt Mojo binaries) exit "libKGENCompilerRTShared.so: cannot open" outside the venv -> run prebuilt Mojo tools with LD_LIBRARY_PATH=.venv/lib/python3.12/site-packages/modular/lib
 - Rust sent the tool-name regex for every template; on a wire it does not describe (Spark-X2.5 `<tool_call>NAME<arg_key>`) it would force JSON into the call -> a draw constraint is sent only for a wire the parser reads (`Text::tool_wire_known`)
 - spark.mojo built with `-I tools` before the profile dir picked tools/profile.mojo ("module 'profile' does not contain 'H'") -> the generated profile dir goes FIRST in the -I list
+- cast-check job mw6bxm2pcbwl died at its first row: `bc` is not installed here -> shell arithmetic on floats uses awk, never bc
+- cast-check together phase OOM'd 3 of 4 engines at start, then its health loop waited the full job timeout for servers that were already dead -> a wait-for-N loop counts dead processes and exits when up + dead = N
