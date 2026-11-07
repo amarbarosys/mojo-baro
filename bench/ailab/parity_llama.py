@@ -8,7 +8,7 @@
                                                           not reproducible against it). Round 2+ bodies carry that reply.
   burst   --url URL --units DIR --out DIR --kind llama|ours [--ids]   the same body bytes, one round at a time, all states of
                                                           the round at once (lockstep); records call, ids, http code.
-  fctl    --url URL --units DIR --out DIR                 forced control: llama --parallel 20, one-token argmax per position of the p1 ids.
+  fctl    --url URL --units DIR --out DIR [--workers 20 --budget 600]                forced control: llama --parallel 20, one-token argmax per position of the p1 ids.
   negctl  --url URL --units DIR --tmax T                  the non-200 counter's negative control (expects HTTP 400).
   forcejl --units DIR --src ref|DIR2 --out FILE           engine wire lines with "force" = those ids (one resident process).
   compare --units DIR --ctl DIR --ours DIR --forced LOG --fctl DIR [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
@@ -157,36 +157,51 @@ def cmd_burst(url, units, out, kind, ids):
         sys.exit(f"FAIL burst {kind}: {bad} requests not HTTP 200 (see {out}/*.json)")
 
 
-def cmd_fctl(url, units, out):
+def cmd_fctl(url, units, out, workers=20, budget=600):
     """Forced control (plan, added 2026-11-07): llama --parallel 20 scored at each position of llama --parallel 1's ids, the same
     per-position metric as our teacher-forced agreement: /completion on prompt + ids[:i], one token, temperature 0, cache_prompt on;
-    agree when that token is ids[i]. One thread per unit (up to 20 at once = the slots), positions in order so the slot's cache hits."""
+    agree when that token is ids[i]. A pool of `workers` threads (= the slots) takes units from a queue; worker k pins id_slot k, so
+    each stream keeps its cached prefix (73 threads on 20 slots thrashed it: 30 positions a minute, FULL run 2026-11-07 cancelled).
+    FAIL fast when `budget` seconds pass: the whole step is a few minutes on a warm cache."""
+    import queue
     os.makedirs(out, exist_ok=True)
     uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
-    errs = []
+    q, errs, done_pos, t0 = queue.Queue(), [], [0], time.time()
+    for u in uids:
+        q.put(u)
+    total = sum(len(json.load(open(f"{units}/{u}.ref.json"))["ref_ids"]) for u in uids)
 
-    def one(u):
-        r = json.load(open(f"{units}/{u}.ref.json"))
-        ids, agree, flips = r["ref_ids"], 0, []
-        try:
-            for i in range(len(ids)):
-                j = post(url + "/completion", {"prompt": r["prompt_ids"] + ids[:i], "n_predict": 1, "temperature": 0, "top_k": 1,
-                                               "return_tokens": True, "cache_prompt": True})
-                tok = (j.get("tokens") or [None])[0]
-                if tok == ids[i]:
-                    agree += 1
-                elif len(flips) < 5:
-                    flips.append([i, ids[i], tok])
-        except Exception as e:
-            errs.append(f"{u}: {str(e)[:120]}")
-        json.dump({"agree": agree, "n": len(ids), "flips": flips}, open(f"{out}/{u}.json", "w"))
-    ts = [threading.Thread(target=one, args=(u,)) for u in uids]
+    def work(slot):
+        while not errs:
+            try:
+                u = q.get_nowait()
+            except queue.Empty:
+                return
+            r = json.load(open(f"{units}/{u}.ref.json"))
+            ids, agree, flips = r["ref_ids"], 0, []
+            try:
+                for i in range(len(ids)):
+                    if time.time() - t0 > budget:
+                        raise RuntimeError(f"over the {budget} s budget at {done_pos[0]} of {total} positions")
+                    j = post(url + "/completion", {"prompt": r["prompt_ids"] + ids[:i], "n_predict": 1, "temperature": 0, "top_k": 1,
+                                                   "return_tokens": True, "cache_prompt": True, "id_slot": slot})
+                    tok = (j.get("tokens") or [None])[0]
+                    done_pos[0] += 1
+                    if tok == ids[i]:
+                        agree += 1
+                    elif len(flips) < 5:
+                        flips.append([i, ids[i], tok])
+            except Exception as e:
+                errs.append(f"{u}: {str(e)[:120]}")
+                return
+            json.dump({"agree": agree, "n": len(ids), "flips": flips}, open(f"{out}/{u}.json", "w"))
+    ts = [threading.Thread(target=work, args=(k,)) for k in range(min(workers, len(uids)))]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    tot = [json.load(open(f"{out}/{u}.json")) for u in uids]
-    print(f"fctl: {len(uids)} units, {sum(t['n'] for t in tot)} positions, agree {sum(t['agree'] for t in tot)}, errors {len(errs)} {errs[:2]}")
     if errs:
         sys.exit("FAIL fctl: " + errs[0])
+    tot = [json.load(open(f"{out}/{u}.json")) for u in uids]
+    print(f"fctl: {len(uids)} units, {sum(t['n'] for t in tot)} positions, agree {sum(t['agree'] for t in tot)}, {time.time() - t0:.0f} s, {workers} workers pinned to slots")
 
 
 def cmd_negctl(url, units, tmax):
@@ -304,7 +319,7 @@ def main():
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
     elif cmd == "fctl":
-        cmd_fctl(opt["url"], opt["units"], opt["out"])
+        cmd_fctl(opt["url"], opt["units"], opt["out"], int(opt.get("workers", 20)), int(opt.get("budget", 600)))
     elif cmd == "negctl":
         cmd_negctl(opt["url"], opt["units"], int(opt["tmax"]))
     elif cmd == "forcejl":
