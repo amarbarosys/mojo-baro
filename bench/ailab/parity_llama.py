@@ -144,6 +144,10 @@ def cmd_burst(url, units, out, kind, ids):
         except Exception as e:  # recorded, the compare step names it
             rec["error"] = str(e)[:200]
             rec["http"] = getattr(e, "code", 0)
+            try:  # the response body says WHICH 429 / 400 it was (kv pool full, queue full, --max-inflight, exceed_context)
+                rec["body"] = e.read().decode("utf-8", "replace")[:400]
+            except Exception:
+                pass
         rec["secs"] = round(time.time() - t0, 2)
         json.dump(rec, open(f"{out}/{u}.json", "w"))
         codes.append(rec["http"])
@@ -154,6 +158,8 @@ def cmd_burst(url, units, out, kind, ids):
     bad = sum(1 for c in codes if c != 200)
     print(f"burst {kind}: {len(codes)} requests, rounds {sorted(by_round)}, non-200: {bad}")
     if bad:
+        bodies = sorted({json.load(open(f"{out}/{u}.json")).get("body", "")[:160] for u in uids if os.path.exists(f"{out}/{u}.json")} - {""})
+        print(f"non-200 response bodies: {bodies}")
         sys.exit(f"FAIL burst {kind}: {bad} requests not HTTP 200 (see {out}/*.json)")
 
 
@@ -219,6 +225,39 @@ def cmd_negctl(url, units, tmax):
         if e.code != 400 or "exceed_context_size_error" not in body:
             sys.exit(f"FAIL negctl: HTTP {e.code} {body}")
     print(f"negctl: over-length body (tmax {tmax}) -> HTTP 400 exceed_context_size_error, as required")
+
+
+def cmd_selftest():
+    """CPU self-test of the burst driver's non-200 path: a local server answers 429 with a JSON body; the record must carry code and body."""
+    import http.server, tempfile
+    body = '{"error":{"code":429,"message":"kv pool full: selftest"}}'
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(429)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body.encode())
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(f"{d}/units")
+        open(f"{d}/units/s01-r1.body.json", "wb").write(b'{"messages":[]}')
+        try:
+            cmd_burst(f"http://127.0.0.1:{srv.server_port}", f"{d}/units", f"{d}/out", "ours", False)
+            sys.exit("FAIL selftest: a 429 did not fail the burst")
+        except SystemExit as e:
+            if "not HTTP 200" not in str(e):
+                raise
+        r = json.load(open(f"{d}/out/s01-r1.json"))
+        if r["http"] != 429 or "kv pool full: selftest" not in r.get("body", ""):
+            sys.exit(f"FAIL selftest: record is {r}")
+    srv.shutdown()
+    print("selftest: a 429 fails the burst and its record carries the code and the response body")
 
 
 def cmd_forcejl(units, src, out):
@@ -319,6 +358,8 @@ def main():
         cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)), opt.get("only"))
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
+    elif cmd == "selftest":
+        cmd_selftest()
     elif cmd == "fctl":
         cmd_fctl(opt["url"], opt["units"], opt["out"], int(opt.get("workers", 20)), int(opt.get("budget", 1500)))
     elif cmd == "negctl":

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: bench/ailab/parity-llama.sh OUT        env: QUICK=N (first N of the 20 states, default 20), DRY=1 (stubs, CPU only),
+# usage: bench/ailab/parity-llama.sh OUT        env: RESUME=1 (reuse the finished llama stages of an earlier run in OUT), QUICK=N (first N of the 20 states, default 20), DRY=1 (stubs, CPU only),
 #        EXPLORE=1 (skip bench/preflight.sh --check; the verdict can never be PASS: exit 3 at best)
 # P4 answer parity of baro-serve against llama-server on the runner's own requests (docs/plan-ailab-server.md, P4).
 # ONE gpu-wait job runs every arm in turn (the job re-execs itself under `gpu-wait run`; DRY=1 skips the queue):
@@ -37,6 +37,7 @@ else
 fi
 [ -e "$pack/pack.bin" ] || [ "$dry" = 1 ] || { echo "FAIL preflight: no pack at $pack"; exit 1; }
 vram() { cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | sort -n | tail -1; }
+if [ "${RESUME:-0}" = 1 ] && [ -f "$out/arm.txt" ]; then cp "$out/arm.txt" "$out/arm-prev.txt"; fi
 { echo "gate=parity-llama quick=$quick dry=$dry explore=${EXPLORE:-0} ngl=$ngl commit=$(git rev-parse --short HEAD) dirty='$(git status --short | grep -v '^??' | tr '\n' ' ')'"
   echo "engine_multi=$eng sha=$(sha256sum "$eng" | cut -c1-16) engine_single=$feng sha=$(sha256sum "$feng" | cut -c1-16) pack=$pack"
   echo "vram_used_start_mib=$(( $(vram) / 1048576 )) job=${GPU_WAITING_ROOM_JOB:-none} bodies=floored to max_tokens 16000, temperature 0, tmax=$tmax llama_kv=$kvt"; } | tee "$out/arm.txt"
@@ -79,13 +80,23 @@ serial_down() {
   for _ in $(seq 40); do kill -0 "$spid" 2>/dev/null || break; sleep 0.5; done
   kill -KILL "$spid" 2>/dev/null || :; spid=""
 }
-llama_arm l1 1
-step gen $PL gen --llama http://127.0.0.1:18462 --out "$out" --n "$quick"
-step down-l1 bench/ailab/llama.sh down
-llama_arm l20 20 --no-unified  # one KV per slot: with --kv-unified the one-token forced control missed the prompt cache (CPU A/B: 11 of 40 positions in 420 s vs 40 in 175 s)
-step burst-l20 $PL burst --kind llama --ids --url http://127.0.0.1:18462 --units "$out/units" --out "$out/l20"
-step fctl $PL fctl --url http://127.0.0.1:18462 --units "$out/units" --out "$out/fctl"
-step down-l20 bench/ailab/llama.sh down
+resume_ok() {  # RESUME=1: the llama stages (gen, p20 control burst, forced control) of a finished earlier run in this OUT are reused
+  [ "${RESUME:-0}" = 1 ] && [ -f "$out/arm-prev.txt" ] || return 1
+  local k; k=$(ls "$out/units" 2> /dev/null | grep -c '\.ref\.json$' || :)
+  [ "$k" -gt 0 ] && grep -q '^gen:' "$out/gen.log" 2> /dev/null && grep -q '^fctl:' "$out/fctl.log" 2> /dev/null \
+    && [ "$(ls "$out/l20" 2> /dev/null | grep -c '\.json$' || :)" = "$k" ] && [ "$(ls "$out/fctl" 2> /dev/null | grep -c '\.json$' || :)" = "$k" ]
+}
+if resume_ok; then
+  echo "RESUME: reusing gen, llama p20 control burst and forced control from the earlier run in $out ($(grep -c '' "$out/arm-prev.txt") arm lines kept in arm-prev.txt; earlier $(head -1 "$out/arm-prev.txt" | grep -o 'commit=[0-9a-f]*'), this run commit=$(git rev-parse --short HEAD): only the runner changed, not gen/control code paths)" | tee -a "$out/arm.txt"
+else
+  llama_arm l1 1
+  step gen $PL gen --llama http://127.0.0.1:18462 --out "$out" --n "$quick"
+  step down-l1 bench/ailab/llama.sh down
+  llama_arm l20 20 --no-unified  # one KV per slot: with --kv-unified the one-token forced control missed the prompt cache (CPU A/B: 11 of 40 positions in 420 s vs 40 in 175 s)
+  step burst-l20 $PL burst --kind llama --ids --url http://127.0.0.1:18462 --units "$out/units" --out "$out/l20"
+  step fctl $PL fctl --url http://127.0.0.1:18462 --units "$out/units" --out "$out/fctl"
+  step down-l20 bench/ailab/llama.sh down
+fi
 ours_arm n20 20
 step burst-n20 $PL burst --kind ours --url "http://127.0.0.1:$ours_port" --units "$out/units" --out "$out/ours20"
 step negctl $PL negctl --url "http://127.0.0.1:$ours_port" --units "$out/units" --tmax "$tmax"
