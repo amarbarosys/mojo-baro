@@ -8,7 +8,7 @@
                                                           not reproducible against it). Round 2+ bodies carry that reply.
   burst   --url URL --units DIR --out DIR --kind llama|ours [--ids]   the same body bytes, one round at a time, all states of
                                                           the round at once (lockstep); records call, ids, http code.
-  fctl    --url URL --units DIR --out DIR [--workers 20 --budget 600]                forced control: llama --parallel 20, one-token argmax per position of the p1 ids.
+  fctl    --url URL --units DIR --out DIR [--workers 20 --budget 1500]                forced control: llama --parallel 20, one-token argmax per position of the p1 ids.
   negctl  --url URL --units DIR --tmax T                  the non-200 counter's negative control (expects HTTP 400).
   forcejl --units DIR --src ref|DIR2 --out FILE           engine wire lines with "force" = those ids (one resident process).
   compare --units DIR --ctl DIR --ours DIR --forced LOG --fctl DIR [--own LOG] [--own1 DIR] [--full]   frozen bar, verdict, exit 0/1/3.
@@ -157,12 +157,13 @@ def cmd_burst(url, units, out, kind, ids):
         sys.exit(f"FAIL burst {kind}: {bad} requests not HTTP 200 (see {out}/*.json)")
 
 
-def cmd_fctl(url, units, out, workers=20, budget=600):
+def cmd_fctl(url, units, out, workers=20, budget=1500):
     """Forced control (plan, added 2026-11-07): llama --parallel 20 scored at each position of llama --parallel 1's ids, the same
     per-position metric as our teacher-forced agreement: /completion on prompt + ids[:i], one token, temperature 0, cache_prompt on;
     agree when that token is ids[i]. A pool of `workers` threads (= the slots) takes units from a queue; worker k pins id_slot k, so
     each stream keeps its cached prefix (73 threads on 20 slots thrashed it: 30 positions a minute, FULL run 2026-11-07 cancelled).
-    FAIL fast when `budget` seconds pass: the whole step is a few minutes on a warm cache."""
+    FAIL fast when `budget` seconds pass. Measured on the card (FULL 2026-11-07): the control server's total rate is about 5 to 9 one-token
+    requests a second however many workers (QUICK 8.3 with 6 workers, FULL 5.2 with 20), so 4,737 positions need about 15 min; budget 1500 s."""
     import queue
     os.makedirs(out, exist_ok=True)
     uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
@@ -319,7 +320,7 @@ def main():
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
     elif cmd == "fctl":
-        cmd_fctl(opt["url"], opt["units"], opt["out"], int(opt.get("workers", 20)), int(opt.get("budget", 600)))
+        cmd_fctl(opt["url"], opt["units"], opt["out"], int(opt.get("workers", 20)), int(opt.get("budget", 1500)))
     elif cmd == "negctl":
         cmd_negctl(opt["url"], opt["units"], int(opt["tmax"]))
     elif cmd == "forcejl":

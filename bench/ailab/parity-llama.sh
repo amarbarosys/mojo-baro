@@ -19,7 +19,7 @@ GW=$HOME/.local/bin/gpu-wait; self=$(realpath "$0")
 if [ "$dry" != 1 ] && [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
   if [ "${EXPLORE:-0}" = 1 ]; then echo "EXPLORE=1: bench/preflight.sh --check skipped, the verdict is capped at UNVERIFIED (exit 3)"
   else bench/preflight.sh --check || { echo "FAIL preflight: bench/preflight.sh --check (no GPU job queued; EXPLORE=1 for an exploratory run)"; exit 1; }; fi
-  exec "$GW" run --timeout 3600 --vram 21 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
+  exec "$GW" run --timeout 5400 --vram 21 --label ailab-parity-llama -- env QUICK="$quick" EXPLORE="${EXPLORE:-0}" "$self" "$out"
 fi
 mkdir -p "$out"
 export LLAMA_ENV=$out/llama.env  # this gate's own llama state file: never another job's
