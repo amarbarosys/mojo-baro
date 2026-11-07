@@ -76,3 +76,19 @@ request after the shared-prefix restore): batching a burst's prefills is the lar
 | 2 | engine `BARO_SEQS=N` dense: slots, scheduler, prefix share, serial-row step | N = 16 ids == N = 1 ids, 20/20 | L |
 | 3 | row kernels: gemv_kq rows, attn rows, ssm rows, elementwise rows | byte test vs m = 1 per kernel | L-XL |
 | 4 | gates: parity, throughput table, 1,000-burst stability | `bench/ailab/*.sh` | M |
+
+## Update 2026-11-07: the street-sim runner's real requests (`docs/plan-ailab-server.md`)
+
+- Tool prompts now render like HF and llama.cpp (`9c18bc4`): before, sorted compact `tojson` made every tool
+  prompt differ from llama-server at token 20 (0/268 runner requests). Gate: `bench/ailab/render-parity.sh` 272/272.
+- Real runner prompts are 4.0-4.6K tokens (manual + 18 tools = 3,569 shared). With the repo's `max_tokens` floor of
+  16000, run at TMAX 24576; at 20480 the server answers 400 and `ask_openai` silently re-asks without tools.
+- `bench/ailab/serve.sh up` warms through the runner twice and fails unless the second ask restores >= 3500 cached
+  tokens (`9e61b00`); without it a cold burst of 20 overflowed the KV pool (429 `kv pool full`).
+- Measured on the runner's own loop (`bench/ailab/step.sh`, N bodies, 3 steps, timed): N=20 step 34.8 s (llama-server
+  `--parallel 20` 89.3 s), N=50 84.0 s (llama-server: 117/150 asks time out at the runner's 120 s). 2.67 rounds per
+  ask; prefill 56% of engine time. Soak N=50 x 30 steps: 3,992 posts, 0 errors, engine VRAM slope 0, card 24.2/24.5 GB.
+- Identity holds per checkpoint STATE, which depends on the request that created it (arrival order): single vs
+  multi-session with a pinned creator 0/19 mismatches (P4d); identity gates pin the creator in every arm.
+- Parity vs llama-server (P4, f32 KV both, 63 requests): FAIL on the frozen bar, forced agreement 86.3% vs llama's
+  own 92.7% p20-vs-p1; cause not established (exact-model arm P4b blocked on its self-check).
