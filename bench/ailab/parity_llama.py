@@ -258,6 +258,108 @@ def cmd_selftest():
             sys.exit(f"FAIL selftest: record is {r}")
     srv.shutdown()
     print("selftest: a 429 fails the burst and its record carries the code and the response body")
+    selftest_ownid()
+
+
+def selftest_ownid():
+    """ownid-compare on synthetic records: an equal pair, a mismatch at position 2, and a pair at different restore points must read as such."""
+    import contextlib, io, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        for arm, recs in {"x": {"s01-r1": ([1, 2, 3, 4], 3569), "s01-r2": ([1, 2, 3, 4], 3569), "s02-r1": ([1, 2], 3569)},
+                          "y": {"s01-r1": ([1, 2, 3, 4], 3569), "s01-r2": ([1, 2, 9, 4], 3569), "s02-r1": ([1, 2], 0)}}.items():
+            os.makedirs(f"{d}/{arm}")
+            for u, (ids, c) in recs.items():
+                json.dump({"http": 200, "ids": ids, "cached": c, "call": []}, open(f"{d}/{arm}/{u}.json", "w"))
+        open(f"{d}/scored.txt", "w").write("s01-r1\ns01-r2\ns02-r1\n")
+        open(f"{d}/roles.txt", "w").write("s01-r1\tcontrol\ns01-r2\tmismatch\ns02-r1\tcontrol\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_ownid_compare(f"{d}/scored.txt", [f"a1={d}/x", f"b={d}/y"])
+        t = buf.getvalue()
+        row = lambda u, role, r: f"   {u:8s} {role:9s} {r}"  # noqa: E731  the output's own row format
+        want = ["a1 vs b: 1 mismatches of 2 comparable at equal restore point, 1 not comparable", row("s01-r1", "control", "equal"),
+                row("s01-r2", "mismatch", "MISMATCH at position 2"), row("s02-r1", "control", "restore points differ")]
+        miss = [w for w in want if w not in t]
+        if miss:
+            sys.exit(f"FAIL selftest ownid: missing {miss} in:\n{t}")
+    print("selftest: ownid-compare reads an equal pair, a mismatch at position 2 and a restore-point difference correctly")
+
+
+def _rec(d, u):
+    try:
+        return json.load(open(f"{d}/{u}.json"))
+    except OSError:
+        return None
+
+
+def _firstdiff(a, b):
+    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)) if len(a) != len(b) else -1)
+
+
+def cmd_ownid_select(old20, old1, units, out):
+    """P4c selection, from the P4 FULL records only: the units whose ids differ between ours N=20 and the serial arm at an EQUAL restore point
+    (timings.cached), plus 5 controls that are equal there, chosen blind: the first equal unit of each round r1..r4 in unit-id order, then the
+    next equal unit overall. The subset dir holds ALL rounds of the states involved (earlier rounds seed the checkpoints that give the same
+    restore points); only the 19 are scored."""
+    uids = sorted(f[:-9] for f in os.listdir(units) if f.endswith(".ref.json"))
+    mism, eq = [], []
+    for u in uids:
+        a, b = _rec(old20, u), _rec(old1, u)
+        if not a or not b or a.get("cached") != b.get("cached") or not a["ids"] or not b["ids"]:
+            continue
+        (mism if a["ids"] != b["ids"] else eq).append(u)
+    ctl = []
+    for rnd in "1234":
+        ctl += [next((u for u in eq if u.endswith("-r" + rnd) and u not in ctl), None)]
+    ctl = [u for u in ctl if u]
+    ctl += [u for u in eq if u not in ctl][:5 - len(ctl)]
+    scored = sorted(mism + ctl)
+    states = sorted({u.split("-r")[0] for u in scored})
+    os.makedirs(f"{out}/units", exist_ok=True)
+    for u in uids:
+        if u.split("-r")[0] in states:
+            for suf in (".body.json", ".ref.json"):
+                open(f"{out}/units/{u}{suf}", "wb").write(open(f"{units}/{u}{suf}", "rb").read())
+    open(f"{out}/scored.txt", "w").write("\n".join(scored) + "\n")
+    open(f"{out}/roles.txt", "w").write("\n".join(f"{u}\t{'mismatch' if u in mism else 'control'}" for u in scored) + "\n")
+    print(f"ownid-select: {len(mism)} mismatching, {len(ctl)} control units scored, {len(states)} states, "
+          f"{len(os.listdir(out + '/units')) // 2} units in the subset -> {out}")
+
+
+def cmd_ownid_compare(scored, arms):
+    """arms: name=DIR ... Pairs (the driver's verdict lines): a1 vs a2 (same binary twice: batch nondeterminism), a1 vs b (HEAD seqs vs HEAD
+    single: path difference), old1 vs b (stale d18eba5 serial engine vs HEAD single). Comparable = equal timings.cached in both arms."""
+    uids = [u for u in open(scored).read().split() if u]
+    A = {n: d for n, d in (x.split("=", 1) for x in arms)}
+    roles = dict(l.split("\t") for l in open(os.path.join(os.path.dirname(scored), "roles.txt")).read().splitlines())
+
+    def pair(x, y):
+        rows, mism, comp = [], 0, 0
+        for u in uids:
+            a, b = _rec(A[x], u), _rec(A[y], u)
+            if not a or not b or not a["ids"] or not b["ids"]:
+                rows.append((u, "no record"))
+                continue
+            if a.get("cached") != b.get("cached"):
+                rows.append((u, f"restore points differ ({a.get('cached')} vs {b.get('cached')})"))
+                continue
+            comp += 1
+            d = _firstdiff(a["ids"], b["ids"])
+            mism += d >= 0
+            rows.append((u, "equal" if d < 0 else f"MISMATCH at position {d} (cached {a.get('cached')}, len {len(a['ids'])} vs {len(b['ids'])})"))
+        return mism, comp, rows
+    out = []
+    for x, y, what in (("a1", "a2", "HEAD seqs N=20 twice, same units (batch nondeterminism)"),
+                       ("a1", "b", "HEAD seqs N=20 vs HEAD single-session (path difference)"),
+                       ("old1", "b", "stale d18eba5 serial engine-main vs HEAD single-session")):
+        if x in A and y in A:
+            m, c, rows = pair(x, y)
+            print(f"{x} vs {y}: {m} mismatches of {c} comparable at equal restore point, {len(uids) - c} not comparable  [{what}]")
+            out.append((x, y, rows))
+    for x, y, rows in out:
+        print(f"-- {x} vs {y} per unit (role from the P4 FULL selection)")
+        for u, r in rows:
+            print(f"   {u:8s} {roles.get(u, '?'):9s} {r}")
 
 
 def cmd_forcejl(units, src, out):
@@ -358,6 +460,10 @@ def main():
         cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)), opt.get("only"))
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
+    elif cmd == "ownid-select":
+        cmd_ownid_select(opt["old20"], opt["old1"], opt["units"], opt["out"])
+    elif cmd == "ownid-compare":
+        cmd_ownid_compare(opt["scored"], opt["arms"].split(","))
     elif cmd == "selftest":
         cmd_selftest()
     elif cmd == "fctl":
