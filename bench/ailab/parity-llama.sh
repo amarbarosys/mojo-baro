@@ -30,7 +30,7 @@ tmax=${TMAX:-24576}  # runner prompts are 4.0-4.6K tokens; with max_tokens 16000
 if [ "$dry" = 1 ]; then
   export LLAMA=bench/ailab/stub-llama.py; ngl=0; eng=bench/stub-engine.py; feng=bench/ailab/stub-force.sh
   seng=$eng; dk=(STUB_VRAM=1000000000); sk=(QUEUE=none "${dk[@]}" "ENGINE=$eng")
-  export FAKE_OUT=$out/stub-engine-requests.jsonl BARO_PACK=$pack  # bench/stub-engine.py reads both
+  export FAKE_OUT=$out/stub-engine-requests.jsonl BARO_PACK=$pack  STUB_CACHED=3569  # bench/stub-engine.py reads FAKE_OUT and BARO_PACK; STUB_CACHED lets serve.sh up's warm assert (MIN_CACHED 3500) run on the stub
 else
   ngl=99; eng=${ENGINE:-.work/ailab/engine-seqs32s2}; feng=${FENGINE:-.work/ailab/engine-main}
   seng=$feng; dk=(); sk=(QUEUE=none "ENGINE=$eng")
