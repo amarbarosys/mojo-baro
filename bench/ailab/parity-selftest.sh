@@ -19,4 +19,8 @@ grep -q '^RESUME:' "$out/run-2.out" || { echo "FAIL run2: RESUME=1 did not cross
 run 3 QUICK=3 RESUME=1 STUB_FORWARD=0
 if grep -q '^RESUME:' "$out/run-3.out"; then echo "FAIL run3: the negative control (nothing forwarded) still shows RESUME, the assertions prove nothing"; exit 1; fi
 grep -q '^gen: 20 states' "$out/run-3.out" || { echo "FAIL run3: nothing forwarded should fall back to 20 states: $(grep -m1 '^gen:' "$out/run-3.out")"; exit 1; }
-echo "PASS selftest: QUICK and RESUME cross the fake queue; a dropped knob is visible (negative control)"
+u=$(ls "$out/o/units"/*.ref.json | head -1); printf ' ' >> "$u"  # units regenerated behind the stage receipts
+run 4 QUICK=3 RESUME=1
+grep -q '^FAIL resume: stage' "$out/run-4.out" || { echo "FAIL run4: RESUME on changed units was not refused, see $out/run-4.out"; exit 1; }
+! grep -q '^gen:' "$out/run-4.out" || { echo "FAIL run4: the pipeline ran on a corrupt mix"; exit 1; }
+echo "PASS selftest: QUICK and RESUME cross the fake queue; a dropped knob is visible (negative control); RESUME refuses units changed since the stage receipts"

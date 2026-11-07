@@ -88,8 +88,13 @@ serial_down() {
   for _ in $(seq 40); do kill -0 "$spid" 2>/dev/null || break; sleep 0.5; done
   kill -KILL "$spid" 2>/dev/null || :; spid=""
 }
+fp() { (cd "$out/units" && cat $(ls | grep '\.ref\.json$' | sort) | sha256sum | cut -c1-16); }  # fingerprint of the units a stage ran on
 resume_ok() {  # RESUME=1: the llama stages (gen, p20 control burst, forced control) of a finished earlier run in this OUT are reused
   [ "${RESUME:-0}" = 1 ] && [ -f "$out/arm-prev.txt" ] || return 1
+  local st now; now=$(fp 2> /dev/null || :)  # every reused stage must have run on the units that are on disk now (a regenerated units/ made a corrupt mix once)
+  for st in gen l20 fctl; do
+    [ "$(cat "$out/$st.units.sha" 2> /dev/null || :)" = "$now" ] && [ -n "$now" ] || { echo "FAIL resume: stage $st has no receipt for the current units (fingerprint '$now', receipt '$(cat "$out/$st.units.sha" 2> /dev/null || echo none)'): rerun without RESUME"; exit 1; }
+  done
   local k; k=$(ls "$out/units" 2> /dev/null | grep -c '\.ref\.json$' || :)
   [ "$k" -gt 0 ] && grep -q '^gen:' "$out/gen.log" 2> /dev/null && grep -q '^fctl:' "$out/fctl.log" 2> /dev/null \
     && [ "$(ls "$out/l20" 2> /dev/null | grep -c '\.json$' || :)" = "$k" ] && [ "$(ls "$out/fctl" 2> /dev/null | grep -c '\.json$' || :)" = "$k" ]
@@ -99,10 +104,13 @@ if resume_ok; then
 else
   llama_arm l1 1
   step gen $PL gen --llama http://127.0.0.1:18462 --out "$out" --n "$quick"
+  fp > "$out/gen.units.sha"
   step down-l1 bench/ailab/llama.sh down
   llama_arm l20 20 --no-unified  # one KV per slot: with --kv-unified the one-token forced control missed the prompt cache (CPU A/B: 11 of 40 positions in 420 s vs 40 in 175 s)
   step burst-l20 $PL burst --kind llama --ids --url http://127.0.0.1:18462 --units "$out/units" --out "$out/l20"
+  fp > "$out/l20.units.sha"
   step fctl $PL fctl --url http://127.0.0.1:18462 --units "$out/units" --out "$out/fctl"
+  fp > "$out/fctl.units.sha"
   step down-l20 bench/ailab/llama.sh down
 fi
 ours_arm n20 20
