@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# knobs (env K=V inside the queued command): TEXT="plain prompt" (else the first 64 ids of a P4 unit), NPRED=40
 # usage: gpu-wait run --room cpu --cores 8 --mem 16 --timeout 1800 -- env PATH=$PATH HOME=$HOME bash bench/ailab/exact-selfcheck.sh UNITS OUT
 # P4b self-check of bench/ailab/exact-ref.py BEFORE it judges anyone: a CPU llama (f32 KV, greedy) continues the first 64 prompt ids of one P4 unit
 # for 40 tokens; the exact model, teacher-forced on those ids, must name the same token wherever its top-1/top-2 margin exceeds 1.0 and at >= 95%
@@ -13,12 +14,15 @@ trap 'bench/ailab/llama.sh down > /dev/null 2>&1 || :' EXIT
 G=$HOME/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf
 unit=$(ls "$units"/*.ref.json | head -1)
 bench/ailab/llama.sh up --ngl 0 --parallel 1 --kv f32 --port 18462 > "$out/up.log" 2>&1 || { tail -3 "$out/up.log"; echo "FAIL up: see $out/up.log"; exit 1; }
-python3 -I - "$unit" "$out/short.json" <<'PY'
+python3 -I - "$unit" "$out/short.json" "${TEXT:-}" "${NPRED:-40}" <<'PY'
 import json, sys, urllib.request
 u = json.load(open(sys.argv[1])); p = u["prompt_ids"][:64]
-r = urllib.request.Request("http://127.0.0.1:18462/completion", json.dumps({"prompt": p, "n_predict": 40, "temperature": 0, "top_k": 1, "return_tokens": True}).encode(), {"Content-Type": "application/json"})
+if sys.argv[3]:  # TEXT knob: a plain-text prompt (no special tokens), tokenized by llama itself
+    t = urllib.request.Request("http://127.0.0.1:18462/tokenize", json.dumps({"content": sys.argv[3], "add_special": False}).encode(), {"Content-Type": "application/json"})
+    p = json.load(urllib.request.urlopen(t, timeout=60))["tokens"]
+r = urllib.request.Request("http://127.0.0.1:18462/completion", json.dumps({"prompt": p, "n_predict": int(sys.argv[4]), "temperature": 0, "top_k": 1, "return_tokens": True}).encode(), {"Content-Type": "application/json"})
 ids = json.load(urllib.request.urlopen(r, timeout=300))["tokens"]
-json.dump({"prompt_ids": p, "ref_ids": ids}, open(sys.argv[2], "w")); print(f"llama CPU: 64 prompt ids, {len(ids)} greedy ids")
+json.dump({"prompt_ids": p, "ref_ids": ids}, open(sys.argv[2], "w")); print(f"llama CPU: {len(p)} prompt ids, {len(ids)} greedy ids"); print("prompt ids", len(p))
 PY
 bench/ailab/llama.sh down > /dev/null
 python3 bench/ailab/exact-ref.py --gguf "$G" --unit "$out/short.json" --out "$out/exact.json" 2> "$out/exact.err" | tail -1

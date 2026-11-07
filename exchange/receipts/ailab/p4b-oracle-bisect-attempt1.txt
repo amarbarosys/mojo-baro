@@ -1,0 +1,5 @@
+layer 0 (ssm): worst rel err 7.37e-04, per position 4.1e-04 1.5e-04 9.1e-05 4.3e-04 2.0e-04 4.4e-05 7.4e-04 4.9e-04
+layer 1 (ssm): worst rel err 8.87e-04, per position 2.8e-04 8.9e-04 2.5e-04 1.2e-04 8.8e-05 5.8e-04 2.0e-04 1.7e-04
+layer 2 (ssm): worst rel err 1.12e-03, per position 6.5e-04 1.1e-03 3.0e-04 9.0e-04 4.2e-04 1.4e-04 3.6e-04 1.1e-03
+layer 3 (attn): worst rel err 2.24e-03, per position 9.3e-04 3.7e-04 2.2e-03 9.9e-05 2.5e-04 1.2e-03 7.3e-04 1.5e-03
+oracle-bisect: all 4 layers within 5% of model-ref on 8 positions

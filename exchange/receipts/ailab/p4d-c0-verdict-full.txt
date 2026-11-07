@@ -1,0 +1,84 @@
+a1 vs b: 14 mismatches of 16 comparable at equal restore point, 3 not comparable  [HEAD seqs N=20 vs HEAD single-session (path difference)]
+S vs Q: 0 mismatches of 19 comparable at equal restore point, 0 not comparable  [P4d wire, one request at a time, pinned creator: HEAD single vs HEAD seqs (C0)]
+b vs S: 2 mismatches of 13 comparable at equal restore point, 6 not comparable  [single path: P4c burst vs P4d wire (does the driver itself change anything)]
+a1 vs Q: 10 mismatches of 13 comparable at equal restore point, 6 not comparable  [seqs path: P4c burst vs P4d wire]
+-- a1 vs b per unit (role from the P4 FULL selection)
+   s01-r2   control   restore points differ (4048 vs 3569)
+   s02-r1   control   equal
+   s02-r2   mismatch  MISMATCH at position 54 (cached 3569, len 86 vs 86)
+   s02-r3   control   equal
+   s02-r4   control   restore points differ (3569 vs 4652)
+   s03-r1   control   restore points differ (3569 vs 0)
+   s04-r2   mismatch  MISMATCH at position 18 (cached 3569, len 83 vs 54)
+   s06-r2   mismatch  MISMATCH at position 21 (cached 3569, len 104 vs 91)
+   s07-r4   mismatch  MISMATCH at position 45 (cached 3569, len 89 vs 88)
+   s08-r1   mismatch  MISMATCH at position 12 (cached 3569, len 86 vs 73)
+   s10-r4   mismatch  MISMATCH at position 79 (cached 3569, len 270 vs 277)
+   s11-r3   mismatch  MISMATCH at position 33 (cached 3569, len 119 vs 86)
+   s12-r4   mismatch  MISMATCH at position 89 (cached 3569, len 116 vs 109)
+   s13-r2   mismatch  MISMATCH at position 20 (cached 3569, len 88 vs 88)
+   s13-r4   mismatch  MISMATCH at position 111 (cached 3569, len 222 vs 171)
+   s16-r3   mismatch  MISMATCH at position 47 (cached 3569, len 166 vs 88)
+   s17-r1   mismatch  MISMATCH at position 0 (cached 3569, len 14 vs 41)
+   s20-r1   mismatch  MISMATCH at position 25 (cached 3569, len 113 vs 100)
+   s20-r4   mismatch  MISMATCH at position 14 (cached 3569, len 106 vs 121)
+-- S vs Q per unit (role from the P4 FULL selection)
+   s01-r2   control   equal
+   s02-r1   control   equal
+   s02-r2   mismatch  equal
+   s02-r3   control   equal
+   s02-r4   control   equal
+   s03-r1   control   equal
+   s04-r2   mismatch  equal
+   s06-r2   mismatch  equal
+   s07-r4   mismatch  equal
+   s08-r1   mismatch  equal
+   s10-r4   mismatch  equal
+   s11-r3   mismatch  equal
+   s12-r4   mismatch  equal
+   s13-r2   mismatch  equal
+   s13-r4   mismatch  equal
+   s16-r3   mismatch  equal
+   s17-r1   mismatch  equal
+   s20-r1   mismatch  equal
+   s20-r4   mismatch  equal
+-- b vs S per unit (role from the P4 FULL selection)
+   s01-r2   control   restore points differ (3569 vs 4054)
+   s02-r1   control   equal
+   s02-r2   mismatch  restore points differ (3569 vs 4034)
+   s02-r3   control   restore points differ (3569 vs 4359)
+   s02-r4   control   equal
+   s03-r1   control   restore points differ (0 vs 3569)
+   s04-r2   mismatch  equal
+   s06-r2   mismatch  equal
+   s07-r4   mismatch  MISMATCH at position 45 (cached 3569, len 88 vs 89)
+   s08-r1   mismatch  equal
+   s10-r4   mismatch  equal
+   s11-r3   mismatch  equal
+   s12-r4   mismatch  equal
+   s13-r2   mismatch  equal
+   s13-r4   mismatch  restore points differ (3569 vs 4411)
+   s16-r3   mismatch  MISMATCH at position 47 (cached 3569, len 88 vs 92)
+   s17-r1   mismatch  equal
+   s20-r1   mismatch  equal
+   s20-r4   mismatch  restore points differ (3569 vs 4042)
+-- a1 vs Q per unit (role from the P4 FULL selection)
+   s01-r2   control   restore points differ (4048 vs 4054)
+   s02-r1   control   equal
+   s02-r2   mismatch  restore points differ (3569 vs 4034)
+   s02-r3   control   restore points differ (3569 vs 4359)
+   s02-r4   control   restore points differ (3569 vs 4652)
+   s03-r1   control   equal
+   s04-r2   mismatch  MISMATCH at position 18 (cached 3569, len 83 vs 54)
+   s06-r2   mismatch  MISMATCH at position 21 (cached 3569, len 104 vs 91)
+   s07-r4   mismatch  equal
+   s08-r1   mismatch  MISMATCH at position 12 (cached 3569, len 86 vs 73)
+   s10-r4   mismatch  MISMATCH at position 79 (cached 3569, len 270 vs 277)
+   s11-r3   mismatch  MISMATCH at position 33 (cached 3569, len 119 vs 86)
+   s12-r4   mismatch  MISMATCH at position 89 (cached 3569, len 116 vs 109)
+   s13-r2   mismatch  MISMATCH at position 20 (cached 3569, len 88 vs 88)
+   s13-r4   mismatch  restore points differ (3569 vs 4411)
+   s16-r3   mismatch  MISMATCH at position 55 (cached 3569, len 166 vs 92)
+   s17-r1   mismatch  MISMATCH at position 0 (cached 3569, len 14 vs 41)
+   s20-r1   mismatch  MISMATCH at position 25 (cached 3569, len 113 vs 100)
+   s20-r4   mismatch  restore points differ (3569 vs 4042)
