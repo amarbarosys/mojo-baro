@@ -20,7 +20,7 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ -z "${STEP_STUB:-}" ]; then
 fi
 mkdir -p "$out"
 if [ -n "${STEP_STUB:-}" ]; then
-  export STUB_VRAM=${STUB_VRAM:-1200000000} FAKE_OUT=$PWD/$out/stub-req.jsonl; engine=bench/stub-engine.py; : > "$FAKE_OUT"
+  export STUB_VRAM=${STUB_VRAM:-1200000000} FAKE_OUT=$PWD/$out/stub-req.jsonl STUB_CACHED=${STUB_CACHED:-3569}; engine=bench/stub-engine.py; : > "$FAKE_OUT"
 fi
 vram() { if [ -n "${STUB_VRAM:-}" ]; then echo "$STUB_VRAM"; else cat /sys/class/drm/card*/device/mem_info_vram_used | sort -n | tail -1; fi; }
 idle0=$(vram); fails=0; up=""

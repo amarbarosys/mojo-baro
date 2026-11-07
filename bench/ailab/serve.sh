@@ -10,6 +10,9 @@
 #   MAX_INFLIGHT (64) PORT (18433) VRAM_GB (20) TIMEOUT (14400 s job limit) QUEUE (gpu|cpu|none; none = no queue, CPU
 #   dry runs only) WARM_BODY (first P0 body, else bench/ailab/states/s01.json) EXTRA ("K=V K=V" more engine env)
 #   DIR (.work/ailab) QUEUE_WAIT (3600 s) HEALTH_WAIT (900 s) STUB_VRAM (set: use this idle VRAM instead of sysfs)
+#   MIN_CACHED (3500; 0 = skip): after the stand-in warm, two asks through the runner's own ask_openai (bench/ailab/step.py, states from the far end of
+#   the set) leave the shared system+tools checkpoint; ask 2 must restore >= MIN_CACHED tokens or `up` FAILs (a cold first burst of 20 prompts needs
+#   20 x 32 pages, overflows the pool and answers 429 'kv pool full'; seen in P5 quick and P4 FULL).
 #   MIN_HEADROOM (6000: prompt tokens the window must leave beside max_tokens 16000; the runner's real prompts are 4,041 to 4,550+ tokens,
 #   and baro-serve answers 400 exceed_context when prompt + max_tokens > TMAX: 20480 left 4,480 and the runner swallowed the 400s).
 set -euo pipefail
@@ -22,7 +25,7 @@ case $mode in up | down | status) ;; *) echo "FAIL usage: serve.sh up [K=V ...] 
 for kv in "$@"; do
   case $kv in
     ENGINE=* | PACK=* | SERVER=* | N=* | KV_POOL=* | TMAX=* | MAX_INFLIGHT=* | PORT=* | VRAM_GB=* | TIMEOUT=* | QUEUE=* | \
-      WARM_BODY=* | EXTRA=* | DIR=* | QUEUE_WAIT=* | HEALTH_WAIT=* | STUB_VRAM=* | MIN_HEADROOM=*) export "${kv?}" ;;
+      WARM_BODY=* | EXTRA=* | DIR=* | QUEUE_WAIT=* | HEALTH_WAIT=* | STUB_VRAM=* | MIN_HEADROOM=* | MIN_CACHED=*) export "${kv?}" ;;
     *) echo "FAIL args: unknown knob '$kv'"; exit 2 ;;
   esac
 done
@@ -149,6 +152,12 @@ up)
   code=$(curl -s -o "$dir/warm.json" -w '%{http_code}' -H 'content-type: application/json' --data-binary @"$warm" \
     --max-time 900 "http://127.0.0.1:$port/v1/chat/completions" || echo 000)
   [ "$code" = 200 ] || fail warm "HTTP $code from $warm: $(head -c 200 "$dir/warm.json" 2> /dev/null)"
+  minc=${MIN_CACHED:-3500}; warm_runner="skipped (MIN_CACHED=0)"
+  if [ "$minc" != 0 ]; then
+    python3 -I bench/ailab/step.py "http://127.0.0.1:$port/v1" 1 2 "$dir/warm-runner" --offset 100 --expect-cached "$minc" --expect-from-step 1 > "$dir/warm-runner.log" 2>&1 \
+      || fail warm "two asks through the runner: $(grep -E '^(FAIL|Traceback)' "$dir/warm-runner.log" | head -1 | cut -c1-230) (see $dir/warm-runner.log)"
+    warm_runner="ok, ask 2 cached $(awk -F'\t' '$1 == 1 && $4 == 1 {print $11}' "$dir/warm-runner/posts.tsv" | head -1) tokens (>= $minc)"
+  fi
   health=$(curl -sf --max-time 5 "http://127.0.0.1:$port/health") || fail readback "no /health after warm"
   epid=$(grep -o 'engine child pid: [0-9]*' "$log" | tail -1 | awk '{print $NF}' || :)
   [ -n "$epid" ] && alive "$epid" || fail readback "no live engine child pid in the log"
@@ -168,6 +177,7 @@ up)
     echo "engine_environ: BARO_SEQS=$e_seqs BARO_TMAX=$e_tmax BARO_SPEC=$e_spec BARO_KV_POOL=$e_pool BARO_KV_SHARE=$e_share BARO_KVQ=${e_kvq:-f32(unset)}"
     echo "engine_echo: BARO_SEQS=${echo_seqs:-none}"
     echo "health_limits: tmax=$h_tmax spec_k=$h_spec mrows=$(jq -r .limits.mrows <<<"$health") kmax=$(jq -r .limits.kmax <<<"$health")"
+    echo "warm_runner: $warm_runner"
     echo "warm: HTTP $code cached=$(jq -r '.timings.cached // "n/a"' "$dir/warm.json") completion_tokens=$(jq -r '.usage.completion_tokens // "n/a"' "$dir/warm.json")"
     echo "vram_idle_mib=$(( idle / 1048576 )) vram_warm_mib=$(( $(vram) / 1048576 ))"
   } | tee "$arm"

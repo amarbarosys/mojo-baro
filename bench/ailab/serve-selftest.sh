@@ -5,12 +5,13 @@
 #   kill       SIGKILL of baro-serve, normal stub (EOF reaches the engine through the dead parent's pipe)
 #   kill-stuck SIGKILL of baro-serve, engine ignores EOF (STUB_STUCK=1, a mid-decode hang): only PDEATHSIG ends it
 #   term-stuck SIGTERM, stuck engine: gone within 40 s (SLOW=1 only; the server waits 30 s for the engine, then kills it)
+#   warm-fail  the stub reports cached 0 on ask 2: `up` fails with 'FAIL up/warm' (the runner warm in serve.sh)
 # Also checks serve.sh itself: up writes serve.env, down removes it and asserts the engine is gone.
 # Exit 0 = all cases pass; any failure prints FAIL <case>: <reason>.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=${1:-.work/ailab/selftest}; mkdir -p "$out"
-export STUB_VRAM=1200000000 FAKE_OUT=$PWD/$out/req.jsonl
+export STUB_VRAM=1200000000 FAKE_OUT=$PWD/$out/req.jsonl STUB_CACHED=3569   # the runner warm in `up` needs a cached prefix
 base=(QUEUE=none ENGINE=bench/stub-engine.py HEALTH_WAIT=30 DIR="$out/run" PORT="${PORT:-18534}" N=4)
 : > "$FAKE_OUT"
 gone() {  # pid seconds
@@ -42,6 +43,10 @@ case_sig term TERM "" 5
 case_sig kill KILL "" 5
 case_sig kill-stuck KILL 1 5
 if [ -n "${SLOW:-}" ]; then case_sig term-stuck TERM 1 40; fi
+# the runner warm in `up` fails the start when ask 2 restores no cached prefix (the cold-burst 429 guard)
+rm -rf "$out/run"
+if STUB_CACHED=0 bench/ailab/serve.sh up "${base[@]}" > "$out/warmfail.up.log" 2>&1 || ! grep -q "FAIL up/warm" "$out/warmfail.up.log"; then
+  echo "FAIL warm-fail: up with cached 0 did not fail with 'FAIL up/warm'"; fails=$((fails + 1)); else echo "PASS warm-fail: up refused a server whose runner warm restores no prefix"; fi
 rm -rf "$out/run"
 bench/ailab/serve.sh up "${base[@]}" > "$out/down.up.log" 2>&1 || { echo "FAIL down: up failed, see $out/down.up.log"; exit 1; }
 bench/ailab/serve.sh down DIR="$out/run" || { echo "FAIL down: serve.sh down"; fails=$((fails + 1)); }

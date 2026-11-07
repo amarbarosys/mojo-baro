@@ -132,15 +132,11 @@ run_arm() {  # label n   (label = ours | ours-pP | llama)
     port=$(( 18600 + n ))
     cur="ours:$d"
     [ -n "$pool" ] || pool=$(pool_for "$n")
-    bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$pool" TMAX="$tmax" PORT="$port" MIN_HEADROOM="${MIN_HEADROOM:-6000}" \
+    bench/ailab/serve.sh up QUEUE=none DIR="$d" ENGINE="$e" PACK="$pack" N="$n" MAX_INFLIGHT="$mi" KV_POOL="$pool" MIN_CACHED="$minc" TMAX="$tmax" PORT="$port" MIN_HEADROOM="${MIN_HEADROOM:-6000}" \
       HEALTH_WAIT=900 EXTRA="${FAKE_OUT:+FAKE_OUT=$FAKE_OUT} ${ENGINE_EXTRA:-}" > "$d/up.log" 2>&1 || { tail -3 "$d/up.log"; fail "$label-n$n" "serve.sh up, see $d/up.log"; }
     cp "$d/arm.txt" "$d/arm-server.txt"
     url=$(sed -n 's/^URL=//p' "$d/serve.env"); epid=$(sed -n 's/^ENGINE_PID=//p' "$d/serve.env")
-    # warm through the runner itself (two asks, states from the far end of the set): serve.sh's warm body is a stand-in for the lifecycle check; the
-    # prefix checkpoint the burst needs is the one the runner's own requests leave. Ask 2 must already restore the shared system+tools block.
-    [ "$minc" = 0 ] || xc=(--expect-cached "$minc")
-    python3 -I bench/ailab/step.py "$url" 1 2 "$d/warm" --offset 100 ${xc[@]+"${xc[@]}"} ${xc[@]+--expect-from-step 1} ${STATES_DIR:+--states "$STATES_DIR"} > "$d/warm.log" 2>&1 \
-      || { tail -3 "$d/warm.log"; fail "$label-n$n" "warm through the runner, see $d/warm.log"; }
+    # serve.sh up warmed through the runner (two asks, ask 2 asserted cached >= MIN_CACHED); the burst below asserts it again from step 0
     [ "$minc" = 0 ] || xc=(--expect-cached "$minc" --expect-from-step 0)
   else
     cur="llama:"
@@ -149,7 +145,10 @@ run_arm() {  # label n   (label = ours | ours-pP | llama)
       || { tail -3 "$d/up.log"; fail "$label-n$n" "llama.sh up, see $d/up.log"; }
     cp .work/ailab/llama.arm "$d/arm-server.txt"
     nctx=$(sed -n 's/.*n_ctx=\([0-9]*\).*/\1/p' "$d/arm-server.txt")
-    [ "${nctx:-0}" -ge $(( n * (${PROMPT_EST:-4800} + 1024) )) ] || fail "$label-n$n" "llama n_ctx ${nctx:-?} < N x (prompt + 1024) = $(( n * (${PROMPT_EST:-4800} + 1024) )): 'Context size has been exceeded' 500s"
+    # unified KV shares no prefix across slots: every live session holds its whole prompt + the answer (about 100 tokens). llama.cpp clamps -c to the
+    # model's n_ctx_train (262,144), so N=50 gets 5,242 per slot: the margin is 256 tokens, and a 500 'Context size has been exceeded' still FAILs the arm.
+    need=$(( n * (${PROMPT_EST:-4800} + 256) ))
+    [ "${nctx:-0}" -ge "$need" ] || fail "$label-n$n" "llama n_ctx ${nctx:-?} < N x (prompt + 256) = $need: 'Context size has been exceeded' 500s"
     url=$(sed -n 's/^URL=//p' .work/ailab/llama.env); epid=$(sed -n 's/^PID=//p' .work/ailab/llama.env)
   fi
   echo "arm $label n=$n pool=${pool:-none}: $(head -c 300 "$d/arm-server.txt" | tr '\n' '|')" >> "$out/arm.txt"

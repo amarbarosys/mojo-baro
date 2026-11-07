@@ -65,7 +65,7 @@ rc=0; STEP_STUB=1 NS=2 STEPS=1 ARMS=ours bench/ailab/step.sh "$out/foreign-start
 if [ "$rc" -ne 1 ] || ! grep -q "foreign server process(es) running before the arm" "$out/foreign-start.log"; then echo "FAIL foreign-start: rc=$rc"; fails=$((fails + 1)); else echo "PASS foreign-start: refused with a foreign llama-server alive"; fi
 kill "$fpid" 2> /dev/null || :; wait "$fpid" 2> /dev/null || :
 rc=0; rm -rf "$out/foreign-during"
-( STEP_STUB=1 NS=2 STEPS=200 ARMS=ours bench/ailab/step.sh "$out/foreign-during" > "$out/foreign-during.log" 2>&1; echo "rc=$?" > "$out/foreign-during.rc" ) &
+( set +e; STEP_STUB=1 NS=2 STEPS=200 ARMS=ours bench/ailab/step.sh "$out/foreign-during" > "$out/foreign-during.log" 2>&1; echo "rc=$?" > "$out/foreign-during.rc" ) &
 rm -f "$out/foreign-during.rc"
 for _ in $(seq 120); do grep -q "ours n=2 start" "$out/foreign-during/arm.txt" 2> /dev/null && break; sleep 0.5; done
 sleep 1; "$fake" 80 > /dev/null 2>&1 &   # the foreign process appears only once the timed arm is running
