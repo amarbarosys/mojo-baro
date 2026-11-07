@@ -19,6 +19,8 @@
 #   POOLS ("3 6": one ours arm per KV pool size, labelled ours-p3, ours-p6, in the same job) PROMPT_EST (4800: worst-case prompt tokens per cold
 #   session for the pool formula) MIN_CACHED (3500: every first-round request of the burst, and of the second warm ask, must restore at least
 #   this many cached tokens, else FAIL cached; 0 disables)
+#   FOREIGN_CHECK=1 / FOREIGN_NAMES (selftest: the guard also in a stub run, on a differently named process)
+#   (the job runs `--timed`; a foreign llama-server / baro-serve / engine process before or during an arm FAILs it, own pids excluded)
 #   ARMS ("ours llama") SOAK_N SOAK_STEPS STEP_STUB=1 (CPU dry run: stub engine + stub llama-server, no queue, no GPU)
 # Exit 0 = PASS; 1 = FAIL (named); the dry run prints the same verdict lines.
 set -euo pipefail
@@ -38,7 +40,7 @@ if [ "$soak" = 1 ]; then ns=${SOAK_N:-50}; steps=${SOAK_STEPS:-200}; arms=ours; 
 GW=${GW:-$HOME/.local/bin/gpu-wait}
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ] && [ -z "$stub" ]; then
   mkdir -p "$out"
-  exec "$GW" run --timeout "$tl" --vram "$vramgb" --label ailab-step -- env NS="$ns" STEPS="$steps" TMAX="$tmax" ARMS="$arms" \
+  exec "$GW" run --timed --timeout "$tl" --vram "$vramgb" --label ailab-step -- env NS="$ns" STEPS="$steps" TMAX="$tmax" ARMS="$arms" \
     ENGINE="$engine" ENGINE64="$engine64" PACK="$pack" KV_POOL="${KV_POOL:-}" MAX_INFLIGHT="${MAX_INFLIGHT:-}" SOAK_N="${SOAK_N:-}" SOAK_STEPS="${SOAK_STEPS:-}" \
     ENGINE_EXTRA="${ENGINE_EXTRA:-}" POOLS="${POOLS:-}" PROMPT_EST="${PROMPT_EST:-}" MIN_CACHED="${MIN_CACHED:-}" MIN_HEADROOM="${MIN_HEADROOM:-}" STATES_DIR="${STATES_DIR:-}" "$PWD/$0" $([ "$soak" = 1 ] && echo --soak) "$out"
 fi
@@ -81,6 +83,31 @@ trap cleanup EXIT
 # (f32 KV, 8 attention layers). pack-fit models one sequence at 40,960 B/token, which is not what the engine measured; this is.
 # P = min(ceil(N x (PROMPT_EST + 512) / TMAX) [worst case: nothing shared, 20 cold 4.1K-token prompts needed 20 x 32 = 640 pages > 576 and 4 x 429],
 # what fits in card - idle - 512 MiB), at least 2.
+# Foreign load: this job's step wall reads the host clock, so another lane's llama-server / baro-serve / engine (a CPU llama at 790% CPU overlapped the
+# first minute of the first P5 FULL) voids the arm. `--timed` makes the cpu room wait; this catches what is started outside the queue: no foreign
+# server process at arm start, and a sampler every 2 s during the arm; any sighting FAILs the arm (own pids excluded).
+foreign() {  # own pids...  -> prints foreign server pids (none when the guard is off: stub runs are not timing claims)
+  local p nm own=" $* "
+  if [ -n "$stub" ] && [ "${FOREIGN_CHECK:-}" != 1 ]; then return 0; fi
+  for p in $(for nm in ${FOREIGN_NAMES:-llama-server}; do pgrep -x "$nm"; done; if [ -z "${FOREIGN_NAMES:-}" ]; then pgrep 'engine-seqs'; fi); do
+    case $own in *" $p "*) ;; *) echo "$p" ;; esac
+  done
+}
+watch_foreign() {  # logfile own_pid_file ; loops until killed
+  local own
+  while :; do
+    own=$(cat "$2" 2> /dev/null || :)
+    # shellcheck disable=SC2046
+    if [ -n "$(foreign $own)" ]; then echo "$(date +%T) foreign: $(foreign $own | tr '\n' ' ')" >> "$1"; fi
+    sleep 2
+  done
+}
+own_pids() {  # pids of this arm's server processes, one line
+  case $1 in
+    ours) sed -n 's/^PID=//p;s/^ENGINE_PID=//p' "$2/serve.env" | tr '\n' ' ' ;;
+    llama) sed -n 's/^PID=//p' .work/ailab/llama.env | tr '\n' ' ' ;;
+  esac
+}
 pool_for() {
   local want cap total avail
   want=$(( ($1 * (${PROMPT_EST:-4800} + 512) + tmax - 1) / tmax ))
@@ -98,6 +125,9 @@ run_arm() {  # label n   (label = ours | ours-pP | llama)
   arm=${label%%-p*}; case $label in *-p*) pool=${label##*-p} ;; esac
   mkdir -p "$d"
   e=$engine; if [ "$n" -gt 32 ]; then e=$engine64; fi
+  fp=$(foreign | tr '\n' ' ')
+  [ -z "$fp" ] || fail "$label-n$n" "foreign server process(es) running before the arm: $fp (a timed arm needs a quiet box; their CPU load voids the wall times)"
+  echo "arm $label n=$n start: load1=$(cut -d' ' -f1 /proc/loadavg)" >> "$out/arm.txt"
   if [ "$arm" = ours ]; then
     port=$(( 18600 + n ))
     cur="ours:$d"
@@ -123,7 +153,13 @@ run_arm() {  # label n   (label = ours | ours-pP | llama)
     url=$(sed -n 's/^URL=//p' .work/ailab/llama.env); epid=$(sed -n 's/^PID=//p' .work/ailab/llama.env)
   fi
   echo "arm $label n=$n pool=${pool:-none}: $(head -c 300 "$d/arm-server.txt" | tr '\n' '|')" >> "$out/arm.txt"
+  : > "$d/foreign.log"; own_pids "$arm" "$d" > "$d/own.pids"
+  watch_foreign "$d/foreign.log" "$d/own.pids" &
+  wpid=$!
   python3 -I bench/ailab/step.py "$url" "$n" "$steps" "$d/run" --pid "$epid" ${xc[@]+"${xc[@]}"} ${STATES_DIR:+--states "$STATES_DIR"} > "$d/step.log" 2>&1 || { tail -5 "$d/step.log"; fail "$label-n$n" "step.py, see $d/step.log"; }
+  kill "$wpid" 2> /dev/null || :; wait "$wpid" 2> /dev/null || :
+  echo "arm $label n=$n end: load1=$(cut -d' ' -f1 /proc/loadavg) foreign_samples=$(wc -l < "$d/foreign.log")" >> "$out/arm.txt"
+  [ ! -s "$d/foreign.log" ] || { cat "$d/foreign.log" | head -3; fail "$label-n$n" "foreign server process seen during the timed arm, see $d/foreign.log: rerun on a quiet box"; }
   grep -E '^N=' "$d/step.log" | tail -1 | tee "$d/summary.txt"
   if [ "$arm" = ours ]; then
     bench/ailab/serve.sh down DIR="$d" > "$d/down.log" 2>&1 || { cat "$d/down.log"; fail "$label-n$n" "serve.sh down"; }
@@ -141,7 +177,7 @@ for n in $ns; do
   i=$((i + 1))
 done
 # verdict
-fails=0
+fails=0; unresolved=0
 field() { sed -n "s/.*\b$2=\([^ ]*\).*/\1/p" "$1"; }
 printf '%-6s %-6s %12s %10s %10s %7s %6s %6s %6s %5s\n' N arm step_median ask_p50 ask_p95 errors 429 4xx 5xx exc | tee "$out/table.txt"
 for n in $ns; do for arm in $arms; do
@@ -160,18 +196,30 @@ if [ "$soak" = 1 ]; then
     echo "FAIL soak: engine VRAM unreadable from /proc/<engine pid>/fdinfo (drm-resident-vram), see $d/vram.tsv"; fails=$((fails + 1))
   fi
   p95=$(field "$out/ours-n$ns/summary.txt" ask_p95)
-  slope() {  # column: least squares of bytes over step index, second half only (the allocator pool fills in the first)
-    awk -F'\t' -v h="$half" -v c="$1" '$1 >= h {n++; x = $1; y = $c; sx += x; sy += y; sxy += x * y; sxx += x * x}
-      END {d = n * sxx - sx * sx; if (n < 3 || d == 0) {print "nan"; exit} printf "%.5f", (n * sxy - sx * sy) / d / 1048576}' "$d/vram.tsv"
+  slope() {  # column: "slope se resid_sd" in MiB per step, least squares over the second half only (the allocator pool fills in the first)
+    awk -F'\t' -v h="$half" -v c="$1" '$1 >= h {n++; x = $1; y = $c / 1048576; sx += x; sy += y; sxy += x * y; sxx += x * x; syy += y * y}
+      END {d = n * sxx - sx * sx; if (n < 4 || d == 0) {print "nan nan nan"; exit}
+        b = (n * sxy - sx * sy) / d; sxxc = sxx - sx * sx / n; ssr = (syy - sy * sy / n) - b * b * sxxc; if (ssr < 0) ssr = 0
+        printf "%.5f %.5f %.4f", b, sqrt(ssr / (n - 2) / sxxc), sqrt(ssr / (n - 2))}' "$d/vram.tsv"
   }
   v1=$(awk -F'\t' -v h="$half" '$1 == h - 1 {print $2}' "$d/vram.tsv"); v2=$(awk -F'\t' 'END {print $2}' "$d/vram.tsv")
   g1=$(awk -F'\t' -v h="$half" '$1 == h - 1 {print $3}' "$d/vram.tsv"); g2=$(awk -F'\t' 'END {print $3}' "$d/vram.tsv")
-  drift=$(( (v2 - v1) / 1048576 )); slope=$(slope 2); gslope=$(slope 3)
-  echo "soak engine: VRAM $(( v1 / 1048576 )) -> $(( v2 / 1048576 )) MiB over the second half (drift $drift MiB), slope $slope MiB/step (x 50000 steps = $(awk -v s="$slope" 'BEGIN {printf "%.0f", s * 50000}') MiB), ask p95 $p95 s"
+  drift=$(( (v2 - v1) / 1048576 )); read -r slope se sd <<<"$(slope 2)"; read -r gslope _ _ <<<"$(slope 3)"
+  echo "soak engine: VRAM $(( v1 / 1048576 )) -> $(( v2 / 1048576 )) MiB over the second half (drift $drift MiB), slope $slope +- $se MiB/step (noise sd $sd MiB; x 50000 steps = $(awk -v s="$slope" 'BEGIN {printf "%.0f", s * 50000}') MiB), ask p95 $p95 s"
   echo "soak global (card, desktop included, informational): $(( g1 / 1048576 )) -> $(( g2 / 1048576 )) MiB, drift $(( (g2 - g1) / 1048576 )) MiB, slope $gslope MiB/step"
   [ "$drift" -le 50 ] || { echo "FAIL soak: VRAM drift $drift MiB > 50"; fails=$((fails + 1)); }
-  # a fixed 50 MB bar over 100 steps passes 0.4 MiB/step, about 20 GB over a 3-day run of ~50,000 steps: bar = 1 GiB per 50,000 steps
-  awk -v s="$slope" 'BEGIN {exit !(s != "nan" && s * 50000 <= 1024)}' || { echo "FAIL soak: VRAM slope $slope MiB/step x 50000 steps > 1024 MiB"; fails=$((fails + 1)); }
+  # bar: slope x 50,000 steps <= 1 GiB (0.02048 MiB/step; a fixed 50 MB bar over 100 steps passes 0.4 MiB/step, about 20 GB over a 3-day run).
+  # FAIL when the slope is over the bar; PASS only when slope + 2 se is under it; else UNRESOLVED (exit 3): the soak is too short for this noise.
+  verdict=$(awk -v s="$slope" -v e="$se" -v sd="$sd" -v n="$(( steps - half ))" 'BEGIN {bar = 1024 / 50000
+    if (s == "nan") {print "UNRESOLVED nan"; exit}
+    if (s > bar) {print "FAIL"; exit}
+    if (s + 2 * e > bar) {need = (12 * sd * sd / ((bar / 2) ^ 2)) ^ (1 / 3); printf "UNRESOLVED needs about %d second-half steps at noise sd %.3f MiB", need + 1, sd; exit}
+    print "PASS"}')
+  case $verdict in
+    PASS) echo "soak slope: PASS ($slope + 2 x $se <= 0.02048 MiB/step)" ;;
+    FAIL) echo "FAIL soak: VRAM slope $slope MiB/step x 50000 steps > 1024 MiB"; fails=$((fails + 1)) ;;
+    *) echo "UNRESOLVED soak: slope $slope +- $se MiB/step cannot show the 0.02048 bar: ${verdict#UNRESOLVED }"; unresolved=$((unresolved + 1)) ;;
+  esac
   awk -v p="$p95" 'BEGIN {exit !(p < 60)}' || { echo "FAIL soak: ask p95 $p95 s >= 60 s"; fails=$((fails + 1)); }
 else
   for pair in "20 8" "50 20"; do
@@ -183,4 +231,5 @@ else
   done
 fi
 [ "$fails" -eq 0 ] || { echo "FAIL step: $fails problem(s), table $out/table.txt"; exit 1; }
+[ "$unresolved" -eq 0 ] || { echo "UNVERIFIED step: $unresolved verdict(s) UNRESOLVED, table $out/table.txt"; exit 3; }
 echo "PASS step: $out/table.txt"

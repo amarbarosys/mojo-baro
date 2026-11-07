@@ -58,9 +58,10 @@ def proc_vram(pid):
 
 def vram(step=0, pid=0):
     """(engine bytes, global used bytes). STUB_VRAM replaces both reads (CPU dry runs): STUB_VRAM_GROW adds bytes per step to
-    both, STUB_GLOBAL_GROW only to the global one (a desktop that grows while the engine does not): negative controls."""
+    both, STUB_VRAM_JITTER +-bytes alternating per step, STUB_GLOBAL_GROW only to the global one (a desktop that grows while the engine does not): negative controls."""
     if os.environ.get("STUB_VRAM"):
         e = int(os.environ["STUB_VRAM"]) + step * int(os.environ.get("STUB_VRAM_GROW", "0"))
+        e += int(os.environ.get("STUB_VRAM_JITTER", "0")) * (1 if step % 2 == 0 else -1)  # alternating noise: the resolution negative control
         return e, e + step * int(os.environ.get("STUB_GLOBAL_GROW", "0"))
     v = [int(open(p).read()) for p in glob.glob("/sys/class/drm/card*/device/mem_info_vram_used")]
     return (proc_vram(pid) if pid else -1), (max(v) if v else -1)
