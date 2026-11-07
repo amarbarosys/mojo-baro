@@ -351,7 +351,13 @@ def cmd_ownid_compare(scored, arms):
     out = []
     for x, y, what in (("a1", "a2", "HEAD seqs N=20 twice, same units (batch nondeterminism)"),
                        ("a1", "b", "HEAD seqs N=20 vs HEAD single-session (path difference)"),
-                       ("old1", "b", "stale d18eba5 serial engine-main vs HEAD single-session")):
+                       ("old1", "b", "stale d18eba5 serial engine-main vs HEAD single-session"),
+                       ("S", "Q", "P4d wire, one request at a time, pinned creator: HEAD single vs HEAD seqs (C0)"),
+                       ("S", "Q0", "P4d wire: single vs seqs with BARO_SEQS_ROWS=0 (C1)"),
+                       ("S", "M0", "P4d wire: single megakernel on vs BARO_MEGA=0 (C2 control)"),
+                       ("Q", "Q0", "P4d wire: seqs with rows kernels vs without"),
+                       ("b", "S", "single path: P4c burst vs P4d wire (does the driver itself change anything)"),
+                       ("a1", "Q", "seqs path: P4c burst vs P4d wire")):
         if x in A and y in A:
             m, c, rows = pair(x, y)
             print(f"{x} vs {y}: {m} mismatches of {c} comparable at equal restore point, {len(uids) - c} not comparable  [{what}]")
@@ -360,6 +366,26 @@ def cmd_ownid_compare(scored, arms):
         print(f"-- {x} vs {y} per unit (role from the P4 FULL selection)")
         for u, r in rows:
             print(f"   {u:8s} {roles.get(u, '?'):9s} {r}")
+
+
+def cmd_p4b_select(units, out):
+    """P4b: the 6 units, fixed BEFORE the oracle runs and blind to every agreement number (design file, 'Decision rule'): among units with >= 30
+    forced positions, the shortest prompt of EACH round r1..r4, then the 2 next shortest overall; ties by unit id."""
+    rows = []
+    for f in sorted(os.listdir(units)):
+        if f.endswith(".ref.json"):
+            r = json.load(open(f"{units}/{f}"))
+            if len(r["ref_ids"]) >= 30:
+                rows.append((len(r["prompt_ids"]), f[:-9], len(r["ref_ids"])))
+    rows.sort()
+    pick = []
+    for rnd in "1234":
+        pick += [next((x for x in rows if x[1].endswith("-r" + rnd) and x not in pick), None)]
+    pick = [x for x in pick if x]
+    pick += [x for x in rows if x not in pick][: 6 - len(pick)]
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    open(out, "w").write("".join(f"{u}\t{P}\t{n}\n" for P, u, n in pick))
+    print("p4b-select:", ", ".join(f"{u} (prompt {P}, {n} forced)" for P, u, n in pick))
 
 
 def cmd_forcejl(units, src, out):
@@ -460,6 +486,8 @@ def main():
         cmd_gen(opt["llama"], opt["out"], opt.get("states", f"{HERE}/states"), int(opt.get("n", 20)), opt.get("only"))
     elif cmd == "burst":
         cmd_burst(opt["url"], opt["units"], opt["out"], opt["kind"], bool(opt.get("ids")))
+    elif cmd == "p4b-select":
+        cmd_p4b_select(opt["units"], opt["out"])
     elif cmd == "ownid-select":
         cmd_ownid_select(opt["old20"], opt["old1"], opt["units"], opt["out"])
     elif cmd == "ownid-compare":
