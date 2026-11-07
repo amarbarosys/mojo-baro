@@ -36,9 +36,9 @@ from state import amar_kv4_unpack, amar_kv6_decode, KV4_TAIL, KV5_TAIL, KV4_PACK
 from serve_proto import (
     read_line, cancel_pending, json_key, json_int, json_float, json_str,
     SampleParams, default_sample_params, parse_request,
-    parse_schema_field, parse_reasoning_field,
+    parse_schema_field, parse_reasoning_field, parse_str_field,
 )
-from grammar_rt import GrammarRuntime, compile_schema_matcher
+from grammar_rt import GrammarRuntime, compile_schema_matcher, compile_tool_matcher, tool_open_observe
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -636,7 +636,7 @@ def state_hot(chain: Chain, path: String, prompt: List[Int]) raises -> Int:
 
 
 def a3b_state() -> WindowState:
-    return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0)
+    return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
 
 
 def parse_a3b_request(line: String, tmax: Int, mut req_id: Int, mut prompt: List[Int], mut gen_n: Int, mut sample: SampleParams) raises -> String:
@@ -1192,6 +1192,59 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
                 break
 
 
+def tool_arm(mut st: WindowState, mut grt: Optional[GrammarRuntime], packdir: String, line: String) raises -> String:
+    # Tool-name constraint (briefs/2026-11-07-ailab-tools-and-cast.md item 1). main.rs sends
+    # tool_re (the text after `<tool_call>` through the name) and, for tool_choice "required",
+    # tool_re0 (the name alone: the prompt already ends inside the opening). Returns an error
+    # line text, "" when armed or when the request carries no tools.
+    st.tool_re = parse_str_field(line, "tool_re")
+    st.tool_buf = List[UInt8]()
+    st.grammar_tool = False
+    var re0 = parse_str_field(line, "tool_re0")
+    if st.tool_re == "" and re0 == "":
+        return ""
+    if not grt:
+        grt = Optional(GrammarRuntime(packdir))
+    if grt.value().vocab_size != VOCAB:
+        return "tools: grammar vocab_size " + String(grt.value().vocab_size) + " != engine VOCAB " + String(VOCAB)
+    _ = compile_tool_matcher(grt.value(), st.tool_re if st.tool_re != "" else re0)  # a bad pattern fails here, not mid-decode
+    if re0 != "":
+        tool_install(st, grt.value(), re0)
+    return ""
+
+
+def tool_install(mut st: WindowState, rt: GrammarRuntime, pattern: String) raises:
+    st.grammar = Optional(compile_tool_matcher(rt, pattern))
+    st.grammar_tool = True
+    st.grammar_pending_think = False
+    st.grammar_stop = False
+    if len(st.grammar_mask.words) * 64 < VOCAB:
+        st.grammar_mask = Bitset(VOCAB)
+
+
+def tool_after_step(ctx: DeviceContext, mut st: WindowState, b: WindowBufs, one_h: HostBuffer[DType.int32], grt: Optional[GrammarRuntime]) raises:
+    # After every generated token of a request with tools: release a name matcher that
+    # terminated (window.mojo set grammar_stop on it), else scan the new token for the
+    # `<tool_call>` opening and arm the name matcher for the next draw.
+    if not grt or (st.tool_re == "" and not st.grammar_tool):
+        return
+    if st.grammar_tool:
+        if st.grammar_stop:
+            st.grammar = None
+            st.grammar_tool = False
+            st.grammar_stop = False
+            st.tool_buf = List[UInt8]()
+        return
+    if st.grammar:
+        return
+    ctx.enqueue_copy(dst_buf=one_h, src_buf=DeviceBuffer[DType.int32](ctx, b.toks_d.unsafe_ptr().unsafe_offset(st.pos), 1, owning=False))
+    ctx.synchronize()
+    var tok = Int(one_h[0])
+    if tok >= 0 and tok < VOCAB and tool_open_observe(st.tool_buf, grt.value().vocab[].token_bytes[tok]):
+        var pat = st.tool_re
+        tool_install(st, grt.value(), pat)
+
+
 def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBufs) raises:
     ctx.synchronize()
     chain.commit()
@@ -1334,7 +1387,7 @@ def serve_pair(
 
 def serve_seqs(
     ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, mut pending: List[String], tmax: Int,
-    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int,
+    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int, packdir: String,
 ) raises:
     # BARO_SEQS=N > 2 on a dense pack (docs/design/multi-session-serve.md): N requests in flight,
     # one slot each (own conv/SSM ring, own page list; prefix pages shared read-only through the
@@ -1362,6 +1415,8 @@ def serve_seqs(
     var active = List[PairSeq]()
     var n_deferred = 0
     var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
+    var one_h = ctx.enqueue_create_host_buffer[DType.int32](1)
+    var grt: Optional[GrammarRuntime] = None
     ctx.synchronize()
     var eof = False
     while not eof or len(active) > 0:
@@ -1397,7 +1452,19 @@ def serve_seqs(
                 var deferred = False
                 var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, deferred, lazy=True, defer_full=len(active) > 0)
                 if adm:
-                    active.append(adm.take())
+                    var q = adm.take()
+                    var terr = String("")
+                    try:
+                        terr = tool_arm(q.st, grt, packdir, line)
+                    except e:
+                        terr = "tools: " + String(e)
+                    if terr != "":
+                        print(err_line(q.id, terr))
+                        ctx.synchronize()
+                        chain.commit()
+                        chain.lives[q.slot] = List[Int32]()
+                        continue
+                    active.append(q^)
                     print("seqs: admitted id", active[len(active) - 1].id, "slot", slot, "in flight", len(active))
                 elif deferred:
                     n_deferred += 1
@@ -1455,13 +1522,21 @@ def serve_seqs(
                 active[ai].cancelled = True
                 continue
             dec.append(ai)
-        if not rows_on:
-            for di in range(len(dec)):
-                var ai = dec[di]
-                var pos_before = active[ai].st.pos
-                step_window(ctx, active[ai].view, active[ai].cfg, active[ai].st)
-                active[ai].pair_steps += 1
-                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+        # A slot drawing a tool name (grammar set) takes its own m = 1 step_window: the masked
+        # draw lives there, the rows step has none. A name is a few tokens per call.
+        var dec_rows = List[Int]()
+        for di in range(len(dec)):
+            var ai = dec[di]
+            if rows_on and not active[ai].st.grammar:
+                dec_rows.append(ai)
+                continue
+            var pos_before = active[ai].st.pos
+            step_window(ctx, active[ai].view, active[ai].cfg, active[ai].st)
+            active[ai].pair_steps += 1
+            pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+            tool_after_step(ctx, active[ai].st, active[ai].view, one_h, grt)
+        var n_step = len(dec)
+        dec = dec_rows^
         var g0 = 0
         while rows_on and g0 < len(dec):
             var g1 = min(len(dec), g0 + MROWS)
@@ -1485,14 +1560,15 @@ def serve_seqs(
                 active[ai].st.pos = pos_before + 1
                 active[ai].pair_steps += 1
                 pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+                tool_after_step(ctx, active[ai].st, active[ai].view, one_h, grt)
             g0 = g1
-        if timing and len(dec) > 0:
+        if timing and n_step > 0:
             ctx.synchronize()
             t_dec += Int(perf_counter_ns() - t_b)
             n_dec += 1
-            n_rows += len(dec)
-            hist_ms[len(dec)] += Int(perf_counter_ns() - t_b)
-            hist_n[len(dec)] += 1
+            n_rows += n_step
+            hist_ms[n_step] += Int(perf_counter_ns() - t_b)
+            hist_n[n_step] += 1
         loops += 1
         if timing and loops % 64 == 0:
             var hs = String("")
@@ -1758,7 +1834,7 @@ def main() raises:
         ctx.synchronize()
     var toks_d = bufs.toks_d
 
-    var wst = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0)
+    var wst = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
     var ckpt_cap = atol(getenv("BARO_CKPT", "8")) if serve else 0
     if ckpt_cap < 0:
         ckpt_cap = 0
@@ -1802,6 +1878,7 @@ def main() raises:
     # request (not at startup -- every existing run that never sets it pays
     # nothing, not even the trie build).
     var grt: Optional[GrammarRuntime] = None
+    var one_h = ctx.enqueue_create_host_buffer[DType.int32](1)
     if serve:
         print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(0 if pack_kq else kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"}")
 
@@ -1818,7 +1895,7 @@ def main() raises:
             raise Error("BARO_SEQS=N>2 needs a dense pack, -D BARO_SEQ_CAP>=N and BARO_KV_SHARE>0 (pool: BARO_KV_POOL)")
         var proto_cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=False, spec_dbg=spec_dbg, expert_trace=False, serve=True, req_id=0, prof=False, pf2=False, pf3=False, pf4=False, dump=False, dump4=False, dump_layer=0, mega=False, att_split=att_split, mega_win=False, dot3=dot3, pf_chunk=pf_chunk, pf_rows=0, pf_tail=0, n_total=0, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=0, sample=default_sample_params(), dump_pen=False, mrope=False, inject=False)
         print("seqs: N", seqs_mode, " slots", SEQ_CAP, " kv pages", chain.npages, " mega False spec False")
-        serve_seqs(ctx, bufs, chain, pending, tmax, pf_on, pf_min, proto_cfg, force_env, ckpt_cap, seqs_mode)
+        serve_seqs(ctx, bufs, chain, pending, tmax, pf_on, pf_min, proto_cfg, force_env, ckpt_cap, seqs_mode, packdir)
         return
 
     # --- request loop: one prompt from the file (BARO_SERVE=0, then exit) or
@@ -2081,6 +2158,22 @@ def main() raises:
                 wst.grammar_pending_think = parse_reasoning_field(line_in.value())
                 wst.grammar_mask = Bitset(VOCAB)
                 print("response_format: schema compiled, reasoning wait:", wst.grammar_pending_think)
+            wst.tool_re = ""
+            wst.tool_buf = List[UInt8]()
+            wst.grammar_tool = False
+            if not wst.grammar:
+                # Tool names (response_format, when set, governs the whole reply instead).
+                var terr = String("")
+                try:
+                    terr = tool_arm(wst, grt, packdir, line_in.value())
+                except e:
+                    terr = "tools: " + String(e)
+                if terr != "":
+                    print(err_line(req_id, terr))
+                    continue
+                if wst.tool_re != "" or wst.grammar_tool:
+                    # spec windows draw m > 1 tokens unmasked; the name draw is m = 1 only
+                    spec = False
             if spec and len(prompt) < 2:
                 print("prompt has 1 token: speculation off for this request (the draft head needs prefill rows)")
                 spec = False
@@ -2288,7 +2381,7 @@ def main() raises:
         # megakernel and speculation off for the rest of THIS request instead
         # of letting the parameter fall through unused.
         var want_extra = sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.hidden == 1 or sample.logits_topk > 0
-        var want_grammar = wst.grammar.__bool__()
+        var want_grammar = wst.grammar.__bool__() or wst.tool_re != ""
         if want_extra or want_grammar:
             spec = False
         comptime if IS_MOE:
@@ -2505,6 +2598,8 @@ def main() raises:
             if serve and cancel_pending(0, req_id, pending):
                 cancelled = True
                 break
+            if wst.pos >= len(prompt):
+                tool_after_step(ctx, wst, bufs, one_h, grt)
             if wst.grammar_stop:
                 # JSON-enforcement item 1: the matcher reached an accepting
                 # state with no further legal byte -- same "stop" finish as

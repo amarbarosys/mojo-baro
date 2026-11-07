@@ -18,11 +18,16 @@ struct Matcher(Copyable, Movable):
     var vocab: ArcPointer[Vocab]
     var ms: MatcherState
     var snaps: List[Snap]
+    # release: once the automaton terminates, the rest of the token is free
+    # (a tool-name prefix grammar: `hold>` and `hold>\n` are both legal ends).
+    # False keeps the whole-document contract response_format needs.
+    var release: Bool
 
-    def __init__(out self, var automaton: Automaton, trie: ArcPointer[TokenTrie], vocab: ArcPointer[Vocab]):
+    def __init__(out self, var automaton: Automaton, trie: ArcPointer[TokenTrie], vocab: ArcPointer[Vocab], release: Bool = False):
         self.automaton = automaton^
         self.trie = trie
         self.vocab = vocab
+        self.release = release
         self.ms = MatcherState(self.automaton.start_rule)
         resolve_epsilon(self.automaton, self.ms)
         self.snaps = []
@@ -51,6 +56,8 @@ struct Matcher(Copyable, Movable):
         ref bs = self.vocab[].token_bytes[token_id]
         var bytes_ok = True
         for i in range(len(bs)):
+            if self.release and self.ms.terminated:
+                break
             if not step_byte(self.automaton, self.ms, bs[i]):
                 bytes_ok = False
                 break
@@ -66,10 +73,21 @@ struct Matcher(Copyable, Movable):
     def fill_mask(mut self, mut mask: Bitset):
         mask.clear_all()
         var scratch: List[Frame] = []
-        _walk(self.automaton, self.trie[], self.ms, 0, mask, scratch)
+        _walk(self.automaton, self.trie[], self.ms, 0, mask, scratch, self.release)
 
 
-def _walk(automaton: Automaton, trie: TokenTrie, mut ms: MatcherState, node_idx: Int, mut mask: Bitset, mut scratch: List[Frame]):
+def _mark_subtree(trie: TokenTrie, node_idx: Int, mut mask: Bitset):
+    ref node = trie.nodes[node_idx]
+    if node.token_id >= 0:
+        mask.set_bit(Int(node.token_id))
+    for i in range(len(node.child_idx)):
+        _mark_subtree(trie, Int(node.child_idx[i]), mask)
+
+
+def _walk(automaton: Automaton, trie: TokenTrie, mut ms: MatcherState, node_idx: Int, mut mask: Bitset, mut scratch: List[Frame], release: Bool = False):
+    if release and node_idx != 0 and ms.terminated:
+        _mark_subtree(trie, node_idx, mask)
+        return
     ref node = trie.nodes[node_idx]
     if node.token_id >= 0:
         mask.set_bit(Int(node.token_id))
@@ -82,7 +100,7 @@ def _walk(automaton: Automaton, trie: TokenTrie, mut ms: MatcherState, node_idx:
         if step_byte_tracked(automaton, ms, b, scratch):
             var stack_len_after_step = len(ms.call_stack)
             resolve_epsilon(automaton, ms)
-            _walk(automaton, trie, ms, Int(node.child_idx[i]), mask, scratch)
+            _walk(automaton, trie, ms, Int(node.child_idx[i]), mask, scratch, release)
             while len(ms.call_stack) > stack_len_after_step:
                 _ = ms.call_stack.pop()
             var k = len(scratch)

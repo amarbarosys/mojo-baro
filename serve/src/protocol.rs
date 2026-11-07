@@ -34,6 +34,12 @@ pub struct SampleParams {
     pub hidden: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logits_topk: Option<u32>,
+    /// Tool-name constraint (`main.rs::tool_name_regexes`): a draw constraint, so it rides with the
+    /// sampler fields. The engine arms `tool_re` after each `<tool_call>`, `tool_re0` at the first draw.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_re: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_re0: Option<String>,
 }
 
 /// T3b (AMDHQ 06-experiments `## T3b`): HIP IPC checkpoint handoff. `ipc_export`,

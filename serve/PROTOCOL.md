@@ -122,6 +122,18 @@ for an unparseable line carries `"id":0`.
   reference, matched against the device kernels. `serve/spark.mojo` parses
   the block and still decodes greedy. Absent, the request line is identical
   to before this field existed.
+- `tool_re` / `tool_re0` (strings, regex in `grammar/regex.mojo` syntax):
+  optional, written by `baro-serve` when the request has `tools`, no
+  `response_format`, and a template wire it parses (`<function=` XML or JSON
+  in `<tool_call>`). `serve/engine.mojo` (single and `BARO_SEQS>2` paths)
+  scans the output for `<tool_call>` and then draws the text through the end
+  of the tool name masked by `tool_re` (`\s*<function=(hold|turn)>`), so a
+  call can only name a tool of the request; `tool_re0` (the name alone) is
+  armed at the first draw for `tool_choice` "required". The matcher lets go
+  once the name ends; arguments and plain text stay free. Tool requests run
+  with spec and the megakernel off on the single path; on the seqs path the
+  slot takes its own m = 1 step for the name tokens only. `serve/spark.mojo`
+  ignores both fields.
 - `schema` (a JSON Schema object) and `reasoning` (bool, default true):
   optional, written by `baro-serve` from `response_format` and
   `chat_template_kwargs.enable_thinking`. `serve/engine.mojo` compiles the

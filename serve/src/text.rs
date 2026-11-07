@@ -151,6 +151,13 @@ impl Text {
         self.meta.chat_template.as_deref().is_some_and(|t| t.contains("<function="))
     }
 
+    /// The wire `parse_tool_calls` reads and the tool-name regexes describe: `<function=` XML, or JSON with a
+    /// `"name"` key inside `<tool_call>`. False for any other wire (MiniCPM5 `<function name="...">`, Spark-X2.5
+    /// `<tool_call>NAME<arg_key>`): forcing one of ours onto it would corrupt the call (2026-11-07 cast survey).
+    pub fn tool_wire_known(&self) -> bool {
+        self.meta.chat_template.as_deref().is_some_and(|t| t.contains("<function=") || (t.contains("<tool_call>") && t.contains("\"name")))
+    }
+
     pub fn apply_chat_template(
         &self, messages: &[ChatMessage], tools: Option<&Value>, template_kwargs: Option<&Value>,
     ) -> Result<String, String> {
