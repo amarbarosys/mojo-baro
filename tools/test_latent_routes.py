@@ -1,7 +1,6 @@
 import urllib.request
 import urllib.error
 import json
-import time
 
 def main():
     try:

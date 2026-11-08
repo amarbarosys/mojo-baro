@@ -14,7 +14,6 @@ usage: p4-row-diff.py CAPTURE_DIR | --selftest
 import collections
 import glob
 import os
-import struct
 import sys
 import tempfile
 

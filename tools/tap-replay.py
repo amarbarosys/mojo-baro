@@ -7,7 +7,7 @@ request is non-streaming with max_tokens tokens so wall ~ prefill + n tokens).
 
 usage: tools/tap-replay.py URL TAP.jsonl [--rows 0,1,2] [--max-tokens 4] [--repeat N]
 """
-import argparse, json, sys, time, urllib.request
+import argparse, json, time, urllib.request
 
 ap = argparse.ArgumentParser()
 ap.add_argument("url"); ap.add_argument("tap")
