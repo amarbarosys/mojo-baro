@@ -548,11 +548,12 @@ mod tests {
         );
     }
 
-    /// Pack tokenizer for the streaming-detokenizer tests; skips (None) where the pack is absent.
-    fn pack_text() -> Option<Text> {
+    /// Pack tokenizer for the streaming-detokenizer tests. Panics when the pack is absent, like
+    /// `wire_test::load_text`: a skipped test would print "ok" and prove nothing.
+    fn pack_text() -> Text {
         let pack = std::env::var("BARO_WIRE_PACK").map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.work/ailab/pack-kq"));
-        Text::load(&pack.join("tokenizer.json"), None).ok()
+        Text::load(&pack.join("tokenizer.json"), None).unwrap_or_else(|e| panic!("BARO_WIRE_PACK {}: {e}", pack.display()))
     }
 
     /// `n_ids` tokens of mixed text: prose, code, CJK, emoji (multi-byte ids split across tokens), accents.
@@ -594,7 +595,7 @@ mod tests {
 
     #[test]
     fn detok_matches_the_whole_prefix_reference_step_by_step() {
-        let Some(t) = pack_text() else { eprintln!("SKIP: no pack tokenizer (set BARO_WIRE_PACK)"); return };
+        let t = pack_text();
         let ids = corpus_ids(&t, 3000);
         let want = detok_reference(&t, &ids);
         let mut d = Detok::new();
@@ -606,7 +607,7 @@ mod tests {
     /// `BARO_DETOK_N` tokens through one `Detok` (a long stream); prints ms and token count.
     #[test]
     fn detok_stream_cost() {
-        let Some(t) = pack_text() else { eprintln!("SKIP: no pack tokenizer (set BARO_WIRE_PACK)"); return };
+        let t = pack_text();
         let n: usize = std::env::var("BARO_DETOK_N").ok().and_then(|s| s.parse().ok()).unwrap_or(256);
         let ids = corpus_ids(&t, n);
         let t0 = std::time::Instant::now();
