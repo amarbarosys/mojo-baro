@@ -55,6 +55,7 @@ from serve_proto import default_sample_params
 from tokenizer import Tokenizer
 
 from grammar.json_value import parse_json_file, JSONDoc
+from bench_latent_handoff import reset_and_load, get_int_list, read_toks, contains, json_escape
 
 
 def get_str(doc: JSONDoc, idx: Int, key: String) -> String:
@@ -62,24 +63,6 @@ def get_str(doc: JSONDoc, idx: Int, key: String) -> String:
     if vi < 0:
         return String("")
     return doc.get(vi).s
-
-
-def get_int_list(doc: JSONDoc, idx: Int, key: String) -> List[Int]:
-    var out = List[Int]()
-    var vi = doc.get_field(idx, key)
-    if vi < 0:
-        return out^
-    var v = doc.get(vi)
-    for j in range(len(v.arr)):
-        out.append(Int(doc.get(v.arr[j]).n))
-    return out^
-
-
-def contains(xs: List[Int], v: Int) -> Bool:
-    for i in range(len(xs)):
-        if xs[i] == v:
-            return True
-    return False
 
 
 def trim_at_stop(ids: List[Int], stops: List[Int]) -> List[Int]:
@@ -96,26 +79,6 @@ def extend_ids(mut dst: List[Int], src: List[Int]):
         dst.append(src[i])
 
 
-def json_escape(s: String) -> String:
-    var out = List[UInt8]()
-    for c in s.as_bytes():
-        if c == 34:
-            out.append(92); out.append(34)
-        elif c == 92:
-            out.append(92); out.append(92)
-        elif c == 10:
-            out.append(92); out.append(110)
-        elif c == 13:
-            out.append(92); out.append(114)
-        elif c == 9:
-            out.append(92); out.append(116)
-        elif c < 32:
-            pass
-        else:
-            out.append(c)
-    return String(unsafe_from_utf8=Span(out))
-
-
 def ids_to_json(ids: List[Int]) -> String:
     var s = String("[")
     for i in range(len(ids)):
@@ -130,33 +93,6 @@ def fresh_state() -> WindowState:
     return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0)
 
 
-def reset_and_load(ctx: DeviceContext, mut b: WindowBufs, context: List[Int], tmax: Int) raises -> Tuple[Int, Int]:
-    ctx.enqueue_memset(b.convstate_d, 0)
-    ctx.enqueue_memset(b.sstate_d, 0)
-    ctx.enqueue_memset(b.kc_d, 0)
-    ctx.enqueue_memset(b.vc_d, 0)
-    ctx.enqueue_memset(b.kc32_d, 0)
-    ctx.enqueue_memset(b.vc32_d, 0)
-    ctx.enqueue_memset(b.ctr_d, 0)
-    ctx.enqueue_memset(b.prof_d, 0)
-    var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
-    ctx.synchronize()
-    for i in range(tmax):
-        toks_h[i] = 0
-    for i in range(len(context)):
-        toks_h[i] = Int32(context[i])
-    ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, b.toks_d.unsafe_ptr(), tmax, owning=False), src_buf=toks_h)
-    ctx.synchronize()
-    var pf_rows = 0
-    var pf_tail = 0
-    if len(context) - 1 >= PF_MIN:
-        pf_rows = len(context) - 1
-        pf_tail = pf_rows % MROWS
-        if pf_tail == 0:
-            pf_tail = MROWS
-    return (pf_rows, pf_tail)
-
-
 def make_cfg(pack_q4: Bool, q4_off: Int, e: Int, pf_rows: Int, pf_tail: Int, n_prompt: Int, n_total: Int) -> WindowCfg:
     return WindowCfg(
         pack_q4=pack_q4, draft_q4=False, q4_off=q4_off, fr_k=0, fr_off=0, fr_ids_off=0, e=e, kcfg=2,
@@ -165,16 +101,6 @@ def make_cfg(pack_q4: Bool, q4_off: Int, e: Int, pf_rows: Int, pf_tail: Int, n_p
         pf_chunk=CP, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, replay_m=8, mrope=False, inject=False, n_prompt=n_prompt,
         sample=default_sample_params(), dump_pen=False,
     )
-
-
-def read_toks(ctx: DeviceContext, b: WindowBufs, lo: Int, hi: Int, tmax: Int) raises -> List[Int]:
-    var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
-    ctx.enqueue_copy(dst_buf=toks_h, src_buf=b.toks_d)
-    ctx.synchronize()
-    var out = List[Int]()
-    for i in range(lo, hi):
-        out.append(Int(toks_h[i]))
-    return out^
 
 
 def run_fresh_generate(
