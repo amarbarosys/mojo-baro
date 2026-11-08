@@ -16,3 +16,4 @@ for m in "$@"; do
   pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; wait $pid 2>/dev/null; sleep 2
 done
 echo "RESULT $([ $fails = 0 ] && echo PASS || echo "FAIL $fails")"
+[ $fails = 0 ]
