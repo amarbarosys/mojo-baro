@@ -20,7 +20,7 @@ from matmul_skinny import amar_matmul_skinny_q4rowb, amar_skinny_reduce, SM, ROW
 from matmul_prefill import amar_matmul_prefill_q4, PF_THREADS
 from matmul_mmq import amar_quant_q8, amar_matmul_lds_q4, MMQ_THREADS, QT_THREADS, ABL
 from tio import load_into, pack_offset
-from bench_prefill import lcg, view, view_f32, view_bf16, q_tensors, wmma_launch, wmma_cfg_name, wmma_grid, wmma_dispatch, lds_cfg_name, lds_cfg_for, timed, cfg_for, rowloop, median5
+from bench_prefill import lcg, q_tensors, lds_cfg_name, timed
 
 comptime K = 4096
 comptime N = 12288
