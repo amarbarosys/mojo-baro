@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 envf=${LLAMA_ENV:-.work/ailab/llama.env}  # LLAMA_ENV: a per-run state file, so two gates never share one (a `down` kills the PID in it)
-bin=${LLAMA:-/home/mario/Projects/imports/llama.cpp/build/bin/llama-server}
+bin=${LLAMA:-$HOME/Projects/imports/llama.cpp/build/bin/llama-server}
 mkdir -p .work/ailab
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 cmd=${1:-}; shift || true

@@ -18,7 +18,7 @@ import glob, hashlib, io, json, os, re, shutil, sys, urllib.request
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-STREET = os.environ.get("STREET_SIM", "/home/mario/Projects/street-sim")
+STREET = os.environ.get("STREET_SIM", os.path.expanduser("~/Projects/street-sim"))
 sys.path.insert(0, f"{STREET}/tools")
 import ailab_run as R  # noqa: E402  read only
 

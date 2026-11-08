@@ -11,12 +11,12 @@ engine), batched over tokens and in float64 without its bf16 rounding emulation 
 which is what the engine pack does to token_embd (Q4_K in the GGUF, bf16 in the pack): a variant, not the exact model.
 CPU only, run through `gpu-wait run --room cpu` (about 10 to 15 min per 4K-token unit, RAM about 8 GB). Never a gate verdict by itself.
 """
-import argparse, json, sys, time
+import argparse, json, os, sys, time
 
 import numpy as np
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, "/home/mario/Projects/imports/llama.cpp/gguf-py")
+sys.path.insert(0, os.path.expanduser("~/Projects/imports/llama.cpp/gguf-py"))
 from gguf import GGUFReader, quants  # noqa: E402
 
 H, FFN, CONV, KDIM, NH_K, NH_V, S, HD, NQH, NKVH, NROT, EPS, NL = 4096, 12288, 8192, 2048, 16, 32, 128, 256, 16, 4, 64, 1e-6, 32
