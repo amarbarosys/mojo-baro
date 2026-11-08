@@ -12,7 +12,7 @@
 set -euo pipefail
 export LC_ALL=C
 win=${1:?usage: vero-reply-reuse.sh WIRE.in WIRE.out OUT.tsv} wout=${2:?} out=${3:?}
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/reuse.XXXX"); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d "$(dirname "$out")/.reuse.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 jq -r 'select(.prompt != null) | "P\t\(.id)\t\(.prompt | join(" "))"' "$win" > "$tmp/w"
 grep -E '^\{"id":[0-9]+,"tok":' "$wout" | jq -r '"\(.id) \(.tok)"' \
 	| awk '{ g[$1] = g[$1] " " $2; if (!($1 in seen)) { seen[$1] = 1; o[++n] = $1 } } END { for (i = 1; i <= n; i++) print "G\t" o[i] "\t" substr(g[o[i]], 2) }' >> "$tmp/w"

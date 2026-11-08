@@ -41,7 +41,7 @@ cmp_tokens() { # solo_tokens_file router_tokens_file -> prints verdict, returns 
 }
 
 if [ "${1:-}" = --selftest ]; then
-  t=$(mktemp -d)
+  mkdir -p .work; t=$(mktemp -d .work/p4ri.XXXXXX)
   printf '27336 85895 506 220 16\n' > "$t/solo.tokens"
   printf '27336 85895 506 220 16\n' > "$t/router-same.tokens"
   printf '27336 85895 506 999 16\n' > "$t/router-diff.tokens"

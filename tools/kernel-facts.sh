@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=docs/kernel-facts; rm -rf "$O"; mkdir -p "$O"
-isa=$(mktemp); trap 'rm -f "$isa"' EXIT
+mkdir -p .work; isa=$(mktemp .work/kernel-facts.XXXXXX); trap 'rm -f "$isa"' EXIT
 if [ $# -eq 0 ]; then set -- $(ls -t exchange/receipts/*/isa-*.txt 2>/dev/null); fi
 [ $# -gt 0 ] || { echo "FAIL isa: no receipts"; exit 1; }
 for r in "$@"; do gawk -v r="$r" '$2 ~ /amar_/ && match($2, /amar_[a-z0-9_]+/) && split($3, a, "=") == 2 {
