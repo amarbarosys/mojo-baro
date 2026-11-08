@@ -43,8 +43,6 @@ comptime g32m_t_layout = row_major[MROWS_T, NH_V]()
 comptime om_t_layout = row_major[MROWS_T, NH_V, SSTATE]()
 comptime csall_t_layout = row_major[SLOTS_T, 1, 3, CONV]()
 comptime ssall_t_layout = row_major[SLOTS_T, 1, NH_V, SSTATE, SSTATE]()
-comptime seq_conv_layout = row_major[MROWS_T, CONV]()
-comptime seq_o_layout = row_major[MROWS_T, NH_V, SSTATE]()
 
 comptime wqkv_layout = row_major[H, CONV]()
 comptime wsq_layout = row_major[H, H]()
