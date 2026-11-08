@@ -32,7 +32,7 @@ for _ in $(seq 1 600); do
   kill -0 "$srv" 2>/dev/null || fail start "server exited: $(tail -3 "$out/server.stderr")"
   sleep 0.5
 done
-url=$(grep -oE 'https?://[^ ]+' "$out/server.stdout" | head -1)
+url=$(grep -oE 'https?://[^ ]+' "$out/server.stdout" | head -1 || true)
 [ -n "$url" ] || fail start "no listening URL"
 
 curl -fsS "$url/health" > "$out/health.json" || fail health "GET /health failed"
