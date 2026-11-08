@@ -21,7 +21,7 @@ ours() { # label files...
   for f in "$@"; do
     p=$(basename "$f" .ids)
     "$eng" "$model" "$(cat "$f")" 64 > "$out/$p.$l.log" 2>&1 || { echo "FAIL $l $p: exit $?, $out/$p.$l.log"; exit 1; }
-    t=$(grep -oE 'decode_tok_s [0-9.]+' "$out/$p.$l.log" | cut -d' ' -f2)
+    t=$(grep -oE 'decode_tok_s [0-9.]+' "$out/$p.$l.log" | cut -d' ' -f2 || true)
     [ -n "$t" ] || { echo "FAIL $l $p: no decode_tok_s"; exit 1; }
     echo "$p $t" >> "$out/$l.txt"
   done

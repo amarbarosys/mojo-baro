@@ -27,7 +27,7 @@ done
 [ "$BACKEND" = reference ] || { echo "only --backend reference is implemented" >&2; exit 2; }
 [ -x "$MOJO" ] || { echo "missing Mojo compiler: $MOJO" >&2; exit 1; }
 
-TMP=$(mktemp -d)
+mkdir -p "$ROOT/.work"; TMP=$(mktemp -d "$ROOT/.work/latentos-standalone.XXXXXX")
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 cp -a "$ROOT/latentos" "$TMP/latentos"

@@ -6,7 +6,7 @@ set -eu; cd "$(dirname "$0")/.."
 size=$1; shift
 export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=10
 W=.work/pipe-sweep; mkdir -p $W
-K=kernels/matmul_wmma_pipe.mojo; B=bench/bench_fp16_pipe.mojo
+B=bench/bench_fp16_pipe.mojo
 pids=(); tags=()
 for cfg in "$@"; do
   IFS=, read wm wn tm tn bk pa pb tb cf pg lb <<<"$cfg"; cf=${cf:-1}; pg=${pg:-1}; lb=${lb:-1}

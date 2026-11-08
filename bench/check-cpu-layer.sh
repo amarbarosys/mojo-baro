@@ -30,6 +30,6 @@ grep -q '^PASS' "$OUT/layer-mut.txt" && fail mutant "mutant passed"
 other=$(grep '^stage .* mismatches [1-9]' "$OUT/layer-mut.txt" | grep -v -c '^stage rope_' || true)
 [ "$other" -eq 0 ] || fail mutant "mutant failed stages other than rope"
 grep -q '^stage rope_q mismatches [1-9]' "$OUT/layer-mut.txt" || fail mutant "mutant did not fail rope_q"
-d1=$(grep '^gpu-digest' "$OUT/layer-def.txt"); d2=$(grep '^gpu-digest' "$OUT/layer-main.txt")
+d1=$(grep '^gpu-digest' "$OUT/layer-def.txt" || true); d2=$(grep '^gpu-digest' "$OUT/layer-main.txt" || true)
 [ -n "$d1" ] && [ "$d1" = "$d2" ] || fail default "default-flag GPU digest differs from main: '$d1' vs '$d2'"
 echo "PASS cpu-layer: 14 stages x 8 steps cpu == gpu bitwise (BARO_SHARED_EXP=1), mutant caught on rope only, default-flag GPU digest == main ($d1)"

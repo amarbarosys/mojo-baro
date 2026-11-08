@@ -9,16 +9,21 @@ cd "$(dirname "$0")/.."
 base=${1:-$(git merge-base HEAD main)}
 if [ -n "${GATE_SCOPE_FILES:-}" ]; then mapfile -t files < <(tr " " "\n" <<< "$GATE_SCOPE_FILES"); else mapfile -t files < <({ git diff --name-only "$base"; git ls-files -o --exclude-standard; } | sort -u); fi
 ((${#files[@]})) || { echo "none (no changes since $base)"; exit 0; }
-rank() { case $1 in none) echo 0;; cpu) echo 1;; *) echo 2;; esac; }
-best=none; why=()
+rank() { case $1 in none) r=0;; cpu) r=1;; *) r=2;; esac; }
+pats=(); lvs=()
+while IFS=$'\t' read -r pat l; do
+  [[ -z $pat || $pat == \#* ]] && continue
+  pats+=("$pat"); lvs+=("$l")
+done < bench/gate-scope.tsv
+best=none; why=(); rank none; rb=$r
 for f in "${files[@]}"; do
   lv=full
-  while IFS=$'\t' read -r pat l; do
-    [[ -z $pat || $pat == \#* ]] && continue
+  for i in "${!pats[@]}"; do
     # shellcheck disable=SC2053
-    if [[ $f == $pat ]]; then lv=$l; break; fi
-  done < bench/gate-scope.tsv
-  [ "$(rank "$lv")" -lt "$(rank "$best")" ] || { [ "$lv" = "$best" ] || why=(); best=$lv; why+=("$f"); }
+    if [[ $f == ${pats[i]} ]]; then lv=${lvs[i]}; break; fi
+  done
+  rank "$lv"
+  [ "$r" -lt "$rb" ] || { [ "$lv" = "$best" ] || why=(); best=$lv; rb=$r; why+=("$f"); }
 done
 echo "$best"
 printf '  %s\n' "${why[@]:0:8}"

@@ -44,7 +44,6 @@ for a in "$temp 1" "$temp 0" "0 1" "0 0"; do
 done
 
 env BARO_SERVE=1 $envx "$eng" < "$out/requests.jsonl" > "$out/engine.out" 2>"$out/engine.err"
-rc=$?
 grep '^{' "$out/engine.out" > "$out/lines.jsonl" || true
 grep -q '"ready":true' "$out/lines.jsonl" || { echo "VOID: engine never printed its ready line, see $out/engine.err" >&2; exit 3; }
 

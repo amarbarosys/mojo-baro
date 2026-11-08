@@ -42,8 +42,8 @@ run_arm() {  # $1 label $2 env string
   awk -v l="$label" '{ if ($1>v) v=$1; if ($2>g) g=$2; if ($3>ld) ld=$3 } END { printf "%s vram_max %d gtt_max %d load_max %.2f\n", l, v, g, ld }' "$vram" >> "$out/arm.txt"
   local n; n=$(grep -c '"done": *true' "$log" || true); [[ $n == "$want" ]] || { echo "FAIL $label: $n of $want requests done, see $log"; return 1; }
   awk -v g="$(tail -1 "$vram" | cut -d' ' -f2)" 'BEGIN{ if (g+0 > 4096) { print "FAIL spill: gtt " g " MiB"; exit 1 } }' || return 1
-  grep -oE 'tok/s_gen: [0-9.]+' "$log" | cut -d' ' -f2 >> "$out/$label.toks"
-  grep '^GENERATED' "$log" | md5sum --tag 2>/dev/null >/dev/null; grep '^GENERATED' "$log" | while read -r l; do echo "$l" | md5sum | cut -c1-12; done >> "$out/$label.gen"
+  { grep -oE 'tok/s_gen: [0-9.]+' "$log" || true; } | cut -d' ' -f2 >> "$out/$label.toks"
+  { grep '^GENERATED' "$log" || true; } | while read -r l; do echo "$l" | md5sum | cut -c1-12; done >> "$out/$label.gen"
 }
 rm -f "$out/$la.toks" "$out/$lb.toks" "$out/$la.gen" "$out/$lb.gen"
 if [ "$seq" = 1 ]; then

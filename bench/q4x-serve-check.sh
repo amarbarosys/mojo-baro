@@ -50,7 +50,7 @@ P=$(ls bench/q4x-prompts/*.prompt | head -20); P1=$(echo "$P" | head -1)
 
 if [ "${MODE:-}" = http ]; then
   min16k "$TMAX" "$MT"
-  PORT=8099; PIDS=""
+  PORT=8099
   echo "http arm: tmax=$TMAX max_tokens=$MT np=${NP:-2} bsrv=$BSRV sha256 $(sha256sum "$BSRV" | cut -c1-16) tok sha256 $(sha256sum "$TOK" | cut -c1-16)" >> "$R"
   "$BSRV" --engine "$NEW" --pack "$GGUF" --tokenizer "$TOK" --port $PORT --engine-env Q4X_PREFILL=1 --engine-env Q4X_TMAX="$TMAX" \
     --engine-env MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=2 > "$OUT/server.log" 2>&1 &

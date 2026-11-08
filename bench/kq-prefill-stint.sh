@@ -22,7 +22,7 @@ ours() { # len run
   grep -q "TMAX: $tmax " "$log" || { echo "FAIL ours $n: TMAX read-back"; exit 1; }
   grep -q 'pack kq trunk: True' "$log" || { echo "FAIL ours $n: not a kq trunk"; exit 1; }
   grep -qE "prompt tokens: $n\$" "$log" || { echo "FAIL ours $n: prompt length read-back"; exit 1; }
-  s=$(grep -oE 'prefill_s: [0-9.]+' "$log" | head -1 | awk '{print $2}')
+  s=$(grep -oE 'prefill_s: [0-9.]+' "$log" | head -1 | awk '{print $2}' || true)
   [ -n "$s" ] || { echo "FAIL ours $n: no prefill_s"; exit 1; }
   echo "$n $r $s" >> "$out/ours.txt"
 }

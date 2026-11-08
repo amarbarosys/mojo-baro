@@ -14,19 +14,20 @@ mkdir -p "$out"
 py=$here/.venv/bin/python3
 port=${GATE_PORT:-8097}
 min_free_gb=${GATE_MIN_FREE_GB:-45}
+fails=0
 
 for model in "$@"; do
   name=$(basename "${model%.gguf}")
   d=$out/$name; rm -rf "$d"; mkdir -p "$d"
-  "$py" "$here/tools/gguf-extract.py" "$model" --meta > "$d/meta.json" || { echo "FAIL $name: meta"; continue; }
+  "$py" "$here/tools/gguf-extract.py" "$model" --meta > "$d/meta.json" || { echo "FAIL $name: meta"; fails=$((fails+1)); continue; }
   jq -r '.["baro.run.prompt.tokens"] // empty' "$d/meta.json" > "$d/prompt.txt"
   jq -r '.["baro.run.ref.tokens"] // empty' "$d/meta.json" | tr ' ' '\n' | grep . > "$d/ref.txt"
-  [ -s "$d/prompt.txt" ] && [ -s "$d/ref.txt" ] || { echo "FAIL $name: file carries no baro.run.prompt/ref.tokens"; continue; }
+  [ -s "$d/prompt.txt" ] && [ -s "$d/ref.txt" ] || { echo "FAIL $name: file carries no baro.run.prompt/ref.tokens"; fails=$((fails+1)); continue; }
 
   free_gb=$(df --output=avail -BG "$HOME" | tail -1 | tr -dc 0-9)
   [ "$free_gb" -ge "$min_free_gb" ] || { echo "STOP $name: /home free ${free_gb}G < ${min_free_gb}G"; exit 2; }
   b0=$(date +%s)
-  "$here/tools/baro" serve "$model" --no-serve > "$d/build.log" 2>&1 || { echo "FAIL $name: build, see $d/build.log"; continue; }
+  "$here/tools/baro" serve "$model" --no-serve > "$d/build.log" 2>&1 || { echo "FAIL $name: build, see $d/build.log"; fails=$((fails+1)); continue; }
   echo "$name build $(( $(date +%s) - b0 ))s: $(grep '^receipt:' "$d/build.log")"
 
   nref=$(wc -l < "$d/ref.txt")
@@ -57,5 +58,7 @@ for model in "$@"; do
     fi
   done
   grep -q 'engine=hit pack=hit' "$d/serve2.log" || { verdict=FAIL; detail+=" warm: $(grep '^receipt:' "$d/serve2.log" || echo 'no receipt')"; }
+  [ "$verdict" = PASS ] || fails=$((fails+1))
   echo "$verdict $name: $(wc -l < "$d/gen1.txt")/$nref and $(wc -l < "$d/gen2.txt")/$nref tokens; warm $(grep -o 'engine=[a-z]* pack=[a-z]* elapsed_s=[0-9]*' "$d/serve2.log")$detail"
 done
+[ "$fails" = 0 ]

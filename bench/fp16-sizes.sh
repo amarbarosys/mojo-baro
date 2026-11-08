@@ -9,7 +9,7 @@ src=$1; tag=$2; shift 2; sizes=${@:-512 2048 4096}
 repeats=${REPEATS:-3}; spread_max=${SPREAD_MAX:-0.02}
 S=$PWD/.work/shim-build
 export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=10
-orig=$(mktemp); cp "$src" "$orig"; trap 'cp "$orig" "$src"; rm -f "$orig"' EXIT
+orig=$(mktemp -p .work); cp "$src" "$orig"; trap 'cp "$orig" "$src"; rm -f "$orig"' EXIT
 for s in $sizes; do
   sed -i -E "s/^comptime (M|N|K) = [0-9]+$/comptime \1 = $s/" "$src"
   ./.venv/bin/mojo build "$src" -o .work/fp16_${tag}_$s -I kernels \
