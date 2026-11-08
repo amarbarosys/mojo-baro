@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include "amarbaro_shim.h"
 
@@ -42,6 +43,9 @@ struct amarbaro_ctx {
   bool have_algo;
   hipblasLtMatmulAlgo_t algo;
   size_t algo_ws;
+  /* Workspace the cached (NN / NT) winner needs. The two entries share one
+     workspace buffer, so it must cover the larger of the two. */
+  size_t ws_need, ws_need_nt;
   int cached_m, cached_n, cached_k;
   int n_algos, chosen_algo;
   /* Best (algorithm, splitK, workgroup-mapping) found for the cached shape.
@@ -142,6 +146,7 @@ int gemm_impl(amarbaro_ctx *ctx, int m, int n, int k, const void *a, const void 
   int &best_wgm = nt ? ctx->best_wgm_nt : ctx->best_wgm;
   int &n_algos = nt ? ctx->n_algos_nt : ctx->n_algos;
   int &chosen_algo = nt ? ctx->chosen_algo_nt : ctx->chosen_algo;
+  size_t &ws_need = nt ? ctx->ws_need_nt : ctx->ws_need;
 
   hipblaslt_ext::Gemm gemm(ctx->lt, nt ? HIPBLAS_OP_T : HIPBLAS_OP_N,
                            HIPBLAS_OP_N, dt, dt, dt, dt,
@@ -248,9 +253,13 @@ int gemm_impl(amarbaro_ctx *ctx, int m, int n, int k, const void *a, const void 
       return -1;
     }
 
-    /* Drop the search budget down to what the winner actually requires. */
-    if (!ensure_workspace(ctx, best_need))
+    /* Drop the search budget down to what the cached winners require. The
+       other entry's winner keeps its workspace: shrinking to best_need alone
+       left it with a smaller buffer than its algorithm was tuned for. */
+    const size_t other_need = nt ? ctx->ws_need : ctx->ws_need_nt;
+    if (!ensure_workspace(ctx, std::max(best_need, other_need)))
       return -1;
+    ws_need = best_need;
 
     algo = cand[best_algo].algo;
     best_splitk = best_sk;
