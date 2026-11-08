@@ -25,6 +25,7 @@ from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
 
+from tio import load_into
 from matmul_prefill import amar_matmul_prefill_q4, PF_THREADS
 from matmul_mmq import amar_quant_q8, amar_matmul_lds_q4, MMQ_THREADS, QT_THREADS
 
@@ -49,18 +50,6 @@ comptime d_layout = row_major[NB, MBIG]()
 comptime c_layout = row_major[MBIG, N]()
 comptime q4_layout = row_major[N, K // 2]()
 comptime s_layout = row_major[N, K // 32]()
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int, skip: Int = 0
-) raises:
-    with open(path, "r") as f:
-        _ = f.seek(skip)
-        var data = f.read_bytes(size)
-        if len(data) < size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
 
 
 def pack_offset(index: String, name: String, dt: String) raises -> Int:

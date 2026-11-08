@@ -16,6 +16,7 @@ from std.sys import has_accelerator
 from max.gpu.host import DeviceContext
 from layout import TileTensor, row_major
 
+from tio import load_exact
 from matmul_skinny import amar_matmul_skinny, amar_skinny_reduce, SM, SBN, SPLITK, SK_THREADS
 
 comptime M = 8
@@ -30,17 +31,6 @@ comptime p_layout = row_major[SPLITK, SM, N]()
 comptime bf16 = DType.bfloat16
 
 
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
@@ -51,15 +41,15 @@ def main() raises:
     var cref = alloc[Float32](M * N)
     ctx.synchronize()
 
-    load_into(
+    load_exact(
         ".work/gguf/blk_0_ffn_up_weight.a.bin",
         a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2,
     )
-    load_into(
+    load_exact(
         ".work/gguf/blk_0_ffn_up_weight.t.bin",
         w_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K * 2,
     )
-    load_into(
+    load_exact(
         ".work/gguf/blk_0_ffn_up_weight.c.bin",
         cref.unsafe_bitcast[UInt8](), M * N * 4,
     )
