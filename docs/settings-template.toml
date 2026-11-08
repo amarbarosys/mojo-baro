@@ -1304,3 +1304,27 @@ default = ".work/ailab/pack-kq"
 doc = "Test only (serve/src/wire_test.rs): the pack directory whose tokenizer.json and chat template render the recorded ask_openai bodies; a missing path fails the test."
 models = ["all"]
 group = "serving"
+
+[settings.BARO_DETOK_N]
+kind = "server-env"
+type = "int"
+default = "256"
+doc = "Test only (serve/src/text.rs): tokens pushed through one Detok in the streaming timing test, scale it for a peak-RSS run."
+models = ["all"]
+group = "test"
+
+[settings.BARO_PARSE_N]
+kind = "server-env"
+type = "int"
+default = "1"
+doc = "Test only (serve/src/protocol.rs): how many times the parse timing test repeats the request parse."
+models = ["all"]
+group = "test"
+
+[settings.BARO_SSE_N]
+kind = "server-env"
+type = "int"
+default = "64"
+doc = "Test only (serve/src/main.rs): scale of the sse_stream hot-path test, one Tok event per generated token, for a peak-RSS run."
+models = ["all"]
+group = "test"
