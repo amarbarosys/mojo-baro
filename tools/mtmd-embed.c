@@ -34,7 +34,7 @@ int main(int argc, char ** argv) {
     struct gguf_context * g = gguf_init_from_file(mmproj, gp);
     if (!g) { fprintf(stderr, "FAIL read mmproj header: %s\n", mmproj); return 1; }
     int64_t kid = gguf_find_key(g, "clip.vision.projection_dim");
-    if (kid < 0) { fprintf(stderr, "FAIL mmproj lacks clip.vision.projection_dim\n"); return 1; }
+    if (kid < 0) { fprintf(stderr, "FAIL mmproj lacks clip.vision.projection_dim\n"); gguf_free(g); return 1; }
     uint32_t n_embd = gguf_get_val_u32(g, kid);
     gguf_free(g);
     llama_log_set(quiet, NULL);
@@ -83,7 +83,7 @@ int main(int argc, char ** argv) {
         fwrite(txy, 4, 3, f);
     }
     fwrite(embd, sizeof(float), (size_t)n_tokens * n_embd, f);
-    fclose(f);
+    if (ferror(f) || fclose(f) != 0) { fprintf(stderr, "FAIL write %s\n", out_path); return 1; }
     printf("{\"n_tokens\":%u,\"n_embd\":%u,\"n_pos\":%u,\"nx\":%u,\"ny\":%u,\"mrope\":%s}\n", n_tokens, n_embd, n_pos, nx, ny, mtmd_decode_use_mrope(ctx) ? "true" : "false");
     mtmd_input_chunks_free(chunks);
     mtmd_bitmap_free(bw.bitmap);
