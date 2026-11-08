@@ -70,32 +70,6 @@ const READY_TIMEOUT: Duration = Duration::from_secs(600);
 const QUEUE_CAP: usize = 64;
 
 impl Engine {
-
-    #[allow(dead_code)]
-    pub fn submit_latent(
-        &self, id: u64, latent_fork: Option<bool>, latent_resume: Option<String>
-    ) -> Result<mpsc::UnboundedReceiver<Event>, String> {
-        let (out, rx) = mpsc::unbounded_channel();
-        let job = Job {
-            req: crate::protocol::Request { 
-                id, prompt: vec![], n: 1, spec: false, stop: vec![], ckpt: vec![], 
-                state_save: None, state_load: None, state_prefix: false, 
-                sample: crate::protocol::SampleParams::default(), 
-                schema: None, reasoning: None, embed: None, embeds: vec![], 
-                latent_fork, latent_resume, ipc: Default::default()
-            },
-            out,
-        };
-        self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        match self.tx.try_send(job) {
-            Ok(()) => Ok(rx),
-            Err(_) => {
-                self.queued.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                Err("queue full".to_string())
-            }
-        }
-    }
-
     /// Spawn the engine, wait for its ready line, start the worker.
     /// The child inherits this process's environment (BARO_* knobs pass
     /// through); `BARO_SERVE=1` and `BARO_PACK` are set here. `extra_env`
@@ -288,19 +262,6 @@ pub struct EnginePool {
 }
 
 impl EnginePool {
-
-    #[allow(dead_code)]
-    pub fn submit_latent(
-        &self, latent_fork: Option<bool>, latent_resume: Option<String>
-    ) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
-        if self.engines.is_empty() {
-            return Err("no engine loaded (--audio-only)".into());
-        }
-        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let rx = self.engines[0].submit_latent(id, latent_fork, latent_resume)?;
-        Ok((id, rx))
-    }
-
     /// No LLM engine (`--audio-only`, P3a): every text/decode route's existing
     /// `submit` error path answers 503 with no engine process spawned, no
     /// pack load, no VRAM held. `tmax` is `u32::MAX` so `check_and_submit`'s

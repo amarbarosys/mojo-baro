@@ -147,8 +147,8 @@ fn ndjson_stream(app: Shared, rx: mpsc::UnboundedReceiver<Event>, mut chunk: imp
             return None;
         }
         let v = match ev {
-            Event::Tok { tok, logprob, top_logprobs } => {
-                let delta = acc.take(app.text.as_ref(), tok, logprob, top_logprobs)?;
+            Event::Tok { tok, .. } => {
+                let delta = acc.take(app.text.as_ref(), tok)?;
                 chunk(&app, ChunkKind::Delta { text: delta, token: tok, logprob: None })
             }
             // No Ollama route sets embed; embeddings.rs collects it separately.
@@ -158,7 +158,7 @@ fn ndjson_stream(app: Shared, rx: mpsc::UnboundedReceiver<Event>, mut chunk: imp
             Event::Done(s) => {
                 ended = true;
                 let reason = acc.finish_reason(s.finish.as_deref());
-                chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: acc.tokens.clone() })
+                chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: std::mem::take(&mut acc.tokens) })
             }
             Event::Error(e) => {
                 ended = true;

@@ -219,6 +219,25 @@ struct FastTokLine {
     logprob: Option<f64>,
 }
 
+/// The per-token line when the engine sampled with `top_logprobs > 0`. Typed so the hot path
+/// does not build a `Value` tree per entry; any line this rejects (a null list, a malformed
+/// entry, extra keys) takes the lenient `Value` path below, which keeps its old result.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LpTokLine {
+    id: u64,
+    tok: u32,
+    #[serde(default)]
+    logprob: Option<f64>,
+    top_logprobs: Vec<TopLp>,
+}
+
+#[derive(serde::Deserialize)]
+struct TopLp {
+    id: u32,
+    logprob: f64,
+}
+
 fn get_u64(v: &Value, key: &str) -> Option<u64> {
     v.get(key)?.as_u64()
 }
@@ -244,6 +263,14 @@ pub fn parse_line(line: &str) -> EngineMsg {
             tok: t.tok,
             logprob: t.logprob.filter(|f| f.is_finite()),
             top_logprobs: Vec::new(),
+        };
+    }
+    if let Ok(t) = serde_json::from_str::<LpTokLine>(raw) {
+        return EngineMsg::Tok {
+            id: t.id,
+            tok: t.tok,
+            logprob: t.logprob.filter(|f| f.is_finite()),
+            top_logprobs: t.top_logprobs.into_iter().map(|e| (e.id, e.logprob)).collect(),
         };
     }
     let v: Value = match serde_json::from_str(raw) {
@@ -380,6 +407,26 @@ pub fn parse_line(line: &str) -> EngineMsg {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// One sampled-token line with `top_logprobs`, the shape `window.mojo` prints per token.
+    /// `BARO_PARSE_N` repeats the parse for a timing run.
+    #[test]
+    fn parse_line_tok_with_top_logprobs() {
+        let top = (0..20).map(|i| format!("{{\"id\":{},\"logprob\":-{}.25}}", 1000 + i, i)).collect::<Vec<_>>().join(",");
+        let line = format!("{{\"id\":9,\"tok\":42,\"logprob\":-0.5,\"top_logprobs\":[{top}]}}\n");
+        let want = EngineMsg::Tok { id: 9, tok: 42, logprob: Some(-0.5), top_logprobs: (0..20).map(|i| (1000 + i, -(i as f64) - 0.25)).collect() };
+        let n: usize = std::env::var("BARO_PARSE_N").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let t0 = std::time::Instant::now();
+        for _ in 0..n {
+            assert_eq!(std::hint::black_box(parse_line(std::hint::black_box(&line))), want);
+        }
+        if n > 1 {
+            eprintln!("parse_line top_logprobs: {:.0} ns/line", t0.elapsed().as_nanos() as f64 / n as f64);
+        }
+        // A malformed entry is dropped, the rest kept (the Value path's contract).
+        let bad = "{\"id\":9,\"tok\":42,\"logprob\":-0.5,\"top_logprobs\":[{\"id\":1,\"logprob\":-1.0},{\"id\":2},{\"id\":3,\"logprob\":-3.0}]}";
+        assert_eq!(parse_line(bad), EngineMsg::Tok { id: 9, tok: 42, logprob: Some(-0.5), top_logprobs: vec![(1, -1.0), (3, -3.0)] });
+    }
 
     #[test]
     fn engine_msg_size_is_boxed() {

@@ -38,3 +38,4 @@
 - A cancelled P4 run regenerated units/ in the same OUT, and RESUME (file counts only) would have paired the new units with the old control ids -> every reused stage writes a fingerprint of the units it ran on, and RESUME refuses any stage whose fingerprint differs from the units on disk
 - "No plan exists" came from a filename grep over Brain while the plan sat in a transcript already extracted to .work/ -> an absence claim about a plan or ask searches transcripts and file contents (rg), not names.
 - 358 PDFs were embedded without the rule-81 title read-back (2 of 19 off topic after) -> read back 20 titles before any textnet-build append.
+- A new test that needs the pack tokenizer skipped itself when BARO_WIRE_PACK was unset and printed ok, so a timing run produced no numbers and looked green -> a test that needs an external file panics when it is absent (as wire_test::load_text does), it never skips.
