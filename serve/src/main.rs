@@ -763,11 +763,10 @@ impl Acc {
     }
 
     /// Text delta for one token, or None once a stop token was seen.
-    fn take(&mut self, text: Option<&Text>, tok: u32, logprob: Option<f64>, top_logprobs: Vec<(u32, f64)>) -> Option<String> {
+    /// Logprobs are the caller's: only `collect` keeps them for its response; a stream
+    /// forwards each token's logprobs as it arrives and must not retain them.
+    fn take(&mut self, text: Option<&Text>, tok: u32) -> Option<String> {
         self.tokens.push(tok);
-        if let Some(lp) = logprob {
-            self.logprobs.push(LogprobEntry { token: tok, logprob: lp, top_logprobs });
-        }
         if self.stopped {
             return None;
         }
@@ -823,7 +822,10 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
                 if acc.first_tok_at.is_none() {
                     acc.first_tok_at = Some(std::time::Instant::now());
                 }
-                if let Some(d) = acc.take(app.text.as_ref(), tok, logprob, top_logprobs) {
+                if let Some(lp) = logprob {
+                    acc.logprobs.push(LogprobEntry { token: tok, logprob: lp, top_logprobs });
+                }
+                if let Some(d) = acc.take(app.text.as_ref(), tok) {
                     text_out.push_str(&d);
                 }
             }
@@ -866,8 +868,8 @@ fn sse_stream(
             }
             let v = match ev {
                 Event::Tok { tok, logprob, top_logprobs } => {
-                    let lp = logprob.map(|l| (tok, l, top_logprobs.clone()));
-                    let delta = acc.take(app.text.as_ref(), tok, logprob, top_logprobs)?;
+                    let delta = acc.take(app.text.as_ref(), tok)?;
+                    let lp = logprob.map(|l| (tok, l, top_logprobs));
                     chunk(&app, ChunkKind::Delta { text: delta, token: tok, logprob: lp })
                 }
                 Event::Embed(_) => return None,
@@ -876,7 +878,7 @@ fn sse_stream(
                 Event::Done(s) => {
                     ended = true;
                     let reason = acc.finish_reason(s.finish.as_deref());
-                    chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: acc.tokens.clone() })
+                    chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: std::mem::take(&mut acc.tokens) })
                 }
                 Event::Error(e) => {
                     ended = true;
@@ -2040,5 +2042,68 @@ mod a5_tests {
             }
             _ => panic!("expected ApiError::Plain"),
         }
+    }
+}
+
+/// The streaming hot path: one `Event::Tok` per generated token through `sse_stream`.
+/// `BARO_SSE_N` scales it for a peak-RSS measurement (`/usr/bin/time -f '%e s %M KB'`).
+#[cfg(test)]
+mod sse_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn test_app() -> Shared {
+        Arc::new(App {
+            engine: EnginePool::empty(),
+            text: None,
+            model: "m".into(),
+            ckpts: checkpoints::Registry::new(std::env::temp_dir(), 1),
+            identity: checkpoints::Identity { pack: "t".into(), runtime: "t".into(), tokenizer_sha: None, weights_uuid: None, portable: false },
+            audio: audio::AudioSidecar::from_env(),
+            last_prompt: Default::default(),
+            metrics: turn::Metrics::default(),
+            max_inflight: 1,
+        })
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn sse_stream_delivers_every_token_with_its_logprobs() {
+        let n: u32 = std::env::var("BARO_SSE_N").ok().and_then(|s| s.parse().ok()).unwrap_or(64);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let producer = tokio::spawn(async move {
+            let top: Vec<(u32, f64)> = (0..20).map(|i| (i, -(i as f64))).collect();
+            for t in 0..n {
+                tx.send(Event::Tok { tok: t, logprob: Some(-0.5), top_logprobs: top.clone() }).unwrap();
+                tokio::task::yield_now().await;
+            }
+            let stats = protocol::DoneStats {
+                n, prefill_s: 0.0, decode_s: 0.0, tok_s: 0.0, drafted: None, accepted: None, cached: None, prefill_rows: None,
+                restore_s: None, load_s: None, load_read_s: None, load_parse_s: None, load_pin_s: None, load_host_s: None,
+                load_h2d_s: None, wall_s: None, finish: None,
+            };
+            tx.send(Event::Done(Box::new(stats))).unwrap();
+        });
+        let (deltas, with_top, finish_len) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (d, w, f) = (deltas.clone(), with_top.clone(), finish_len.clone());
+        let sse = sse_stream(test_app(), rx, move |_, kind| match kind {
+            ChunkKind::Delta { token, logprob, .. } => {
+                assert_eq!(token as usize, d.fetch_add(1, Ordering::SeqCst));
+                if logprob.is_some_and(|(_, lp, top)| lp == -0.5 && top.len() == 20) {
+                    w.fetch_add(1, Ordering::SeqCst);
+                }
+                Value::Null
+            }
+            ChunkKind::Finish { tokens, .. } => {
+                f.store(tokens.len(), Ordering::SeqCst);
+                Value::Null
+            }
+            _ => Value::Null,
+        });
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        while body.next().await.is_some() {}
+        producer.await.unwrap();
+        assert_eq!(deltas.load(Ordering::SeqCst), n as usize);
+        assert_eq!(with_top.load(Ordering::SeqCst), n as usize);
+        assert_eq!(finish_len.load(Ordering::SeqCst), n as usize);
     }
 }
