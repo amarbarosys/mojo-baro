@@ -102,7 +102,6 @@ step "vendored uregex/ and toml/ match their upstream"
 # or a build flag pointing outside the tree, so a clone builds without the
 # sibling trees checked out. latentos/ and minja/ are not vendored: canonical here
 # (next step).
-vendor_drift=0
 for pkg_up in "uregex:$HOME/Projects/mojo/mojo-uregex/src/uregex" "toml:$HOME/Projects/imports/databooth-mojo-toml/src/toml"; do
   pkg=${pkg_up%%:*}; up=${pkg_up#*:}
   if [ ! -d "$up" ]; then ok "$pkg: upstream not on this machine, nothing to compare"; continue

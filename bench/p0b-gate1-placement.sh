@@ -77,8 +77,8 @@ start_engine() {
   LAST_URL=$(grep -m1 -oE 'http://[0-9.:]+' "$out/$name.stdout") || fail "start-$name" "no listening line in 300 s"
 }
 
-start_engine a; url_a="$LAST_URL"; pid_a="$LAST_PID"
-start_engine b; url_b="$LAST_URL"; pid_b="$LAST_PID"
+start_engine a; url_a="$LAST_URL"
+start_engine b; url_b="$LAST_URL"
 port_a=$(python3 -c "import sys,urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).port)" "$url_a")
 port_b=$(python3 -c "import sys,urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).port)" "$url_b")
 echo "engine a=$url_a engine b=$url_b"
