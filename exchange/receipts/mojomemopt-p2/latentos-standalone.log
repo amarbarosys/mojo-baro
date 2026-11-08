@@ -1,0 +1,14 @@
+Running as unit: run-p1130836-i1136405.scope; invocation ID: 2a152b5c20944bfc9370999103f5be94
+REFERENCE_LIFECYCLE_PASS
+route=payload best=payload margin=0.7220843672456575 wrong=False
+route=recipe best=recipe margin=0.7988281249999999 wrong=False
+route=text best=text margin=0.8704856787048568 wrong=False
+route=recipe best=recipe margin=0.018867924528302115 wrong=False
+route=recipe best=recipe margin=0.018867924528302115 wrong=False
+router cases=5 wrong=0 regret=0.0
+ROUTER_FIXTURE_PASS
+IPC_SMALL_PASS
+CRYPTO_SMOKE_PASS
+GOLDEN_BINDING_PASS
+TRANSPORT_SMOKE_PASS
+STANDALONE_REFERENCE_PASS
