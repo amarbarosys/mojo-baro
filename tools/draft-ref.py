@@ -36,13 +36,20 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import importlib.util
 
-_spec = importlib.util.spec_from_file_location(
-    "gguf_extract", Path(__file__).resolve().parent / "gguf-extract.py"
-)
-_gguf_extract = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_gguf_extract)
+
+def _load(name, fname):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / fname)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_gguf_extract = _load("gguf_extract", "gguf-extract.py")
 gguf_parse = _gguf_extract.parse
 GGML_BYTES = _gguf_extract.GGML_BYTES
+# the trunk full-attention block's RMSNorm and YaRN rope are this layer's too (same constants, same maths)
+_attn = _load("attn_ref", "attn-ref.py")
+amar_rmsnorm, rope = _attn.amar_rmsnorm, _attn.rope
 
 DEFAULT_MODEL = (
     "~/Models/qwythos-9b-claude-mythos-5-1m-mtp-bf16/"
@@ -58,7 +65,7 @@ FFN = 12288       # n_ff
 EPS = 1e-6
 IL = 32           # blk.32 = the single NextN layer (n_layer_nextn == 1)
 
-# YaRN RoPE params — same as tools/attn-ref.py's trunk full-attention block.
+# RoPE: the YaRN params live in tools/attn-ref.py, which this file reuses.
 # mtp-notes.md §2 step 6 / §4 describe the MTP block's RoPE as
 # `ggml_rope_multi` with mrope sections [11,11,10,0], "the same mrope
 # sections as the trunk's full-attention layers" — but the ALREADY-COMMITTED
@@ -71,15 +78,6 @@ IL = 32           # blk.32 = the single NextN layer (n_layer_nextn == 1)
 # kernel actually computes (mtp-notes.md §4: "reuse mojo-baro's existing
 # trunk full-attention RoPE kernel rather than writing a new one"). NOT
 # proven against llama.cpp's actual mrope codepath; flagged in the report.
-FREQ_BASE = 1e7
-FREQ_SCALE = 0.25       # yarn factor=4 -> scale=1/4, matches attn-ref.py
-N_CTX_ORIG = 262144
-BETA_FAST, BETA_SLOW = 32.0, 1.0
-EXT_FACTOR, ATTN_FACTOR = 1.0, 1.0
-
-
-def amar_rmsnorm(x, w, axis=-1):
-    return x / np.sqrt(np.mean(x * x, axis=axis, keepdims=True) + EPS) * w
 
 
 def rne(x):
@@ -91,32 +89,6 @@ def rne(x):
 
 def silu(x):
     return x / (1 + np.exp(-x))
-
-
-def yarn_cos_sin(pos):
-    def corr_dim(beta):
-        return NROT * np.log(N_CTX_ORIG / (beta * 2 * np.pi)) / (2 * np.log(FREQ_BASE))
-
-    low = np.clip(np.floor(corr_dim(BETA_FAST)), 0, NROT - 1)
-    high = np.clip(np.ceil(corr_dim(BETA_SLOW)), 0, NROT - 1)
-    j = np.arange(NROT // 2, dtype=np.float32)
-    theta_extrap = pos * FREQ_BASE ** (-2.0 * j / NROT)
-    theta_interp = FREQ_SCALE * theta_extrap
-    ramp = np.clip((j - low) / max(high - low, 0.001), 0, 1) * EXT_FACTOR
-    theta = theta_interp * (1 - ramp) + theta_extrap * ramp
-    mscale = ATTN_FACTOR * (1 + 0.1 * np.log(1 / FREQ_SCALE)) if EXT_FACTOR != 0 else ATTN_FACTOR
-    return (np.cos(theta) * mscale).astype(np.float32), (np.sin(theta) * mscale).astype(np.float32)
-
-
-def rope(x, pos):
-    y = x.copy()
-    c, s = yarn_cos_sin(pos)
-    half = NROT // 2
-    x0 = x[..., :half]
-    x1 = x[..., half:NROT]
-    y[..., :half] = x0 * c - x1 * s
-    y[..., half:NROT] = x0 * s + x1 * c
-    return y
 
 
 class GGUFTensors:

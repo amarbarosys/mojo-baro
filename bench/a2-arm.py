@@ -7,7 +7,7 @@
 # done line arrives (sha = the request line); a rerun skips every prompt with a record, so a kill at
 # any point loses at most the prompt in flight. cand mode adds "force": the REFDIR record's ids, and
 # with FAILFAST=1 stops at the first prompt under MIN_PCT. Engine stdout goes to RECDIR/engine.log.
-import hashlib, json, os, pathlib, re, subprocess, sys, threading
+import hashlib, json, pathlib, re, subprocess, sys, threading
 
 mode, reqs, recdir, stdir, minpct, ff = sys.argv[1:7]
 rest = sys.argv[7:]; refdir = None

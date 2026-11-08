@@ -137,7 +137,7 @@ def main():
     prompt, forced = u["prompt_ids"], u["ref_ids"][: a.max_forced or None]
     M = Model(a.gguf)
     xn = forward(M, prompt + forced[:-1], a.emb, a.layers)[len(prompt) - 1 :]  # position P-1+i predicts forced[i]
-    out, top, margin = [], [], []
+    out = []
     wo = M.t["output.weight"]
     logits = np.zeros((xn.shape[0], wo.data.shape[0]))
     for r0 in range(0, wo.data.shape[0], 8192):  # the head in vocabulary slices

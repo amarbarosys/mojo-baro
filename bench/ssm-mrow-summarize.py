@@ -5,7 +5,7 @@ kernel's device time per launch from the rocprofv3 traces.
 
 usage: bench/ssm-mrow-summarize.py OUTDIR
 """
-import csv, glob, os, re, statistics, sys
+import csv, glob, re, statistics, sys
 
 out = sys.argv[1]
 MS = [1, 2, 4, 8]
@@ -87,7 +87,7 @@ for mode in (2, 4, 1):
     tot = {m: sum(v[0] for v in per[m].values()) for m in MS}
     print("| total | " + " | ".join(f"{tot[m]:.3f} {tot[m] / tot[1]:.2f}x eff {m / (tot[m] / tot[1]):.2f}" if m > 1 else f"{tot[m]:.3f}" for m in MS) + " |")
     if mode == 2 and "delta" in per[8]:
-        print(f"delta share of the serialized SSM sub-block: " + ", ".join(f"m={m} {per[m]['delta'][0] / tot[m]:.3f}" for m in MS))
+        print("delta share of the serialized SSM sub-block: " + ", ".join(f"m={m} {per[m]['delta'][0] / tot[m]:.3f}" for m in MS))
     print()
 
 # rocprofv3 cross-check: device time per launch of the delta kernel

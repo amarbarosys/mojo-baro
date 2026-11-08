@@ -33,7 +33,6 @@ import os
 import re
 import statistics as S
 import struct
-import sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DEFAULT_RUNS = os.path.join(ROOT, ".work/carryover/runs")

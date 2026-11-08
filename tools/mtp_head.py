@@ -29,7 +29,6 @@ import os
 import argparse
 import json
 import struct
-import sys
 
 import numpy as np
 import torch
@@ -324,10 +323,8 @@ def cmd_parity(args):
     n_ok_argmax_vs_engine = 0
     n_ok_argmax_vs_true = 0
     n_engine_ok_vs_true = 0
-    cos_sum = 0.0
     with torch.no_grad():
         for r in rows:
-            pos = r["pos"]
             tok_t = torch.tensor([r["tok_input"]], device=device)  # embed(Toks[pos+1]), the token blk32 is given
             h_prev = r["h"].to(device).unsqueeze(0)
             e_row = embed(tok_t)
