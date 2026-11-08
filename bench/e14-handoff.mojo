@@ -55,38 +55,7 @@ from serve_proto import default_sample_params
 from tokenizer import Tokenizer
 
 from grammar.json_value import parse_json_file, JSONDoc
-from bench_latent_handoff import reset_and_load, get_int_list, read_toks, contains, json_escape
-
-
-def get_str(doc: JSONDoc, idx: Int, key: String) -> String:
-    var vi = doc.get_field(idx, key)
-    if vi < 0:
-        return String("")
-    return doc.get(vi).s
-
-
-def trim_at_stop(ids: List[Int], stops: List[Int]) -> List[Int]:
-    var out = List[Int]()
-    for i in range(len(ids)):
-        if contains(stops, ids[i]):
-            break
-        out.append(ids[i])
-    return out^
-
-
-def extend_ids(mut dst: List[Int], src: List[Int]):
-    for i in range(len(src)):
-        dst.append(src[i])
-
-
-def ids_to_json(ids: List[Int]) -> String:
-    var s = String("[")
-    for i in range(len(ids)):
-        if i > 0:
-            s += ","
-        s += String(ids[i])
-    s += "]"
-    return s
+from bench_latent_handoff import reset_and_load, get_int_list, read_toks, contains, json_escape, get_str, trim_at_stop, extend_ids, ids_to_json
 
 
 def fresh_state() -> WindowState:

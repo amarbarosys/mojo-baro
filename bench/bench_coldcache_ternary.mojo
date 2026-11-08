@@ -24,6 +24,7 @@ from matmul_ternary import (
     B3_BLOCK, B3_BYTES, TQ_BLOCK, TQ1_BYTES, TQ2_BYTES,
 )
 from tio import load_into, pack_offset
+from bench_coldcache_q8row import max_rel, max_abs_norm
 
 comptime M = 1
 comptime K = 4096
@@ -66,29 +67,6 @@ comptime tq1kernel = amar_matmul_skinny_tq1row[MR, type_of(a_layout), type_of(tq
 comptime tq2kernel = amar_matmul_skinny_tq2row[MR, type_of(a_layout), type_of(tq2_q_layout), type_of(tq2_s_layout), type_of(p_layout)]
 
 comptime GR = ceildiv(N, ROW_WAVES)
-
-
-def max_rel(r_buf: HostBuffer[f32], got: HostBuffer[f32]) -> Float64:
-    var worst: Float64 = 0
-    for i in range(N):
-        var r = Float64(r_buf[i])
-        var d = abs(Float64(got[i]) - r) / max(abs(r), 1e-3)
-        if d > worst:
-            worst = d
-    return worst
-
-
-def max_abs_norm(r_buf: HostBuffer[f32], got: HostBuffer[f32]) -> Float64:
-    var worst: Float64 = 0
-    var scale: Float64 = 0
-    for i in range(N):
-        var r = Float64(r_buf[i])
-        if abs(r) > scale:
-            scale = abs(r)
-        var d = abs(Float64(got[i]) - r)
-        if d > worst:
-            worst = d
-    return worst / scale
 
 
 def report(kind: String, ref_host: HostBuffer[f32], got: HostBuffer[f32]) -> Bool:
