@@ -124,6 +124,7 @@ int main(int argc, char ** argv) {
         ids_t dl = read_ids(dir / ("L" + std::to_string(L)) / "doclen");
         if (dl.empty()) die("doclen missing for L" + std::to_string(L));
         int d = dl[0];
+        if (d < 0 || (size_t) d > doc.size()) die("document has " + std::to_string(doc.size()) + " tokens (L32768/p01-water.tokens), L" + std::to_string(L) + " doclen needs " + std::to_string(d));
         if (d < have || (d == have && d != 0)) die("doclen not increasing at L" + std::to_string(L));
         if (d > have) decode(ctx, b, doc.data() + have, d - have, have, 0, false);
         have = d;

@@ -2,18 +2,21 @@
 #include <hipblaslt/hipblaslt.h>
 #include <hipblaslt/hipblaslt-ext.hpp>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
+
+#define CK(x) do { hipError_t e_ = (x); if (e_ != hipSuccess) { printf("FAIL %s: %s\n", #x, hipGetErrorString(e_)); return 1; } } while (0)
 
 int main(int argc, char** argv) {
   int S = argc > 1 ? atoi(argv[1]) : 512;
   hipblasLtHandle_t lt; hipblasLtCreate(&lt);
-  hipStream_t stream; hipStreamCreate(&stream);
+  hipStream_t stream; CK(hipStreamCreate(&stream));
 
   void *A,*B,*C,*WS;
   size_t bytes = (size_t)S*S*4;
-  hipMalloc(&A,bytes); hipMalloc(&B,bytes); hipMalloc(&C,bytes);
-  size_t wsz = 128ull*1024*1024; hipMalloc(&WS,wsz);
-  hipMemset(A,0,bytes); hipMemset(B,0,bytes);
+  CK(hipMalloc(&A,bytes)); CK(hipMalloc(&B,bytes)); CK(hipMalloc(&C,bytes));
+  size_t wsz = 128ull*1024*1024; CK(hipMalloc(&WS,wsz));
+  CK(hipMemset(A,0,bytes)); CK(hipMemset(B,0,bytes));
 
   hipblaslt_ext::Gemm gemm(lt, HIPBLAS_OP_N, HIPBLAS_OP_N,
                            HIP_R_32F, HIP_R_32F, HIP_R_32F, HIP_R_32F,
@@ -30,10 +33,12 @@ int main(int argc, char** argv) {
   hipblaslt_ext::GemmPreference pref;
   pref.setMaxWorkspaceBytes(wsz);
   std::vector<hipblasLtMatmulHeuristicResult_t> res;
-  gemm.algoGetHeuristic(32, pref, res);
+  if (gemm.algoGetHeuristic(32, pref, res) != HIPBLAS_STATUS_SUCCESS || res.empty()) {
+    printf("FAIL heuristic: no algorithm for %d^3 fp32\n", S); return 1;
+  }
   printf("%d^3 fp32: %zu algos\n", S, res.size());
 
-  hipEvent_t e0,e1; hipEventCreate(&e0); hipEventCreate(&e1);
+  hipEvent_t e0,e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1));
   const int REPS=20;
   double flops = 2.0*S*S*S;
   double best=-1; int bA=-1,bK=-1,bW=-1;
@@ -48,16 +53,17 @@ int main(int argc, char** argv) {
         if (need>wsz) continue;
         if (gemm.initialize(res[i].algo, tune, WS, true, stream)!=HIPBLAS_STATUS_SUCCESS) continue;
         if (gemm.run(stream)!=HIPBLAS_STATUS_SUCCESS) continue;
-        hipStreamSynchronize(stream);
-        hipEventRecord(e0,stream);
+        CK(hipStreamSynchronize(stream));
+        CK(hipEventRecord(e0,stream));
         for(int r=0;r<REPS;++r) gemm.run(stream);
-        hipEventRecord(e1,stream); hipEventSynchronize(e1);
-        float ms=0; hipEventElapsedTime(&ms,e0,e1);
+        CK(hipEventRecord(e1,stream)); CK(hipEventSynchronize(e1));
+        float ms=0; CK(hipEventElapsedTime(&ms,e0,e1));
         double g = flops/((ms/REPS)*1e6);
         if (g>best){best=g;bA=(int)i;bK=sk;bW=wg;}
       }
     }
   }
+  if (bA < 0) { printf("FAIL search: no supported (algo, splitK, wgm) combination\n"); return 1; }
   {
     hipblaslt_ext::GemmTuning t; t.setSplitK((uint16_t)bK); t.setWgm((int16_t)bW);
     size_t need=0; gemm.isAlgoSupported(res[bA].algo, t, need);

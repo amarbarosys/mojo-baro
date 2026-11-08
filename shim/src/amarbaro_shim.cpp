@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include "amarbaro_shim.h"
 
@@ -6,7 +7,6 @@
 #include <hipblaslt/hipblaslt-ext.hpp>
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,28 +20,24 @@ thread_local std::string g_last_error;
 void set_error(const char *what) { g_last_error = what; }
 } // namespace
 
-extern "C" int amarbaro_sync(amarbaro_ctx *ctx);
-
 namespace {
-/* Grow-only during search, then shrunk once to the winner's requirement. */
+/* Grown to the search budget during a search, then shrunk to what the cached
+   winners need. */
 bool ensure_workspace(amarbaro_ctx *ctx, size_t bytes);
 }
-
-namespace {
-} // namespace
 
 struct amarbaro_ctx {
   hipStream_t stream;
   hipblasLtHandle_t lt;
-  int device_id;
   /* Workspace and algorithm selection are cached across calls. Doing the
      heuristic lookup and a hipMalloc per call costs more than the GEMM at
      these sizes and made hipBLASLt benchmark below a naive kernel. */
   void *workspace;
   size_t workspace_size;
-  bool have_algo;
   hipblasLtMatmulAlgo_t algo;
-  size_t algo_ws;
+  /* Workspace the cached (NN / NT) winner needs. The two entries share one
+     workspace buffer, so it must cover the larger of the two. */
+  size_t ws_need, ws_need_nt;
   int cached_m, cached_n, cached_k;
   int n_algos, chosen_algo;
   /* Best (algorithm, splitK, workgroup-mapping) found for the cached shape.
@@ -52,7 +48,6 @@ struct amarbaro_ctx {
   hipDataType cached_dt;
   /* Same, for the NT (opB = HIPBLAS_OP_T) entry -- a different kernel
      population, so the tuned (algo, splitK, wgm) does not transfer. */
-  bool have_algo_nt;
   hipblasLtMatmulAlgo_t algo_nt;
   int cached_m_nt, cached_n_nt, cached_k_nt;
   int n_algos_nt, chosen_algo_nt;
@@ -67,7 +62,6 @@ extern "C" amarbaro_ctx *amarbaro_init(int device_id) {
     return nullptr;
   }
   auto *ctx = new amarbaro_ctx{};
-  ctx->device_id = device_id;
   if (hipStreamCreate(&ctx->stream) != hipSuccess) {
     set_error("hipStreamCreate failed");
     delete ctx;
@@ -142,6 +136,7 @@ int gemm_impl(amarbaro_ctx *ctx, int m, int n, int k, const void *a, const void 
   int &best_wgm = nt ? ctx->best_wgm_nt : ctx->best_wgm;
   int &n_algos = nt ? ctx->n_algos_nt : ctx->n_algos;
   int &chosen_algo = nt ? ctx->chosen_algo_nt : ctx->chosen_algo;
+  size_t &ws_need = nt ? ctx->ws_need_nt : ctx->ws_need;
 
   hipblaslt_ext::Gemm gemm(ctx->lt, nt ? HIPBLAS_OP_T : HIPBLAS_OP_N,
                            HIPBLAS_OP_N, dt, dt, dt, dt,
@@ -248,9 +243,13 @@ int gemm_impl(amarbaro_ctx *ctx, int m, int n, int k, const void *a, const void 
       return -1;
     }
 
-    /* Drop the search budget down to what the winner actually requires. */
-    if (!ensure_workspace(ctx, best_need))
+    /* Drop the search budget down to what the cached winners require. The
+       other entry's winner keeps its workspace: shrinking to best_need alone
+       left it with a smaller buffer than its algorithm was tuned for. */
+    const size_t other_need = nt ? ctx->ws_need : ctx->ws_need_nt;
+    if (!ensure_workspace(ctx, std::max(best_need, other_need)))
       return -1;
+    ws_need = best_need;
 
     algo = cand[best_algo].algo;
     best_splitk = best_sk;
@@ -262,7 +261,6 @@ int gemm_impl(amarbaro_ctx *ctx, int m, int n, int k, const void *a, const void 
     cached_k = k;
     cached_dt = dt;
     have_tuned = true;
-    if (nt) ctx->have_algo_nt = true; else ctx->have_algo = true;
   }
 
   hipblaslt_ext::GemmTuning tuning;

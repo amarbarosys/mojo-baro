@@ -12,6 +12,7 @@ bench/sweep.jsonl
 bench/ruler/prompts/
 bench/ggml-harness/op_bench
 bench/ggml-harness/op_bench.llama-commit
+bench/ggml-mmvq/mmvq_shapes
 android-baro
 
 # herdr/agfind coordination inbox (ephemeral)
