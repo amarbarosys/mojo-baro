@@ -5,7 +5,10 @@ is reproducible with the command given. Before any kernel
 task, start here: **do not re-derive it, and do not trust a
 number that is not in this file or produced by `bench/run.py`.**
 
-Last verified: 2026-10-19 for the spark K-quant / f32 rows (`bench/sparkq4k-protocol.md`), 2026-09-15 for the qwen35moe decode row (`bench/moe-persist-protocol.md`,
+Last verified: 2026-11-02 for the 27B Turbo decode and MoE prefill q6_k rows (lanes turbokernel,
+rowbw, moeprefill), 2026-10-30 for the K-quant megakernel on Mojo 1.2 (the toolchain moved to 1.2.0 on
+2026-10-29; every row dated before that is a Mojo 1.1 or earlier number), 2026-10-26 for the
+K-quant megakernel and prefill rows on Mojo 1.1, 2026-10-19 for the spark K-quant / f32 rows (`bench/sparkq4k-protocol.md`), 2026-09-15 for the qwen35moe decode row (`bench/moe-persist-protocol.md`,
 main-tree re-gate), 2026-09-12 for the long-context prefill rows
 (`docs/prefill-long-ctx-2026-09-11.md`), and 2026-09-02 for the fp16 WMMA rows
 (`bench/wmma-fp16-protocol.md` Round 3). Rows not named here were not re-measured

@@ -8,7 +8,8 @@ On matched Q4_0 weights it decodes the dense Qwythos-9B **1.34x faster than
 llama.cpp** (148.89 against 111.34 tok/s, 20-prompt median, same job). On the
 35B MoE it is level with llama.cpp. On q8 it is 1.07x ahead (same stint, 2026-10-26). From a Q4_K_M file it is
 1.06x ahead on a native K-quant pack (agreement 98.44%, megakernel, same
-stint, 2026-10-26). Every number here has a preregistered protocol in `bench/`
+stint, 2026-10-26, Mojo 1.1; on the current Mojo 1.2 pin that megakernel is
+slower than the launch path, see below). Every number here has a preregistered protocol in `bench/`
 and a check you can run.
 
 The project is about the kernels. Consumer RDNA3 cards are where most people
@@ -42,6 +43,15 @@ ours faster on 20/20 prompts. llama.cpp ran in its fast configuration (flash
 attention, f16 KV); ours ran with f32 KV. A ratio is only quoted as a claim when
 both sides were measured in the same stint; the other rows are older or shorter
 runs and say so.
+
+**Toolchain.** The rows above were measured on Mojo 1.1.0 or earlier. The repo now pins
+Mojo 1.2.0 / MAX 26.7.0 (2026-10-29); that move was gated on builds and tests,
+not on throughput, and of these rows only the K-quant megakernel was re-timed: on 1.2 it reads
+87.90 tok/s against the launch path's 98.29 on the same pack (`mega-kq-check`,
+2026-10-30), 88.13 after the delta-phase fold, ids 20/20
+([`docs/BASELINE.md`](docs/BASELINE.md) "Megakernel on K-quant packs", cause
+open). `BARO_MEGA=0` selects the launch path. Until the other rows are
+re-timed on 1.2, read them as numbers of the older toolchain.
 
 - **Speculative decode** with the model's own MTP head is on by default and
   gives output identical to plain greedy decode: 1.104x at k=2 as a 20-prompt
