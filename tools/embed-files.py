@@ -44,7 +44,7 @@ ARCH = {"qwythos": (["serve/window.mojo", "serve/registry.mojo"], "serve/engine.
 
 
 def closure(roots):
-    seen, ext, todo = [], [], list(roots)
+    seen, todo = [], list(roots)
     while todo:
         f = todo.pop(0)
         if f in seen:

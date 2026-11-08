@@ -35,7 +35,6 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 OUT = os.path.join(ROOT, ".work/carryover")

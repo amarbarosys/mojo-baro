@@ -1,4 +1,4 @@
-import json, hashlib, re, sys, unicodedata
+import json, re, sys, unicodedata
 from collections import Counter
 from pathlib import Path
 
