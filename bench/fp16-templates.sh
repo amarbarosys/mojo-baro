@@ -3,7 +3,7 @@
 # Ten square fp16 size templates, ours (WMMA) vs hipBLASLt, one build+run per size.
 # Stops llama-server first (restores it on exit). Every arm-defining parameter is
 # read back from each binary's own JSON output and printed in the table (PROTOCOL-RULES P1).
-set -eu; cd "$(dirname "$0")/.."
+set -euo pipefail; cd "$(dirname "$0")/.."
 LOG=${1:-.work/fp16-templates-$(date +%Y%m%d-%H%M).log}; exec > >(tee -a "$LOG") 2>&1
 SIZES="256 512 768 1024 1536 2048 2560 3072 3584 4096"
 P=$(pgrep -f 'llama.cpp/build/bin/llama-server' || true); [ -n "$P" ] && { echo "killed llama-server pid $P"; kill $P; sleep 3; }
