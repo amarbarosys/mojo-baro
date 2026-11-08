@@ -13,6 +13,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, row_major
 from gemv_kq import kq_bytes, GT_Q4K, GT_Q6K
 from prefill_rows import kq_dequant, kq_gemm, kq_gemm_lds
+from tio import median
 
 comptime bf16 = DType.bfloat16
 comptime f16 = DType.float16
@@ -30,11 +31,6 @@ def tensor_off(idx: String, name: String) raises -> Int:
         if len(p) == 4 and String(p[0]) == name:
             return atol(String(p[2]))
     raise Error("FAIL index: no tensor " + name)
-
-
-def median(mut v: List[Float64]) -> Float64:
-    sort(v)
-    return v[len(v) // 2]
 
 
 def shape[N: Int, K: Int, GT: Int](ctx: DeviceContext, pack: String, idx: String, name: String) raises:
@@ -86,11 +82,11 @@ def shape[N: Int, K: Int, GT: Int](ctx: DeviceContext, pack: String, idx: String
             ctx.synchronize()
             if rep > 0:
                 t_lds[ui].append(Float64(perf_counter_ns() - t3) / ITERS / 1e3)
-    var d = median(t_deq)
-    var p = median(t_pipe)
+    var d = median(t_deq.copy())
+    var p = median(t_pipe.copy())
     print(name, "kind", GT, "N", N, "K", K, "m", MP, " dequant", d, "us  pipe", p, "us  dequant+pipe", d + p, "us")
     comptime for ui in range(4):
-        var l = median(t_lds[ui])
+        var l = median(t_lds[ui].copy())
         print("  lds U", 1 << ui, " ", l, "us  (dequant+pipe)/lds", (d + p) / l, " pipe/lds", p / l)
 
 

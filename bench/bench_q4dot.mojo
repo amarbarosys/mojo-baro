@@ -11,6 +11,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from elementwise import amar_quantize_q8_rows
 from matmul_skinny import amar_matmul_skinny_q4rowb, amar_matmul_skinny_q4dot, ROW_WAVES, ROW_THREADS
+from tio import median
 
 comptime N = 12288
 comptime K = 4096
@@ -53,11 +54,6 @@ def load_at(mut dst: HostBuffer[u8], dst_off: Int, path: String, size: Int, skip
             raise Error("short read " + path)
         for i in range(size):
             dst[dst_off + i] = data[i]
-
-
-def median(mut v: List[Float64]) -> Float64:
-    sort(v)
-    return v[len(v) // 2]
 
 
 def run_old[MR: Int](ctx: DeviceContext, mut a_d: DeviceBuffer[bf16], mut w_d: DeviceBuffer[u8], t: Int, mut p_d: DeviceBuffer[f32]) raises:
@@ -115,8 +111,8 @@ def arm[MR: Int](ctx: DeviceContext, mut a_d: DeviceBuffer[bf16], mut aq_d: Devi
         var t2 = perf_counter_ns()
         olds.append(Float64(t1 - t0) / 1e3 / NT)
         news.append(Float64(t2 - t1) / 1e3 / NT)
-    var mo = median(olds)
-    var mn = median(news)
+    var mo = median(olds.copy())
+    var mn = median(news.copy())
     print("MR", MR, ": q4rowb", mo, "us (", Float64(TB) / mo / 1e3, "GB/s )  q4dot", mn, "us (", Float64(TB) / mn / 1e3, "GB/s )  ratio", mo / mn, " max|diff|/max|ref|", worst / scale)
 
 
