@@ -266,7 +266,6 @@ def test_gemm(ctx: DeviceContext) raises:
     gather_rows(c_h.unsafe_ptr(), rows, got, NSUB)
     check("q4 wmma 64x128 M=1024 vs fp64 host (32 rows)", got, want, NSUB * N, 1e-3)
 
-    comptime a8v = row_major[SM, K]()
     var p_t = TileTensor(p_d, p_layout)
     var r0 = 0
     while r0 < MBIG:
