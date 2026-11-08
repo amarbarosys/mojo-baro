@@ -86,7 +86,7 @@ def main():
         print("FAIL: headers disagree")
         sys.exit(1)
     for name in ("conv", "ssm", "k", "v"):
-        x, y = a[name].astype(np.float64), b[name].astype(np.float64)
+        x, y = a[name], b[name]
         if name in ("k", "v"):
             x, y = kv_valid(x, a["pos"]), kv_valid(y, a["pos"])
         x, y = x.astype(np.float64), y.astype(np.float64)
