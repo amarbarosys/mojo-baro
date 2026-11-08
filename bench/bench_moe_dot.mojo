@@ -27,7 +27,6 @@ comptime ROUNDS = 11
 comptime CALLS = 100
 comptime x_2 = row_major[1, MOE_H]()
 comptime idx_1 = row_major[TOPK]()
-comptime idx_all = row_major[SETS * TOPK]()
 comptime h_1 = row_major[TOPK * E_FFN]()
 comptime h_2 = row_major[TOPK, E_FFN]()
 comptime o_1 = row_major[MOE_H]()

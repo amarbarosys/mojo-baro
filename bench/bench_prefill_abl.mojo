@@ -190,33 +190,6 @@ def quant_launch(ctx: DeviceContext, A: TileTensor[bf16, type_of(a_layout), MutA
     )
 
 
-def frob_gate(name: String, got: HostBuffer[f32], want: HostBuffer[f32], n: Int) raises:
-    var se = Float64(0)
-    var sw = Float64(0)
-    var worst = Float64(0)
-    for i in range(n):
-        var b = Float64(want[i])
-        var e = abs(Float64(got[i]) - b)
-        se += e * e
-        sw += b * b
-        worst = max(worst, e)
-    var rms = (sw / Float64(n)) ** 0.5
-    var rf = (se / sw) ** 0.5
-    print(name, "rel_frobenius", rf, "max_abs/rms", worst / rms)
-    if rf > 1e-2 or worst / rms > 5e-2:
-        raise Error("mmq vs bf16-lds mismatch: " + name)
-
-
-def floored_gate(name: String, got: HostBuffer[f32], want: HostBuffer[f32], n: Int, gate: Float64) raises:
-    var worst = Float64(0)
-    for i in range(n):
-        var e = abs(Float64(got[i]) - Float64(want[i])) / (abs(Float64(want[i])) + 1e-2)
-        if e > worst:
-            worst = e
-    if worst > gate:
-        raise Error(name + " mismatch: " + String(worst))
-
-
 def timed(ctx: DeviceContext, m: Int, arm: String, cfg: String, launch: String, meds: List[Float64]) raises:
     var med = median5(meds)
     var mn = meds[0]
