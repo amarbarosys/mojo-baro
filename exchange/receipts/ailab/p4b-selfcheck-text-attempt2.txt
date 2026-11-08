@@ -1,6 +1,0 @@
-llama CPU: 12 prompt ids, 24 greedy ids
-prompt ids 12
-exact-ref: 24 forced positions, exact argmax equals the forced id at 23 (95.83%), emb=exact, layers=32
-exact-ref: 24 forced positions, exact argmax equals the forced id at 23 (95.83%), emb=bf16, layers=32
-self-check: exact vs llama: all 23/24 (95.8%), margin > 1.0: 21/21; forced-id rank > 0 at [19]
-PASS exact-selfcheck

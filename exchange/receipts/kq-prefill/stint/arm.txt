@@ -1,1 +1,0 @@
-engine=.work/engine sha=96518fde0a4377a1 pack=/home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq gguf=/home/mario/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf bench=/home/mario/Projects/imports/llama.cpp/build/bin/llama-bench sha=12ce6210edc0d895 load=4.42 4.25 4.00
