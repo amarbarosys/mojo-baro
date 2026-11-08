@@ -201,7 +201,7 @@ fn read_pack_identity(pack: &Path) -> Option<PackIdentityFile> {
     Some(parsed)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn read_pack_sha256(pack: &Path) -> Option<String> {
     read_pack_identity(pack).map(|identity| identity.pack_sha256)
 }
@@ -339,7 +339,7 @@ impl Registry {
         Registry { dir, cap, disk_cap, items: Mutex::new(HashMap::new()) }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new(dir: PathBuf, cap: usize) -> Registry {
         Registry { dir, cap, disk_cap: None, items: Mutex::new(HashMap::new()) }
     }
