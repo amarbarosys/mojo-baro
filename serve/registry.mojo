@@ -95,16 +95,13 @@ comptime asm_h = row_major[MROWS, H // 32]()
 comptime aqm_ffn = row_major[MROWS, FFN]()
 comptime asm_ffn = row_major[MROWS, FFN // 32]()
 comptime vm_layout = row_major[MROWS, VOCAB]()
-comptime ffn_layout = row_major[FFN]()
 comptime qf_layout = row_major[QF]()
 comptime q_layout = row_major[NQH, HD]()
-comptime kvh_layout = row_major[NKVH, HD]()
 comptime kvflat_layout = row_major[KV]()
 comptime cache_layout = row_major[TCAP]()
 comptime cache1_layout = row_major[TCAP]()
 comptime hd_layout = row_major[HD]()
 comptime conv_layout = row_major[CONV]()
-comptime cs_layout = row_major[3, CONV]()
 comptime cw_layout = row_major[CONV, 4]()
 comptime s_layout = row_major[NH_V, SSTATE, SSTATE]()
 comptime o_layout = row_major[NH_V, SSTATE]()
@@ -129,14 +126,6 @@ comptime pen_npen_layout = row_major[MROWS]()
 comptime NTOPLP = 20
 comptime topn_layout = row_major[MROWS, NTOPLP]()
 
-comptime w_h_qf = row_major[H, QF]()
-comptime w_h_h = row_major[H, H]()
-comptime w_h_kv = row_major[H, KV]()
-comptime w_h_32 = row_major[H, NH_V]()
-comptime w_h_ffn = row_major[H, FFN]()
-comptime w_ffn_h = row_major[FFN, H]()
-comptime w_h_v = row_major[H, VOCAB]()
-comptime w_qf_h = row_major[QF, H]()
 comptime q_h_qf = row_major[QF, H]()
 comptime s_h_qf = row_major[QF, H // 32]()
 comptime q_h_h = row_major[H, H]()
@@ -152,8 +141,6 @@ comptime s_ffn_h = row_major[H, FFN // 32]()
 comptime q_h_v = row_major[VOCAB, H]()
 comptime s_h_v = row_major[VOCAB, H // 32]()
 comptime q4_h_v = row_major[VOCAB, H // 2]()
-comptime q_qf_h = row_major[H, QF]()
-comptime s_qf_h = row_major[H, QF // 32]()
 comptime EH = 2 * H
 comptime ccm_layout = row_major[MROWS, EH]()
 comptime q_eh_h = row_major[H, EH]()
@@ -170,8 +157,6 @@ comptime p_v = row_major[SPLITK, SM, VOCAB]()
 comptime c_qf = row_major[1, QF]()
 comptime c_h = row_major[1, H]()
 comptime c_kv = row_major[1, KV]()
-comptime c_32 = row_major[1, NH_V]()
-comptime c_ffn = row_major[1, FFN]()
 
 comptime OFF_CAP = 1024
 comptime off_layout = row_major[OFF_CAP]()
@@ -225,7 +210,6 @@ comptime mega_win_q4_k = amar_mega_window[
 
 comptime xp_layout = row_major[CP, H]()
 comptime xpi_layout = row_major[CP, INNER]()
-comptime xpflat_layout = row_major[CP * H]()
 comptime attp_layout = row_major[CP, ATT]()
 comptime attpflat_layout = row_major[CP * ATT]()
 comptime qfp_layout = row_major[CP, QF]()
@@ -626,20 +610,4 @@ def gemm_q4[
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
             grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
         )
-
-
-def gemm_q4_lds[
-    AL: TensorLayout, QL: TensorLayout, SL: TensorLayout, PL: TensorLayout
-](
-    ctx: DeviceContext,
-    A: TileTensor[bf16, AL, MutAnyOrigin],
-    Wq: TileTensor[DType.uint8, QL, MutAnyOrigin],
-    Ws: TileTensor[DType.float16, SL, MutAnyOrigin],
-    P: TileTensor[f32, PL, MutAnyOrigin],
-    m: Int, n: Int, k: Int,
-) raises:
-    ctx.enqueue_function[amar_matmul_prefill_lds[DType.uint8, 2, 4, 1, 1, False, AL, QL, SL, PL]](
-        A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-        grid_dim=(ceildiv(n, 64), ceildiv(m, 32)), block_dim=LDS_THREADS,
-    )
 

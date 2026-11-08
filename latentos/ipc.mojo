@@ -197,12 +197,6 @@ def tcp_listen(bind_ip: String, port: UInt16) raises -> Int32:
         raise Error("listen() failed with errno " + String(sys.errno_now()))
     return fd
 
-def tcp_accept(listen_fd: Int32) raises -> Int32:
-    var fd = sys.sys_accept(listen_fd)
-    if fd < 0:
-        raise Error("accept() failed with errno " + String(sys.errno_now()))
-    return fd
-
 def tcp_connect(ip: String, port: UInt16) raises -> Int32:
     var fd = sys.sys_socket(sys.AF_INET, sys.SOCK_STREAM, 0)
     if fd < 0:

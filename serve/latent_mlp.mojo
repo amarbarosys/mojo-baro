@@ -60,24 +60,6 @@ struct LatentMLPAdapter(Movable):
         for p in range(positions):
             self.forward_in_place(buf, scratch_rank, p * self.dim_in)
 
-    def forward_ensemble_in_place[mut_origin: MutOrigin](
-        self,
-        ptr_out: Pointer[Float32, mut_origin],
-        ptr_b: Pointer[Float32, mut_origin],
-        ptr_c: Pointer[Float32, mut_origin],
-        w_a: Float32,
-        w_b: Float32,
-        w_c: Float32,
-        mut scratch_rank: List[Float32],
-        offset: Int = 0,
-    ):
-        self.forward_ptr_in_place(ptr_out, scratch_rank, offset)
-        for i in range(0, self.dim_out, 16):
-            var va = ptr_out.load[width=16](offset + i) * SIMD[DType.float32, 16](w_a)
-            var vb = ptr_b.load[width=16](offset + i) * SIMD[DType.float32, 16](w_b)
-            var vc = ptr_c.load[width=16](offset + i) * SIMD[DType.float32, 16](w_c)
-            ptr_out.store(offset + i, va + vb + vc)
-
     def forward(self, x: List[Float32]) -> List[Float32]:
         var out = x.copy()
         var scratch = List[Float32](unsafe_uninit_length=self.rank)

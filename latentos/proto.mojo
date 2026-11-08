@@ -211,22 +211,6 @@ struct LatentHeader(Copyable, Movable):
             return "TEXT"
         return "UNKNOWN"
 
-    def dtype_name(self) -> String:
-        if self.dtype == DTYPE_F32:
-            return "f32"
-        if self.dtype == DTYPE_BF16:
-            return "bf16"
-        return "unknown"
-
-    def batch_class_name(self) -> String:
-        if self.batch_class == BATCH_M1:
-            return "M1"
-        if self.batch_class == BATCH_FIXED_M:
-            return "FIXED(" + String(self.batch_m) + ")"
-        if self.batch_class == BATCH_DYN:
-            return "DYN"
-        return "unknown"
-
     def content_address(self) -> String:
         """Returns the human-readable content address prefix."""
         return "lat:" + self.kind_name() + "@pos" + String(self.pos_hi) + ":" + u64_to_hex(self.prefix_hash)

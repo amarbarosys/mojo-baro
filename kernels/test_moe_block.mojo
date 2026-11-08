@@ -18,6 +18,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
 
+from tio import load_exact
 from matmul_skinny import amar_matmul_skinny_m1_row, ROW_WAVES, ROW_THREADS
 from ssm import amar_cast_bf16
 from elementwise import amar_quantize_q8_rows
@@ -54,16 +55,6 @@ comptime hs_1 = row_major[SH_FFN]()
 comptime hs_2 = row_major[1, SH_FFN]()
 
 comptime o_1 = row_major[MOE_H]()
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        unsafe_memcpy(dest=dst, src=data.unsafe_ptr(), count=size)
 
 
 def check(name: String, got: MutPointer[Float32, MutUntrackedOrigin],
@@ -132,18 +123,18 @@ def main() raises:
     var idx0_h = ctx.enqueue_create_host_buffer[i32](1)
     ctx.synchronize()
 
-    load_into(D + "moe_x.bin", x_h.unsafe_ptr().unsafe_bitcast[UInt8](), MOE_H * 4)
-    load_into(D + "moe_wr.bin", wr_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_EXP * MOE_H * 4)
-    load_into(D + "moe_wsg.bin", wsg_h.unsafe_ptr().unsafe_bitcast[UInt8](), MOE_H * 4)
-    load_into(D + "moe_wg.bin", wg_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_EW * 2)
-    load_into(D + "moe_wu.bin", wu_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_EW * 2)
-    load_into(D + "moe_wd.bin", wd_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_DW * 2)
-    load_into(D + "moe_q4k_gate.bin", qg_h.unsafe_ptr(), Q4_G_BYTES)
-    load_into(D + "moe_q4k_up.bin", qu_h.unsafe_ptr(), Q4_G_BYTES)
-    load_into(D + "moe_q4k_down.bin", qd_h.unsafe_ptr(), Q4_D_BYTES)
-    load_into(D + "moe_wgs.bin", wgs_h.unsafe_ptr().unsafe_bitcast[UInt8](), SH_FFN * MOE_H * 2)
-    load_into(D + "moe_wus.bin", wus_h.unsafe_ptr().unsafe_bitcast[UInt8](), SH_FFN * MOE_H * 2)
-    load_into(D + "moe_wds.bin", wds_h.unsafe_ptr().unsafe_bitcast[UInt8](), MOE_H * SH_FFN * 2)
+    load_exact(D + "moe_x.bin", x_h.unsafe_ptr().unsafe_bitcast[UInt8](), MOE_H * 4)
+    load_exact(D + "moe_wr.bin", wr_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_EXP * MOE_H * 4)
+    load_exact(D + "moe_wsg.bin", wsg_h.unsafe_ptr().unsafe_bitcast[UInt8](), MOE_H * 4)
+    load_exact(D + "moe_wg.bin", wg_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_EW * 2)
+    load_exact(D + "moe_wu.bin", wu_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_EW * 2)
+    load_exact(D + "moe_wd.bin", wd_h.unsafe_ptr().unsafe_bitcast[UInt8](), N_DW * 2)
+    load_exact(D + "moe_q4k_gate.bin", qg_h.unsafe_ptr(), Q4_G_BYTES)
+    load_exact(D + "moe_q4k_up.bin", qu_h.unsafe_ptr(), Q4_G_BYTES)
+    load_exact(D + "moe_q4k_down.bin", qd_h.unsafe_ptr(), Q4_D_BYTES)
+    load_exact(D + "moe_wgs.bin", wgs_h.unsafe_ptr().unsafe_bitcast[UInt8](), SH_FFN * MOE_H * 2)
+    load_exact(D + "moe_wus.bin", wus_h.unsafe_ptr().unsafe_bitcast[UInt8](), SH_FFN * MOE_H * 2)
+    load_exact(D + "moe_wds.bin", wds_h.unsafe_ptr().unsafe_bitcast[UInt8](), MOE_H * SH_FFN * 2)
     idx0_h[0] = 0
 
     var x_d = ctx.enqueue_create_buffer[f32](MOE_H)
@@ -296,7 +287,7 @@ def main() raises:
     ctx.enqueue_copy(dst_buf=qv_got, src_buf=qv_d)
     ctx.synchronize()
     var qv_ref = alloc[Float32](Q4K)
-    load_into(D + "moe_q4k_vector.bin", qv_ref.unsafe_bitcast[UInt8](), Q4K * 4)
+    load_exact(D + "moe_q4k_vector.bin", qv_ref.unsafe_bitcast[UInt8](), Q4K * 4)
     check("q4k decoder", qv_got.unsafe_ptr(), qv_ref, Q4K, 1e-6)
 
     var idx_got = ctx.enqueue_create_host_buffer[i32](TOPK)
@@ -314,11 +305,11 @@ def main() raises:
     var routed_ref = alloc[Float32](MOE_H)
     var shared_ref = alloc[Float32](MOE_H)
     var y_ref = alloc[Float32](MOE_H)
-    load_into(D + "moe_idx_ref.bin", idx_ref.unsafe_bitcast[UInt8](), TOPK * 4)
-    load_into(D + "moe_w_ref.bin", wt_ref.unsafe_bitcast[UInt8](), TOPK * 4)
-    load_into(D + "moe_routed_ref.bin", routed_ref.unsafe_bitcast[UInt8](), MOE_H * 4)
-    load_into(D + "moe_shared_ref.bin", shared_ref.unsafe_bitcast[UInt8](), MOE_H * 4)
-    load_into(D + "moe_y_ref.bin", y_ref.unsafe_bitcast[UInt8](), MOE_H * 4)
+    load_exact(D + "moe_idx_ref.bin", idx_ref.unsafe_bitcast[UInt8](), TOPK * 4)
+    load_exact(D + "moe_w_ref.bin", wt_ref.unsafe_bitcast[UInt8](), TOPK * 4)
+    load_exact(D + "moe_routed_ref.bin", routed_ref.unsafe_bitcast[UInt8](), MOE_H * 4)
+    load_exact(D + "moe_shared_ref.bin", shared_ref.unsafe_bitcast[UInt8](), MOE_H * 4)
+    load_exact(D + "moe_y_ref.bin", y_ref.unsafe_bitcast[UInt8](), MOE_H * 4)
 
     var y_got = alloc[Float32](MOE_H)
     for i in range(MOE_H):

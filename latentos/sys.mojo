@@ -32,27 +32,14 @@ comptime F_SEAL_WRITE = 8
 comptime PROT_READ = 1
 comptime PROT_WRITE = 2
 comptime MAP_SHARED = 1
-comptime MAP_PRIVATE = 2
-comptime MAP_ANONYMOUS = 0x20
-comptime MAP_HUGETLB = 0x40000
 comptime MADV_HUGEPAGE = 14
 comptime MLOCK_ONFAULT = 1
 
 # --- epoll and signals
-comptime EPOLL_CTL_ADD = 1
-comptime EPOLL_CTL_DEL = 2
-comptime EPOLL_CTL_MOD = 3
-comptime EPOLLIN = 1
-comptime SIG_BLOCK = 0
-comptime SIGUSR1 = 10
 comptime SIGTERM = 15
-comptime SIGCHLD = 17
-comptime SFD_CLOEXEC = 0o2000000
 
 # --- Clock and architecture constants
 comptime CLOCK_MONOTONIC = 1
-comptime CLOCK_REALTIME = 0
-comptime PAGE_SIZE = 4096
 
 comptime BytePtr = Pointer[UInt8, MutUntrackedOrigin]
 
@@ -78,38 +65,11 @@ def errno_now() -> Int32:
 def put_i64(p: BytePtr, off: Int, v: Int64):
     p.unsafe_offset(off).unsafe_bitcast[Int64]()[] = v
 
-def get_i64(p: BytePtr, off: Int) -> Int64:
-    return p.unsafe_offset(off).unsafe_bitcast[Int64]()[]
-
-def put_u64(p: BytePtr, off: Int, v: UInt64):
-    p.unsafe_offset(off).unsafe_bitcast[UInt64]()[] = v
-
 def get_u64(p: BytePtr, off: Int) -> UInt64:
     return p.unsafe_offset(off).unsafe_bitcast[UInt64]()[]
 
-def put_i32(p: BytePtr, off: Int, v: Int32):
-    p.unsafe_offset(off).unsafe_bitcast[Int32]()[] = v
-
-def get_i32(p: BytePtr, off: Int) -> Int32:
-    return p.unsafe_offset(off).unsafe_bitcast[Int32]()[]
-
-def put_u32(p: BytePtr, off: Int, v: UInt32):
-    p.unsafe_offset(off).unsafe_bitcast[UInt32]()[] = v
-
 def get_u32(p: BytePtr, off: Int) -> UInt32:
     return p.unsafe_offset(off).unsafe_bitcast[UInt32]()[]
-
-def put_u16(p: BytePtr, off: Int, v: UInt16):
-    p.unsafe_offset(off).unsafe_bitcast[UInt16]()[] = v
-
-def get_u16(p: BytePtr, off: Int) -> UInt16:
-    return p.unsafe_offset(off).unsafe_bitcast[UInt16]()[]
-
-def put_u8(p: BytePtr, off: Int, v: UInt8):
-    p[unsafe_offset=off] = v
-
-def get_u8(p: BytePtr, off: Int) -> UInt8:
-    return p[unsafe_offset=off]
 
 # --- Low-level Syscalls
 def sys_memfd_create(name: String, flags: Int32 = MFD_CLOEXEC | MFD_ALLOW_SEALING) -> Int32:
@@ -138,16 +98,6 @@ def sys_madvise(addr: BytePtr, length: Int, advice: Int32) -> Int32:
 
 def sys_mlock2(addr: BytePtr, length: Int, flags: Int32 = MLOCK_ONFAULT) -> Int32:
     return external_call["mlock2", Int32](addr, length, flags)
-
-def sys_mlock(addr: BytePtr, length: Int) -> Int32:
-    return external_call["mlock", Int32](addr, length)
-
-def sys_mlock_adaptive(addr: BytePtr, length: Int) -> Int32:
-    """Tries mlock2(MLOCK_ONFAULT) for lazy pinning, falling back to mlock on legacy kernels (< 4.4)."""
-    var rc = sys_mlock2(addr, length, MLOCK_ONFAULT)
-    if rc != 0 and errno_now() == 38: # ENOSYS = 38
-        rc = sys_mlock(addr, length)
-    return rc
 
 def sys_munlock(addr: BytePtr, length: Int) -> Int32:
     return external_call["munlock", Int32](addr, length)

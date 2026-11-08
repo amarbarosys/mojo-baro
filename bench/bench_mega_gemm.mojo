@@ -16,6 +16,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 
 from matmul_skinny import amar_matmul_skinny_q8row, SM, SPLITK, ROW_WAVES, ROW_THREADS
+from tio import load_into, pack_offset
 
 comptime NBUF = 8
 comptime ITERS = 200
@@ -81,29 +82,6 @@ def mega_q8row_phase[
         g += Int(grid_dim.x)
 
 
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int, skip: Int = 0
-) raises:
-    with open(path, "r") as f:
-        _ = f.seek(skip)
-        var data = f.read_bytes(size)
-        if len(data) < size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
-def pack_offset(name: String) raises -> Int:
-    with open(".work/engine-pack-q8/index.txt", "r") as f:
-        for line in f.read().splitlines():
-            var parts = line.split(" ")
-            if parts[0] == name:
-                if String(parts[1]) != "q8":
-                    raise Error("not q8: " + name)
-                return Int(parts[2])
-    raise Error("missing " + name)
-
-
 def qt[N: Int, K: Int](
     ctx: DeviceContext, q_dev: DeviceBuffer[u8], b: Int
 ) raises -> Tuple[TileTensor[i8, type_of(row_major[N, K]()), MutAnyOrigin], TileTensor[f16, type_of(row_major[N, K // 32]()), MutAnyOrigin]]:
@@ -128,7 +106,7 @@ def run_shape[N: Int, K: Int](ctx: DeviceContext, name: String, a_dev: DeviceBuf
     var p_host = ctx.enqueue_create_host_buffer[f32](SPLITK * SM * N)
     var p2_host = ctx.enqueue_create_host_buffer[f32](SPLITK * SM * N)
     ctx.synchronize()
-    load_into(".work/engine-pack-q8/pack.bin", q_host.unsafe_ptr().unsafe_bitcast[UInt8](), QBYTES, pack_offset(name))
+    load_into(".work/engine-pack-q8/pack.bin", q_host.unsafe_ptr().unsafe_bitcast[UInt8](), QBYTES, pack_offset("q8", name))
     var q_dev = ctx.enqueue_create_buffer[u8](NBUF * QBYTES)
     var p_dev = ctx.enqueue_create_buffer[f32](SPLITK * SM * N)
     var p2_dev = ctx.enqueue_create_buffer[f32](SPLITK * SM * N)

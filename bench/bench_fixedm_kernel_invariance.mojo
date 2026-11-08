@@ -14,6 +14,7 @@ from matmul_skinny import (
     amar_matmul_skinny_q4rowb, amar_matmul_skinny_q8row,
     SM, SPLITK, ROW_WAVES, ROW_THREADS,
 )
+from tio import load_into
 
 comptime MAXM = 8
 comptime K = 4096
@@ -31,15 +32,6 @@ comptime f32 = DType.float32
 comptime u8 = DType.uint8
 
 comptime GR = ceildiv(N, ROW_WAVES)
-
-def load_into(path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int, skip: Int = 0) raises:
-    with open(path, "r") as f:
-        _ = f.seek(skip)
-        var data = f.read_bytes(size)
-        if len(data) < size:
-            raise Error("size mismatch " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
 
 def q4_tensors(
     ctx: DeviceContext, q4_dev: DeviceBuffer[u8]

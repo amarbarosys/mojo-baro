@@ -11,6 +11,7 @@ from std.sys import has_accelerator
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
 
+from tio import load_exact
 from elementwise import amar_rmsnorm
 from matmul_skinny import amar_matmul_skinny, amar_skinny_reduce, SM, SBN, SPLITK, SK_THREADS
 from ssm import (
@@ -42,8 +43,6 @@ comptime g32m_t_layout = row_major[MROWS_T, NH_V]()
 comptime om_t_layout = row_major[MROWS_T, NH_V, SSTATE]()
 comptime csall_t_layout = row_major[SLOTS_T, 1, 3, CONV]()
 comptime ssall_t_layout = row_major[SLOTS_T, 1, NH_V, SSTATE, SSTATE]()
-comptime seq_conv_layout = row_major[MROWS_T, CONV]()
-comptime seq_o_layout = row_major[MROWS_T, NH_V, SSTATE]()
 
 comptime wqkv_layout = row_major[H, CONV]()
 comptime wsq_layout = row_major[H, H]()
@@ -55,17 +54,6 @@ comptime p_ab = row_major[SPLITK, SM, NH_V]()
 comptime c_qkv = row_major[1, CONV]()
 comptime c_h = row_major[1, H]()
 comptime c_ab = row_major[1, NH_V]()
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
 
 
 def rowview[
@@ -120,26 +108,26 @@ def main() raises:
     var wo_h = ctx.enqueue_create_host_buffer[bf16](H * H)
     ctx.synchronize()
 
-    load_into(D + "ssm_x.bin", x_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "ssm_conv_state.bin", cs_h.unsafe_ptr().unsafe_bitcast[UInt8](), 3 * CONV * 4)
-    load_into(D + "ssm_s0.bin", s0_h.unsafe_ptr().unsafe_bitcast[UInt8](), NH_V * SSTATE * SSTATE * 4)
-    load_into(D + "blk_0_ssm_conv1d_weight.bin", cw_h.unsafe_ptr().unsafe_bitcast[UInt8](), CONV * 4 * 4)
-    load_into(D + "blk_0_ssm_a.bin", ssma_h.unsafe_ptr().unsafe_bitcast[UInt8](), NH_V * 4)
-    load_into(D + "blk_0_ssm_dt_bias.bin", dtb_h.unsafe_ptr().unsafe_bitcast[UInt8](), NH_V * 4)
-    load_into(D + "blk_0_ssm_norm_weight.bin", nw_h.unsafe_ptr().unsafe_bitcast[UInt8](), SSTATE * 4)
-    load_into(D + "blk_0_attn_norm_weight.bin", an_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "blk_0_attn_qkv_weight.t.bin", wqkv_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * CONV * 2)
-    load_into(D + "blk_0_attn_gate_weight.t.bin", wz_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * H * 2)
-    load_into(D + "blk_0_ssm_alpha_weight.t.bin", wa_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * NH_V * 2)
-    load_into(D + "blk_0_ssm_beta_weight.t.bin", wb_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * NH_V * 2)
-    load_into(D + "blk_0_ssm_out_weight.t.bin", wo_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * H * 2)
+    load_exact(D + "ssm_x.bin", x_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "ssm_conv_state.bin", cs_h.unsafe_ptr().unsafe_bitcast[UInt8](), 3 * CONV * 4)
+    load_exact(D + "ssm_s0.bin", s0_h.unsafe_ptr().unsafe_bitcast[UInt8](), NH_V * SSTATE * SSTATE * 4)
+    load_exact(D + "blk_0_ssm_conv1d_weight.bin", cw_h.unsafe_ptr().unsafe_bitcast[UInt8](), CONV * 4 * 4)
+    load_exact(D + "blk_0_ssm_a.bin", ssma_h.unsafe_ptr().unsafe_bitcast[UInt8](), NH_V * 4)
+    load_exact(D + "blk_0_ssm_dt_bias.bin", dtb_h.unsafe_ptr().unsafe_bitcast[UInt8](), NH_V * 4)
+    load_exact(D + "blk_0_ssm_norm_weight.bin", nw_h.unsafe_ptr().unsafe_bitcast[UInt8](), SSTATE * 4)
+    load_exact(D + "blk_0_attn_norm_weight.bin", an_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "blk_0_attn_qkv_weight.t.bin", wqkv_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * CONV * 2)
+    load_exact(D + "blk_0_attn_gate_weight.t.bin", wz_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * H * 2)
+    load_exact(D + "blk_0_ssm_alpha_weight.t.bin", wa_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * NH_V * 2)
+    load_exact(D + "blk_0_ssm_beta_weight.t.bin", wb_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * NH_V * 2)
+    load_exact(D + "blk_0_ssm_out_weight.t.bin", wo_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * H * 2)
 
     var y_ref = alloc[Float32](H)
     var s1_ref = alloc[Float32](NH_V * SSTATE * SSTATE)
     var cs1_ref = alloc[Float32](3 * CONV)
-    load_into(D + "ssm_y_ref.bin", y_ref.unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "ssm_s1_ref.bin", s1_ref.unsafe_bitcast[UInt8](), NH_V * SSTATE * SSTATE * 4)
-    load_into(D + "ssm_conv_state1_ref.bin", cs1_ref.unsafe_bitcast[UInt8](), 3 * CONV * 4)
+    load_exact(D + "ssm_y_ref.bin", y_ref.unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "ssm_s1_ref.bin", s1_ref.unsafe_bitcast[UInt8](), NH_V * SSTATE * SSTATE * 4)
+    load_exact(D + "ssm_conv_state1_ref.bin", cs1_ref.unsafe_bitcast[UInt8](), 3 * CONV * 4)
 
     var x_d = ctx.enqueue_create_buffer[f32](H)
     var cur_d = ctx.enqueue_create_buffer[f32](H)
@@ -283,9 +271,9 @@ def main() raises:
     var o_ref = alloc[Float32](NH_V * SSTATE)
     var z_ref = alloc[Float32](H)
     var gated_ref = alloc[Float32](H)
-    load_into(D + "ssm_o_ref.bin", o_ref.unsafe_bitcast[UInt8](), NH_V * SSTATE * 4)
-    load_into(D + "ssm_z_ref.bin", z_ref.unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "ssm_gated_ref.bin", gated_ref.unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "ssm_o_ref.bin", o_ref.unsafe_bitcast[UInt8](), NH_V * SSTATE * 4)
+    load_exact(D + "ssm_z_ref.bin", z_ref.unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "ssm_gated_ref.bin", gated_ref.unsafe_bitcast[UInt8](), H * 4)
     var o_got = ctx.enqueue_create_host_buffer[f32](NH_V * SSTATE)
     var z_got2 = ctx.enqueue_create_host_buffer[f32](H)
     var g_got = ctx.enqueue_create_host_buffer[f32](H)

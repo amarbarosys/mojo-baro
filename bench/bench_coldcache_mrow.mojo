@@ -28,6 +28,7 @@ from matmul_skinny import (
     SM, SPLITK, ROW_WAVES, ROW_THREADS,
 )
 from elementwise import amar_quantize_q8_rows
+from tio import load_into, pack_offset
 
 comptime MAXM = 8
 comptime K = 4096
@@ -49,29 +50,6 @@ comptime i8 = DType.int8
 comptime u8 = DType.uint8
 
 comptime GR = ceildiv(N, ROW_WAVES)
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int, skip: Int = 0
-) raises:
-    with open(path, "r") as f:
-        _ = f.seek(skip)
-        var data = f.read_bytes(size)
-        if len(data) < size:
-            raise Error("size mismatch " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
-def pack_offset(name: String) raises -> Int:
-    with open(".work/engine-pack-q8/index.txt", "r") as f:
-        for line in f.read().splitlines():
-            var parts = line.split(" ")
-            if parts[0] == name:
-                if String(parts[1]) != "q8":
-                    raise Error("not q8: " + name)
-                return Int(parts[2])
-    raise Error("missing " + name)
 
 
 def q_tensors(
@@ -479,7 +457,7 @@ def main() raises:
     var q_host = ctx.enqueue_create_host_buffer[u8](QBYTES)
     ctx.synchronize()
     load_into(base + ".a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), MAXM * K * 2)
-    var qoff = pack_offset("blk.0.ffn_gate.weight")
+    var qoff = pack_offset("q8", "blk.0.ffn_gate.weight")
     load_into(".work/engine-pack-q8/pack.bin", q_host.unsafe_ptr().unsafe_bitcast[UInt8](), QBYTES, qoff)
 
     var q_dev = ctx.enqueue_create_buffer[u8](NBUF * QBYTES)

@@ -14,6 +14,7 @@ from moe import (
     moe_gate_up_q4k_pack, amar_moe_down_q4k, moe_gate_up_q4k_dot, amar_moe_down_q4k_dot,
     N_EXP, TOPK, E_FFN, MOE_H, MOE_WAVES, MOE_THREADS,
 )
+from tio import load_into, median
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
@@ -27,7 +28,6 @@ comptime ROUNDS = 11
 comptime CALLS = 100
 comptime x_2 = row_major[1, MOE_H]()
 comptime idx_1 = row_major[TOPK]()
-comptime idx_all = row_major[SETS * TOPK]()
 comptime h_1 = row_major[TOPK * E_FFN]()
 comptime h_2 = row_major[TOPK, E_FFN]()
 comptime o_1 = row_major[MOE_H]()
@@ -35,20 +35,6 @@ comptime xq_l = row_major[1, MOE_H]()
 comptime xs_l = row_major[1, MOE_H // 32]()
 comptime hq_l = row_major[1, TOPK * E_FFN]()
 comptime hs_l = row_major[1, TOPK * E_FFN // 32]()
-
-
-def load_into(path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) < size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
-def median(mut v: List[Float64]) -> Float64:
-    sort(v)
-    return v[len(v) // 2]
 
 
 comptime k_gu_old = moe_gate_up_q4k_pack[TOPK, E_FFN, type_of(x_2), type_of(idx_1), type_of(h_1), bf16]
@@ -147,8 +133,8 @@ def main() raises:
         var t2 = perf_counter_ns()
         olds.append(Float64(t1 - t0) / 1e3 / CALLS)
         news.append(Float64(t2 - t1) / 1e3 / CALLS)
-    var mo = median(olds)
-    var mn = median(news)
+    var mo = median(olds.copy())
+    var mn = median(news.copy())
     var bytes_call = Float64(TOPK * E_FFN * (MOE_H // 256) * Q4K_BYTES * 2 + TOPK * MOE_H * (E_FFN // 256) * Q4K_BYTES)
     print("bench_moe_dot: gate+up+down per call, ROUNDS", ROUNDS, "x CALLS", CALLS, " routed bytes per call", Int(bytes_call))
     print("old (f32 dequant, 2 launches):  median", mo, "us  ->", bytes_call / mo / 1e3, "GB/s")

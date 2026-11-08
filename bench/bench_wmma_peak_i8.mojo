@@ -11,6 +11,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext
 from layout import TileTensor, TensorLayout, row_major
 from layout.tensor_core import mma
+from tio import median
 
 comptime NACC = 8
 comptime ITERS = 4096
@@ -71,12 +72,6 @@ def run[INT8: Bool](ctx: DeviceContext, C: TileTensor[DType.float32, type_of(c_l
     return Float64(perf_counter_ns() - t0) / 1.0e6
 
 
-def median(v: List[Float64]) -> Float64:
-    var s = v.copy()
-    sort(s)
-    return s[len(s) // 2]
-
-
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
@@ -93,8 +88,8 @@ def main() raises:
         bf.append(run[False](ctx, C))
         i8.append(run[True](ctx, C))
     comptime TOTAL_MMA = Float64(NUM_BLOCKS) * Float64(WAVES_PER_BLOCK) * Float64(ITERS) * Float64(NACC)
-    var mb = median(bf)
-    var mi = median(i8)
+    var mb = median(bf.copy())
+    var mi = median(i8.copy())
     print("grid", NUM_BLOCKS, "block", NTHREADS, "nacc", NACC, "iters", ITERS, "repeats", REPEATS)
     print("bf16 ms", mb, "min", min(bf[0], min(bf[1], bf[2])), "TFLOP/s", TOTAL_MMA * 8192.0 / (mb * 1.0e9))
     print("iu8  ms", mi, "min", min(i8[0], min(i8[1], i8[2])), "TOP/s", TOTAL_MMA * 8192.0 / (mi * 1.0e9))

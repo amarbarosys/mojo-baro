@@ -31,8 +31,6 @@ comptime TIER_GPU: UInt8 = 1
 comptime TIER_PINNED: UInt8 = 2
 comptime TIER_DISK: UInt8 = 3
 
-comptime BINDING_FLAG_EXACT: UInt32 = 1
-comptime BINDING_FLAG_ALLOW_APPROXIMATION: UInt32 = 2
 comptime BINDING_FLAG_REQUIRES_AUTH: UInt32 = 4
 
 
@@ -63,12 +61,6 @@ def byte_hex(value: UInt8) -> String:
     var v = Int(value)
     return String(digits[byte=v >> 4]) + String(digits[byte=v & 15])
 
-
-def hex16(value: Array[UInt8, 16]) -> String:
-    var out = String(capacity_bytes=32)
-    for i in range(16):
-        out += byte_hex(value[i])
-    return out^
 
 
 def hex32(value: Array[UInt8, 32]) -> String:
@@ -435,23 +427,3 @@ struct StateEnvelope(Copyable, Movable):
         self.authority = Authority()
         self.payload_len = 0
         self.payload_tag = 0
-
-    def validate_exact(self, identity: EngineIdentity, now_s: Int64, tenant: String, room: String, session: String, recipient: String) raises:
-        if self.representation != REPRESENTATION_EXECUTION_CHECKPOINT:
-            raise Error("ENVELOPE:exact_resume_representation")
-        if not self.header.is_valid():
-            raise Error("ENVELOPE:invalid_legacy_header")
-        if self.header.payload_len != self.payload_len:
-            raise Error("ENVELOPE:length_mismatch")
-        identity.check_exact(self.header)
-        self.authority.validate(tenant, room, session, recipient, now_s)
-
-    def validate_semantic(self, identity: EngineIdentity, now_s: Int64, tenant: String, room: String, session: String, recipient: String) raises:
-        if self.representation != REPRESENTATION_SEMANTIC_LATENT:
-            raise Error("ENVELOPE:semantic_representation")
-        self.binding.validate(now_s)
-        if self.binding.payload_len != self.payload_len:
-            raise Error("ENVELOPE:length_mismatch")
-        if not self.binding.matches_receiver(identity):
-            raise Error("BINDING:receiver_mismatch")
-        self.authority.validate(tenant, room, session, recipient, now_s)
