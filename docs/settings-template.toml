@@ -1309,22 +1309,22 @@ group = "serving"
 kind = "server-env"
 type = "int"
 default = "256"
-doc = "Test only (serve/src/text.rs): tokens pushed through one Detok in the streaming timing test, scale it for a peak-RSS run."
+doc = "Test-only: tokens pushed through one streaming Detok in the serve/src/text.rs timing test."
 models = ["all"]
-group = "test"
+group = "testing"
 
 [settings.BARO_PARSE_N]
 kind = "server-env"
 type = "int"
 default = "1"
-doc = "Test only (serve/src/protocol.rs): how many times the parse timing test repeats the request parse."
+doc = "Test-only: repeats of parse_line in the serve/src/protocol.rs timing test."
 models = ["all"]
-group = "test"
+group = "testing"
 
 [settings.BARO_SSE_N]
 kind = "server-env"
 type = "int"
 default = "64"
-doc = "Test only (serve/src/main.rs): scale of the sse_stream hot-path test, one Tok event per generated token, for a peak-RSS run."
+doc = "Test-only: scale of the serve/src/main.rs stream accumulator test for a peak-RSS measurement."
 models = ["all"]
-group = "test"
+group = "testing"
