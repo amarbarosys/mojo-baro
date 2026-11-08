@@ -39,3 +39,6 @@
 - "No plan exists" came from a filename grep over Brain while the plan sat in a transcript already extracted to .work/ -> an absence claim about a plan or ask searches transcripts and file contents (rg), not names.
 - 358 PDFs were embedded without the rule-81 title read-back (2 of 19 off topic after) -> read back 20 titles before any textnet-build append.
 - A new test that needs the pack tokenizer skipped itself when BARO_WIRE_PACK was unset and printed ok, so a timing run produced no numbers and looked green -> a test that needs an external file panics when it is absent (as wire_test::load_text does), it never skips.
+- A Rust lane added three env knobs without template rows and was merged before the full preflight ran, so
+  settings-check went red on main (2026-11-08, fixed 66df7b5) -> the full `bench/preflight.sh` runs on the lane tree
+  before the merge, never only after it.
