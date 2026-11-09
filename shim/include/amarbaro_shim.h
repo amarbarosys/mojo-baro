@@ -44,6 +44,9 @@ int amarbaro_algo_count(amarbaro_ctx *ctx);
 int amarbaro_algo_chosen(amarbaro_ctx *ctx);
 int amarbaro_splitk(amarbaro_ctx *ctx);
 int amarbaro_wgm(amarbaro_ctx *ctx);
+/* Shape changes that ran the tuning search on this context (NN and NT together; 0 until the first GEMM). A shape
+   change re-tunes inside whatever the caller is timing: record this next to the numbers. -1 for a null context. */
+int amarbaro_tune_count(amarbaro_ctx *ctx);
 /* VRAM currently held for GEMM workspace, after right-sizing. */
 size_t amarbaro_workspace_bytes(amarbaro_ctx *ctx);
 /* HIP IPC open with the 64-byte handle passed by pointer: Mojo's external_call
