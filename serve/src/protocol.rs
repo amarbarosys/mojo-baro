@@ -148,7 +148,38 @@ pub fn cancel_line(id: u64) -> String {
     format!("{{\"cancel\":{id}}}\n")
 }
 
+/// What a request line asks for, decided by which Option fields are set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Generation,
+    /// One engine op (`ipc_export`, `ipc_release`, `ipc_sha`, `ipc_stats`), answered by one `ipc_op` line.
+    IpcOp,
+    /// A generation that first lands an exported state (`ipc_ingest` + `ipc_prefix`).
+    IpcIngest,
+}
+
 impl Request {
+    /// The line's kind, or why it is malformed (two ops in one line, an op beside a prompt or an ingest, half an
+    /// ingest). The serialized bytes do not change.
+    pub fn kind(&self) -> Result<Kind, &'static str> {
+        let i = &self.ipc;
+        let ops = [i.ipc_export.is_some(), i.ipc_release.is_some(), i.ipc_sha.is_some(), i.ipc_stats.is_some()].iter().filter(|b| **b).count();
+        let ingest = i.ipc_ingest.is_some() || i.ipc_prefix.is_some();
+        if ops > 1 {
+            Err("malformed request: two IPC ops in one line")
+        } else if ops == 1 && (ingest || !self.prompt.is_empty()) {
+            Err("malformed request: an IPC op shares its line with a prompt or an ingest")
+        } else if ingest && (i.ipc_ingest.is_none() || i.ipc_prefix.is_none()) {
+            Err("malformed request: ipc_ingest and ipc_prefix come together")
+        } else if ops == 1 {
+            Ok(Kind::IpcOp)
+        } else if ingest {
+            Ok(Kind::IpcIngest)
+        } else {
+            Ok(Kind::Generation)
+        }
+    }
+
     /// The wire form: one JSON object plus a trailing newline.
     pub fn line(&self) -> String {
         // A struct of integers, a vector and a bool cannot fail to serialise.
@@ -158,7 +189,7 @@ impl Request {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DoneStats {
     pub n: u32,
     pub prefill_s: f64,
@@ -182,6 +213,18 @@ pub struct DoneStats {
     /// no concept of an early stop, in which case the caller falls back to
     /// its own client-side EOS check.
     pub finish: Option<String>,
+    /// Wire seam (docs/lanes/2026-11-09-fsm-fixes.md): words the engine adds to the done line; absent on an
+    /// older engine. `fail` is the grid-barrier fail word (non-zero = the tokens are invalid). `path` is an
+    /// opaque string (mega, mega_win, spec, launch, prefill, replay, pair, seqs, ...): never matched on.
+    pub fail: Option<u64>,
+    pub path: Option<String>,
+    pub grammar: Option<Value>,
+    pub gdraws: Option<u64>,
+    pub gaccepted: Option<u64>,
+    pub grejected: Option<u64>,
+    pub captured: Option<u64>,
+    /// Where a checkpoint fork's state came from: "hot" or "file".
+    pub load_tier: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,6 +237,9 @@ pub struct ReadyData {
     /// The engine's KV dtype from its ready line ("int8", "bf16", "f32"). The engine fixes it at compile
     /// time (int8 is the MoE default since f3220ad), so baro-serve's own env cannot know it.
     pub kv: String,
+    /// Wire seam: the expert-tier mode word and the number of concurrent sequences; absent on an older engine.
+    pub tier: Option<String>,
+    pub seqs: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -320,6 +366,8 @@ pub fn parse_line(line: &str) -> EngineMsg {
                     _ => "f32",
                 }
                 .to_string(),
+                tier: v.get("tier").and_then(Value::as_str).map(str::to_string),
+                seqs: get_u32(&v, "seqs"),
             }));
         }
         return EngineMsg::Log(raw.to_string());
@@ -374,6 +422,14 @@ pub fn parse_line(line: &str) -> EngineMsg {
                     load_h2d_s: get_f64(&v, "load_h2d_s"),
                     wall_s: get_f64(&v, "wall_s"),
                     finish: v.get("finish").and_then(Value::as_str).map(str::to_string),
+                    fail: get_u64(&v, "fail"),
+                    path: v.get("path").and_then(Value::as_str).map(str::to_string),
+                    grammar: v.get("grammar").cloned(),
+                    gdraws: get_u64(&v, "gdraws"),
+                    gaccepted: get_u64(&v, "gaccepted"),
+                    grejected: get_u64(&v, "grejected"),
+                    captured: get_u64(&v, "captured"),
+                    load_tier: v.get("load_tier").and_then(Value::as_str).map(str::to_string),
                 }),
             };
         }
@@ -625,6 +681,37 @@ mod tests {
         assert_eq!(r.line(), "{\"id\":6,\"prompt\":[1],\"n\":1,\"spec\":false,\"stop\":[],\"ckpt\":[],\"embed\":true}\n");
     }
 
+    /// Wire seam: the ready line's `tier`/`seqs` and the done line's added words reach the front; an older
+    /// engine's lines (none of them) parse to None.
+    #[test]
+    fn wire_seam_words_are_parsed_and_absent_means_none() {
+        let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":1,\"mrows\":1,\"kmax\":1,\"spec_k\":0,\"pack\":\"p\",\"tier\":\"zero_copy\",\"seqs\":4}") else { panic!("not ready") };
+        assert_eq!((r.tier.as_deref(), r.seqs), (Some("zero_copy"), Some(4)));
+        let EngineMsg::Done { stats, .. } = parse_line("{\"id\":1,\"done\":true,\"n\":2,\"prefill_s\":0.1,\"decode_s\":0.2,\"tok_s\":3.0,\"fail\":2,\"path\":\"some_future_word\",\"grammar\":\"json\",\"gdraws\":9,\"gaccepted\":7,\"grejected\":2,\"captured\":5,\"load_tier\":\"file\"}") else { panic!("not done") };
+        assert_eq!((stats.fail, stats.path.as_deref(), stats.load_tier.as_deref()), (Some(2), Some("some_future_word"), Some("file")));
+        assert_eq!((stats.gdraws, stats.gaccepted, stats.grejected, stats.captured), (Some(9), Some(7), Some(2), Some(5)));
+        assert_eq!(stats.grammar, Some(json!("json")));
+        let EngineMsg::Done { stats, .. } = parse_line("{\"id\":1,\"done\":true,\"n\":2,\"prefill_s\":0.1,\"decode_s\":0.2,\"tok_s\":3.0}") else { panic!("not done") };
+        assert_eq!((stats.fail, stats.path, stats.grammar, stats.captured, stats.load_tier), (None, None, None, None, None));
+    }
+
+    /// A-M5: two ops (or an op plus a prompt) in one line used to dispatch silently on whichever the engine parsed first.
+    #[test]
+    fn a_request_line_has_one_kind_or_a_named_reason() {
+        let ipc = |f: &dyn Fn(&mut IpcFields)| { let mut r = Request { n: 1, ..Default::default() }; f(&mut r.ipc); r };
+        assert_eq!(ipc(&|i| i.ipc_stats = Some(true)).kind(), Ok(Kind::IpcOp));
+        assert_eq!(ipc(&|_| {}).kind(), Ok(Kind::Generation));
+        let both = ipc(&|i| { i.ipc_stats = Some(true); i.ipc_release = Some(3); });
+        assert!(both.kind().unwrap_err().contains("two IPC ops"));
+        let mut with_prompt = ipc(&|i| i.ipc_sha = Some(1));
+        with_prompt.prompt = vec![5];
+        assert!(with_prompt.kind().unwrap_err().contains("shares its line"));
+        let mut ingest = ipc(&|i| { i.ipc_ingest = Some("ab".into()); i.ipc_prefix = Some("cd".into()); });
+        ingest.prompt = vec![5];
+        assert_eq!(ingest.kind(), Ok(Kind::IpcIngest));
+        assert!(ipc(&|i| i.ipc_ingest = Some("ab".into())).kind().unwrap_err().contains("come together"));
+    }
+
     #[test]
     fn cancel_line_is_a_bare_id() {
         assert_eq!(cancel_line(42), "{\"cancel\":42}\n");
@@ -644,6 +731,8 @@ mod tests {
                 spec_k: 2,
                 pack: ".work/engine-pack-q4".into(),
                 kv: "f32".into(),
+                tier: None,
+                seqs: None,
             }))
         );
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"int8\",\"pack\":\"p\"}") else {

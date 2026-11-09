@@ -19,6 +19,7 @@
 
 import latentos.boot.gpt as gpt
 import latentos.boot.cmdline as cmdline
+import latentos.boot.result as result
 import latentos.sys as sys_
 
 comptime LOS_MODELS_MOUNT = "/run/los-models"
@@ -37,8 +38,18 @@ def log_line(line: String):
         pass
 
 
+def finish(mounts: String, reservation: String, status: String) raises:
+    """The one RESULT line, then a non-zero exit unless the pass completed with no failed mount."""
+    var line = result.result_line("S1", mounts, reservation, status)
+    log_line(line)
+    if result.must_fail(mounts, status):
+        raise Error(line)
+
+
 def main() raises:
     log_line("S1: LatentOS boot actor starting (models side: LOS_MODELS + hugetlbfs, real mounts)")
+    var mounts = String("SKIPPED")
+    var reservation = String("SKIPPED")
 
     var cl = cmdline.read_cmdline()
     log_line("S1: /proc/cmdline = " + cl)
@@ -52,6 +63,7 @@ def main() raises:
     except e:
         log_line("S1: BLOCKER finding boot disk: " + String(e))
         log_line("S1: models-side pass incomplete")
+        finish(mounts, reservation, "incomplete")
         return
     log_line("S1: boot disk = " + disk)
 
@@ -59,6 +71,7 @@ def main() raises:
     if not found.__bool__():
         log_line("S1: LOS_MODELS = not found on " + disk + "; nothing to mount")
         log_line("S1: models-side pass incomplete")
+        finish(mounts, reservation, "incomplete")
         return
 
     var los = found.value().copy()
@@ -73,10 +86,14 @@ def main() raises:
     if mkdir_rc != 0 and sys_.errno_now() != 17:  # 17 = EEXIST, tolerated
         log_line("S1: mkdir " + LOS_MODELS_MOUNT + " FAILED, errno=" + String(sys_.errno_now()))
         log_line("S1: models-side pass incomplete")
+        finish("FAIL", reservation, "incomplete")
         return
 
+    var models_ok = False
+    var hugepages_ok = False
     var mount_rc = sys_.sys_mount(part_dev, LOS_MODELS_MOUNT, los.fs_kind)
     if mount_rc == 0:
+        models_ok = True
         log_line("S1: LOS_MODELS mount PASS (" + part_dev + " -> " + LOS_MODELS_MOUNT + ", fs=" + los.fs_kind + ")")
     else:
         log_line("S1: LOS_MODELS mount FAIL, errno=" + String(sys_.errno_now()))
@@ -85,14 +102,17 @@ def main() raises:
     if hp_mkdir_rc != 0 and sys_.errno_now() != 17:
         log_line("S1: mkdir " + LOS_HUGEPAGES_MOUNT + " FAILED, errno=" + String(sys_.errno_now()))
         log_line("S1: models-side pass incomplete")
+        finish("FAIL", reservation, "incomplete")
         return
 
     var hp_mount_rc = sys_.sys_mount("hugetlbfs", LOS_HUGEPAGES_MOUNT, "hugetlbfs")
     if hp_mount_rc == 0:
+        hugepages_ok = True
         log_line("S1: hugetlbfs mount PASS (" + LOS_HUGEPAGES_MOUNT + ")")
     else:
         log_line("S1: hugetlbfs mount FAIL, errno=" + String(sys_.errno_now()))
 
+    mounts = "PASS" if (models_ok and hugepages_ok) else "FAIL"
     var hp = sys_.sys_read_meminfo_hugepages()
     var total_hp = hp[0]
     var size_kb = hp[1]
@@ -111,14 +131,21 @@ def main() raises:
             + "reservation instead)"
         )
 
+    var status = String("complete")
     if cmd_hugepages != "":
-        var want = Int(cmd_hugepages)
-        if want == total_hp:
+        var want = result.parse_count(cmd_hugepages)
+        if want < 0:
+            log_line("S1: reservation check ERROR (cmdline hugepages=" + cmd_hugepages + " is not a number)")
+            reservation = "FAIL"
+            status = "error"
+        elif want == total_hp:
+            reservation = "PASS"
             log_line(
                 "S1: reservation check PASS (cmdline hugepages=" + cmd_hugepages + " hugepagesz=" + cmd_hugepagesz
                 + " == /proc/meminfo HugePages_Total=" + String(total_hp) + ")"
             )
         else:
+            reservation = "FAIL"
             log_line(
                 "S1: reservation check FAIL (cmdline hugepages=" + cmd_hugepages
                 + " != /proc/meminfo HugePages_Total=" + String(total_hp) + ")"
@@ -126,4 +153,6 @@ def main() raises:
     else:
         log_line("S1: reservation check SKIPPED, no hugepages= cmdline key present")
 
-    log_line("S1: models-side pass complete")
+    if status == "complete":
+        log_line("S1: models-side pass complete")
+    finish(mounts, reservation, status)

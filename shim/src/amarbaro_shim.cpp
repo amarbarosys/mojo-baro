@@ -54,6 +54,9 @@ struct amarbaro_ctx {
   int best_splitk_nt, best_wgm_nt;
   bool have_tuned_nt;
   hipDataType cached_dt_nt;
+  /* How many times a shape change ran the tuning search (NN and NT together): the search lands inside whatever the
+     caller is timing, so a bench records this count as part of the arm's identity (amarbaro_tune_count). */
+  int tune_count;
 };
 
 extern "C" amarbaro_ctx *amarbaro_init(int device_id) {
@@ -261,6 +264,7 @@ int gemm_impl(amarbaro_ctx *ctx, int m, int n, int k, const void *a, const void 
     cached_k = k;
     cached_dt = dt;
     have_tuned = true;
+    ctx->tune_count++;
   }
 
   hipblaslt_ext::GemmTuning tuning;
@@ -349,6 +353,10 @@ extern "C" int amarbaro_sync(amarbaro_ctx *ctx) {
     return -1;
   }
   return 0;
+}
+
+extern "C" int amarbaro_tune_count(amarbaro_ctx *ctx) {
+  return ctx ? ctx->tune_count : -1;
 }
 
 extern "C" int amarbaro_algo_count(amarbaro_ctx *ctx) {

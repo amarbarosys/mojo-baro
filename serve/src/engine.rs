@@ -6,13 +6,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::protocol::{cancel_line, parse_line, DoneStats, EngineMsg, Request, SampleParams};
 
@@ -42,6 +42,9 @@ pub struct Limits {
     pub spec_k: u32,
     pub pack: String,
     pub kv: String,
+    /// From the ready line when the engine sends them (wire seam).
+    pub tier: Option<String>,
+    pub seqs: Option<u32>,
 }
 
 struct Job {
@@ -49,10 +52,76 @@ struct Job {
     out: mpsc::UnboundedSender<Event>,
 }
 
+/// The one phase word of an engine child. Written only through `StateCell::set`, read by `submit`, `/health` and `/api/ps`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineState {
+    Starting,
+    Idle,
+    /// Requests on the wire right now.
+    Busy(u32),
+    /// The child is gone; the reason carries its exit status or the pipe error.
+    Dead(String),
+    /// A graceful stop is closing stdin and waiting for the child.
+    Stopping,
+}
+
+impl EngineState {
+    pub fn word(&self) -> &'static str {
+        match self {
+            EngineState::Starting => "starting",
+            EngineState::Idle => "idle",
+            EngineState::Busy(_) => "busy",
+            EngineState::Dead(_) => "dead",
+            EngineState::Stopping => "stopping",
+        }
+    }
+
+    pub fn is_live(&self) -> bool {
+        matches!(self, EngineState::Idle | EngineState::Busy(_))
+    }
+
+    /// The reason, for a dead engine.
+    pub fn reason(&self) -> Option<&str> {
+        if let EngineState::Dead(r) = self { Some(r) } else { None }
+    }
+}
+
+/// The state plus the single transition function: logs `engine <label>: OLD -> NEW (why)` for every change
+/// except a flip inside the live states (Idle/Busy(n) change on every request).
+pub struct StateCell {
+    label: String,
+    v: std::sync::Mutex<EngineState>,
+}
+
+impl StateCell {
+    fn new(label: String, v: EngineState) -> StateCell {
+        StateCell { label, v: std::sync::Mutex::new(v) }
+    }
+
+    pub fn get(&self) -> EngineState {
+        self.v.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set(&self, new: EngineState, why: &str) {
+        let mut g = self.v.lock().unwrap_or_else(|e| e.into_inner());
+        if *g == new {
+            return;
+        }
+        // Dead and Stopping are final for this child: nothing moves it back to a live state.
+        if matches!(*g, EngineState::Dead(_)) || (*g == EngineState::Stopping && new.is_live()) {
+            return;
+        }
+        if !(g.is_live() && new.is_live()) {
+            eprintln!("engine {}: {} -> {} ({why})", self.label, g.word(), new.word());
+        }
+        *g = new;
+    }
+}
+
 pub struct Engine {
     tx: mpsc::Sender<Job>,
     queued: Arc<AtomicUsize>,
-    alive: Arc<AtomicBool>,
+    state: Arc<StateCell>,
     /// The request id the engine is actively decoding, if any; set/cleared
     /// by the worker around `run_one`. `cancel` reads it to decide whether a
     /// cancel would land on anything, and the worker alone still owns
@@ -61,7 +130,9 @@ pub struct Engine {
     current: Arc<tokio::sync::Mutex<Option<u64>>>,
     cancel_tx: mpsc::UnboundedSender<u64>,
     pub limits: Limits,
-    child: tokio::sync::Mutex<Option<Child>>,
+    /// `shutdown` flips it; the worker (which owns the child and stdin) closes stdin and reaps the child.
+    stop: watch::Sender<bool>,
+    worker: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 /// How long the engine may take to print its ready line (pack load).
@@ -120,6 +191,7 @@ impl Engine {
         // a preflight matching rocm-smi PIDs against baro-serve's own pid
         // checks the wrong process. Log the child's pid so a gate script can
         // grep it instead.
+        let label = child.id().map(|p| format!("pid {p}")).unwrap_or_else(|| "pid unknown".into());
         eprintln!("engine child pid: {} ({})", child.id().map(|p| p.to_string()).unwrap_or_else(|| "unknown".into()), engine.display());
         let stdin = child.stdin.take().ok_or("engine stdin not piped")?;
         let stdout = child.stdout.take().ok_or("engine stdout not piped")?;
@@ -137,6 +209,8 @@ impl Engine {
                                 spec_k: ready.spec_k,
                                 pack: ready.pack,
                                 kv: ready.kv,
+                                tier: ready.tier,
+                                seqs: ready.seqs,
                             })
                         }
                         EngineMsg::Log(s) => eprintln!("engine: {s}"),
@@ -152,23 +226,21 @@ impl Engine {
 
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
         let (cancel_tx, cancel_rx) = mpsc::unbounded_channel::<u64>();
+        let (stop, stop_rx) = watch::channel(false);
         let queued = Arc::new(AtomicUsize::new(0));
-        let alive = Arc::new(AtomicBool::new(true));
+        let state = Arc::new(StateCell::new(label, EngineState::Starting));
+        state.set(EngineState::Idle, "ready line");
         let current = Arc::new(tokio::sync::Mutex::new(None));
-        tokio::spawn(worker(rx, stdin, lines.into_inner(), queued.clone(), alive.clone(), cancel_rx, current.clone()));
-        Ok(Engine {
-            tx,
-            queued,
-            alive,
-            current,
-            cancel_tx,
-            limits,
-            child: tokio::sync::Mutex::new(Some(child)),
-        })
+        let handle = tokio::spawn(worker(rx, stdin, lines.into_inner(), child, queued.clone(), state.clone(), cancel_rx, current.clone(), stop_rx));
+        Ok(Engine { tx, queued, state, current, cancel_tx, limits, stop, worker: tokio::sync::Mutex::new(Some(handle)) })
     }
 
     pub fn alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst)
+        self.state.get().is_live()
+    }
+
+    pub fn state(&self) -> EngineState {
+        self.state.get()
     }
 
     /// Requests waiting or running.
@@ -210,6 +282,7 @@ impl Engine {
         if !self.alive() {
             return Err("engine process has exited".into());
         }
+        req.kind().map_err(str::to_string)?;
         req.id = id;
         let (out, rx) = mpsc::unbounded_channel();
         self.queued.fetch_add(1, Ordering::SeqCst);
@@ -233,16 +306,16 @@ impl Engine {
         self.cancel_tx.send(id).is_ok()
     }
 
-    /// Close the engine's stdin (it exits at EOF) and reap it.
+    /// Close the engine's stdin (it exits at EOF) and reap it. The worker owns both: it finishes the requests on the
+    /// wire, closes stdin, waits up to 30 s for the child, then kills it.
     pub async fn shutdown(&self) {
-        let child = self.child.lock().await.take();
-        let Some(mut child) = child else { return };
-        // The worker owns stdin; closing the queue drops it once the worker
-        // finishes its current request.
-        self.alive.store(false, Ordering::SeqCst);
-        if tokio::time::timeout(Duration::from_secs(30), child.wait()).await.is_err() {
-            eprintln!("engine did not exit after stdin EOF; killing");
-            let _ = child.kill().await;
+        let handle = self.worker.lock().await.take();
+        let Some(mut handle) = handle else { return };
+        self.state.set(EngineState::Stopping, "shutdown");
+        let _ = self.stop.send(true);
+        if tokio::time::timeout(Duration::from_secs(40), &mut handle).await.is_err() {
+            eprintln!("engine worker did not stop in time; killing the child");
+            handle.abort();
         }
     }
 }
@@ -271,7 +344,7 @@ impl EnginePool {
         EnginePool {
             engines: Vec::new(),
             next_id: AtomicU64::new(1),
-            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into() },
+            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), tier: None, seqs: None },
         }
     }
 
@@ -296,6 +369,30 @@ impl EnginePool {
         self.engines.iter().any(Engine::alive)
     }
 
+    /// The pool's phase for `/health`: `none` (no engine, `--audio-only`), else the first live word
+    /// (idle before busy), else the first non-live one.
+    pub fn state_word(&self) -> &'static str {
+        let st: Vec<EngineState> = self.engines.iter().map(Engine::state).collect();
+        if st.is_empty() {
+            return "none";
+        }
+        if st.iter().any(|s| *s == EngineState::Idle) {
+            return "idle";
+        }
+        st.iter().find(|s| s.is_live()).or_else(|| st.first()).map(EngineState::word).unwrap_or("none")
+    }
+
+    /// One `{state, depth, reason}` per engine.
+    pub fn engine_states(&self) -> Vec<serde_json::Value> {
+        self.engines
+            .iter()
+            .map(|e| {
+                let s = e.state();
+                serde_json::json!({"state": s.word(), "depth": e.queue_depth(), "reason": s.reason()})
+            })
+            .collect()
+    }
+
     /// Requests waiting or running, summed over every engine in the pool.
     pub fn queue_depth(&self) -> usize {
         self.engines.iter().map(Engine::queue_depth).sum()
@@ -318,15 +415,15 @@ impl EnginePool {
         if self.engines.is_empty() {
             return Err("no engine loaded (--audio-only)".into());
         }
-        let mut best = 0;
-        let mut best_q = self.engines[0].queue_depth();
-        for (i, e) in self.engines.iter().enumerate().skip(1) {
+        // A dead engine drains to depth 0 and would win the pick: only live engines compete (ties -> lowest index).
+        let mut pick: Option<(usize, usize)> = None;
+        for (i, e) in self.engines.iter().enumerate().filter(|(_, e)| e.alive()) {
             let q = e.queue_depth();
-            if q < best_q {
-                best = i;
-                best_q = q;
+            if pick.is_none_or(|(_, best_q)| q < best_q) {
+                pick = Some((i, q));
             }
         }
+        let Some((best, _)) = pick else { return Err("engine process has exited".into()) };
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let rx = self.engines[best].submit(id, prompt, n, spec, stop, ckpt, sample, schema, reasoning, state, state_prefix, embed, embeds)?;
         Ok((id, rx))
@@ -363,17 +460,37 @@ async fn worker(
     mut rx: mpsc::Receiver<Job>,
     mut stdin: ChildStdin,
     mut reader: BufReader<ChildStdout>,
+    mut child: Child,
     queued: Arc<AtomicUsize>,
-    alive: Arc<AtomicBool>,
+    state: Arc<StateCell>,
     mut cancel_rx: mpsc::UnboundedReceiver<u64>,
     current: Arc<tokio::sync::Mutex<Option<u64>>>,
+    mut stop_rx: watch::Receiver<bool>,
 ) {
     let mut active = HashMap::<u64, mpsc::UnboundedSender<Event>>::new();
     let mut order = VecDeque::<u64>::new();
     let mut line_buf = String::with_capacity(128);
-    while let Some(job) = rx.recv().await {
+    let mut dead: Option<String> = None;
+    loop {
+        // Idle: wait for a job, a stop, or the child's own death (an engine that dies while idle is seen now,
+        // with its exit status, not at the next write).
+        let job = tokio::select! {
+            biased;
+            _ = stop_rx.changed() => break,
+            status = child.wait() => {
+                dead = Some(format!("engine exited while idle ({})", status.map_or_else(|e| format!("wait failed: {e}"), |s| s.to_string())));
+                break;
+            }
+            j = rx.recv() => match j { Some(j) => j, None => break },
+        };
+        // A request whose consumer is already gone never reaches the engine.
+        if job.out.is_closed() {
+            queued.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
         active.clear();
         order.clear();
+        let mut cancelled = std::collections::HashSet::<u64>::new();
         let mut rx_open = true;
         let mut error = None;
         let first_id = job.req.id;
@@ -382,6 +499,7 @@ async fn worker(
         active.insert(first_id, first_out.clone());
         order.push_back(first_id);
         *current.lock().await = Some(first_id);
+        state.set(EngineState::Busy(1), "request on the wire");
         if let Err(e) = write_line(&mut stdin, first_line).await {
             active.remove(&first_id);
             order.pop_front();
@@ -392,6 +510,8 @@ async fn worker(
 
         while error.is_none() && !active.is_empty() {
             line_buf.clear();
+            // Set when a send to a request's consumer fails: the receiver was dropped (client gone).
+            let mut dropped: Option<u64> = None;
             tokio::select! {
                 maybe_job = rx.recv(), if rx_open => match maybe_job {
                     Some(job) => {
@@ -403,6 +523,7 @@ async fn worker(
                         if let Some(running) = *current.lock().await {
                             eprintln!("engine: wire admitted request {id} while request {running} is in flight");
                         }
+                        state.set(EngineState::Busy(active.len() as u32), "request admitted");
                         if let Err(e) = write_line(&mut stdin, line).await {
                             active.remove(&id);
                             order.retain(|queued_id| *queued_id != id);
@@ -417,7 +538,9 @@ async fn worker(
                     Ok(n) if n > 0 => match parse_line(&line_buf) {
                         EngineMsg::Tok { id, tok, logprob, top_logprobs } => {
                             if let Some(out) = active.get(&id) {
-                                let _ = out.send(Event::Tok { tok, logprob, top_logprobs });
+                                if out.send(Event::Tok { tok, logprob, top_logprobs }).is_err() {
+                                    dropped = Some(id);
+                                }
                             } else {
                                 eprintln!("engine: line for unknown request ignored: {}", line_buf.trim_end());
                             }
@@ -494,6 +617,15 @@ async fn worker(
                     }
                 }
             }
+            // The consumer is gone: stop the decode now instead of running the request to its end.
+            if let Some(id) = dropped {
+                if error.is_none() && cancelled.insert(id) {
+                    eprintln!("engine: client dropped request {id}; cancelling");
+                    if let Err(e) = write_line(&mut stdin, cancel_line(id)).await {
+                        error = Some(e);
+                    }
+                }
+            }
         }
 
         *current.lock().await = None;
@@ -503,21 +635,169 @@ async fn worker(
                 queued.fetch_sub(1, Ordering::SeqCst);
             }
             eprintln!("engine: worker stopped: {e}");
-            alive.store(false, Ordering::SeqCst);
+            // The exit status is the reason a user can act on: read it (the child is usually already gone).
+            let status = match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+                Ok(Ok(s)) => s.to_string(),
+                Ok(Err(we)) => format!("wait failed: {we}"),
+                Err(_) => "still running".into(),
+            };
+            dead = Some(format!("{e} ({status})"));
             break;
         }
+        state.set(EngineState::Idle, "request finished");
     }
-    alive.store(false, Ordering::SeqCst);
-    // Refuse whatever is still queued, then let stdin drop so the engine sees EOF.
+    if let Some(reason) = dead.take() {
+        state.set(EngineState::Dead(reason.clone()), &reason);
+    } else {
+        state.set(EngineState::Stopping, "stop requested");
+    }
+    // Refuse whatever is still queued, then close stdin so the engine sees EOF.
     rx.close();
     while let Some(job) = rx.recv().await {
         queued.fetch_sub(1, Ordering::SeqCst);
         let _ = job.out.send(Event::Error("engine process has exited".into()));
     }
     let _ = stdin.shutdown().await;
+    drop(stdin);
+    if state.get() == EngineState::Stopping {
+        match tokio::time::timeout(Duration::from_secs(30), child.wait()).await {
+            Ok(st) => state.set(EngineState::Dead(format!("stopped ({})", st.map_or_else(|e| format!("wait failed: {e}"), |s| s.to_string()))), "child exited after stdin EOF"),
+            Err(_) => {
+                eprintln!("engine did not exit after stdin EOF; killing");
+                let _ = child.kill().await;
+                state.set(EngineState::Dead("killed after 30 s without exiting".into()), "no exit after stdin EOF");
+            }
+        }
+    }
 }
 
 async fn write_line(stdin: &mut ChildStdin, line: String) -> Result<(), String> {
     stdin.write_all(line.as_bytes()).await.map_err(|e| format!("write to engine stdin: {e}"))?;
     stdin.flush().await.map_err(|e| format!("flush engine stdin: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An `Engine` with no child process: the test owns the queue's receiver.
+    fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
+        let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
+        let (cancel_tx, _) = mpsc::unbounded_channel::<u64>();
+        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), tier: None, seqs: None };
+        let st = if alive { EngineState::Idle } else { EngineState::Dead("test".into()) };
+        let e = Engine {
+            tx,
+            queued: Arc::new(AtomicUsize::new(queued)),
+            state: Arc::new(StateCell::new("test".into(), st)),
+            current: Arc::new(tokio::sync::Mutex::new(None)),
+            cancel_tx,
+            limits: limits.clone(),
+            stop: watch::channel(false).0,
+            worker: tokio::sync::Mutex::new(None),
+        };
+        (e, rx)
+    }
+
+    /// A real `Engine` over `tests/stub_engine.sh` in the given mode; the stub's event log is `.work/fix-front-test/<tag>.log`.
+    async fn stub(mode: &str, tag: &str) -> (Engine, std::path::PathBuf) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let log = root.join("../.work/fix-front-test").join(format!("{tag}.log"));
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&log);
+        let env = vec![("STUB_MODE".to_string(), mode.to_string()), ("STUB_LOG".to_string(), log.display().to_string())];
+        let e = Engine::spawn(&root.join("tests/stub_engine.sh"), Path::new("none"), &env).await.expect("stub engine");
+        (e, log)
+    }
+
+    async fn until(what: &str, mut f: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
+    fn pool(engines: Vec<Engine>) -> EnginePool {
+        let limits = engines[0].limits.clone();
+        EnginePool { engines, next_id: AtomicU64::new(1), limits }
+    }
+
+    fn submit(p: &EnginePool) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
+        p.submit(vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![])
+    }
+
+    /// A-M1: a dead engine drains to queue depth 0, so it used to win the least-queued pick and every
+    /// other request answered 503 while the live engine sat busy.
+    #[test]
+    fn submit_skips_a_dead_engine() {
+        let (dead, _rx0) = fake(false, 0);
+        let (live, mut rx1) = fake(true, 3);
+        let p = pool(vec![dead, live]);
+        assert!(submit(&p).is_ok(), "dead engine 0 must not be preferred");
+        assert!(rx1.try_recv().is_ok(), "the job must land on the live engine");
+    }
+
+    #[test]
+    fn submit_with_every_engine_dead_names_the_exit() {
+        let (a, _ra) = fake(false, 0);
+        let (b, _rb) = fake(false, 0);
+        let p = pool(vec![a, b]);
+        assert_eq!(submit(&p).unwrap_err(), "engine process has exited");
+    }
+
+    /// A-M2: a client that drops its receiver (closed tab) must stop the decode. Before, the engine ran the
+    /// request to its end and every later request queued behind it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_dropped_receiver_cancels_the_running_request() {
+        let (e, log) = stub("slow", "a-m2-drop").await;
+        let id = 7;
+        let mut rx = e.submit(id, vec![1], 400, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![]).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(rx.recv().await, Some(Event::Tok { .. })));
+        }
+        drop(rx);
+        until("the engine saw the cancel line", || std::fs::read_to_string(&log).unwrap_or_default().contains("cancel 7")).await;
+        until("the queue to drain", || e.queue_depth() == 0).await;
+        assert!(e.alive());
+    }
+
+    /// A-M1: an engine that dies while idle used to stay `alive` until the next write failed; its exit status
+    /// was never read. Now the state turns Dead with the reason, and `submit` refuses at once.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_engine_that_dies_idle_is_seen_with_its_exit_status() {
+        let (e, _log) = stub("die_idle", "a-m1-die-idle").await;
+        assert_eq!(e.state(), EngineState::Idle);
+        until("the dead state", || !e.alive()).await;
+        let st = e.state();
+        assert_eq!(st.word(), "dead");
+        assert!(st.reason().unwrap_or("").contains("exit status: 3"), "{st:?}");
+        let r = e.submit(1, vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![]);
+        assert_eq!(r.unwrap_err(), "engine process has exited");
+    }
+
+    /// A-M1: nothing closed the engine's stdin, so a graceful stop waited the full 30 s and then killed.
+    #[tokio::test(flavor = "current_thread")]
+    async fn shutdown_closes_stdin_and_the_child_exits_at_once() {
+        let (e, log) = stub("ok", "a-m1-shutdown").await;
+        let t0 = std::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(5), e.shutdown()).await.expect("shutdown took over 5 s");
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("stdin-eof"));
+        assert_eq!(e.state().word(), "dead");
+        assert!(e.state().reason().unwrap_or("").starts_with("stopped"), "{:?}", e.state());
+    }
+
+    /// A-M5: a malformed line is refused before it is queued.
+    #[test]
+    fn submit_req_refuses_a_line_with_two_ops() {
+        let (e, mut rx) = fake(true, 0);
+        let mut req = Request::default();
+        req.ipc.ipc_stats = Some(true);
+        req.ipc.ipc_release = Some(1);
+        assert!(e.submit_req(1, req).unwrap_err().starts_with("malformed request"));
+        assert!(rx.try_recv().is_err() && e.queue_depth() == 0);
+    }
 }

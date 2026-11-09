@@ -110,13 +110,17 @@ pub async fn fork_on_target(app: &Shared, target: &str, prompt: Vec<u32>, mut bo
         return Err(bad("a cross-node fork needs a prompt of at least 2 tokens (the state is exported at the prompt end minus one)"));
     }
     let t0 = Instant::now();
-    let (path, header) = state::export_lat1_file(app, &state::ExportReq::for_tokens(prompt.clone())).await?;
+    let phase = |phase: &'static str| move |e: ApiError| match e {
+        ApiError::Plain(code, msg) => ApiError::Phase(code, phase, msg),
+        other => other,
+    };
+    let (path, header) = state::export_lat1_file(app, &state::ExportReq::for_tokens(prompt.clone())).await.map_err(phase("export"))?;
     let export_s = t0.elapsed().as_secs_f64();
 
     let t1 = Instant::now();
     let sent = post_state(&addr, &header.to_bytes(), &path, header.payload_len).await;
     let _ = std::fs::remove_file(&path);
-    let (status, import_body) = sent.map_err(gateway)?;
+    let (status, import_body) = sent.map_err(|e| ApiError::Phase(StatusCode::BAD_GATEWAY, "import", e))?;
     let import_s = t1.elapsed().as_secs_f64();
     if !status.is_success() {
         return Ok(relay(status, import_body));
@@ -128,7 +132,7 @@ pub async fn fork_on_target(app: &Shared, target: &str, prompt: Vec<u32>, mut bo
         o.insert("prompt".into(), json!(prompt));
     }
     let t2 = Instant::now();
-    let (status, fork_body) = post_json(&addr, "/v1/fork", &body).await.map_err(gateway)?;
+    let (status, fork_body) = post_json(&addr, "/v1/fork", &body).await.map_err(|e| ApiError::Phase(StatusCode::BAD_GATEWAY, "fork", e))?;
     let answer_s = t2.elapsed().as_secs_f64();
     if !status.is_success() {
         return Ok(relay(status, fork_body));

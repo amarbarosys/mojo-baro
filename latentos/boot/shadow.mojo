@@ -13,6 +13,7 @@
 
 import latentos.boot.gpt as gpt
 import latentos.boot.cmdline as cmdline
+import latentos.boot.result as result
 import latentos.sys as sys_
 
 def log_line(line: String):
@@ -40,8 +41,17 @@ def image_kind(cos_img: String) -> String:
     return "unknown:" + cos_img
 
 
+def finish(reservation: String, status: String) raises:
+    """The one RESULT line (no mounts key: S0 mounts nothing), then a non-zero exit unless the pass completed."""
+    var line = result.result_line("S0", "", reservation, status)
+    log_line(line)
+    if result.must_fail("", status):
+        raise Error(line)
+
+
 def main() raises:
     log_line("S0: LatentOS boot shadow starting (read-only, no mounts, no block-device writes)")
+    var reservation = String("SKIPPED")
 
     var cl = cmdline.read_cmdline()
     log_line("S0: /proc/cmdline = " + cl)
@@ -58,6 +68,7 @@ def main() raises:
     except e:
         log_line("S0: BLOCKER finding boot disk: " + String(e))
         log_line("S0: shadow pass incomplete")
+        finish(reservation, "incomplete")
         return
     log_line("S0: boot disk = " + disk)
 
@@ -99,14 +110,21 @@ def main() raises:
             + "05-boot-S0-plan-2026-09-11.md item 2); comparing against the generic reservation instead"
         )
 
+    var status = String("complete")
     if cmd_hugepages != "":
-        var want = Int(cmd_hugepages)
-        if want == total_hp:
+        var want = result.parse_count(cmd_hugepages)
+        if want < 0:
+            log_line("S0: reservation check ERROR (cmdline hugepages=" + cmd_hugepages + " is not a number)")
+            reservation = "FAIL"
+            status = "error"
+        elif want == total_hp:
+            reservation = "PASS"
             log_line(
                 "S0: reservation check PASS (cmdline hugepages=" + cmd_hugepages + " hugepagesz=" + cmd_hugepagesz
                 + " == /proc/meminfo HugePages_Total=" + String(total_hp) + ")"
             )
         else:
+            reservation = "FAIL"
             log_line(
                 "S0: reservation check FAIL (cmdline hugepages=" + cmd_hugepages
                 + " != /proc/meminfo HugePages_Total=" + String(total_hp) + ")"
@@ -114,4 +132,6 @@ def main() raises:
     else:
         log_line("S0: reservation check SKIPPED, no hugepages= cmdline key present")
 
-    log_line("S0: shadow pass complete")
+    if status == "complete":
+        log_line("S0: shadow pass complete")
+    finish(reservation, status)

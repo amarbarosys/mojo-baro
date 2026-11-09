@@ -176,15 +176,26 @@ impl PrefixLocks {
     }
 }
 
+/// How long a waiter holds for the owner of its cold prefix before it goes on without the lock
+/// (`ROUTER_PREFIX_WAIT_MS`, default 60 s): an upstream that accepts and never answers must not hold every waiter.
+fn prefix_wait_timeout() -> std::time::Duration {
+    let ms = std::env::var("ROUTER_PREFIX_WAIT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(60_000);
+    std::time::Duration::from_millis(ms)
+}
+
 impl PrefixLease {
-    async fn wait(&self) {
-        while !self.entry.done.load(Ordering::Acquire) {
-            let notified = self.entry.notify.notified();
-            if self.entry.done.load(Ordering::Acquire) {
-                break;
+    /// Waits for the owner to finish; returns false when `prefix_wait_timeout` ran out first (the caller proceeds).
+    async fn wait(&self) -> bool {
+        let released = async {
+            while !self.entry.done.load(Ordering::Acquire) {
+                let notified = self.entry.notify.notified();
+                if self.entry.done.load(Ordering::Acquire) {
+                    break;
+                }
+                notified.await;
             }
-            notified.await;
-        }
+        };
+        tokio::time::timeout(prefix_wait_timeout(), released).await.is_ok()
     }
 }
 
@@ -332,6 +343,8 @@ struct EngineInfo {
     running: bool,
     healthy: bool,
     adopted: bool,
+    /// The one word for the three bools above plus the hysteresis (the bools stay for compatibility).
+    state: Health,
     pending: usize,
     models: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -443,6 +456,35 @@ impl EngineRegistry {
             engine.info.running = ok;
             engine.info.adopted = ok;
             engine.info.healthy = healthy;
+            engine.info.state = engine.health.state();
+        }
+    }
+
+    /// Why `choose` found nothing: an engine added in the last 5 s has not been probed yet, which is not "down".
+    fn none_reason(&self) -> String {
+        let unknown = self.0.read().expect("engine registry poisoned").iter().filter(|e| e.info.state == Health::Unknown).count();
+        if unknown > 0 {
+            format!("no healthy adopted engine ({unknown} engine(s) not probed yet, retry in a few seconds)")
+        } else {
+            "no healthy adopted engine".into()
+        }
+    }
+
+    /// `/health` status from the engine states: ok (all up, or none registered), degraded (some up), starting
+    /// (none up, some unprobed), down.
+    fn status_word(&self) -> &'static str {
+        let engines = self.0.read().expect("engine registry poisoned");
+        let total = engines.len();
+        let up = engines.iter().filter(|e| e.info.running && e.info.healthy).count();
+        let unknown = engines.iter().filter(|e| e.info.state == Health::Unknown).count();
+        if total == 0 || up == total {
+            "ok"
+        } else if up > 0 {
+            "degraded"
+        } else if unknown > 0 {
+            "starting"
+        } else {
+            "down"
         }
     }
 
@@ -577,6 +619,7 @@ fn engine_info(id: &str, endpoint: &str) -> Option<EngineInfo> {
         running: false,
         healthy: false,
         adopted: false,
+        state: Health::Unknown,
         pending: 0,
         models: Vec::new(),
         prefill_timeout_ms: Some(20_000),
@@ -592,7 +635,28 @@ struct HealthHysteresis {
     passes: u8,
 }
 
+/// unknown: never probed; up; flapping: moving toward up or down (one pass so far, or failing but not yet 3);
+/// down: not healthy and failing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Health {
+    Unknown,
+    Up,
+    Flapping,
+    Down,
+}
+
 impl HealthHysteresis {
+    fn state(&self) -> Health {
+        match (self.healthy, self.passes, self.failures) {
+            (false, 0, 0) => Health::Unknown,
+            (true, _, 0) => Health::Up,
+            (true, _, _) => Health::Flapping,
+            (false, p, _) if p > 0 => Health::Flapping,
+            _ => Health::Down,
+        }
+    }
+
     fn observe(&mut self, ok: bool) -> bool {
         if ok {
             self.failures = 0;
@@ -611,12 +675,41 @@ impl HealthHysteresis {
     }
 }
 
+/// One request's phase at the router, written only through `WorkloadCatalog::set`. The serialized words are the
+/// old `connected`-less set (`done`, `failed_connect`) plus `connecting`, `streaming` and `stream_broke`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Connecting,
+    /// Response headers are in hand and the body is flowing: the engine still counts as busy.
+    Streaming,
+    Done,
+    FailedConnect,
+    /// The body ended with an error, or the client went away before the end.
+    StreamBroke,
+}
+
+impl Phase {
+    fn word(self) -> &'static str {
+        match self {
+            Phase::Connecting => "connecting",
+            Phase::Streaming => "streaming",
+            Phase::Done => "done",
+            Phase::FailedConnect => "failed_connect",
+            Phase::StreamBroke => "stream_broke",
+        }
+    }
+}
+
+/// Rows kept in the catalog; the oldest go first (it used to grow forever).
+const CATALOG_CAP: usize = 1024;
+
 #[derive(Debug, Clone, Serialize)]
 struct Workload {
     request_id: String,
     method: String,
     path: String,
-    state: String,
+    state: Phase,
     node_id: String,
     engine: Option<String>,
     /// "rank" (plain, gates 1-3) or "locality" (CONTRACT 4: the catalog row
@@ -633,8 +726,19 @@ impl WorkloadCatalog {
         Self(Arc::new(Mutex::new(Vec::new())))
     }
 
-    fn insert(&self, workload: Workload) {
-        self.0.lock().expect("workload catalog poisoned").push(workload);
+    /// One row per request id: the first call adds it, later ones move it to its new phase.
+    fn set(&self, mut workload: Workload, phase: Phase) {
+        workload.state = phase;
+        let mut rows = self.0.lock().expect("workload catalog poisoned");
+        match rows.iter_mut().rev().find(|w| w.request_id == workload.request_id) {
+            Some(row) => row.state = phase,
+            None => {
+                if rows.len() >= CATALOG_CAP {
+                    rows.remove(0);
+                }
+                rows.push(workload);
+            }
+        }
     }
 
     fn snapshot(&self) -> Vec<Workload> {
@@ -671,6 +775,8 @@ enum SendState {
     /// granularity (a streamed request body, HTTP/2 multiplexing).
     #[allow(dead_code)]
     ConnectedNoBytes,
+    /// Never constructed since A-M11 (the body guard carries the phase); kept for `retry_allowed`'s documented rule.
+    #[allow(dead_code)]
     FirstByteSent,
 }
 
@@ -695,13 +801,13 @@ fn request_filter(request: &Request, request_id: String) -> Result<FilteredReque
 fn choose_engine(registry: &EngineRegistry, affinity: Option<&PrefixAffinity>, exclude: &[String]) -> Result<EngineChoice, String> {
     if let Some(affinity) = affinity {
         if let Some(engine) = affinity.resident.as_deref() {
-            return registry.choose(Some(engine), exclude).ok_or_else(|| "no healthy adopted engine".into());
+            return registry.choose(Some(engine), exclude).ok_or_else(|| registry.none_reason());
         }
         if let Some(choice) = registry.choose_consistent(affinity.hash, exclude) {
             return Ok(choice);
         }
     }
-    registry.choose(None, exclude).ok_or_else(|| "no healthy adopted engine".into())
+    registry.choose(None, exclude).ok_or_else(|| registry.none_reason())
 }
 
 fn fail_to_connect(error: String) -> Response {
@@ -732,10 +838,10 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
 /// client as it arrives, never buffered whole first. `reqwest` and `axum`
 /// both build on the same `http` crate types (status, header names/values),
 /// so nothing here needs converting, only re-filtering hop-by-hop headers.
-fn stream_response(resp: reqwest::Response) -> Response {
+fn stream_response(resp: reqwest::Response, guard: StreamGuard) -> Response {
     let status = resp.status();
     let headers = resp.headers().clone();
-    let body = Body::from_stream(resp.bytes_stream());
+    let body = Body::from_stream(Tracked { inner: Box::pin(resp.bytes_stream()), guard });
     let mut builder = Response::builder().status(status);
     for (name, value) in headers.iter() {
         if is_hop_by_hop(name) {
@@ -744,6 +850,45 @@ fn stream_response(resp: reqwest::Response) -> Response {
         builder = builder.header(name, value);
     }
     builder.body(body).unwrap_or_else(|error| error_while_proxy(format!("building proxied response: {error}")))
+}
+
+/// Ends a proxied request when its body stream is dropped (end, error or client gone): the engine's pending count
+/// drops then, not when the headers arrive (a long generation counted as idle), and the catalog row gets its last phase.
+struct StreamGuard {
+    engines: EngineRegistry,
+    workloads: WorkloadCatalog,
+    engine_id: String,
+    workload: Workload,
+    phase: Phase,
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        self.engines.drop_pending(&self.engine_id);
+        log(&self.workloads, self.workload.clone(), self.phase);
+    }
+}
+
+struct Tracked<S> {
+    inner: S,
+    guard: StreamGuard,
+}
+
+impl<S, T, E> futures_core::Stream for Tracked<S>
+where
+    S: futures_core::Stream<Item = Result<T, E>> + Unpin,
+{
+    type Item = Result<T, E>;
+
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        let polled = std::pin::Pin::new(&mut self.inner).poll_next(cx);
+        match &polled {
+            std::task::Poll::Ready(None) => self.guard.phase = Phase::Done,
+            std::task::Poll::Ready(Some(Err(_))) => self.guard.phase = Phase::StreamBroke,
+            _ => {}
+        }
+        polled
+    }
 }
 
 /// CONTRACT 4 (P1-STATE-API.md): "a request whose unsalted prefix_hash at
@@ -802,13 +947,13 @@ async fn locality_preference(state: &RouterState, path: &str, body: &[u8]) -> Op
     fallback
 }
 
-fn log(catalog: &WorkloadCatalog, workload: Workload) {
-    eprintln!("router request={} method={} path={} state={} engine={:?}", workload.request_id, workload.method, workload.path, workload.state, workload.engine);
-    catalog.insert(workload);
+fn log(catalog: &WorkloadCatalog, workload: Workload, phase: Phase) {
+    eprintln!("router request={} method={} path={} state={} engine={:?}", workload.request_id, workload.method, workload.path, phase.word(), workload.engine);
+    catalog.set(workload, phase);
 }
 
 async fn health(State(Shared(state)): State<Shared>) -> Json<Value> {
-    Json(json!({"status": "ok", "node_id": state.node_id, "engines": state.engines.snapshot().len()}))
+    Json(json!({"status": state.engines.status_word(), "node_id": state.node_id, "engines": state.engines.snapshot().len()}))
 }
 
 async fn node_info(State(Shared(state)): State<Shared>) -> Json<Value> {
@@ -904,8 +1049,8 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
     let _prefix_lease = match affinity.as_ref().filter(|affinity| affinity.resident.is_none()) {
         Some(affinity) => {
             let lease = state.prefix_locks.acquire(affinity.hash).await;
-            if !lease.owner {
-                lease.wait().await;
+            if !lease.owner && !lease.wait().await {
+                eprintln!("router: prefix {:x}: owner did not answer within {:?}; proceeding without the lock", affinity.hash, prefix_wait_timeout());
             }
             Some(lease)
         }
@@ -937,7 +1082,7 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
             request_id: filtered.request_id.clone(),
             method: filtered.method.to_string(),
             path: filtered.path.clone(),
-            state: "connected".into(),
+            state: Phase::Connecting,
             node_id: state.node_id.clone(),
             engine: Some(choice.id.clone()),
             placement: choice.placement.clone(),
@@ -956,14 +1101,20 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
             req = req.bearer_auth(key);
         }
 
+        state.workloads.set(workload.clone(), Phase::Connecting);
         match req.send().await {
             Ok(resp) => {
-                // Response headers are in hand: committed, per SendState's
-                // own policy (`retry_allowed` is false from here on).
-                let _send_state = SendState::FirstByteSent;
-                state.engines.drop_pending(&choice.id);
-                log(&state.workloads, Workload { state: "done".into(), ..workload });
-                return stream_response(resp);
+                // Response headers are in hand: committed (`retry_allowed` is false from here on). The row moves to
+                // streaming and the engine stays counted busy until the body ends (StreamGuard).
+                state.workloads.set(workload.clone(), Phase::Streaming);
+                let guard = StreamGuard {
+                    engines: state.engines.clone(),
+                    workloads: state.workloads.clone(),
+                    engine_id: choice.id.clone(),
+                    workload,
+                    phase: Phase::StreamBroke,
+                };
+                return stream_response(resp, guard);
             }
             Err(error) => {
                 state.engines.drop_pending(&choice.id);
@@ -971,7 +1122,7 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
                 if never_connected {
                     state.engines.set_probe(&choice.id, false);
                 }
-                log(&state.workloads, Workload { state: "failed_connect".into(), ..workload });
+                log(&state.workloads, workload, Phase::FailedConnect);
                 let more_engines_left = tried.len() + 1 < state.engines.len();
                 if never_connected && send_state.retry_allowed(false, false) && more_engines_left {
                     tried.push(choice.id);
@@ -1159,6 +1310,67 @@ mod tests {
         assert!(!state.observe(false));
     }
 
+    /// A-M10: three bools and a hysteresis counter said "not healthy" for a new engine, a failing one and a
+    /// recovering one alike; /health answered ok whatever the engines did.
+    /// A-M11: `pending` dropped when the response HEADERS arrived, so a long generation counted as idle; the
+    /// catalog pushed a row per event and grew forever.
+    #[tokio::test]
+    async fn pending_lasts_until_the_body_ends_and_the_catalog_has_one_row_per_request() {
+        let registry = healthy_registry(&[("a", "http://127.0.0.1:9001")]);
+        let workloads = WorkloadCatalog::new();
+        let row = |id: &str| Workload { request_id: id.into(), method: "POST".into(), path: "/v1/x".into(), state: Phase::Connecting, node_id: "n".into(),
+                                        engine: Some("a".into()), placement: "rank".into(), started_ms: 0 };
+        let pending = || registry.snapshot()[0].pending;
+        registry.bump_pending("a");
+        workloads.set(row("r1"), Phase::Connecting);
+        workloads.set(row("r1"), Phase::Streaming);
+        let guard = StreamGuard { engines: registry.clone(), workloads: workloads.clone(), engine_id: "a".into(), workload: row("r1"), phase: Phase::StreamBroke };
+        let body = tokio_stream::iter(vec![Ok::<_, String>(1u8), Ok(2)]);
+        let mut tracked = Tracked { inner: body, guard };
+        assert_eq!((pending(), workloads.snapshot().len(), workloads.snapshot()[0].state), (1, 1, Phase::Streaming), "headers in hand: still busy");
+        while tokio_stream::StreamExt::next(&mut tracked).await.is_some() {}
+        drop(tracked);
+        assert_eq!((pending(), workloads.snapshot()[0].state), (0, Phase::Done));
+        // The client goes away mid-body: the row says so.
+        registry.bump_pending("a");
+        workloads.set(row("r2"), Phase::Streaming);
+        let guard = StreamGuard { engines: registry.clone(), workloads: workloads.clone(), engine_id: "a".into(), workload: row("r2"), phase: Phase::StreamBroke };
+        let mut tracked = Tracked { inner: tokio_stream::iter(vec![Ok::<_, String>(1u8), Ok(2)]), guard };
+        let _ = tokio_stream::StreamExt::next(&mut tracked).await;
+        drop(tracked);
+        let rows = workloads.snapshot();
+        assert_eq!((pending(), rows.len(), rows[1].state), (0, 2, Phase::StreamBroke));
+        for i in 0..(CATALOG_CAP + 5) {
+            workloads.set(row(&format!("x{i}")), Phase::Done);
+        }
+        assert_eq!(workloads.snapshot().len(), CATALOG_CAP);
+    }
+
+    #[test]
+    fn the_health_state_has_one_word() {
+        let mut h = HealthHysteresis::default();
+        assert_eq!(h.state(), Health::Unknown);
+        h.observe(true);
+        assert_eq!(h.state(), Health::Flapping, "one pass is moving toward up");
+        h.observe(true);
+        assert_eq!(h.state(), Health::Up);
+        h.observe(false);
+        assert_eq!(h.state(), Health::Flapping, "one failure of an up engine");
+        h.observe(false);
+        h.observe(false);
+        assert_eq!(h.state(), Health::Down);
+        let registry = healthy_registry(&[("a", "http://127.0.0.1:9001"), ("b", "http://127.0.0.1:9002")]);
+        assert_eq!(registry.status_word(), "ok");
+        registry.set_probe("a", false);
+        registry.set_probe("a", false);
+        registry.set_probe("a", false);
+        assert_eq!(registry.status_word(), "degraded");
+        let fresh = EngineRegistry(Arc::new(RwLock::new(vec![])));
+        fresh.add(parse_engine("n=http://127.0.0.1:9009").unwrap());
+        assert_eq!(fresh.status_word(), "starting");
+        assert!(fresh.none_reason().contains("not probed yet"));
+    }
+
     #[test]
     fn sent_aware_retry_never_retries_after_first_byte() {
         assert!(SendState::NotConnected.retry_allowed(false, false));
@@ -1208,6 +1420,17 @@ mod tests {
         assert!(!waiter.owner);
         drop(owner);
         waiter.wait().await;
+    }
+
+    /// A-M12: an owner whose upstream never answers held every waiter forever; the wait has a deadline now.
+    #[tokio::test]
+    async fn a_waiter_does_not_wait_forever_for_a_stuck_owner() {
+        std::env::set_var("ROUTER_PREFIX_WAIT_MS", "100");
+        let locks = PrefixLocks(Arc::new(tokio::sync::Mutex::new(HashMap::new())));
+        let _owner = locks.acquire(7).await;
+        let waiter = locks.acquire(7).await;
+        let r = tokio::time::timeout(std::time::Duration::from_millis(1500), waiter.wait()).await;
+        assert!(r.is_ok(), "the waiter is still blocked on a stuck owner");
     }
 
     #[test]
