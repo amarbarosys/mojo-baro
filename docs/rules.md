@@ -51,3 +51,6 @@
 - A `grep` miss under `set -euo pipefail` killed scripts three times -> `|| true` on every grep that may miss.
 - The default Mojo build fuses `a*b + c`, so a q4_0 numpy-oracle port differed in 36 nibbles -> oracle-parity builds use `--fp-mode contract=off`.
 - Calling `tools/bake.sh` by hand dropped `baro.kernel.model` and verify took the wrong layout -> rebake through `tools/baro-rebake.sh`, which carries the old file's keys.
+- `bench/ww.sh mega_token_q4_k` captured nothing twice and blamed CU 3: Mojo mangles kernel symbols (`mega_token_SIMD_...`), so the full source name matched no dispatch -> a wavewait / rocprof kernel regex is the name prefix; check it with `strings <code object> | grep <prefix>` before a GPU run.
+- A lane worktree has no `.work/`: preflight cargo tests (pack-kq tokenizer) and run-tests (q4 pack, engine) failed or skipped there -> point BARO_WIRE_PACK, BARO_PACK and STATE_ENGINE at the main checkout's `.work` (absolute paths) before gating a lane.
+- `lane-merge` READY from the lane worktree did not satisfy main's pre-merge hook -> run `lane-merge <branch>` from the checkout that merges.
