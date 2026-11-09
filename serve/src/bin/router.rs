@@ -675,12 +675,41 @@ impl HealthHysteresis {
     }
 }
 
+/// One request's phase at the router, written only through `WorkloadCatalog::set`. The serialized words are the
+/// old `connected`-less set (`done`, `failed_connect`) plus `connecting`, `streaming` and `stream_broke`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Connecting,
+    /// Response headers are in hand and the body is flowing: the engine still counts as busy.
+    Streaming,
+    Done,
+    FailedConnect,
+    /// The body ended with an error, or the client went away before the end.
+    StreamBroke,
+}
+
+impl Phase {
+    fn word(self) -> &'static str {
+        match self {
+            Phase::Connecting => "connecting",
+            Phase::Streaming => "streaming",
+            Phase::Done => "done",
+            Phase::FailedConnect => "failed_connect",
+            Phase::StreamBroke => "stream_broke",
+        }
+    }
+}
+
+/// Rows kept in the catalog; the oldest go first (it used to grow forever).
+const CATALOG_CAP: usize = 1024;
+
 #[derive(Debug, Clone, Serialize)]
 struct Workload {
     request_id: String,
     method: String,
     path: String,
-    state: String,
+    state: Phase,
     node_id: String,
     engine: Option<String>,
     /// "rank" (plain, gates 1-3) or "locality" (CONTRACT 4: the catalog row
@@ -697,8 +726,19 @@ impl WorkloadCatalog {
         Self(Arc::new(Mutex::new(Vec::new())))
     }
 
-    fn insert(&self, workload: Workload) {
-        self.0.lock().expect("workload catalog poisoned").push(workload);
+    /// One row per request id: the first call adds it, later ones move it to its new phase.
+    fn set(&self, mut workload: Workload, phase: Phase) {
+        workload.state = phase;
+        let mut rows = self.0.lock().expect("workload catalog poisoned");
+        match rows.iter_mut().rev().find(|w| w.request_id == workload.request_id) {
+            Some(row) => row.state = phase,
+            None => {
+                if rows.len() >= CATALOG_CAP {
+                    rows.remove(0);
+                }
+                rows.push(workload);
+            }
+        }
     }
 
     fn snapshot(&self) -> Vec<Workload> {
@@ -796,10 +836,10 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
 /// client as it arrives, never buffered whole first. `reqwest` and `axum`
 /// both build on the same `http` crate types (status, header names/values),
 /// so nothing here needs converting, only re-filtering hop-by-hop headers.
-fn stream_response(resp: reqwest::Response) -> Response {
+fn stream_response(resp: reqwest::Response, guard: StreamGuard) -> Response {
     let status = resp.status();
     let headers = resp.headers().clone();
-    let body = Body::from_stream(resp.bytes_stream());
+    let body = Body::from_stream(Tracked { inner: Box::pin(resp.bytes_stream()), guard });
     let mut builder = Response::builder().status(status);
     for (name, value) in headers.iter() {
         if is_hop_by_hop(name) {
@@ -808,6 +848,45 @@ fn stream_response(resp: reqwest::Response) -> Response {
         builder = builder.header(name, value);
     }
     builder.body(body).unwrap_or_else(|error| error_while_proxy(format!("building proxied response: {error}")))
+}
+
+/// Ends a proxied request when its body stream is dropped (end, error or client gone): the engine's pending count
+/// drops then, not when the headers arrive (a long generation counted as idle), and the catalog row gets its last phase.
+struct StreamGuard {
+    engines: EngineRegistry,
+    workloads: WorkloadCatalog,
+    engine_id: String,
+    workload: Workload,
+    phase: Phase,
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        self.engines.drop_pending(&self.engine_id);
+        log(&self.workloads, self.workload.clone(), self.phase);
+    }
+}
+
+struct Tracked<S> {
+    inner: S,
+    guard: StreamGuard,
+}
+
+impl<S, T, E> futures_core::Stream for Tracked<S>
+where
+    S: futures_core::Stream<Item = Result<T, E>> + Unpin,
+{
+    type Item = Result<T, E>;
+
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        let polled = std::pin::Pin::new(&mut self.inner).poll_next(cx);
+        match &polled {
+            std::task::Poll::Ready(None) => self.guard.phase = Phase::Done,
+            std::task::Poll::Ready(Some(Err(_))) => self.guard.phase = Phase::StreamBroke,
+            _ => {}
+        }
+        polled
+    }
 }
 
 /// CONTRACT 4 (P1-STATE-API.md): "a request whose unsalted prefix_hash at
@@ -866,9 +945,9 @@ async fn locality_preference(state: &RouterState, path: &str, body: &[u8]) -> Op
     fallback
 }
 
-fn log(catalog: &WorkloadCatalog, workload: Workload) {
-    eprintln!("router request={} method={} path={} state={} engine={:?}", workload.request_id, workload.method, workload.path, workload.state, workload.engine);
-    catalog.insert(workload);
+fn log(catalog: &WorkloadCatalog, workload: Workload, phase: Phase) {
+    eprintln!("router request={} method={} path={} state={} engine={:?}", workload.request_id, workload.method, workload.path, phase.word(), workload.engine);
+    catalog.set(workload, phase);
 }
 
 async fn health(State(Shared(state)): State<Shared>) -> Json<Value> {
@@ -1001,7 +1080,7 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
             request_id: filtered.request_id.clone(),
             method: filtered.method.to_string(),
             path: filtered.path.clone(),
-            state: "connected".into(),
+            state: Phase::Connecting,
             node_id: state.node_id.clone(),
             engine: Some(choice.id.clone()),
             placement: choice.placement.clone(),
@@ -1020,14 +1099,20 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
             req = req.bearer_auth(key);
         }
 
+        state.workloads.set(workload.clone(), Phase::Connecting);
         match req.send().await {
             Ok(resp) => {
-                // Response headers are in hand: committed, per SendState's
-                // own policy (`retry_allowed` is false from here on).
-                let _send_state = SendState::FirstByteSent;
-                state.engines.drop_pending(&choice.id);
-                log(&state.workloads, Workload { state: "done".into(), ..workload });
-                return stream_response(resp);
+                // Response headers are in hand: committed (`retry_allowed` is false from here on). The row moves to
+                // streaming and the engine stays counted busy until the body ends (StreamGuard).
+                state.workloads.set(workload.clone(), Phase::Streaming);
+                let guard = StreamGuard {
+                    engines: state.engines.clone(),
+                    workloads: state.workloads.clone(),
+                    engine_id: choice.id.clone(),
+                    workload,
+                    phase: Phase::StreamBroke,
+                };
+                return stream_response(resp, guard);
             }
             Err(error) => {
                 state.engines.drop_pending(&choice.id);
@@ -1035,7 +1120,7 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
                 if never_connected {
                     state.engines.set_probe(&choice.id, false);
                 }
-                log(&state.workloads, Workload { state: "failed_connect".into(), ..workload });
+                log(&state.workloads, workload, Phase::FailedConnect);
                 let more_engines_left = tried.len() + 1 < state.engines.len();
                 if never_connected && send_state.retry_allowed(false, false) && more_engines_left {
                     tried.push(choice.id);
@@ -1225,6 +1310,40 @@ mod tests {
 
     /// A-M10: three bools and a hysteresis counter said "not healthy" for a new engine, a failing one and a
     /// recovering one alike; /health answered ok whatever the engines did.
+    /// A-M11: `pending` dropped when the response HEADERS arrived, so a long generation counted as idle; the
+    /// catalog pushed a row per event and grew forever.
+    #[tokio::test]
+    async fn pending_lasts_until_the_body_ends_and_the_catalog_has_one_row_per_request() {
+        let registry = healthy_registry(&[("a", "http://127.0.0.1:9001")]);
+        let workloads = WorkloadCatalog::new();
+        let row = |id: &str| Workload { request_id: id.into(), method: "POST".into(), path: "/v1/x".into(), state: Phase::Connecting, node_id: "n".into(),
+                                        engine: Some("a".into()), placement: "rank".into(), started_ms: 0 };
+        let pending = || registry.snapshot()[0].pending;
+        registry.bump_pending("a");
+        workloads.set(row("r1"), Phase::Connecting);
+        workloads.set(row("r1"), Phase::Streaming);
+        let guard = StreamGuard { engines: registry.clone(), workloads: workloads.clone(), engine_id: "a".into(), workload: row("r1"), phase: Phase::StreamBroke };
+        let body = tokio_stream::iter(vec![Ok::<_, String>(1u8), Ok(2)]);
+        let mut tracked = Tracked { inner: body, guard };
+        assert_eq!((pending(), workloads.snapshot().len(), workloads.snapshot()[0].state), (1, 1, Phase::Streaming), "headers in hand: still busy");
+        while tokio_stream::StreamExt::next(&mut tracked).await.is_some() {}
+        drop(tracked);
+        assert_eq!((pending(), workloads.snapshot()[0].state), (0, Phase::Done));
+        // The client goes away mid-body: the row says so.
+        registry.bump_pending("a");
+        workloads.set(row("r2"), Phase::Streaming);
+        let guard = StreamGuard { engines: registry.clone(), workloads: workloads.clone(), engine_id: "a".into(), workload: row("r2"), phase: Phase::StreamBroke };
+        let mut tracked = Tracked { inner: tokio_stream::iter(vec![Ok::<_, String>(1u8), Ok(2)]), guard };
+        let _ = tokio_stream::StreamExt::next(&mut tracked).await;
+        drop(tracked);
+        let rows = workloads.snapshot();
+        assert_eq!((pending(), rows.len(), rows[1].state), (0, 2, Phase::StreamBroke));
+        for i in 0..(CATALOG_CAP + 5) {
+            workloads.set(row(&format!("x{i}")), Phase::Done);
+        }
+        assert_eq!(workloads.snapshot().len(), CATALOG_CAP);
+    }
+
     #[test]
     fn the_health_state_has_one_word() {
         let mut h = HealthHysteresis::default();
