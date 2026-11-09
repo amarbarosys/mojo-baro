@@ -504,7 +504,9 @@ struct ReferenceStateStore(Movable):
     def release(mut self, handle: StateHandle, now_s: Int64) raises -> Bool:
         var i = self._index(handle, now_s)
         if self.records[i].leases <= 0:
-            return False
+            # Every lease is already released and the record stays only because a child references it: False
+            # means "still referenced" and nothing else, so a second release is named.
+            raise Error("STATE:already_released")
         self.records[i].leases -= 1
         if self.records[i].leases > 0 or self.records[i].child_refs > 0:
             return False

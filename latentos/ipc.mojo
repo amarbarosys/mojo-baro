@@ -87,8 +87,16 @@ def seal_and_finalize(fd: Int32, ptr: BytePtr, size_bytes: Int) -> Bool:
     var seal_rc = sys.sys_fcntl_add_seals(fd, Int32(seals))
     return seal_rc == 0
 
+def is_sealed(fd: Int32) -> Bool:
+    """True when the memfd carries all four immutable seals (the kernel keeps the state; this reads it)."""
+    var want = sys.F_SEAL_GROW | sys.F_SEAL_SHRINK | sys.F_SEAL_WRITE | sys.F_SEAL_SEAL
+    var got = Int(sys.sys_fcntl_get_seals(fd))
+    return got >= 0 and (got & want) == want
+
 def map_readonly(fd: Int32, size_bytes: Int) raises -> BytePtr:
-    """Maps a sealed memfd read-only (zero-copy ingest)."""
+    """Maps a sealed memfd read-only (zero-copy ingest). An unsealed fd is refused: STATE:unsealed."""
+    if not is_sealed(fd):
+        raise Error("STATE:unsealed")
     var p = sys.sys_mmap(size_bytes, sys.PROT_READ, sys.MAP_SHARED, fd, 0)
     if Int(p) == -1:
         raise Error("map_readonly failed with errno " + String(sys.errno_now()))
@@ -106,7 +114,10 @@ def _build_msghdr(msg: BytePtr, iov: BytePtr, payload: BytePtr, payload_len: Int
     msg.unsafe_offset(40).unsafe_bitcast[Int64]()[] = Int64(ctrl_len)
 
 def send_handle(sock: Int32, header: proto.LatentHeader, fd: Int32) -> Bool:
-    """Sends a 256-byte LatentHeader and open memfd atomically over a Unix socket via SCM_RIGHTS."""
+    """Sends a 256-byte LatentHeader and open memfd atomically over a Unix socket via SCM_RIGHTS.
+    Returns False for an fd that is not sealed: a writable memfd must not go out as immutable."""
+    if not is_sealed(fd):
+        return False
     var hbuf_arr = Array[UInt8, proto.LATENT_HEADER_SIZE](fill=0)
     var msg_arr = Array[UInt8, 56](fill=0)
     var iov_arr = Array[UInt8, 16](fill=0)
@@ -132,8 +143,9 @@ def send_handle(sock: Int32, header: proto.LatentHeader, fd: Int32) -> Bool:
     var n = external_call["sendmsg", Int64](sock, msg, 0)
     return Int(n) == proto.LATENT_HEADER_SIZE
 
-def recv_handle(sock: Int32) -> Tuple[proto.LatentHeader, Int32]:
-    """Receives a 256-byte LatentHeader and its passed memfd atomically over a Unix socket."""
+def recv_handle_why(sock: Int32) -> Tuple[proto.LatentHeader, Int32, String]:
+    """Receives a 256-byte LatentHeader and its passed memfd atomically over a Unix socket. The third field is the
+    reason when no handle came: "short_read", "peer_closed", "bad_header", "no_rights" or "bad_fd"; "" on success."""
     var hbuf_arr = Array[UInt8, proto.LATENT_HEADER_SIZE](fill=0)
     var msg_arr = Array[UInt8, 56](fill=0)
     var iov_arr = Array[UInt8, 16](fill=0)
@@ -148,19 +160,33 @@ def recv_handle(sock: Int32) -> Tuple[proto.LatentHeader, Int32]:
 
     var header = proto.LatentHeader()
     var received_fd: Int32 = -1
+    var why = String("")
 
-    if Int(n) == proto.LATENT_HEADER_SIZE:
+    if Int(n) == 0:
+        why = "peer_closed"
+    elif Int(n) != proto.LATENT_HEADER_SIZE:
+        why = "short_read"
+    else:
         header = proto.LatentHeader.deserialize(hbuf)
         var sol = ctrl.unsafe_offset(8).unsafe_bitcast[Int32]()[]
         var scm = ctrl.unsafe_offset(12).unsafe_bitcast[Int32]()[]
         if sol == sys.SOL_SOCKET and scm == sys.SCM_RIGHTS:
             received_fd = ctrl.unsafe_offset(16).unsafe_bitcast[Int32]()[]
-        if not header.is_valid() or received_fd < 0:
+        if not header.is_valid():
+            why = "bad_header"
+        elif received_fd < 0:
+            why = "no_rights" if not (sol == sys.SOL_SOCKET and scm == sys.SCM_RIGHTS) else "bad_fd"
+        if why.byte_length() > 0:
             if received_fd >= 0:
                 _ = sys.sys_close(received_fd)
             received_fd = -1
             header = proto.LatentHeader()
-    return (header^, received_fd)
+    return (header^, received_fd, why^)
+
+def recv_handle(sock: Int32) -> Tuple[proto.LatentHeader, Int32]:
+    """recv_handle_why without the reason (the signature serve/latent.mojo calls)."""
+    var r = recv_handle_why(sock)
+    return (r[0].copy(), r[1])
 
 # --- TCP transport (03 sec.5, cross-host tier: raw payload, no shared kernel to
 # hand an fd to, so this always copies bytes, never SCM_RIGHTS).
@@ -331,6 +357,11 @@ struct LatentStore:
         var addr = header.content_address()
         for i in range(len(self.entries)):
             if self.entries[i].address == addr:
+                # An expired entry is not revived by a second put: acquire() already refuses it with this word.
+                if self.entries[i].is_expired(now_s):
+                    if fd != self.entries[i].fd:
+                        _ = sys.sys_close(fd)
+                    raise Error("STATE:expired")
                 if not proto.headers_equal(self.entries[i].header, header):
                     if fd != self.entries[i].fd:
                         _ = sys.sys_close(fd)
@@ -346,15 +377,16 @@ struct LatentStore:
         self.retained_bytes += entry_bytes
         return addr
 
-    def get(mut self, address: String) -> Tuple[proto.LatentHeader, Int32]:
+    def get(mut self, address: String) raises -> Tuple[proto.LatentHeader, Int32]:
+        """Same words as acquire (STATE:expired, STATE:stale_handle) instead of a (header, -1) that means both."""
         var now_s = sys.sys_clock_monotonic_s()
         for i in range(len(self.entries)):
             if self.entries[i].address == address:
-                if not self.entries[i].is_expired(now_s):
-                    self.entries[i].expires_at_s = now_s + Int64(self.entries[i].header.ttl_s)
-                    return (self.entries[i].header.copy(), self.entries[i].fd)
-                return (proto.LatentHeader(), -1)
-        return (proto.LatentHeader(), -1)
+                if self.entries[i].is_expired(now_s):
+                    raise Error("STATE:expired")
+                self.entries[i].expires_at_s = now_s + Int64(self.entries[i].header.ttl_s)
+                return (self.entries[i].header.copy(), self.entries[i].fd)
+        raise Error("STATE:stale_handle")
 
     def acquire(mut self, address: String) raises -> Tuple[proto.LatentHeader, Int32]:
         var now_s = sys.sys_clock_monotonic_s()

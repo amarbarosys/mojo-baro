@@ -22,6 +22,8 @@ struct AgentConfig(Copyable, Movable):
     var fleet_socket: String
     var models_dir: String
     var manifest_out: String
+    # Where the manifest goes when manifest_out is not writable (a test points it somewhere unwritable too).
+    var manifest_fallback: String
     var reserve_gib: Int
     var daemon_mode: Bool
     var is_mobile: Bool
@@ -32,6 +34,7 @@ struct AgentConfig(Copyable, Movable):
         self.fleet_socket = "tcp://0.0.0.0:7420"
         self.models_dir = "/var/lib/models"
         self.manifest_out = "/var/lib/latentos/manifest.json"
+        self.manifest_fallback = "./manifest.json"
         self.reserve_gib = 32
         self.daemon_mode = False
         self.is_mobile = False
@@ -81,6 +84,11 @@ struct LatentAgent:
     var capability: contract.CapabilityDescriptor
     var semantic_capability: contract.CapabilityDescriptor
     var is_running: Bool
+    # The boot stage reached (also sent to systemd as STATUS=Ln), whether the manifest reached a disk, and whether
+    # READY=1 went out: READY is only sent after a written manifest.
+    var last_stage: String
+    var manifest_written: Bool
+    var ready_sent: Bool
 
     def __init__(out self, cfg: AgentConfig):
         self.cfg = cfg.copy()
@@ -98,6 +106,13 @@ struct LatentAgent:
         self.semantic_capability.operations = contract.OP_DESCRIBE
         self.semantic_capability.transfer_formats = 0
         self.is_running = False
+        self.last_stage = ""
+        self.manifest_written = False
+        self.ready_sent = False
+
+    def _stage(mut self, tag: String, name: String):
+        self.last_stage = tag
+        _ = sys.sys_sd_notify("STATUS=" + tag + " " + name)
 
     def stage_l0_boot(mut self):
         if self.cfg.is_legacy_mobile:
@@ -106,9 +121,10 @@ struct LatentAgent:
             print("[L0 BOOT] Initializing LatentOS Node Agent on " + self.cfg.node_name + " (Modern Mobile / Android profile)")
         else:
             print("[L0 BOOT] Initializing LatentOS Node Agent on " + self.cfg.node_name)
-        _ = sys.sys_sd_notify("STATUS=L0 boot initialized")
+        self._stage("L0", "boot initialized")
 
     def stage_l1_reserve_check(mut self):
+        self._stage("L1", "reserve check")
         if self.cfg.is_legacy_mobile:
             print("[L1 RESERVE-CHECK] Inspecting legacy mobile architecture (LPDDR4 + eMMC 5.1)...")
             self.tier.is_mobile = True
@@ -174,9 +190,11 @@ struct LatentAgent:
             print("  -> WARNING: No hugepage reservation found! Degraded mode: mlock2(MLOCK_ONFAULT)")
 
     def stage_l2_mount(mut self):
+        self._stage("L2", "mount")
         print("[L2 MOUNT] Verifying model tier directory: " + self.cfg.models_dir)
 
     def stage_l3_identify(mut self):
+        self._stage("L3", "identify")
         if self.cfg.is_legacy_mobile:
             print("[L3 IDENTIFY] Verifying role artifact identity and legacy mobile resource limits")
             print("  -> Primary Resident Role: Qwen2.5-1.5B / SmolLM2-1.7B Q4_K_M (M1 batch class, ~0.9 GB working set)")
@@ -202,10 +220,12 @@ struct LatentAgent:
             print("  -> KV Page Size: " + String(proto.QWYTHOS_KV_BYTES_PER_TOK) + " bytes/tok (64 KiB)")
 
     def stage_l4_pin(mut self):
+        self._stage("L4", "pin")
         print("[L4 PIN] Initializing pinned host tier & LatentStore...")
         print("  -> LatentStore initialized (active handles: " + String(self.store.count()) + ")")
 
     def stage_l5_measure(mut self):
+        self._stage("L5", "measure")
         if self.cfg.is_legacy_mobile:
             print("[L5 MEASURE] Legacy mobile hardware tier baselines:")
             print("  -> Storage: eMMC 5.1 Sequential Read " + String(self.tier.ufs_read_gbs) + " GB/s (250 MB/s)")
@@ -223,9 +243,11 @@ struct LatentAgent:
             print("  -> Host Memory:    " + String(self.tier.host_read_gbs) + " GB/s")
 
     def stage_l6_publish(mut self) -> String:
+        self._stage("L6", "publish")
         print("[L6 PUBLISH] Generating Node Manifest JSON...")
         var json: String = "{\n"
         json += "  \"node\": \"" + self.cfg.node_name + "\",\n"
+        json += "  \"boot_stage\": \"" + self.last_stage + "\",\n"
         json += "  \"capability\": " + self.capability.to_json() + ",\n"
         json += "  \"semantic_capability\": " + self.semantic_capability.to_json() + ",\n"
         if self.cfg.is_legacy_mobile:
@@ -358,17 +380,24 @@ struct LatentAgent:
             with open(self.cfg.manifest_out, "w") as f:
                 f.write(json)
             print("  -> Manifest written to: " + self.cfg.manifest_out)
+            self.manifest_written = True
         except e:
             # Fallback to current directory if /var/lib/latentos is not writable by current user
-            var fallback = "./manifest.json"
+            var fallback = self.cfg.manifest_fallback
             try:
                 with open(fallback, "w") as f:
                     f.write(json)
                 print("  -> Manifest written to fallback: " + fallback)
+                self.manifest_written = True
             except e2:
                 print("  -> Could not write manifest file: " + String(e2))
 
-        _ = sys.sys_sd_notify("READY=1")
+        # systemd must not see READY for a node whose manifest is on no disk.
+        if self.manifest_written:
+            _ = sys.sys_sd_notify("READY=1")
+            self.ready_sent = True
+        else:
+            _ = sys.sys_sd_notify("STATUS=L6 publish FAILED: manifest not written; not ready")
         return json
 
     def stage_l7_serve_step(mut self) -> Bool:
@@ -417,6 +446,8 @@ def main() raises:
 
     var agent = LatentAgent(cfg^)
     agent.run_check()
+    if not agent.manifest_written:
+        raise Error("latentos-agent: the manifest was not written (stage " + agent.last_stage + "); READY was not sent")
     if cfg.daemon_mode:
         print("latentos-agent daemon serving")
         while agent.stage_l7_serve_step():

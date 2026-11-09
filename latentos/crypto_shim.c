@@ -6,6 +6,7 @@ int los_crypto_init(void) {
 }
 
 void los_randombytes(void *out, unsigned long long n) {
+    if (sodium_init() < 0) return;
     randombytes_buf(out, (size_t)n);
 }
 
@@ -20,6 +21,7 @@ int los_xchacha_encrypt(
     unsigned long long ad_len
 ) {
     unsigned long long maclen = 0;
+    if (sodium_init() < 0) return -1; /* idempotent: picks the CPU implementation and makes the library thread-safe */
     return crypto_aead_xchacha20poly1305_ietf_encrypt_detached(
         cipher, tag, &maclen, message, (unsigned long long)message_len,
         ad, (unsigned long long)ad_len, NULL, nonce, key
@@ -36,6 +38,7 @@ int los_xchacha_decrypt(
     const unsigned char *ad,
     unsigned long long ad_len
 ) {
+    if (sodium_init() < 0) return -1;
     int rc = crypto_aead_xchacha20poly1305_ietf_decrypt_detached(
         message, NULL, cipher, (unsigned long long)cipher_len, tag,
         ad, (unsigned long long)ad_len, nonce, key

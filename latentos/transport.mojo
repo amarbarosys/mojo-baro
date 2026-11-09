@@ -254,6 +254,9 @@ struct TransferSession(Movable):
         return True
 
     def accept_chunk(mut self, var chunk: crypto.EncryptedChunk, now_s: Int64) raises -> Bool:
+        # No manifest yet: say so (the relay already does), instead of the "identity" error validate() would give.
+        if self.wire_id == "":
+            raise Error("TRANSFER:manifest_required")
         chunk.validate()
         if self.completed:
             if chunk.transfer_id != self.wire_id or chunk.index >= UInt64(len(self.completed_chunk_tags)) or self.completed_chunk_tags[Int(chunk.index)] != encrypted_chunk_tag(chunk):
@@ -291,9 +294,12 @@ struct TransferSession(Movable):
         return self.next_offset
 
     def finalize(mut self, key: crypto.CryptoKey, now_s: Int64) raises -> List[UInt8]:
-        self.manifest.validate(now_s, self.manifest.recipient_digest, self.max_bytes)
+        # A completed session returns its result even after the manifest expired: the retry must not lose it.
         if self.completed:
             return self.result.copy()
+        if self.wire_id == "":
+            raise Error("TRANSFER:manifest_required")
+        self.manifest.validate(now_s, self.manifest.recipient_digest, self.max_bytes)
         if self.next_offset != Int(self.manifest.total_plaintext_len):
             raise Error("TRANSFER:incomplete")
         var plaintext = List[UInt8](unsafe_uninit_length=self.next_offset)
