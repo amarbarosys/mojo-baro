@@ -569,7 +569,59 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
     var cert_w = 1
     for l in range(CERT_LAYER):
         cert_w += (7 if is_attn(l) else 10) + 4
-    return WindowBufs(cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir))
+    var steer_path = getenv("BARO_STEER", "")
+    var steer_on = steer_path != ""
+    # BARO_STEER_SERVE=1: allocate the buffer so serve requests can carry steer_file / steer_bank (steer_on is then set per request)
+    var sv_d = ctx.enqueue_create_buffer[f32](N_LAYERS * H if (steer_on or getenv("BARO_STEER_SERVE", "0") == "1") else 1)
+    if steer_on:
+        var sv_b = open(steer_path, "r").read_bytes()
+        if len(sv_b) != N_LAYERS * H * 4:
+            raise Error("BARO_STEER: wrong file size, want f32[" + String(N_LAYERS) + " * " + String(H) + "]")
+        var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H)
+        for j in range(len(sv_b)):
+            sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()[j] = sv_b[j]
+        ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
+        ctx.synchronize()
+    return WindowBufs(sv_d=sv_d.copy(), steer_on=steer_on, cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir))
+
+
+def load_steer_vec(ctx: DeviceContext, sv_d: DeviceBuffer[f32], path: String, layer: Int) raises:
+    """sv_d = f32[N_LAYERS * H] from path (layer < 0), or zeros with row `layer` = f32[H] from path."""
+    var b = open(path, "r").read_bytes()
+    if len(b) != (N_LAYERS * H if layer < 0 else H) * 4:
+        raise Error("steer file " + path + ": wrong size " + String(len(b)))
+    if layer >= N_LAYERS:
+        raise Error("steer_layer out of range")
+    var h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H)
+    var dst = h.unsafe_ptr().unsafe_bitcast[UInt8]()
+    for j in range(N_LAYERS * H * 4):
+        dst[j] = 0
+    var o = 0 if layer < 0 else layer * H * 4
+    for j in range(len(b)):
+        dst[o + j] = b[j]
+    ctx.enqueue_copy(dst_buf=sv_d, src_buf=h)
+    ctx.synchronize()
+
+
+def load_steer_row(ctx: DeviceContext, sv_d: DeviceBuffer[f32], path: String, layer: Int, row: Int, scale: Float32) raises:
+    """sv_d = zeros with row `layer` = scale * (row `row` of the f32[*, H] bank at path)."""
+    if layer < 0 or layer >= N_LAYERS or row < 0:
+        raise Error("steer_layer / steer_row out of range")
+    var f = open(path, "r")
+    _ = f.seek(row * H * 4)
+    var b = f.read_bytes(H * 4)
+    if len(b) != H * 4:
+        raise Error("steer_bank " + path + ": row " + String(row) + " past the end")
+    var h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H)
+    var hb = h.unsafe_ptr().unsafe_bitcast[UInt8]()
+    for j in range(N_LAYERS * H * 4):
+        hb[j] = 0
+    for j in range(H * 4):  # copy by index: a pointer taken from `b` would not keep it alive past its last named use
+        hb[layer * H * 4 + j] = b[j]
+    for j in range(H):
+        h[layer * H + j] = h[layer * H + j] * scale
+    ctx.enqueue_copy(dst_buf=sv_d, src_buf=h)
+    ctx.synchronize()
 
 
 def sequence_bufs(ctx: DeviceContext, b: WindowBufs, seq: Int, tmax: Int, share: Bool = False) raises -> WindowBufs:

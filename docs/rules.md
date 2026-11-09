@@ -42,3 +42,12 @@
 - A Rust lane added three env knobs without template rows and was merged before the full preflight ran, so
   settings-check went red on main (2026-11-08, fixed 66df7b5) -> the full `bench/preflight.sh` runs on the lane tree
   before the merge, never only after it.
+- A kernel gained `sv, sv_on` (lane ablate) and three benches kept the old arity ("Wrong number of arguments to enqueue"); a struct field rename (`Chain.live`) left a test reading the old name -> a signature or field change greps every caller (`enqueue_function[<kernel>]`, `\.old\b`) in kernels serve tools bench, in the same commit.
+- `tools/kernel-census.mojo` did not scan `serve/window.mojo`, so a kernel launched only there read as an orphan -> a new launch-site file joins the census caller list in the commit that adds it.
+- Syncing vendored uregex v0.3.3 removed `to_codepoints`, which `serve/tokenizer.mojo` imports (5 bench builds broke); a lane later took main's `uregex/` without the tokenizer half of the same commit -> before a vendor sync, grep every symbol the repo imports from it in the new files; take a main sync commit whole (`git show --stat`), never one directory.
+- `git worktree remove --force` deleted an ignored, uncommitted `exchange/lane-*-report.md` -> before removing a worktree, `git ls-files -o -i --exclude-standard <wt>/exchange` is empty or every file is `git add -f`'d.
+- Deleting `.work/e11b-qwythos-pack` broke the default BARO_PACK, which a symlink with another name pointed into -> before deleting a dir, list every symlink that resolves into it and read `docs/ARTIFACTS.md`.
+- Editing a bash script while a job ran it gave `unexpected EOF` (bash reads by byte offset), three times -> never edit a script a queued or running job will execute; copy it or wait.
+- A `grep` miss under `set -euo pipefail` killed scripts three times -> `|| true` on every grep that may miss.
+- The default Mojo build fuses `a*b + c`, so a q4_0 numpy-oracle port differed in 36 nibbles -> oracle-parity builds use `--fp-mode contract=off`.
+- Calling `tools/bake.sh` by hand dropped `baro.kernel.model` and verify took the wrong layout -> rebake through `tools/baro-rebake.sh`, which carries the old file's keys.

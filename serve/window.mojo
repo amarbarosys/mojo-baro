@@ -46,6 +46,7 @@ comptime rmsc2_k = amar_rmsnorm_cast2[type_of(xm_layout), type_of(h_layout), typ
 from dattn import dattn_nsplit
 from mega import DATT_NLD
 from cert_hook import CertHook
+from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
 from turbo_rows import amar_turbo_rows
 from std.sys import get_defined_int
@@ -639,6 +640,8 @@ def prefill_forward(
 
 @fieldwise_init
 struct WindowBufs(Copyable, Movable):
+    var sv_d: DeviceBuffer[f32]  # BARO_STEER: f32[N_LAYERS * H], row L is added to X after layer L (steer_on)
+    var steer_on: Bool
     var cert: CertHook
     var wbuf: DeviceBuffer[DType.uint8]
     var off: List[Int]
@@ -1429,6 +1432,8 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         var att_i = 0
         var plain_head = cfg.sample.embed == 0 and cfg.sample.hidden == 0 and cfg.sample.logits_topk <= 0 and cfg.sample.temperature <= 0 and cfg.sample.presence_penalty == 0 and cfg.sample.frequency_penalty == 0 and cfg.sample.top_logprobs <= 0 and not st.grammar.__bool__()
         var use_mega = cfg.mega and m == 1 and not win_spec and st.pos + 1 >= cfg.n_prompt
+        comptime if IS_MOE:
+            use_mega = use_mega and not b.steer_on  # the MoE persistent kernel has no steering epilogue
         if graft_layer >= 0 and use_mega:
             raise Error("graft: the megakernel has no layer boundary, run the graft step with mega off")
         var use_mega_win = cfg.mega_win and win_spec and m == MEGA_MR
@@ -1466,7 +1471,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         TileTensor(b.p_ffn_d, pf_sm), TileTensor(b.p_ffn2_d, pf_sm), TileTensor(b.fgb_d, ffnm_layout),
                         TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
                         Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
-                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), grid_dim=MEGA_G, block_dim=ROW_THREADS,
+                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), b.sv_d.unsafe_ptr(), Int32(1 if b.steer_on else 0), grid_dim=MEGA_G, block_dim=ROW_THREADS,
                     )
                 elif use_mega and cfg.pack_q4:
                     ctx.enqueue_function[mega_token_q4_k](
@@ -1481,7 +1486,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         TileTensor(b.p_ffn_d, pf_sm), TileTensor(b.p_ffn2_d, pf_sm), TileTensor(b.fgb_d, ffnm_layout),
                         TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
                         Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
-                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), grid_dim=MEGA_G, block_dim=ROW_THREADS,
+                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), b.sv_d.unsafe_ptr(), Int32(1 if b.steer_on else 0), grid_dim=MEGA_G, block_dim=ROW_THREADS,
                     )
                 elif use_mega:
                     ctx.enqueue_function[mega_token_k](
@@ -1496,7 +1501,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         TileTensor(b.p_ffn_d, pf_sm), TileTensor(b.p_ffn2_d, pf_sm), TileTensor(b.fgb_d, ffnm_layout),
                         TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
                         Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
-                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), grid_dim=MEGA_G, block_dim=ROW_THREADS,
+                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(1 if cfg.dump else 0), Int32(1 if plain_head else 0), Int32(cfg.att_split), b.sv_d.unsafe_ptr(), Int32(1 if b.steer_on else 0), grid_dim=MEGA_G, block_dim=ROW_THREADS,
                     )
                 elif cfg.pack_q4:
                     ctx.enqueue_function[mega_win_q4_k](
@@ -1511,7 +1516,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         TileTensor(b.p_ffn_d, pf_sm), TileTensor(b.p_ffn2_d, pf_sm), TileTensor(b.fgb_d, ffnm_layout),
                         TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
                         Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
-                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(m), Int32(0), Int32(0), Int32(cfg.att_split), grid_dim=MEGA_G_WIN, block_dim=ROW_THREADS,
+                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(m), Int32(0), Int32(0), Int32(cfg.att_split), b.sv_d.unsafe_ptr(), Int32(1 if b.steer_on else 0), grid_dim=MEGA_G_WIN, block_dim=ROW_THREADS,
                     )
                 else:
                     ctx.enqueue_function[mega_win_k](
@@ -1526,7 +1531,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         TileTensor(b.p_ffn_d, pf_sm), TileTensor(b.p_ffn2_d, pf_sm), TileTensor(b.fgb_d, ffnm_layout),
                         TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
                         Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
-                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(m), Int32(0), Int32(0), Int32(cfg.att_split), grid_dim=MEGA_G_WIN, block_dim=ROW_THREADS,
+                        Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(m), Int32(0), Int32(0), Int32(cfg.att_split), b.sv_d.unsafe_ptr(), Int32(1 if b.steer_on else 0), grid_dim=MEGA_G_WIN, block_dim=ROW_THREADS,
                     )
         var window_m = m
         var window_pos = st.pos
@@ -1987,6 +1992,9 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var nw = perf_counter_ns()
                     st.fc[5] += Int(nw - st.tq)
                     st.tq = nw
+                if b.steer_on:
+                    ctx.enqueue_function[amar_rows_add_vec](Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.x_d.unsafe_ptr())),
+                        Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.sv_d.unsafe_ptr()) + layer * H * 4), Int32(m * H), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
                 w += 4
                 if is_attn(layer):
                     moe_w += 16

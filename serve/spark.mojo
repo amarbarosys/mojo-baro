@@ -1,19 +1,20 @@
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
-from std.math import log
+from std.math import log, exp
 from std.os import getenv, setenv
 from std.sys import has_accelerator, get_defined_int
 from std.time import perf_counter_ns
 from max.algorithm import parallelize
-from max.gpu.host import DeviceContext, DeviceBuffer
+from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from attn import KVQ, KVT, KVPAGE, KVPAD
-from elementwise import amar_rmsnorm_cast, amar_tok_copy, amar_rmsnorm
+from slens_kernels import amar_rope_micro, amar_attn_micro, amar_micro_init
+from elementwise import amar_rmsnorm_cast, amar_rmsnorm_cast_steer, amar_scale_one, amar_tok_copy, amar_rmsnorm
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
-from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, parse_schema_field, parse_reasoning_field
+from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
@@ -34,6 +35,59 @@ from profile import (
     ACTIVATION_GELU, TMAX, ROPE_FREQS,
 )
 from gguf_reader import GGUFModel
+
+
+def ablate_project(ctx: DeviceContext, x_d: DeviceBuffer[f32], h: HostBuffer[f32], mut prev: List[Float32], lam: Float32, v: Pointer[Float32, _]) raises:
+    """Applies dW = -lam v v^T W to the output y just added to X; prev becomes the new X."""
+    ctx.enqueue_copy(dst_buf=h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+    ctx.synchronize()
+    var p = h.unsafe_ptr()
+    var d: Float32 = 0
+    for j in range(H):
+        d += v[j] * (p[j] - prev[j])
+    for j in range(H):
+        p[j] -= lam * v[j] * d
+        prev[j] = p[j]
+    ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False), src_buf=h)
+    ctx.synchronize()
+
+
+def load_steer(ctx: DeviceContext, sv_d: DeviceBuffer[f32], sv_h: HostBuffer[f32], path: String, layer: Int) raises:
+    """sv_d = f32[N_LAYERS * H] from path (layer < 0), or zeros with row `layer` = f32[H] from path."""
+    var b = open(path, "r").read_bytes()
+    if len(b) != (N_LAYERS * H if layer < 0 else H) * 4:
+        raise Error("steer file " + path + ": wrong size " + String(len(b)))
+    if layer >= N_LAYERS:
+        raise Error("steer_layer out of range")
+    var dst = sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()
+    for j in range(N_LAYERS * H * 4):
+        dst[j] = 0
+    var o = 0 if layer < 0 else layer * H * 4
+    for j in range(len(b)):
+        dst[o + j] = b[j]
+    ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
+    ctx.synchronize()
+
+
+def load_steer_row(ctx: DeviceContext, sv_d: DeviceBuffer[f32], sv_h: HostBuffer[f32], path: String, layer: Int, row: Int, scale: Float32) raises:
+    """sv_d = zeros with row `layer` = scale * (row `row` of the f32[*, H] bank at path)."""
+    if layer < 0 or layer >= N_LAYERS or row < 0:
+        raise Error("steer_layer / steer_row out of range")
+    var f = open(path, "r")
+    _ = f.seek(row * H * 4)
+    var b = f.read_bytes(H * 4)
+    if len(b) != H * 4:
+        raise Error("steer_bank " + path + ": row " + String(row) + " past the end")
+    var hb = sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()
+    for j in range(N_LAYERS * H * 4):
+        hb[j] = 0
+    for j in range(H * 4):  # copy by index: a pointer taken from `b` would not keep it alive past its last named use
+        hb[layer * H * 4 + j] = b[j]
+    var dst = sv_h.unsafe_ptr()
+    for j in range(H):
+        dst[layer * H + j] = dst[layer * H + j] * scale
+    ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
+    ctx.synchronize()
 
 
 comptime f32 = DType.float32
@@ -110,6 +164,8 @@ comptime s_out = row_major[VOCAB, H // 32]()
 # Needs -D WMMA_TB=1 -D WMMA_C_F16=0 (B as stored [N, K], f32 C). BARO_PREFILL_ROWS=0 keeps token-by-token prefill.
 comptime PT = 128
 comptime px_l = row_major[PT, H]()
+comptime PTS = 1024  # rows of the steer lens arena (B micro-sequences of T tokens)
+comptime px2_l = row_major[PTS, H]()
 comptime pq_l = row_major[PT * NQH, HD]()
 comptime pkv_l = row_major[PT * NKVH, HD]()
 comptime pg_l = row_major[PT * NQH]()
@@ -118,6 +174,10 @@ comptime PF_N = max(QKV, max(FFN, H))
 comptime PF_WS = max(QKV * H, max(FFN * H, H * QDIM))
 comptime k_emb_p = amar_embed_lookup_f32[type_of(emb_l), type_of(px_l), type_of(toks_l)]
 comptime k_rms_p = amar_rmsnorm_cast[type_of(px_l), type_of(h_l), type_of(px_l), ADT]
+comptime sv_l = row_major[N_LAYERS * H]()
+comptime k_rms_s = amar_rmsnorm_cast[type_of(px2_l), type_of(h_l), type_of(px2_l), ADT]
+comptime k_emb_s = amar_embed_lookup_f32[type_of(emb_l), type_of(px2_l), type_of(toks_l)]
+comptime k_rms_p_steer = amar_rmsnorm_cast_steer[type_of(px_l), type_of(h_l), type_of(px_l), type_of(sv_l), ADT]
 comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_rope_swa_p = amar_rope_plain[NROT_SWA, type_of(pq_l), NEOX=ROPE_NEOX]
 comptime k_kv_full_p = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
@@ -126,6 +186,7 @@ comptime k_att_p = amar_attn_decode_swa_gated[type_of(pq_l), type_of(cache_l), t
 
 comptime k_emb = amar_embed_lookup_f32[type_of(emb_l), type_of(x_l), type_of(toks_l)]
 comptime k_rms = amar_rmsnorm_cast[type_of(x_l), type_of(h_l), type_of(xb_l), ADT]
+comptime k_rms_steer = amar_rmsnorm_cast_steer[type_of(x_l), type_of(h_l), type_of(xb_l), type_of(sv_l), ADT]
 comptime k_rms_f32 = amar_rmsnorm[type_of(x_l), type_of(h_l), type_of(hf_l)]
 comptime k_bias = amar_bias_add[type_of(qkv1_l), type_of(qkv1_l)]
 comptime k_rope_full = amar_rope_plain[NROT_FULL, type_of(q_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
@@ -326,7 +387,7 @@ def gateup[AL: TensorLayout, BL: TensorLayout](
     return True
 
 
-def pf_linear[N: Int, K: Int](
+def pf_linear[N: Int, K: Int, M: Int = PT](
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], e: Int, a: Int, T: Int, c: Int, x16: Int, wsc: Int,
 ) raises:
     """c[PT, N] (f32) = rows a[T, K] (ADT) times pack matrix e^T: cast rows to f16, dequantise e into the f16 scratch, WMMA GEMM."""
@@ -354,16 +415,16 @@ def pf_linear[N: Int, K: Int](
                 ctx.enqueue_function[pf_dequant_kq[GT_Q6K]](wp, o, Int32(rows), Int32(K), grid_dim=ceildiv(rows * K // 16, 256), block_dim=256)
             else:
                 raise Error("prefill: unsupported K-quant " + String(t) + " at index entry " + String(e))
-    comptime B128 = ceildiv(N, 128) * ceildiv(PT, 128)
+    comptime B128 = ceildiv(N, 128) * ceildiv(M, 128)
     comptime WM = 4 if B128 >= 64 else 2
     comptime WN = 4 if 64 <= B128 < 512 else 2
     comptime TN = 4 if B128 >= 512 else 2
     comptime assert N % (WN * TN * 16) == 0, "prefill GEMM: N must be a multiple of the WMMA tile (a narrow output takes the GEMV)"
-    var A = TileTensor(DeviceBuffer[f16](ctx, Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16), PT * K, owning=False), row_major[PT, K]())
+    var A = TileTensor(DeviceBuffer[f16](ctx, Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16), M * K, owning=False), row_major[M, K]())
     var Bm = TileTensor(DeviceBuffer[f16](ctx, ws, N * K, owning=False), row_major[N, K]())
-    var C = TileTensor(DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=c), PT * N, owning=False), row_major[PT, N]())
+    var C = TileTensor(DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=c), M * N, owning=False), row_major[M, N]())
     ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN, TB_=1, CF16=0]](
-        A, Bm, C, Int32(PT), Int32(N), Int32(K), grid_dim=(ceildiv(N, WN * TN * 16), ceildiv(PT, WM * 2 * 16)), block_dim=WM * WN * 32)
+        A, Bm, C, Int32(M), Int32(N), Int32(K), grid_dim=(ceildiv(N, WN * TN * 16), ceildiv(M, WM * 2 * 16)), block_dim=WM * WN * 32)
 
 
 comptime P = Pointer[Float32, MutAnyOrigin]
@@ -390,6 +451,7 @@ def prefill_rows(
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
     Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], Kc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin],
     Vc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin], tab: Int, n: Int, arena: DeviceBuffer[DType.uint8],
+    steer: Bool, SV: TileTensor[f32, type_of(sv_l), MutAnyOrigin],
 ) raises:
     """Rows 0..n-1 of the prompt through every layer, PT rows at a time; leaves their K/V in the cache (decode then starts at n)."""
     comptime A = 4 if ADT == f32 else 2
@@ -420,7 +482,10 @@ def prefill_rows(
         for i in range(N_LAYERS):
             var e = 1 + LSTRIDE * i
             var swa = (i % SWA_PERIOD) != SWA_FULL_PHASE
-            ctx.enqueue_function[k_rms_p](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=T, block_dim=256)
+            if steer and i > 0:
+                ctx.enqueue_function[k_rms_p_steer](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, SV, Int32((i - 1) * H), grid_dim=T, block_dim=256)
+            else:
+                ctx.enqueue_function[k_rms_p](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=T, block_dim=256)
             pf_linear[QKV, H](ctx, wbuf, off, kq, e + 1, xbp, T, tmp, x16, wsc)
             var bias = P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[e + OFF_QKV_BIAS]) if QKV_BIAS else P(unsafe_from_address=tmp)
             ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
@@ -445,6 +510,286 @@ def prefill_rows(
             pf_linear[H, FFN](ctx, wbuf, off, kq, e + OFF_DOWN, xbp, T, tmp, x16, wsc)
             ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(T * H), grid_dim=ceildiv(T * H, 256), block_dim=256)
         c0 += T
+
+
+def slens_pass[MG: Int](
+    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
+    Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], arena: DeviceBuffer[DType.uint8], R: Int, T: Int, l_start: Int, cap_layer: Int, cap_addr: Int,
+) raises:
+    """Layers l_start.. on R = B * T rows of the arena (B micro-sequences of T tokens, no KV cache). l_start == 0 embeds Toks[0:R]
+    first. cap_layer >= 0 copies the first T rows after that layer to cap_addr (the base residual a steer is added to)."""
+    comptime if HAS_GATE or SWA_WIN > 0:
+        raise Error("slens: needs a plain dense profile (no gate, no sliding window)")
+    comptime A = 4 if ADT == f32 else 2
+    var b = Int(arena.unsafe_ptr())
+    var xp = b
+    var xbp = xp + PTS * H * 4
+    var tmp = xbp + PTS * PF_K * A
+    var qp = tmp + PTS * PF_N * 4
+    var kp = qp + PTS * QDIM * 4
+    var vp = kp + PTS * KVDIM * 4
+    var gf = vp + PTS * KVDIM * 4 + PTS * NQH * 4
+    var x16 = gf + PTS * FFN * 4
+    var wsc = x16 + PTS * PF_K * 2
+    var Xp = pf_t32(ctx, xp, px2_l)
+    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PTS * H, owning=False), px2_l)
+    var ffp = rope_ff(wbuf, off)
+    var aop = Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp)
+    if l_start == 0:
+        ctx.enqueue_function[k_emb_s](Emb, Xp, Toks, Int32(0), Int32(H), grid_dim=(ceildiv(H, 256), R), block_dim=256)
+    for i in range(l_start, N_LAYERS):
+        var e = 1 + LSTRIDE * i
+        ctx.enqueue_function[k_rms_s](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=R, block_dim=256)
+        pf_linear[QKV, H, MG](ctx, wbuf, off, kq, e + 1, xbp, R, tmp, x16, wsc)
+        var bias = P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[e + OFF_QKV_BIAS]) if QKV_BIAS else P(unsafe_from_address=tmp)
+        ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
+            P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(R), grid_dim=ceildiv(R * QKV, 256), block_dim=256)
+        ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=qp), Int32(T), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, R), block_dim=NROT_FULL // 2)
+        ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=kp), Int32(T), Int32(NKVH), BASE_FULL, ffp, grid_dim=(NKVH, R), block_dim=NROT_FULL // 2)
+        ctx.enqueue_function[amar_attn_micro[HD, NQH, NKVH, ADT]](P(unsafe_from_address=qp), P(unsafe_from_address=kp), P(unsafe_from_address=vp), aop,
+            Int32(T), ATTN_SCALE, grid_dim=(NQH, R), block_dim=HD)
+        pf_linear[H, QDIM, MG](ctx, wbuf, off, kq, e + OFF_O, xbp, R, tmp, x16, wsc)
+        ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
+        ctx.enqueue_function[k_rms_s](Xp, wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=R, block_dim=256)
+        pf_linear[FFN, H, MG](ctx, wbuf, off, kq, e + OFF_FFN_GATE, xbp, R, gf, x16, wsc)
+        pf_linear[FFN, H, MG](ctx, wbuf, off, kq, e + OFF_FFN_UP, xbp, R, tmp, x16, wsc)
+        ctx.enqueue_function[pf_act_mul[ACTIVATION_GELU, ADT]](P(unsafe_from_address=gf), P(unsafe_from_address=tmp),
+            Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), Int32(R * FFN), grid_dim=ceildiv(R * FFN, 256), block_dim=256)
+        pf_linear[H, FFN, MG](ctx, wbuf, off, kq, e + OFF_DOWN, xbp, R, tmp, x16, wsc)
+        ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
+        if i == cap_layer:
+            ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=cap_addr), T * H, owning=False), src_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=xp), T * H, owning=False))
+
+
+def slens_head(
+    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], arena: DeviceBuffer[DType.uint8], lg: DeviceBuffer[f32], lg_h: HostBuffer[f32], B: Int, T: Int,
+) raises:
+    """Logits of the last row of each of B micro-sequences (final norm, head GEMV per row) into lg_h [B, VOCAB]."""
+    comptime A = 4 if ADT == f32 else 2
+    var b = Int(arena.unsafe_ptr())
+    var xp = b
+    var xbp = xp + PTS * H * 4
+    var tmp = xbp + PTS * PF_K * A
+    for u in range(B):
+        ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=tmp + u * H * 4), H, owning=False),
+            src_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=xp + (u * T + T - 1) * H * 4), H, owning=False))
+    var Xl = pf_t32(ctx, tmp, px2_l)
+    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PTS * H, owning=False), px2_l)
+    ctx.enqueue_function[k_rms_s](Xl, wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=B, block_dim=256)
+    for u in range(B):
+        gemv[0, S=HEAD_S](ctx, pf_tadt(ctx, xbp + u * H * A, xb_l), wbuf, off, kq, 2 + LSTRIDE * N_LAYERS, VOCAB, H, q_out, s_out,
+            pf_t32(ctx, Int(lg.unsafe_ptr()) + u * VOCAB * 4, v1_l), pf_tadt(ctx, tmp + PTS * PF_N * 4 - 4096, dummy_l))
+    ctx.enqueue_copy(dst_buf=lg_h, src_buf=lg)
+    ctx.synchronize()
+
+
+def slens_acc_row(p: Pointer[Float32, MutAnyOrigin], base_lsm: Pointer[Float32, MutAnyOrigin], base_p: Pointer[Float32, MutAnyOrigin], acc: Pointer[Float32, MutAnyOrigin]) -> Float64:
+    """acc += log_softmax(row) - base_lsm; returns the KL(base || row) term sum p_base (lsm_base - lsm_row)."""
+    var m = p[0]
+    for j in range(VOCAB):
+        m = max(m, p[j])
+    var z: Float64 = 0
+    for j in range(VOCAB):
+        z += Float64(exp(p[j] - m))
+    var lse = m + Float32(log(z))
+    var kc: Float64 = 0
+    for j in range(VOCAB):
+        var dl = p[j] - lse - base_lsm[j]
+        acc[j] += dl
+        kc -= Float64(base_p[j]) * Float64(dl)
+    return kc
+
+
+def slens_emit(acc: Pointer[Float32, MutAnyOrigin], inv: Float32, kl: Float64, k: Int, id: Int, unit: Int):
+    """Print the k tokens whose mean log-prob change rose most (up) and fell most (dn) for one unit."""
+    var uv = List[Float32](length=k, fill=-1e30)
+    var ui = List[Int](length=k, fill=-1)
+    var dv = List[Float32](length=k, fill=-1e30)
+    var di = List[Int](length=k, fill=-1)
+    for j in range(VOCAB):
+        var d = acc[j] * inv
+        for sgn in range(2):
+            var x = d if sgn == 0 else -d
+            if x <= (uv[k - 1] if sgn == 0 else dv[k - 1]):
+                continue
+            var q = k - 1
+            while q > 0 and (uv[q - 1] if sgn == 0 else dv[q - 1]) < x:
+                if sgn == 0:
+                    uv[q] = uv[q - 1]
+                    ui[q] = ui[q - 1]
+                else:
+                    dv[q] = dv[q - 1]
+                    di[q] = di[q - 1]
+                q -= 1
+            if sgn == 0:
+                uv[q] = x
+                ui[q] = j
+            else:
+                dv[q] = x
+                di[q] = j
+    var out = String("{\"id\":") + String(id) + ",\"unit\":" + String(unit) + ",\"up\":["
+    for q in range(k):
+        out += ("," if q > 0 else "") + "[" + String(ui[q]) + "," + String(uv[q]) + "]"
+    out += "],\"dn\":["
+    for q in range(k):
+        out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
+    print(out + "],\"kl\":" + String(kl * Float64(inv)) + "}")
+
+
+def parse_ctxs(line: String, mut out: List[List[Int]]) -> Bool:
+    """\"prompts\":[[id,...],[id,...]] into out."""
+    var i = json_key(line, "prompts")
+    var b = line.as_bytes()
+    if i < 0 or i >= len(b) or b[i] != 91:
+        return False
+    i += 1
+    while True:
+        while i < len(b) and (b[i] == 32 or b[i] == 44):
+            i += 1
+        if i >= len(b):
+            return False
+        if b[i] == 93:
+            return True
+        if b[i] != 91:
+            return False
+        i += 1
+        var one = List[Int]()
+        while True:
+            while i < len(b) and (b[i] == 32 or b[i] == 44):
+                i += 1
+            if i >= len(b):
+                return False
+            if b[i] == 93:
+                i += 1
+                break
+            var v = 0
+            if not json_int(line, i, v) or v < 0:
+                return False
+            one.append(v)
+        out.append(one^)
+
+
+def slens_op(
+    ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
+    Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32],
+    line: String, id: Int,
+) raises:
+    """{"op":"slens","id":N,"layer":L,"bank":PATH,"row0":a,"rows":m,"scale":s,"k":K,"prompts":[[ids],..]}: for bank rows a..a+m-1
+    (steering vectors added after layer L at every position of each prompt) print one line per unit with the top-K up / down
+    tokens of the log-prob change at the last position, averaged over the prompts, and the mean KL(base || steered)."""
+    var layer = -1
+    var row0 = 0
+    var nrows = 0
+    var kk = 8
+    var scale: Float64 = 1.0
+    var bank = String("")
+    var ctxs = List[List[Int]]()
+    var i = json_key(line, "layer")
+    if i < 0 or not json_int(line, i, layer) or layer < 0 or layer >= N_LAYERS:
+        raise Error("slens: layer 0.." + String(N_LAYERS - 1))
+    i = json_key(line, "row0")
+    if i >= 0 and not json_int(line, i, row0):
+        raise Error("slens: row0")
+    i = json_key(line, "rows")
+    if i < 0 or not json_int(line, i, nrows) or nrows < 1:
+        raise Error("slens: rows >= 1")
+    i = json_key(line, "k")
+    if i >= 0 and not json_int(line, i, kk):
+        raise Error("slens: k")
+    if kk < 1 or kk > 64:
+        raise Error("slens: k 1..64")
+    i = json_key(line, "scale")
+    if i >= 0 and not json_float(line, i, scale):
+        raise Error("slens: scale")
+    i = json_key(line, "bank")
+    if i < 0 or not json_str(line, i, bank):
+        raise Error("slens: bank path")
+    if not parse_ctxs(line, ctxs) or len(ctxs) < 1:
+        raise Error("slens: prompts [[ids],..]")
+    var tmax = 0
+    for c in range(len(ctxs)):
+        if len(ctxs[c]) < 1:
+            raise Error("slens: empty prompt")
+        tmax = max(tmax, len(ctxs[c]))
+    if tmax > 96:
+        raise Error("slens: prompts up to 96 tokens")
+    var nb = min(nrows, min(PTS // tmax, 64))
+    var sar = ctx.enqueue_create_buffer[DType.uint8](slens_arena_bytes())
+    var lg = ctx.enqueue_create_buffer[f32](nb * VOCAB)
+    var lg_h = ctx.enqueue_create_host_buffer[f32](nb * VOCAB)
+    var bank_d = ctx.enqueue_create_buffer[f32](nb * H)
+    var bank_h = ctx.enqueue_create_host_buffer[f32](nb * H)
+    var base_lsm = List[List[Float32]]()
+    var base_p = List[List[Float32]]()
+    var xc = List[DeviceBuffer[f32]]()
+    var ids_h = ctx.enqueue_create_host_buffer[DType.int32](TMAX)
+    # base: every prompt from the embeddings, unsteered; keep the residual after `layer` and the base log-softmax
+    for c in range(len(ctxs)):
+        var T = len(ctxs[c])
+        for t in range(T):
+            toks_h[t] = Int32(ctxs[c][t])
+        ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
+        xc.append(ctx.enqueue_create_buffer[f32](T * H))
+        slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, T, T, 0, layer, Int(xc[c].unsafe_ptr()))
+        slens_head(ctx, wbuf, off, kq, sar, lg, lg_h, 1, T)
+        var p = lg_h.unsafe_ptr()
+        var m = p[0]
+        for j in range(VOCAB):
+            m = max(m, p[j])
+        var z: Float64 = 0
+        for j in range(VOCAB):
+            z += Float64(exp(p[j] - m))
+        var lse = m + Float32(log(z))
+        base_lsm.append(List[Float32](length=VOCAB, fill=0))
+        base_p.append(List[Float32](length=VOCAB, fill=0))
+        for j in range(VOCAB):
+            base_lsm[c][j] = p[j] - lse
+            base_p[c][j] = exp(base_lsm[c][j])
+    var acc = List[Float32](length=nb * VOCAB, fill=0)
+    var klv = List[Float64](length=nb, fill=0)
+    var u0 = 0
+    while u0 < nrows:
+        var B = min(nb, nrows - u0)
+        var f = open(bank, "r")
+        _ = f.seek((row0 + u0) * H * 4)
+        var bb = f.read_bytes(B * H * 4)
+        if len(bb) != B * H * 4:
+            raise Error("slens: bank " + bank + " ends before row " + String(row0 + u0 + B - 1))
+        for j in range(B * H * 4):
+            bank_h.unsafe_ptr().unsafe_bitcast[UInt8]()[j] = bb[j]
+        ctx.enqueue_copy(dst_buf=bank_d, src_buf=bank_h)
+        for j in range(nb * VOCAB):
+            acc[j] = 0
+        for u in range(nb):
+            klv[u] = 0
+        for c in range(len(ctxs)):
+            var T = len(ctxs[c])
+            var R = B * T
+            ctx.enqueue_function[amar_micro_init](P(unsafe_from_address=Int(sar.unsafe_ptr())), P(unsafe_from_address=Int(xc[c].unsafe_ptr())),
+                P(unsafe_from_address=Int(bank_d.unsafe_ptr())), Float32(scale), Int32(T), Int32(H), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
+            if R <= 128:
+                slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0)
+            else:
+                slens_pass[PTS](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0)
+            slens_head(ctx, wbuf, off, kq, sar, lg, lg_h, B, T)
+            var lgp = lg_h.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+            var accp = acc.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+            var klp = klv.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+            var bl = base_lsm[c].unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+            var bp = base_p[c].unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
+            def post(u: Int) {imm lgp, imm accp, imm klp, imm bl, imm bp}:
+                klp[u] += slens_acc_row(lgp + u * VOCAB, bl, bp, accp + u * VOCAB)
+            parallelize(post, B)
+        var inv = Float32(1.0) / Float32(len(ctxs))
+        for u in range(B):
+            slens_emit(acc.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]() + u * VOCAB, inv, klv[u], kk, id, u0 + u)
+        u0 += B
+    _ = (ids_h.unsafe_ptr(), len(xc))
+
+
+def slens_arena_bytes() -> Int:
+    comptime A = 4 if ADT == f32 else 2
+    return PTS * H * 4 + PTS * PF_K * A + PTS * PF_N * 4 + PTS * (QDIM + 2 * KVDIM + NQH + FFN) * 4 + PTS * PF_K * 2 + PF_WS * 2
 
 
 def pf_arena_bytes() -> Int:
@@ -544,6 +889,33 @@ def main() raises:
     # read from), one profile-agnostic capture path for the distribution test.
     # Off by default, no effect on any existing path.
     var dump_logits_path = getenv("BARO_DUMP_LOGITS", "")
+    var dump_layers_path = getenv("BARO_DUMP_LAYERS", "")
+    var dump_layers = dump_layers_path != ""
+    # BARO_ABLATE file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H].
+    var ablate_path = getenv("BARO_ABLATE", "")
+    var ablate = ablate_path != ""
+    var abl_b = List[UInt8]()
+    if ablate:
+        abl_b = open(ablate_path, "r").read_bytes()
+        if len(abl_b) != (2 * N_LAYERS + N_LAYERS * H) * 4:
+            raise Error("BARO_ABLATE: wrong file size")
+    var abl_lam = abl_b.unsafe_ptr().unsafe_bitcast[Float32]()
+    var abl_prev = List[Float32](length=H, fill=0.0)
+    # BARO_STEER file: f32[N_LAYERS * H], row L is added to X after layer L (llama.cpp --control-vector
+    # position). Fused into the next RMSNorm launch, so it adds no launch and no host sync.
+    var steer_path = getenv("BARO_STEER", "")
+    # BARO_STEER_SERVE=1: allocate the buffer so serve requests can carry "steer_file" (+ "steer_layer").
+    var steer = steer_path != "" or getenv("BARO_STEER_SERVE", "0") == "1"
+    var steer_now = steer_path != ""
+    var gain_l = List[Int]()  # per request: neuron gains L:N:k applied to the FFN activation before the down gemv
+    var gain_n = List[Int]()
+    var gain_k = List[Float32]()
+    var sv_d = ctx.enqueue_create_buffer[f32](N_LAYERS * H if steer else 1)
+    var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H if steer else 1)
+    if steer_now:
+        load_steer(ctx, sv_d, sv_h, steer_path, -1)
+    var SV = TileTensor(sv_d, sv_l)
+    var abl_h = ctx.enqueue_create_host_buffer[f32](H)
     var force = List[Int]()
     var force_path = getenv("BARO_FORCE", "")
     if force_path != "":
@@ -628,7 +1000,7 @@ def main() raises:
     var att_split = att_split_min < TMAX
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
     var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
-    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0"
+    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0" and not ablate
     var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes() if pf_on else 1)
     ctx.synchronize()
 
@@ -710,6 +1082,19 @@ def main() raises:
             var line_in = read_line(0)
             if not line_in:
                 break
+            var opk = json_key(line_in.value(), "op")
+            var opn = String("")
+            if opk >= 0 and json_str(line_in.value(), opk, opn) and opn == "slens":
+                var oid = 0
+                var oi = json_key(line_in.value(), "id")
+                if oi >= 0:
+                    _ = json_int(line_in.value(), oi, oid)
+                try:
+                    slens_op(ctx, wbuf, off, kq, Emb, Toks, toks_h, toks_d, line_in.value(), oid)
+                    print("{\"id\":" + String(oid) + ",\"done\":true}")
+                except e:
+                    print(err_line(oid, String(e)))
+                continue
             prompt = List[Int]()
             var req_n = 0
             var req_spec = False
@@ -731,6 +1116,60 @@ def main() raises:
                     if persistent_adapter:
                         persistent_adapter.value().forward_batch_in_place(semantic_input.values, semantic_input.positions)
                         print("semantic adapter: applied non-linear MLP (rank 256) in-place per-request")
+            steer_now = steer_path != ""
+            if perr == "" and steer:
+                var sf = String("")
+                var sk = json_key(line_in.value(), "steer_file")
+                var bank = String("")
+                var bk = json_key(line_in.value(), "steer_bank")
+                if bk >= 0 and json_str(line_in.value(), bk, bank):
+                    var bl = -1
+                    var br = -1
+                    var bs: Float64 = 1.0
+                    var k1 = json_key(line_in.value(), "steer_layer")
+                    var k2 = json_key(line_in.value(), "steer_row")
+                    var k3 = json_key(line_in.value(), "steer_scale")
+                    if k1 < 0 or k2 < 0 or not json_int(line_in.value(), k1, bl) or not json_int(line_in.value(), k2, br):
+                        perr = "steer_bank needs integer steer_layer and steer_row"
+                    elif k3 >= 0 and not json_float(line_in.value(), k3, bs):
+                        perr = "steer_scale must be a number"
+                    if perr == "":
+                        try:
+                            load_steer_row(ctx, sv_d, sv_h, bank, bl, br, Float32(bs))
+                            steer_now = True
+                        except e:
+                            perr = String(e)
+                elif sk >= 0 and json_str(line_in.value(), sk, sf):
+                    var sl = -1
+                    var sk2 = json_key(line_in.value(), "steer_layer")
+                    if sk2 >= 0 and not json_int(line_in.value(), sk2, sl):
+                        perr = "steer_layer must be an integer"
+                    if perr == "":
+                        try:
+                            load_steer(ctx, sv_d, sv_h, sf, sl)
+                            steer_now = True
+                        except e:
+                            perr = String(e)
+            gain_l = List[Int]()
+            gain_n = List[Int]()
+            gain_k = List[Float32]()
+            var gk = json_key(line_in.value(), "gain")
+            var gs = String("")
+            if perr == "" and gk >= 0 and json_str(line_in.value(), gk, gs):
+                comptime if ADT != f32:
+                    perr = "gain needs f32 activations (build without BARO_ACT_BF16)"
+                if not steer:
+                    perr = "gain needs BARO_STEER_SERVE=1"
+                try:
+                    for u in gs.split(","):
+                        var q = u.split(":")
+                        if len(q) != 3 or Int(q[0]) < 0 or Int(q[0]) >= N_LAYERS or Int(q[1]) < 0 or Int(q[1]) >= FFN:
+                            raise Error("gain wants L:N:k with L < " + String(N_LAYERS) + ", N < " + String(FFN))
+                        gain_l.append(Int(q[0]))
+                        gain_n.append(Int(q[1]))
+                        gain_k.append(Float32(Float64(q[2])))
+                except e:
+                    perr = String(e)
             if perr == "" and len(prompt) < 1:
                 perr = "empty prompt"
             if perr == "" and req_n < 1:
@@ -847,10 +1286,10 @@ def main() raises:
         ctx.synchronize()
         var t_pf_start = perf_counter_ns()
         var start = 0
-        if n_prompt > 3 and not semantic_input.active and pf_on:
+        if n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
             # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
-            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena)
+            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV)
             start = n_prompt - 2
         for pos in range(start, n_total - 1):
             if pos == n_prompt - 1:
@@ -873,9 +1312,17 @@ def main() raises:
 
 
                 var swa = (i % SWA_PERIOD) != SWA_FULL_PHASE
+                if ablate:
+                    ctx.enqueue_copy(dst_buf=abl_h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+                    ctx.synchronize()
+                    for j in range(H):
+                        abl_prev[j] = abl_h.unsafe_ptr()[j]
                 var AttnNorm = wf(ctx, wbuf, off[e], H, h_l)
                 var FfnNorm = wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l)
-                ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
+                if steer_now and i > 0:
+                    ctx.enqueue_function[k_rms_steer](X, AttnNorm, Xb, Int32(H), NORM_EPS, SV, Int32((i - 1) * H), grid_dim=1, block_dim=256)
+                else:
+                    ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 gemv[0, S=QKV_S](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy) # split-K: QKV is narrow
                 comptime if QKV_BIAS:
                     var QkvBias = wf(ctx, wbuf, off[e + OFF_QKV_BIAS], QKV, qkv1_l)
@@ -905,17 +1352,33 @@ def main() raises:
                 else:
                     ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
                 gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
+                if ablate:
+                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)
                 ctx.enqueue_function[k_rms](X, FfnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 if not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
                     gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
+                comptime if ADT == f32:
+                    for gi in range(len(gain_l)):
+                        if gain_l[gi] == i:
+                            ctx.enqueue_function[amar_scale_one](fgb_d.unsafe_ptr(), Int32(gain_n[gi]), gain_k[gi], grid_dim=1, block_dim=1)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
+                if ablate:
+                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)
+                if dump_layers and pos == n_prompt - 1:
+                    ctx.enqueue_copy(dst_buf=semantic_hidden_h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+                    ctx.synchronize()
+                    with open(dump_layers_path, "a") as f:
+                        f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
             if pos >= n_prompt - 1:
-                ctx.enqueue_function[k_rms](X, OutNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
+                if steer_now:
+                    ctx.enqueue_function[k_rms_steer](X, OutNorm, Xb, Int32(H), NORM_EPS, SV, Int32((N_LAYERS - 1) * H), grid_dim=1, block_dim=256)
+                else:
+                    ctx.enqueue_function[k_rms](X, OutNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 if semantic_dump_path != "":
                     var append_mode = getenv("BARO_SEMANTIC_DUMP_APPEND", "0") == "1"
                     if (append_mode and pos < n_prompt) or (not append_mode and pos == n_total - 2):

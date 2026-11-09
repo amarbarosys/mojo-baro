@@ -383,6 +383,7 @@ def step_latent_raw(
         TileTensor(b.ctr_d, ctr_layout), b.prof_d.unsafe_ptr(), b.dbg_d.unsafe_ptr(),
         Toks, Dtok0, Hnm0, b.hmax_d.unsafe_ptr(), b.hidx_d.unsafe_ptr(),
         Int32(st.ring), Int32(SLOTS), Int32(st.pos), Int32(1), Int32(0), Int32(1), Int32(cfg.att_split),
+        b.sv_d.unsafe_ptr(), Int32(0),
         grid_dim=MEGA_G, block_dim=ROW_THREADS,
     )
     st.ring = (st.ring + 1) % SLOTS

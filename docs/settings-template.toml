@@ -1328,3 +1328,35 @@ default = "64"
 doc = "Test-only: scale of the serve/src/main.rs stream accumulator test for a peak-RSS measurement."
 models = ["all"]
 group = "testing"
+
+[settings.BARO_ABLATE]
+kind = "env"
+type = "path"
+default = ""
+doc = "Ablation file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H]; host-side rank-1 output projection."
+models = ["all"]
+group = "research"
+
+[settings.BARO_DUMP_LAYERS]
+kind = "env"
+type = "path"
+default = ""
+doc = "Write every layer output at the last prompt position to this file."
+models = ["all"]
+group = "research"
+
+[settings.BARO_STEER]
+kind = "env"
+type = "path"
+default = ""
+doc = "Steering file: one f32 vector per layer added to the residual; disables speculative decoding."
+models = ["all"]
+group = "research"
+
+[settings.BARO_STEER_SERVE]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Allocate the steering buffer so serve requests can carry steer_file / steer_bank per request."
+models = ["all"]
+group = "research"

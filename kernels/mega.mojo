@@ -809,6 +809,7 @@ def ffn_phases[
     mut Ctr: TileTensor[u32, CtrL, MutAnyOrigin],
     M: Int,
     prof: MutPointer[Scalar[i64], MutAnyOrigin], pbase: Int,
+    sv: MutPointer[Scalar[f32], MutAnyOrigin], sv_on: Int32,
     kk: SIMD[i32, 8] = SIMD[i32, 8](0),
 ) -> Bool:
     comptime assert X.flat_rank == 2 and CurB.flat_rank == 2 and Gn.flat_rank == 1
@@ -902,8 +903,14 @@ def ffn_phases[
             if g + nblk < H // ROW_WAVES:
                 var t2 = kq_row2(FgB.ptr, Wdq.ptr.unsafe_bitcast[Scalar[u8]](), Int(kk[2]), row, row + nblk * ROW_WAVES, lane, FFN)
                 if lane == 0:
-                    X[0, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row]) + t2[0])
-                    X[0, row + nblk * ROW_WAVES] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row + nblk * ROW_WAVES]) + t2[1])
+                    # steering (sv_on): the vector for this layer is added right after the residual add, in the same order as the launch path
+                    var s0: Float32 = 0
+                    var s1: Float32 = 0
+                    if sv_on != 0:
+                        s0 = sv[unsafe_offset=row]
+                        s1 = sv[unsafe_offset=row + nblk * ROW_WAVES]
+                    X[0, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row]) + t2[0] + s0)
+                    X[0, row + nblk * ROW_WAVES] = rebind[X.ElementType](rebind[Scalar[f32]](X[0, row + nblk * ROW_WAVES]) + t2[1] + s1)
                 g += nblk
                 paired = True
         if not paired:
@@ -911,7 +918,10 @@ def ffn_phases[
             if lane == 0:
                 comptime for r in range(MR):
                     if r < M:
-                        X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r])
+                        var sx: Float32 = 0
+                        if sv_on != 0:
+                            sx = sv[unsafe_offset=row]
+                        X[r, row] = rebind[X.ElementType](rebind[Scalar[f32]](X[r, row]) + t[r] + sx)
         g += nblk
     return True
 
@@ -1356,6 +1366,7 @@ def mega_body[
     hmax: MutPointer[Scalar[f32], MutAnyOrigin],
     hidx: MutPointer[Scalar[i32], MutAnyOrigin],
     ring: Int32, slots: Int32, pos: Int32, m: Int32, dump: Int32, fold_head: Int32, att_split: Int32,
+    sv: MutPointer[Scalar[f32], MutAnyOrigin], sv_on: Int32,
 ):
     comptime assert off.flat_rank == 1 and Toks.flat_rank == 1 and Dtok.flat_rank == 1 and Hn.flat_rank == 2
     comptime if KQ:
@@ -1484,7 +1495,7 @@ def mega_body[
             wq[FFN, H, Q4](wbuf, f1), ws[FFN, H, Q4](wbuf, f1),
             wq[FFN, H, Q4](wbuf, f2), ws[FFN, H, Q4](wbuf, f2),
             wq[H, FFN, Q4](wbuf, f3), ws[H, FFN, Q4](wbuf, f3),
-            Pg_, Pu_, FgB_, Ctr_, M, prof, 16 * layer + 7, kf,
+            Pg_, Pu_, FgB_, Ctr_, M, prof, 16 * layer + 7, sv + layer * H, sv_on, kf,
         ):
             return
         w += 4
@@ -1636,8 +1647,9 @@ def amar_mega_token[
     hmax: MutPointer[Scalar[f32], MutAnyOrigin],
     hidx: MutPointer[Scalar[i32], MutAnyOrigin],
     ring: Int32, slots: Int32, pos: Int32, m: Int32, dump: Int32, fold_head: Int32, att_split: Int32,
+    sv: MutPointer[Scalar[f32], MutAnyOrigin], sv_on: Int32,
 ):
-    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT, KQ](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split)
+    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT, KQ](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split, sv, sv_on)
 
 
 def amar_mega_window[
@@ -1685,5 +1697,6 @@ def amar_mega_window[
     hmax: MutPointer[Scalar[f32], MutAnyOrigin],
     hidx: MutPointer[Scalar[i32], MutAnyOrigin],
     ring: Int32, slots: Int32, pos: Int32, m: Int32, dump: Int32, fold_head: Int32, att_split: Int32,
+    sv: MutPointer[Scalar[f32], MutAnyOrigin], sv_on: Int32,
 ):
-    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT, KQ](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split)
+    mega_body[MR, RELOAD, Q4, XL, CBL, ZL, RBL, QkvL, G32mL, ConvL, OmL, CsL, SsL, QfL, KvfL, QmL, GfL, PfL, FbL, OffL, CtrL, TkL, DkL, NL, NAT, KQ](wbuf, off, X, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, ConvState, SAll, Qfm, Kflat, Vflat, Q, Gate, Ao, kc, vc, tab, Pg, Pu, FgB, Ctr, prof, dbg, Toks, Dtok, Hn, hmax, hidx, ring, slots, pos, m, dump, fold_head, att_split, sv, sv_on)

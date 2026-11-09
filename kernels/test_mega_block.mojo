@@ -478,7 +478,7 @@ def run_case[MRT: Int, Q4: Bool](ctx: DeviceContext, mut wbuf: DeviceBuffer[u8],
                 wbuf.unsafe_ptr(), Off, XM_, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, CsM, SsM,
                 Qfm, Kflat, Vflat, Q, Gate, Ao, kcM.unsafe_ptr(), vcM.unsafe_ptr(), tab_d.unsafe_ptr(), Pg1, Pu1, FgB, Ctr, prof_d.unsafe_ptr(), dbg_d.unsafe_ptr(),
                 ToksM, DtokM, HnM, hmax_d.unsafe_ptr(), hidx_d.unsafe_ptr(),
-                Int32(ring), Int32(SLOTS), Int32(POS), Int32(M), Int32(0), Int32(1), Int32(ATT_SPLIT),
+                Int32(ring), Int32(SLOTS), Int32(POS), Int32(M), Int32(0), Int32(1), Int32(ATT_SPLIT), dbg_d.unsafe_ptr(), Int32(0),
                 grid_dim=MEGA_G, block_dim=ROW_THREADS,
             )
         else:
@@ -486,7 +486,7 @@ def run_case[MRT: Int, Q4: Bool](ctx: DeviceContext, mut wbuf: DeviceBuffer[u8],
                 wbuf.unsafe_ptr(), Off, XM_, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, CsM, SsM,
                 Qfm, Kflat, Vflat, Q, Gate, Ao, kcM.unsafe_ptr(), vcM.unsafe_ptr(), tab_d.unsafe_ptr(), Pg1, Pu1, FgB, Ctr, prof_d.unsafe_ptr(), dbg_d.unsafe_ptr(),
                 ToksM, DtokM, HnM, hmax_d.unsafe_ptr(), hidx_d.unsafe_ptr(),
-                Int32(ring), Int32(SLOTS), Int32(POS), Int32(M), Int32(0), Int32(2), Int32(ATT_SPLIT),
+                Int32(ring), Int32(SLOTS), Int32(POS), Int32(M), Int32(0), Int32(2), Int32(ATT_SPLIT), dbg_d.unsafe_ptr(), Int32(0),
                 grid_dim=MEGA_G_WIN, block_dim=ROW_THREADS,
             )
 
@@ -495,7 +495,7 @@ def run_case[MRT: Int, Q4: Bool](ctx: DeviceContext, mut wbuf: DeviceBuffer[u8],
             wbuf.unsafe_ptr(), Off, XM_, CurB, ResB, Qkvm, Zm, Araw, Braw, Eg, Beta, Conv, So, CsM, SsM,
             Qfm, Kflat, Vflat, Q, Gate, Ao, kcM.unsafe_ptr(), vcM.unsafe_ptr(), tab_d.unsafe_ptr(), Pg1, Pu1, FgB, Ctr, prof_d.unsafe_ptr(), dbg_d.unsafe_ptr(),
             ToksM, DtokM, HnM, hmax_d.unsafe_ptr(), hidx_d.unsafe_ptr(),
-            Int32(ring), Int32(SLOTS), Int32(POS), Int32(M), Int32(0), Int32(1 if MRT == 1 else 2), Int32(ATT_SPLIT),
+            Int32(ring), Int32(SLOTS), Int32(POS), Int32(M), Int32(0), Int32(1 if MRT == 1 else 2), Int32(ATT_SPLIT), dbg_d.unsafe_ptr(), Int32(0),
             grid_dim=grid, block_dim=ROW_THREADS,
         )
 
