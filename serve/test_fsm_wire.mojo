@@ -7,6 +7,8 @@ from std.testing import assert_equal
 from max.gpu.host import DeviceContext
 from prefix import Checkpoint
 from serve_proto import is_cancel_line, idle_cancel_note
+from grammar.matcher import Matcher
+from wire import reset_request_knobs
 from wire import grammar_word, tier_word, ready_words
 from wire import PATH_NONE, PATH_LAUNCH, PATH_MEGA, PATH_MEGA_WIN, PATH_SPEC, PATH_PAIR, PATH_SEQS, path_word, decide_path
 from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
@@ -169,6 +171,48 @@ def test_ready_and_capture_words() raises:
     assert_equal(dw.json(), String(',"fail":0,"captured":37'))
 
 
+def test_reset_request_knobs() raises:
+    # B-M2: bufs.steer_on / gain / imp_on and the grammar fields persisted from a request into the control lines
+    # and a3b / a3c pairs that `continue` before the parse block resets them.
+    var imp_on = True
+    var gain_l: List[Int] = [3]
+    var gain_n: List[Int] = [5]
+    var gain_k: List[Float32] = [2.0]
+    var steer_on = True
+    var grammar = Optional[Matcher](None)
+    var pending_think = True
+    var think_buf = List[UInt8]()
+    think_buf.append(60)
+    var grammar_stop = True
+    var masked = 9
+    var accepted = 8
+    var imp_scale: Float32 = 0.5
+    var imp_layer = 4
+    var imp_klim = 7
+    var imp_lo = 2
+    var spl_layer = 3
+    var spl_zero = True
+    var spl_n = 100
+    reset_request_knobs(imp_on, gain_l, gain_n, gain_k, steer_on, grammar, pending_think, think_buf, grammar_stop, masked, accepted, False, False, imp_scale, imp_layer, imp_klim, imp_lo, spl_layer, spl_zero, spl_n)
+    assert_equal(imp_on, False)  # boot value, not the previous request's
+    assert_equal(len(gain_l) + len(gain_n) + len(gain_k), 0)
+    assert_equal(steer_on, False)
+    assert_equal(grammar.__bool__(), False)
+    assert_equal(pending_think, False)
+    assert_equal(len(think_buf), 0)
+    assert_equal(grammar_stop, False)
+    assert_equal(masked + accepted, 0)
+    assert_equal(imp_scale, Float32(1.0))  # the sweep knobs and the splice are back to "off"
+    assert_equal(imp_layer + imp_klim, -2)
+    assert_equal(imp_lo, 0)
+    assert_equal(spl_layer, -1)
+    assert_equal(spl_zero, False)
+    assert_equal(spl_n, 0)
+    reset_request_knobs(imp_on, gain_l, gain_n, gain_k, steer_on, grammar, pending_think, think_buf, grammar_stop, masked, accepted, True, True, imp_scale, imp_layer, imp_klim, imp_lo, spl_layer, spl_zero, spl_n)
+    assert_equal(imp_on, True)  # boot implants and boot steer come back
+    assert_equal(steer_on, True)
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
@@ -180,4 +224,5 @@ def main() raises:
     test_decide_path()
     test_grammar_words()
     test_ready_and_capture_words()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words, ready and capture words")
+    test_reset_request_knobs()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words, ready and capture words, reset request knobs")

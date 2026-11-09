@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+from wire import reset_request_knobs, tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1969,7 +1969,7 @@ def main() raises:
                 line_in = read_line(0)
             if not line_in:
                 break
-
+            reset_request_knobs(bufs.imp_on, bufs.gain_l, bufs.gain_n, bufs.gain_k, bufs.steer_on, wst.grammar, wst.grammar_pending_think, wst.grammar_think_buf, wst.grammar_stop, wst.grammar_masked_draws, wst.grammar_accepted, steer_boot, imp_loaded, bufs.imp_scale, bufs.imp_layer, bufs.imp_klim, bufs.imp_lo, bufs.spl_layer, bufs.spl_zero, bufs.spl_n)
             var idle_cancel = is_cancel_line(line_in.value())
             if idle_cancel[0]:
                 print(idle_cancel_note(idle_cancel[1]))

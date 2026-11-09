@@ -4,6 +4,7 @@ No GPU, no MAX: serve/test_fsm_wire.mojo builds this module on the CPU. One word
 terminal state (docs/state-machines.md, decision 2); the engines call these, they do
 not spell the JSON by hand.
 """
+from grammar.matcher import Matcher
 from serve_proto import json_key, json_int
 
 
@@ -141,6 +142,36 @@ def grammar_word(has_grammar: Bool, pending_think: Bool, stopped: Bool) -> Strin
     if stopped:
         return "done"
     return "match"
+
+
+def reset_request_knobs(
+    mut imp_on: Bool, mut gain_l: List[Int], mut gain_n: List[Int], mut gain_k: List[Float32], mut steer_on: Bool,
+    mut grammar: Optional[Matcher], mut pending_think: Bool, mut think_buf: List[UInt8], mut grammar_stop: Bool,
+    mut masked_draws: Int, mut accepted: Int, steer_boot: Bool, imp_loaded: Bool,
+    mut imp_scale: Float32, mut imp_layer: Int, mut imp_klim: Int, mut imp_lo: Int,
+    mut spl_layer: Int, mut spl_zero: Bool, mut spl_n: Int,
+):
+    # B-M2 / B-M14: every per-request semantic input lives one request; boot input is restored. Called at the top
+    # of the request loop, before the first `continue`, so a3b / a3c pairs and control lines never run with the
+    # previous request's steer, gain, implants or grammar. The parse block still sets the request's own values.
+    imp_on = imp_loaded
+    gain_l = List[Int]()
+    gain_n = List[Int]()
+    gain_k = List[Float32]()
+    steer_on = steer_boot
+    grammar = None
+    pending_think = False
+    think_buf = List[UInt8]()
+    grammar_stop = False
+    masked_draws = 0
+    accepted = 0
+    imp_scale = 1.0  # neuron2b sweep knobs (implants_scale / _layer / _k / _lo) and the splice
+    imp_layer = -1
+    imp_klim = -1
+    imp_lo = 0
+    spl_layer = -1
+    spl_zero = False
+    spl_n = 0
 
 
 struct PathPlan(Copyable, Movable):
