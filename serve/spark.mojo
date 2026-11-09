@@ -167,6 +167,8 @@ comptime s_out = row_major[VOCAB, H // 32]()
 # Needs -D WMMA_TB=1 -D WMMA_C_F16=0 (B as stored [N, K], f32 C). BARO_PREFILL_ROWS=0 keeps token-by-token prefill.
 comptime PT = 128
 comptime px_l = row_major[PT, H]()
+comptime PTS = 1024  # rows of the steer lens arena (B micro-sequences of T tokens)
+comptime px2_l = row_major[PTS, H]()
 comptime pq_l = row_major[PT * NQH, HD]()
 comptime pkv_l = row_major[PT * NKVH, HD]()
 comptime pg_l = row_major[PT * NQH]()
@@ -176,6 +178,8 @@ comptime PF_WS = max(QKV * H, max(FFN * H, H * QDIM))
 comptime k_emb_p = amar_embed_lookup_f32[type_of(emb_l), type_of(px_l), type_of(toks_l)]
 comptime k_rms_p = amar_rmsnorm_cast[type_of(px_l), type_of(h_l), type_of(px_l), ADT]
 comptime sv_l = row_major[N_LAYERS * H]()
+comptime k_rms_s = amar_rmsnorm_cast[type_of(px2_l), type_of(h_l), type_of(px2_l), ADT]
+comptime k_emb_s = amar_embed_lookup_f32[type_of(emb_l), type_of(px2_l), type_of(toks_l)]
 comptime k_rms_p_steer = amar_rmsnorm_cast_steer[type_of(px_l), type_of(h_l), type_of(px_l), type_of(sv_l), ADT]
 comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
 comptime k_rope_swa_p = amar_rope_plain[NROT_SWA, type_of(pq_l), NEOX=ROPE_NEOX]
@@ -386,7 +390,7 @@ def gateup[AL: TensorLayout, BL: TensorLayout](
     return True
 
 
-def pf_linear[N: Int, K: Int](
+def pf_linear[N: Int, K: Int, M: Int = PT](
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], e: Int, a: Int, T: Int, c: Int, x16: Int, wsc: Int,
 ) raises:
     """c[PT, N] (f32) = rows a[T, K] (ADT) times pack matrix e^T: cast rows to f16, dequantise e into the f16 scratch, WMMA GEMM."""
@@ -414,16 +418,16 @@ def pf_linear[N: Int, K: Int](
                 ctx.enqueue_function[pf_dequant_kq[GT_Q6K]](wp, o, Int32(rows), Int32(K), grid_dim=ceildiv(rows * K // 16, 256), block_dim=256)
             else:
                 raise Error("prefill: unsupported K-quant " + String(t) + " at index entry " + String(e))
-    comptime B128 = ceildiv(N, 128) * ceildiv(PT, 128)
+    comptime B128 = ceildiv(N, 128) * ceildiv(M, 128)
     comptime WM = 4 if B128 >= 64 else 2
     comptime WN = 4 if 64 <= B128 < 512 else 2
     comptime TN = 4 if B128 >= 512 else 2
     comptime assert N % (WN * TN * 16) == 0, "prefill GEMM: N must be a multiple of the WMMA tile (a narrow output takes the GEMV)"
-    var A = TileTensor(DeviceBuffer[f16](ctx, Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16), PT * K, owning=False), row_major[PT, K]())
+    var A = TileTensor(DeviceBuffer[f16](ctx, Pointer[Float16, MutAnyOrigin](unsafe_from_address=x16), M * K, owning=False), row_major[M, K]())
     var Bm = TileTensor(DeviceBuffer[f16](ctx, ws, N * K, owning=False), row_major[N, K]())
-    var C = TileTensor(DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=c), PT * N, owning=False), row_major[PT, N]())
+    var C = TileTensor(DeviceBuffer[f32](ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=c), M * N, owning=False), row_major[M, N]())
     ctx.enqueue_function[amar_matmul_wmma_pipe[type_of(A).LayoutType, type_of(Bm).LayoutType, type_of(C).LayoutType, WM, WN, 2, TN, TB_=1, CF16=0]](
-        A, Bm, C, Int32(PT), Int32(N), Int32(K), grid_dim=(ceildiv(N, WN * TN * 16), ceildiv(PT, WM * 2 * 16)), block_dim=WM * WN * 32)
+        A, Bm, C, Int32(M), Int32(N), Int32(K), grid_dim=(ceildiv(N, WN * TN * 16), ceildiv(M, WM * 2 * 16)), block_dim=WM * WN * 32)
 
 
 comptime P = Pointer[Float32, MutAnyOrigin]
@@ -511,7 +515,7 @@ def prefill_rows(
         c0 += T
 
 
-def slens_pass(
+def slens_pass[MG: Int](
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
     Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], arena: DeviceBuffer[DType.uint8], R: Int, T: Int, l_start: Int, cap_layer: Int, cap_addr: Int,
 ) raises:
@@ -522,24 +526,24 @@ def slens_pass(
     comptime A = 4 if ADT == f32 else 2
     var b = Int(arena.unsafe_ptr())
     var xp = b
-    var xbp = xp + PT * H * 4
-    var tmp = xbp + PT * PF_K * A
-    var qp = tmp + PT * PF_N * 4
-    var kp = qp + PT * QDIM * 4
-    var vp = kp + PT * KVDIM * 4
-    var gf = vp + PT * KVDIM * 4 + PT * NQH * 4
-    var x16 = gf + PT * FFN * 4
-    var wsc = x16 + PT * PF_K * 2
-    var Xp = pf_t32(ctx, xp, px_l)
-    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PT * H, owning=False), px_l)
+    var xbp = xp + PTS * H * 4
+    var tmp = xbp + PTS * PF_K * A
+    var qp = tmp + PTS * PF_N * 4
+    var kp = qp + PTS * QDIM * 4
+    var vp = kp + PTS * KVDIM * 4
+    var gf = vp + PTS * KVDIM * 4 + PTS * NQH * 4
+    var x16 = gf + PTS * FFN * 4
+    var wsc = x16 + PTS * PF_K * 2
+    var Xp = pf_t32(ctx, xp, px2_l)
+    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PTS * H, owning=False), px2_l)
     var ffp = rope_ff(wbuf, off)
     var aop = Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp)
     if l_start == 0:
-        ctx.enqueue_function[k_emb_p](Emb, Xp, Toks, Int32(0), Int32(H), grid_dim=(ceildiv(H, 256), R), block_dim=256)
+        ctx.enqueue_function[k_emb_s](Emb, Xp, Toks, Int32(0), Int32(H), grid_dim=(ceildiv(H, 256), R), block_dim=256)
     for i in range(l_start, N_LAYERS):
         var e = 1 + LSTRIDE * i
-        ctx.enqueue_function[k_rms_p](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=R, block_dim=256)
-        pf_linear[QKV, H](ctx, wbuf, off, kq, e + 1, xbp, R, tmp, x16, wsc)
+        ctx.enqueue_function[k_rms_s](Xp, wf(ctx, wbuf, off[e], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=R, block_dim=256)
+        pf_linear[QKV, H, MG](ctx, wbuf, off, kq, e + 1, xbp, R, tmp, x16, wsc)
         var bias = P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[e + OFF_QKV_BIAS]) if QKV_BIAS else P(unsafe_from_address=tmp)
         ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
             P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(R), grid_dim=ceildiv(R * QKV, 256), block_dim=256)
@@ -547,14 +551,14 @@ def slens_pass(
         ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=kp), Int32(T), Int32(NKVH), BASE_FULL, ffp, grid_dim=(NKVH, R), block_dim=NROT_FULL // 2)
         ctx.enqueue_function[amar_attn_micro[HD, NQH, NKVH, ADT]](P(unsafe_from_address=qp), P(unsafe_from_address=kp), P(unsafe_from_address=vp), aop,
             Int32(T), ATTN_SCALE, grid_dim=(NQH, R), block_dim=HD)
-        pf_linear[H, QDIM](ctx, wbuf, off, kq, e + OFF_O, xbp, R, tmp, x16, wsc)
+        pf_linear[H, QDIM, MG](ctx, wbuf, off, kq, e + OFF_O, xbp, R, tmp, x16, wsc)
         ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
-        ctx.enqueue_function[k_rms_p](Xp, wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=R, block_dim=256)
-        pf_linear[FFN, H](ctx, wbuf, off, kq, e + OFF_FFN_GATE, xbp, R, gf, x16, wsc)
-        pf_linear[FFN, H](ctx, wbuf, off, kq, e + OFF_FFN_UP, xbp, R, tmp, x16, wsc)
+        ctx.enqueue_function[k_rms_s](Xp, wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=R, block_dim=256)
+        pf_linear[FFN, H, MG](ctx, wbuf, off, kq, e + OFF_FFN_GATE, xbp, R, gf, x16, wsc)
+        pf_linear[FFN, H, MG](ctx, wbuf, off, kq, e + OFF_FFN_UP, xbp, R, tmp, x16, wsc)
         ctx.enqueue_function[pf_act_mul[ACTIVATION_GELU, ADT]](P(unsafe_from_address=gf), P(unsafe_from_address=tmp),
             Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), Int32(R * FFN), grid_dim=ceildiv(R * FFN, 256), block_dim=256)
-        pf_linear[H, FFN](ctx, wbuf, off, kq, e + OFF_DOWN, xbp, R, tmp, x16, wsc)
+        pf_linear[H, FFN, MG](ctx, wbuf, off, kq, e + OFF_DOWN, xbp, R, tmp, x16, wsc)
         ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
         if i == cap_layer:
             ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=cap_addr), T * H, owning=False), src_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=xp), T * H, owning=False))
@@ -567,17 +571,17 @@ def slens_head(
     comptime A = 4 if ADT == f32 else 2
     var b = Int(arena.unsafe_ptr())
     var xp = b
-    var xbp = xp + PT * H * 4
-    var tmp = xbp + PT * PF_K * A
+    var xbp = xp + PTS * H * 4
+    var tmp = xbp + PTS * PF_K * A
     for u in range(B):
         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=tmp + u * H * 4), H, owning=False),
             src_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=xp + (u * T + T - 1) * H * 4), H, owning=False))
-    var Xl = pf_t32(ctx, tmp, px_l)
-    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PT * H, owning=False), px_l)
-    ctx.enqueue_function[k_rms_p](Xl, wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=B, block_dim=256)
+    var Xl = pf_t32(ctx, tmp, px2_l)
+    var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PTS * H, owning=False), px2_l)
+    ctx.enqueue_function[k_rms_s](Xl, wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l), Xbp, Int32(H), NORM_EPS, grid_dim=B, block_dim=256)
     for u in range(B):
         gemv[0, S=HEAD_S](ctx, pf_tadt(ctx, xbp + u * H * A, xb_l), wbuf, off, kq, 2 + LSTRIDE * N_LAYERS, VOCAB, H, q_out, s_out,
-            pf_t32(ctx, Int(lg.unsafe_ptr()) + u * VOCAB * 4, v1_l), pf_tadt(ctx, tmp + PT * PF_N * 4 - 4096, dummy_l))
+            pf_t32(ctx, Int(lg.unsafe_ptr()) + u * VOCAB * 4, v1_l), pf_tadt(ctx, tmp + PTS * PF_N * 4 - 4096, dummy_l))
     ctx.enqueue_copy(dst_buf=lg_h, src_buf=lg)
     ctx.synchronize()
 
@@ -671,7 +675,7 @@ def parse_ctxs(line: String, mut out: List[List[Int]]) -> Bool:
 def slens_op(
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
     Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32],
-    arena: DeviceBuffer[DType.uint8], line: String, id: Int,
+    line: String, id: Int,
 ) raises:
     """{"op":"slens","id":N,"layer":L,"bank":PATH,"row0":a,"rows":m,"scale":s,"k":K,"prompts":[[ids],..]}: for bank rows a..a+m-1
     (steering vectors added after layer L at every position of each prompt) print one line per unit with the top-K up / down
@@ -712,7 +716,8 @@ def slens_op(
         tmax = max(tmax, len(ctxs[c]))
     if tmax > 96:
         raise Error("slens: prompts up to 96 tokens")
-    var nb = min(nrows, min(PT // tmax, 32))
+    var nb = min(nrows, min(PTS // tmax, 64))
+    var sar = ctx.enqueue_create_buffer[DType.uint8](slens_arena_bytes())
     var lg = ctx.enqueue_create_buffer[f32](nb * VOCAB)
     var lg_h = ctx.enqueue_create_host_buffer[f32](nb * VOCAB)
     var bank_d = ctx.enqueue_create_buffer[f32](nb * H)
@@ -728,8 +733,8 @@ def slens_op(
             toks_h[t] = Int32(ctxs[c][t])
         ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
         xc.append(ctx.enqueue_create_buffer[f32](T * H))
-        slens_pass(ctx, wbuf, off, kq, Emb, Toks, arena, T, T, 0, layer, Int(xc[c].unsafe_ptr()))
-        slens_head(ctx, wbuf, off, kq, arena, lg, lg_h, 1, T)
+        slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, T, T, 0, layer, Int(xc[c].unsafe_ptr()))
+        slens_head(ctx, wbuf, off, kq, sar, lg, lg_h, 1, T)
         var p = lg_h.unsafe_ptr()
         var m = p[0]
         for j in range(VOCAB):
@@ -763,10 +768,13 @@ def slens_op(
         for c in range(len(ctxs)):
             var T = len(ctxs[c])
             var R = B * T
-            ctx.enqueue_function[amar_micro_init](P(unsafe_from_address=Int(arena.unsafe_ptr())), P(unsafe_from_address=Int(xc[c].unsafe_ptr())),
+            ctx.enqueue_function[amar_micro_init](P(unsafe_from_address=Int(sar.unsafe_ptr())), P(unsafe_from_address=Int(xc[c].unsafe_ptr())),
                 P(unsafe_from_address=Int(bank_d.unsafe_ptr())), Float32(scale), Int32(T), Int32(H), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
-            slens_pass(ctx, wbuf, off, kq, Emb, Toks, arena, R, T, layer + 1, -1, 0)
-            slens_head(ctx, wbuf, off, kq, arena, lg, lg_h, B, T)
+            if R <= 128:
+                slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0)
+            else:
+                slens_pass[PTS](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0)
+            slens_head(ctx, wbuf, off, kq, sar, lg, lg_h, B, T)
             var lgp = lg_h.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
             var accp = acc.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
             var klp = klv.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
@@ -780,6 +788,11 @@ def slens_op(
             slens_emit(acc.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]() + u * VOCAB, inv, klv[u], kk, id, u0 + u)
         u0 += B
     _ = (ids_h.unsafe_ptr(), len(xc))
+
+
+def slens_arena_bytes() -> Int:
+    comptime A = 4 if ADT == f32 else 2
+    return PTS * H * 4 + PTS * PF_K * A + PTS * PF_N * 4 + PTS * (QDIM + 2 * KVDIM + NQH + FFN) * 4 + PTS * PF_K * 2 + PF_WS * 2
 
 
 def pf_arena_bytes() -> Int:
@@ -1079,11 +1092,8 @@ def main() raises:
                 var oi = json_key(line_in.value(), "id")
                 if oi >= 0:
                     _ = json_int(line_in.value(), oi, oid)
-                if not pf_on:
-                    print(err_line(oid, "slens needs batched prefill rows (BARO_PREFILL_ROWS must not be 0)"))
-                    continue
                 try:
-                    slens_op(ctx, wbuf, off, kq, Emb, Toks, toks_h, toks_d, pf_arena, line_in.value(), oid)
+                    slens_op(ctx, wbuf, off, kq, Emb, Toks, toks_h, toks_d, line_in.value(), oid)
                     print("{\"id\":" + String(oid) + ",\"done\":true}")
                 except e:
                     print(err_line(oid, String(e)))
