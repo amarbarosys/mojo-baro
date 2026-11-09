@@ -1208,3 +1208,67 @@ default = "0"
 doc = "Use the shared exp (kernels/bexp.mojo) so the GPU kernel and the CPU path give the same bits."
 models = ["qwen35"]
 group = "build"
+
+[settings.BARO_ABLATE]
+kind = "env"
+type = "path"
+default = ""
+doc = "Ablation file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H]; host-side rank-1 output projection."
+models = ["all"]
+group = "research"
+
+[settings.BARO_DUMP_LAYERS]
+kind = "env"
+type = "path"
+default = ""
+doc = "Write every layer output at the last prompt position to this file."
+models = ["all"]
+group = "research"
+
+[settings.BARO_STEER]
+kind = "env"
+type = "path"
+default = ""
+doc = "Steering file: one f32 vector per layer added to the residual; disables speculative decoding."
+models = ["all"]
+group = "research"
+
+[settings.BARO_STEER_SERVE]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Allocate the steering buffer so serve requests can carry steer_file / steer_bank per request."
+models = ["all"]
+group = "research"
+
+[settings.BARO_BRAIN_ASK]
+kind = "server-env"
+type = "path"
+default = "~/iTools/bin/brain-ask"
+doc = "brain-ask binary baro-serve calls for neuron retrieval."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS]
+kind = "server-env"
+type = "bool"
+default = "0"
+doc = "1 turns on brain-ask retrieval for requests (per-request neurons:false turns it off)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS_INBOX]
+kind = "server-env"
+type = "path"
+default = "~/Brain/mojo/mojo-baro/checked-answers.md"
+doc = "File checked answers are appended to."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS_NET]
+kind = "server-env"
+type = "string"
+default = "text"
+doc = "brain-ask network used for retrieval."
+models = ["all"]
+group = "serving"
