@@ -55,10 +55,14 @@ fn to_msgs(v: &[Value]) -> Vec<ChatMessage> {
         .collect()
 }
 
-fn pack_dirs(kq: &Path) -> Vec<(&'static str, PathBuf)> {
+/// (name, directory to load, the directory as the fixture shows it). The real pack is its canonical path (outside
+/// the repo); the derived ones are relative to the repo root, where the Mojo test runs, so the fixture is the
+/// same bytes in every checkout.
+fn pack_dirs(kq: &Path) -> Vec<(&'static str, PathBuf, String)> {
+    let kq = &kq.canonicalize().unwrap();
     let base = root().join(".work/front-text/packs");
     let meta: Value = serde_json::from_str(&std::fs::read_to_string(kq.join("tokenizer-meta.json")).unwrap()).unwrap();
-    let mut out = vec![("kq", kq.to_path_buf())];
+    let mut out = vec![("kq", kq.to_path_buf(), kq.display().to_string())];
     for name in ["bos", "nochat"] {
         let d = base.join(name);
         std::fs::create_dir_all(&d).unwrap();
@@ -74,7 +78,7 @@ fn pack_dirs(kq: &Path) -> Vec<(&'static str, PathBuf)> {
             m.as_object_mut().unwrap().remove("chat_template");
         }
         std::fs::write(d.join("tokenizer-meta.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
-        out.push((name, d));
+        out.push((name, d, format!(".work/front-text/packs/{name}")));
     }
     out
 }
@@ -109,6 +113,14 @@ fn chat_extra(t: &Text, msgs: &[ChatMessage], tools: Option<&Value>, kwargs: Opt
     json!({"role_boundaries": t.role_boundaries(msgs, tools, kwargs)})
 }
 
+/// Float boundary values as a client would send them. `ten22` is the integer 10**22 in the request text; serde_json
+/// reads an integer past u64 as f64, so Rust (and the Mojo `Json`, which does the same) see the float 1e22.
+fn float_args() -> Value {
+    let ten22: Value = serde_json::from_str("10000000000000000000000").unwrap();
+    json!({"p01": 1e22, "p02": 1e16, "p03": 1e15, "p04": 1e-4, "p05": 1e-5, "p06": 1e-7, "p07": 1.5e300, "p08": 1.2345678901234568e17,
+        "p09": 0.1, "p10": 100.0, "p11": 1.0, "p12": -0.0, "p13": 123456789.125, "p14": 2.5, "p15": -1e-10, "p16": ten22})
+}
+
 fn edge_chats() -> Vec<(&'static str, Value)> {
     let tools = json!([
         {"type": "function", "function": {"name": "calc", "description": "a < b & c > d 'q' \"dq\" é 日本 \u{1f600}",
@@ -132,6 +144,10 @@ fn edge_chats() -> Vec<(&'static str, Value)> {
         ("unicode", json!({"messages": [{"role": "user", "content": "héllo \u{1f600}\n\n日本語 e\u{301}\t tab"}]})),
         ("kwargs-override", json!({"messages": [{"role": "user", "content": "x"}], "kwargs": {"add_generation_prompt": false, "enable_thinking": true}})),
         ("assistant-last", json!({"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]})),
+        ("float-args", json!({"messages": [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "f", "arguments": float_args()}}]},
+            {"role": "tool", "content": "ok"}, {"role": "user", "content": "again"}]})),
         ("empty-user", json!({"messages": [{"role": "user", "content": ""}]})),
     ]
 }
@@ -164,14 +180,14 @@ fn text_oracle() {
         names.iter().map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(p).unwrap())).collect()
     };
     let mut split_seen = false;
-    for (pack, dir) in pack_dirs(&kq) {
+    for (pack, dir, shown) in pack_dirs(&kq) {
         let tj = dir.join("tokenizer.json");
         let meta = dir.join("tokenizer-meta.json");
         let t = Text::load(&tj, None).unwrap_or_else(|e| panic!("{}: {e}", tj.display()));
         let mv: Value = serde_json::from_str(&std::fs::read_to_string(&meta).unwrap()).unwrap();
         let gguf = PathBuf::from(mv["source_gguf"].as_str().unwrap());
-        put(json!({"kind": "header", "pack": pack, "tokenizer_json": tj.display().to_string(),
-            "tokenizer_sha256": sha_file(&tj), "meta": meta.display().to_string(), "meta_sha256": sha_file(&meta),
+        put(json!({"kind": "header", "pack": pack, "tokenizer_json": format!("{shown}/tokenizer.json"),
+            "tokenizer_sha256": sha_file(&tj), "meta": format!("{shown}/tokenizer-meta.json"), "meta_sha256": sha_file(&meta),
             "gguf": gguf.display().to_string(), "gguf_size": std::fs::metadata(&gguf).unwrap().len(),
             "gguf_header_sha256": sha_gguf_header(&gguf), "gguf_sha256": sha_file(&gguf),
             "stop_ids": t.stop_ids, "tool_xml": t.tool_wire_xml()}));
