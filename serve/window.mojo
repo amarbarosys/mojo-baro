@@ -794,6 +794,10 @@ struct WindowBufs(Copyable, Movable):
     var moe_dot: Bool
     var down_q6: Int
     var tune: List[Int]
+    # BARO_CAPTURE (docs/format-capture.md): per captured layer a [3, H] f32 staging row (ffn input, ffn output, residual
+    # after the layer), filled by device copies in step_window (m == 1, no sync); the harness reads and writes it.
+    var cap_d: DeviceBuffer[f32]
+    var cap_slot: List[Int]  # layer -> staging slot, -1 = not captured
 
 
 @fieldwise_init
@@ -1913,6 +1917,9 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                             row_f32(ctx, b.p_h_d, 0, H, h2_layout),
                             Int32(H), Float32(1e-6), grid_dim=m, block_dim=256,
                         )
+                var cap = b.cap_slot[layer] * 3 * H if m == 1 and b.cap_slot[layer] >= 0 else -1
+                if cap >= 0:
+                    ctx.enqueue_function[amar_widen_bf16[type_of(moe_vec_layout), type_of(moe_vec_layout)]](row_bf16(ctx, b.curb_d, 0, H, moe_vec_layout), row_f32(ctx, b.cap_d, cap, H, moe_vec_layout), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
                 if cfg.dump4 and cfg.dump and m == 1 and st.pos + 1 >= cfg.n_prompt and layer == cfg.dump_layer:
                     var DbgNorm = row_f32(ctx, b.p_h_d, 0, H, moe_vec_layout)
                     ctx.enqueue_function[amar_widen_bf16[type_of(moe_vec_layout), type_of(moe_vec_layout)]](row_bf16(ctx, b.curb_d, 0, H, moe_vec_layout), DbgNorm, Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
@@ -1984,6 +1991,8 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     st.fc[4] += Int(nw - st.tq)
                     st.tq = nw
                 comptime if MEGA_ALLOWED:
+                    if cap >= 0:
+                        ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.p_h_d.unsafe_ptr(), H, owning=False))
                     trace_rows[f32](ctx, np_on, "p_ffn", layer, Int(b.p_h_d.unsafe_ptr()), m, H, H)
                     ctx.enqueue_function[r_add](Ph2, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
                     trace_rows[f32](ctx, np_on, "x_add_ffn", layer, Int(b.x_d.unsafe_ptr()), m, H, H)
@@ -2013,6 +2022,8 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         ctx.enqueue_function[graft_mean_k](row_f32(ctx, b.x_d, 0, H, h_layout), row_f32(ctx, graft_d.value(), 0, H, h_layout), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
                     else:
                         ctx.enqueue_copy(dst_buf=x_row, src_buf=graft_d.value())
+                if cap >= 0:
+                    ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + 2 * H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))
                 if cfg.dump and m == 1 and st.pos + 1 >= cfg.n_prompt:
                     if not cfg.dump4:
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.dbg_d.unsafe_ptr().unsafe_offset((2 * layer + 1) * H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))

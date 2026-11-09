@@ -1698,8 +1698,18 @@ def main() raises:
     # prompt rows through the m=1 path. A tier without the pinned store
     # cannot stage a layer per chunk, and an expert trace wants every prompt
     # row's ids, so both fall back to replay.
+    var cap_dir = getenv("BARO_CAPTURE", "")  # docs/format-capture.md: per-token ffn in/out + residual of BARO_CAPTURE_LAYERS to f16 files
+    var cap_on = cap_dir != ""
+    var cap_fields = getenv("BARO_CAPTURE_FIELDS", "xyr")
+    comptime if IS_MOE:
+        if cap_on:
+            raise Error("BARO_CAPTURE: dense qwen35 only (MoE router capture is item A5)")
+    if cap_on:
+        for ci in range(cap_fields.byte_length()):
+            if cap_fields.as_bytes()[ci] != UInt8(ord("x")) and cap_fields.as_bytes()[ci] != UInt8(ord("y")) and cap_fields.as_bytes()[ci] != UInt8(ord("r")):
+                raise Error("BARO_CAPTURE_FIELDS: letters x y r only")
     var steer_serve = getenv("BARO_STEER_SERVE", "0") == "1"
-    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve  # steering has no batched-prefill hook here
+    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not cap_on  # steering has no batched-prefill hook here
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -1710,7 +1720,7 @@ def main() raises:
     # (regescore A/B run 3: 58 rows cost 1.29 s batched). Short replays, such
     # as a task after a restored persona checkpoint, go one token at a time.
     var pf_min = PF_MIN
-    var replay_m = atol(getenv("BARO_REPLAY_M", "4"))
+    var replay_m = 1 if cap_on else atol(getenv("BARO_REPLAY_M", "4"))  # capture records one position per step
     if replay_m < 1 or replay_m > MROWS:
         raise Error("BARO_REPLAY_M must be 1.." + String(MROWS))
     print("BARO_REPLAY_M:", replay_m, " (replay window rows cap, MROWS", MROWS, ")")
@@ -1724,7 +1734,7 @@ def main() raises:
     # llama-handoff.sh) and the engine raises if the two are combined, so an
     # unpinned identity gate fails loudly rather than measuring the wrong arm.
     # Still gated on MEGA_ALLOWED: the MoE profile has no draft head.
-    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == "" and getenv("BARO_STEER_SERVE", "0") != "1"
+    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == "" and getenv("BARO_STEER_SERVE", "0") != "1" and not cap_on
     print("BARO_SPEC:", spec_env)
     if not MEGA_ALLOWED and getenv("BARO_SPEC", "") == "1":
         print("BARO_SPEC=1 ignored: this profile has no draft head")
@@ -1763,6 +1773,8 @@ def main() raises:
                 force_env.append(fval)
         print("BARO_FORCE:", force_path, " (", len(force_env), "ids )")
     var bufs = alloc_bufs(ctx, pack, tmax)
+    if cap_on:
+        capture_meta(cap_dir, getenv("BARO_CAPTURE_MODEL", pack.packdir), cap_fields, bufs)
     var steer_boot = bufs.steer_on  # BARO_STEER from the environment: every request is steered unless it says otherwise
     var slens_base = List[List[Float32]]()  # steer lens state (docs/format.md steer.bin): base log-softmax per context, running sum, KL
     var slens_acc = List[Float32]()
@@ -2288,7 +2300,7 @@ def main() raises:
                 if load_err != "":
                     print(err_line(req_id, load_err))
                     continue
-            ckpt_idx = -1 if (has_img or bufs.steer_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
+            ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
             cached = chain.pos_of(ckpt_idx)
             chain.touch(ckpt_idx)
             if chain.npages > 0:
@@ -2336,7 +2348,7 @@ def main() raises:
                     prompt.append(val)
             print("prompt tokens:", len(prompt))
             if chain.cap > 0:
-                ckpt_idx = -1 if (has_img or bufs.steer_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
+                ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
                 cached = chain.pos_of(ckpt_idx)
                 if ckpt_idx >= 0:
                     var t_rs = perf_counter_ns()
@@ -2432,7 +2444,7 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega
+        var mega_req = mega and not cap_on
         if want_extra or want_grammar or has_img:
             mega_req = False
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
@@ -2440,7 +2452,7 @@ def main() raises:
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = mega_win and not cap_on and sample.temperature <= 0 and not want_extra and not want_grammar
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
@@ -2501,6 +2513,10 @@ def main() raises:
                 step_window(ctx, bufs, step_cfg, wst)
             else:
                 step_window(ctx, bufs, cfg, wst, ngram_n)
+            if cap_on:
+                if wst.pos != pos_before + 1:
+                    raise Error("BARO_CAPTURE: a step advanced " + String(wst.pos - pos_before) + " positions (prefill, speculation or megakernel is on)")
+                capture_write(ctx, bufs, cap_dir, cap_fields, pos_before, req_id)
             if pos_before == len(prompt) - 1 and wst.pos == pos_before + 1 and getenv("BARO_VRAM_LOG", "0") == "1":
                 ctx.synchronize()
                 print_vram_log("after_first_token")
