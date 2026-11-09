@@ -66,3 +66,4 @@
 - spark.mojo built with `-I tools` before the profile dir picked tools/profile.mojo ("module 'profile' does not contain 'H'") -> the generated profile dir goes FIRST in the -I list
 - cast-check job mw6bxm2pcbwl died at its first row: `bc` is not installed here -> shell arithmetic on floats uses awk, never bc
 - cast-check together phase OOM'd 3 of 4 engines at start, then its health loop waited the full job timeout for servers that were already dead -> a wait-for-N loop counts dead processes and exits when up + dead = N
+- Two lanes were released to build while another team's engine held 1.7 cores; Tctl read 89.8 C (limit 89) at load 4.7, fan at 3422 of 3600 RPM -> load average is not the heat signal: every lane build runs under `systemd-run -p CPUQuota=150%`, reads Tctl first and waits at 84 C or more.
