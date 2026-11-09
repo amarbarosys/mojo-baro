@@ -1,6 +1,6 @@
 # Copyright 2026 amarbaro.org. Licensed under the Apache License, Version 2.0.
+from std.ffi import external_call
 from std.os import getenv
-from std.time import perf_counter_ns
 from .value import (
     Heap, parse_json, V_NONE, V_BOOL, V_INT, V_FLOAT, V_STR, V_LIST, V_DICT, V_UNDEF,
 )
@@ -43,7 +43,11 @@ struct Renderer:
         self.out = String("")
         self.eval_off = 0
         var env_now = getenv("MINJA_NOW", "")
-        self.now = atol(env_now) if env_now != "" else Int(perf_counter_ns() // 1000000000)
+        # strftime_now is a calendar date: wall-clock seconds (CLOCK_REALTIME). perf_counter_ns is time since boot and
+        # printed a 1970 date.
+        var ts = List[Int64](length=2, fill=0)
+        _ = external_call["clock_gettime", Int32](Int32(0), ts.unsafe_ptr())
+        self.now = atol(env_now) if env_now != "" else Int(ts[0])
 
     def set_global(mut self, name: String, val: Int):
         self.h.set(self.scopes[0], name, val)
