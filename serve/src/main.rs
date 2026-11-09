@@ -25,6 +25,8 @@ mod text;
 mod vision;
 mod web;
 #[cfg(test)]
+mod text_oracle_test;
+#[cfg(test)]
 mod wire_test;
 
 use std::convert::Infallible;
