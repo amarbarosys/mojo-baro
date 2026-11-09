@@ -688,9 +688,9 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
         let (req_id, rx) = check_and_submit(&app, &g)?;
         let (acc, text_out, stats) = collect(&app, rx).await.map_err(map_engine_err)?;
         let cached = stats.get("cached").and_then(Value::as_u64).unwrap_or(0) as usize;
-        let tier = app.metrics.record_fork(&stats);
+        let (tier, tier_source) = app.metrics.record_fork(&stats);
         let reason = acc.finish_reason(stats.get("finish").and_then(Value::as_str));
-        branches.push(json!({"tier": tier,
+        branches.push(json!({"tier": tier, "tier_source": tier_source,
             "index": i, "id": format!("fork-{req_id}"), "text": text_out, "tokens": acc.tokens,
             "finish_reason": reason, "restored": cached >= c.pos, "cached_tokens": cached,
             "usage": usage_json(n_prompt, acc.tokens.len(), &stats), "timings": stats,
