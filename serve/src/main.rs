@@ -441,7 +441,10 @@ async fn access_log(req: AxumRequest, next: Next) -> Response {
 
 async fn health(State(app): State<Shared>) -> Json<Value> {
     Json(json!({
-        "status": if app.engine.alive() { "ok" } else { "engine_dead" },
+        // `--audio-only` has no engine on purpose: that is healthy, not dead.
+        "status": if app.engine.alive() || app.engine.pool_size() == 0 { "ok" } else { "engine_dead" },
+        "engine_state": app.engine.state_word(),
+        "engines": app.engine.engine_states(),
         "queue": app.engine.queue_depth(),
         "pool": app.engine.queue_depths(),
         "tokenizer": app.text.is_some(),
@@ -2198,6 +2201,14 @@ mod sse_tests {
         assert_eq!(deltas.load(Ordering::SeqCst), n as usize);
         assert_eq!(with_top.load(Ordering::SeqCst), n as usize);
         assert_eq!(finish_len.load(Ordering::SeqCst), n as usize);
+    }
+
+    /// A-M1: `--audio-only` has no engine process on purpose; `/health` used to call that `engine_dead`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn health_of_an_audio_only_server_is_ok_with_no_engine() {
+        let Json(h) = health(State(test_app())).await;
+        assert_eq!(h["status"], "ok");
+        assert_eq!(h["engine_state"], "none");
     }
 
     /// A-M3: the engine worker died (senders dropped) after a token: the stream used to end with a bare
