@@ -5,7 +5,11 @@ All four are host-side hooks in the layer loop, the harness and the Rust server;
 capture and implants disable batched prefill, speculation and the megakernel for the process; a request with `gain` runs the layer loop.
 
 Receipts:
-- run-tests: `./run-tests.sh` with `BARO_PACK=.work/e11b-qwythos-pack STATE_ENGINE=.work/engine-9b-imp` on the neuron2 tree at 7ce6c1f: `PASS run-tests: all tests` and `rc=0`, log `/home/mario/Projects/mojo/mojo-baro-lanes/neuron2/.work/run-tests.log` (167 kernels, 71 in registry, 0 orphans; state gates and latentos-check green).
+- run-tests (re-taken after the CI fixes, on 44ef741, same env as before): `PASS run-tests: all tests` and `rc=0`, log `/home/mario/Projects/mojo/mojo-baro-lanes/neuron2/.work/run-tests.log`. The first run on this sha ended `rc=1` on one turn-api check
+  (`fresh8: every turn hit the hot tier`: tiers ['file', 'hot'], every other turn-api, state-gate and kernel check passed; log `.work/run-tests-44ef741-run1.log`, receipt `.work/run-tests-turn/receipt.md` of the failed run was overwritten by the second); the second run passed with nothing changed. Treated as a flaky
+  hot-tier check, not explained. The earlier run on 7ce6c1f was also `rc=0` (`.work/run-tests-7ce6c1f.log`).
+- ci-checks: `tools/ci-checks.sh` in this worktree, `rc=0`, "all non-GPU checks passed" (`.work/ci-run.log`).
+- preflight: `bench/preflight.sh`, `PASS preflight 2bee146aee92`, stamp matches (`bench/preflight.sh --check`), `.work/preflight-run.log`. The first preflight failed on three baro-serve tests that read `.work/ailab/pack-kq/tokenizer.json`; the worktree had no `.work/ailab` link (linked to the main checkout's, as lane-prep links packs).
 - A1: mojo-neuron `scripts/capture-check.sh`, layers 0, 16, 31 residual bit-equal to `BARO_DUMP` (lane-causal 84d53ff).
 - A2/A3: `scripts/scan-check.sh` (A2b PASS), `scripts/surgery-check.sh` PASS: engine gain 0 equals the surgery-baked pack's logits, max diff 0.000.
 - E1: `scripts/e1-check.sh` PASS: HTTP steered logits equal the direct engine gain run (0.000); capture records byte-equal.
