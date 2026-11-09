@@ -266,5 +266,3 @@ void dequantize_row_tq2_0(const block_tq2_0 * GGML_RESTRICT x, float * GGML_REST
         }
     }
 }
-
-// ====================== "True" 2-bit (de)-quantization

@@ -703,8 +703,64 @@ group = "state"
 kind = "env"
 type = "int"
 default = "1"
-doc = "Sequences in flight on one engine (1 or 2). 2 = the pair loop (serve_pair): two requests decode in one R = 2 megakernel launch, prefill exclusive; needs -D BARO_SEQ_CAP=2, BARO_KV_SHARE > 0, the MoE profile and BARO_MEGA=1 (exchange/mega2-report.md)."
-models = ["qwen35moe"]
+doc = "Sequences in flight on one engine. 2 on the MoE profile = the pair loop (serve_pair): two requests decode in one R = 2 megakernel launch, prefill exclusive; needs -D BARO_SEQ_CAP=2, BARO_KV_SHARE > 0 and BARO_MEGA=1 (exchange/mega2-report.md). N > 2 on a dense pack = serve_seqs: N slots, decode steps of up to 8 rows (serve/rows.mojo), prefix pages shared; needs -D BARO_SEQ_CAP>=N and BARO_KV_SHARE > 0 (baro-serve --parallel N sets both knobs; docs/design/multi-session-serve.md)."
+models = ["qwen35", "qwen35moe"]
+group = "serve"
+
+[settings.BARO_KV_POOL]
+kind = "env"
+type = "int"
+default = "0"
+doc = "KV pool size in sequences of TMAX, set outright (0 = max(SEQ_CAP, BARO_KV_SHARE)). BARO_SEQS > 2 slots take pages as they decode, so the pool is sized by VRAM; a request whose prompt pages do not fit is refused (kv pool full, HTTP 429). baro-serve --kv-pool P."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_CKPT_END]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2: save the prompt-end checkpoint of every request (a CONV+SSM state copy, ~50 MB, reused only by an identical prompt). 0 skips it."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_PF]
+kind = "env"
+type = "string"
+default = "all"
+doc = "BARO_SEQS > 2: all = run every pending prefill before the next decode step (full decode batches for lockstep bursts); one = one prefill step per loop."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_RESERVE]
+kind = "env"
+type = "int"
+default = "512"
+doc = "BARO_SEQS > 2: decode tokens of KV pages a request must get at admission besides its prompt (capped at its n). While other requests run, a request that cannot get them waits in the engine queue; alone, it is refused (kv pool full, HTTP 429). Pages past the reserve are taken as the slot decodes."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_ROWS]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2: decode the slots in batched steps of up to 8 rows (serve/rows.mojo step_rows). 0 = one step_window per slot (A/B arm)."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_ROWS_GEMV]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2: K-quant GEMMs of a batched step read the weights once for all rows (amar_gemv_kq_rows, byte-equal per row to the m = 1 kernel). 0 = one m = 1 GEMV per row (A/B arm)."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_SEQS_TIME]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "BARO_SEQS > 2: synchronize around prefill and decode steps and print the split plus step ms by row count every 64 loops (instrument; adds host syncs)."
+models = ["qwen35"]
 group = "serve"
 
 [settings.BARO_PAIR_TRACE]
@@ -1209,6 +1265,70 @@ doc = "Use the shared exp (kernels/bexp.mojo) so the GPU kernel and the CPU path
 models = ["qwen35"]
 group = "build"
 
+[settings.BARO_BRAIN_ASK]
+kind = "server-env"
+type = "string"
+default = "$HOME/iTools/bin/brain-ask"
+doc = "Path of the brain-ask binary BARO_NEURONS retrieval runs (3 s timeout, top hits capped at 1500 chars)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS]
+kind = "server-env"
+type = "bool"
+default = "0"
+doc = "1 = a non-streaming chat request without tools of its own gets a brain_ask retrieval loop; the request field neurons:false turns it off per request."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS_INBOX]
+kind = "server-env"
+type = "string"
+default = "$HOME/Brain/mojo/mojo-baro/checked-answers.md"
+doc = "File POST /v1/neurons appends a checked answer to; an unchecked answer is refused."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_NEURONS_NET]
+kind = "server-env"
+type = "string"
+default = "text"
+doc = "The brain-ask --net mode BARO_NEURONS retrieval uses (text or results)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WIRE_PACK]
+kind = "server-env"
+type = "string"
+default = ".work/ailab/pack-kq"
+doc = "Test only (serve/src/wire_test.rs): the pack directory whose tokenizer.json and chat template render the recorded ask_openai bodies; a missing path fails the test."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_DETOK_N]
+kind = "server-env"
+type = "int"
+default = "256"
+doc = "Test-only: tokens pushed through one streaming Detok in the serve/src/text.rs timing test."
+models = ["all"]
+group = "testing"
+
+[settings.BARO_PARSE_N]
+kind = "server-env"
+type = "int"
+default = "1"
+doc = "Test-only: repeats of parse_line in the serve/src/protocol.rs timing test."
+models = ["all"]
+group = "testing"
+
+[settings.BARO_SSE_N]
+kind = "server-env"
+type = "int"
+default = "64"
+doc = "Test-only: scale of the serve/src/main.rs stream accumulator test for a peak-RSS measurement."
+models = ["all"]
+group = "testing"
+
 [settings.BARO_ABLATE]
 kind = "env"
 type = "path"
@@ -1240,35 +1360,3 @@ default = "0"
 doc = "Allocate the steering buffer so serve requests can carry steer_file / steer_bank per request."
 models = ["all"]
 group = "research"
-
-[settings.BARO_BRAIN_ASK]
-kind = "server-env"
-type = "path"
-default = "~/iTools/bin/brain-ask"
-doc = "brain-ask binary baro-serve calls for neuron retrieval."
-models = ["all"]
-group = "serving"
-
-[settings.BARO_NEURONS]
-kind = "server-env"
-type = "bool"
-default = "0"
-doc = "1 turns on brain-ask retrieval for requests (per-request neurons:false turns it off)."
-models = ["all"]
-group = "serving"
-
-[settings.BARO_NEURONS_INBOX]
-kind = "server-env"
-type = "path"
-default = "~/Brain/mojo/mojo-baro/checked-answers.md"
-doc = "File checked answers are appended to."
-models = ["all"]
-group = "serving"
-
-[settings.BARO_NEURONS_NET]
-kind = "server-env"
-type = "string"
-default = "text"
-doc = "brain-ask network used for retrieval."
-models = ["all"]
-group = "serving"

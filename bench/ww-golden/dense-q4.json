@@ -1,5 +1,5 @@
 {
-  "arm": "regex amar_mega_token engine /home/mario/Projects/mojo/mojo-baro/.work/preflight/engine-dense sha256 5cccf7dc0383c057 pack /home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack knobs BARO_TMAX=16384 BARO_MEGA=1 BARO_SPEC=0 wavewait 92",
+  "arm": "regex amar_mega_token engine ~/Projects/mojo/mojo-baro/.work/preflight/engine-dense sha256 5cccf7dc0383c057 pack ~/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack knobs BARO_TMAX=16384 BARO_MEGA=1 BARO_SPEC=0 wavewait 92",
   "grand": 74553400,
   "waves": 4,
   "classes": {

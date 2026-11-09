@@ -1,7 +1,0 @@
-pack kq trunk: True
-BARO_PREFILL: True  chunk 1024  min rows 16
-state load stage: pinned 1.3949666 GB (buf + 2 x KV staging) for TMAX 16384
-TMAX: 16384  kv dtype: float32  prefill chunk: 1024  prefill rows: 1023  cached: 0  replay rows: 1023
-prefill profile: rows 1023  gemm_s 0.434904958  chunk_s 0.479054853  share 0.9078395830383124  dequant_s 0.05737042  dequant share 0.1197575176218912
-tokens: 64  prefill_s: 0.491743452  decode_s: 0.6687482559999999
-tok/s_total: 55.14903687704764  tok/s_gen: 94.20585315141369

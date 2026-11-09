@@ -6,9 +6,45 @@
 use std::path::Path;
 
 use minijinja::Environment;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokenizers::Tokenizer;
+
+/// Python `json.dumps` layout (`", "` and `": "`, insertion order, raw UTF-8): what HF and llama.cpp
+/// templates get from `tojson`. minijinja's own filter is compact and HTML-escapes `<`, `>`, `&`, `'`.
+struct PyJson;
+
+impl serde_json::ser::Formatter for PyJson {
+    fn begin_array_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        if first { Ok(()) } else { w.write_all(b", ") }
+    }
+    fn begin_object_key<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        if first { Ok(()) } else { w.write_all(b", ") }
+    }
+    fn begin_object_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        w.write_all(b": ")
+    }
+    /// Shortest round-trip digits like Python's `repr`, exponent spelled `e+22` / `e-07`.
+    fn write_f64<W: ?Sized + std::io::Write>(&mut self, w: &mut W, value: f64) -> std::io::Result<()> {
+        let s = format!("{value:?}");
+        match s.split_once('e') {
+            Some((m, e)) => {
+                let (sign, d) = e.strip_prefix('-').map_or(("+", e), |d| ("-", d));
+                write!(w, "{m}e{sign}{d:0>2}")
+            }
+            None => w.write_all(s.as_bytes()),
+        }
+    }
+}
+
+fn py_tojson(v: minijinja::Value) -> Result<minijinja::Value, minijinja::Error> {
+    let mut buf = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, PyJson);
+    v.serialize(&mut ser)
+        .map_err(|e| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e.to_string()))?;
+    let s = String::from_utf8(buf).map_err(|e| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e.to_string()))?;
+    Ok(minijinja::Value::from_safe_string(s))
+}
 
 #[derive(Debug, Default, Deserialize)]
 struct Meta {
@@ -109,6 +145,12 @@ impl Text {
     /// template variables (A5 `chat_template_kwargs`, e.g. Qwen/Qwythos's
     /// `enable_thinking`), merged into the render context so the caller
     /// never needs to know the template's own variable names.
+    /// True when the chat template writes tool calls in the Qwen3.5 XML wire
+    /// (`<function=NAME>` / `<parameter=P>`), false for the JSON wire.
+    pub fn tool_wire_xml(&self) -> bool {
+        self.meta.chat_template.as_deref().is_some_and(|t| t.contains("<function="))
+    }
+
     pub fn apply_chat_template(
         &self, messages: &[ChatMessage], tools: Option<&Value>, template_kwargs: Option<&Value>,
     ) -> Result<String, String> {
@@ -135,6 +177,7 @@ impl Text {
         let mut env = Environment::new();
         minijinja_contrib::add_to_environment(&mut env);
         env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+        env.add_filter("tojson", py_tojson);
         env.add_template("chat", tpl).map_err(|e| format!("chat_template: {e}"))?;
         let msgs: Vec<Value> = messages
             .iter()
@@ -246,26 +289,32 @@ pub fn common_prefix(a: &[u32], b: &[u32]) -> usize {
     a.iter().zip(b).take_while(|(x, y)| x == y).count()
 }
 
-/// Incremental detokenizer for streaming: decodes the whole prefix each
-/// step (prefixes are <= TMAX tokens) and emits only the new, complete
-/// text, holding back a trailing replacement character from a split
-/// multi-byte sequence.
+/// Incremental detokenizer for streaming: emits only the new, complete text,
+/// holding back a trailing replacement character from a split multi-byte
+/// sequence. It decodes a short window of recent ids, not the whole prefix (that
+/// was O(n^2) per stream: 10 s of decode at 16k tokens). The window is trimmed to
+/// `KEEP` ids only when the tail's own decode is a suffix of the window's decode,
+/// so a decoder that is not concatenative (a leading-space strip, say) just keeps
+/// the whole window and stays correct.
 pub struct Detok {
-    ids: Vec<u32>,
+    win: Vec<u32>,
+    /// Bytes of `decode(win)` already emitted.
     emitted: usize,
 }
+
+const KEEP: usize = 8;
 
 impl Detok {
     pub fn new() -> Detok {
         Detok {
-            ids: Vec::new(),
+            win: Vec::new(),
             emitted: 0,
         }
     }
 
     pub fn push(&mut self, text: &Text, id: u32) -> String {
-        self.ids.push(id);
-        let Ok(full) = text.decode(&self.ids) else {
+        self.win.push(id);
+        let Ok(full) = text.decode(&self.win) else {
             return String::new();
         };
         let stable = full.strip_suffix('\u{FFFD}').unwrap_or(&full);
@@ -274,6 +323,15 @@ impl Detok {
         }
         let delta = stable[self.emitted..].to_string();
         self.emitted = stable.len();
+        if stable.len() == full.len() && self.win.len() >= 2 * KEEP {
+            let from = self.win.len() - KEEP;
+            if let Ok(tail) = text.decode(&self.win[from..]) {
+                if full.ends_with(&tail) {
+                    self.win.drain(..from);
+                    self.emitted = tail.len();
+                }
+            }
+        }
         delta
     }
 
@@ -469,5 +527,94 @@ mod tests {
         let with = t.render(&msgs, false, Some(&tools), None).unwrap();
         assert_eq!(without, "no tools");
         assert_eq!(with, "1 tools");
+    }
+
+    /// Expected strings are Python `json.dumps(x, ensure_ascii=False)` output (HF's `tojson`), not llama.cpp's,
+    /// which prints floats with 6 digits (`123456789.0` -> `1.23457e+08`, `1.0` -> `1`).
+    #[test]
+    fn tojson_is_python_json_dumps() {
+        let v = serde_json::json!({"z": "é→😀", "a": ["<b>&'\"\\/\t\n\u{1}\u{7f}", 1, 2.5, null, true, {}, []], "é": {"k": -3}});
+        let got = py_tojson(minijinja::Value::from_serialize(&v)).unwrap().to_string();
+        let want = format!(
+            "{}{}{}",
+            r#"{"z": "é→😀", "a": ["<b>&'\"\\/\t\n\u0001"#, "\u{7f}", r#"", 1, 2.5, null, true, {}, []], "é": {"k": -3}}"#
+        );
+        assert_eq!(got, want);
+        let f: Value = serde_json::from_str("[1.0, 0.1, -0.0, 100.0, 123456789.0, 3.14159265358979, 1e22, 1e-07, 1e16, 1e15, 0.0001, 0.00001, 1.5e300, -2.5e-10]").unwrap();
+        let got = py_tojson(minijinja::Value::from_serialize(&f)).unwrap().to_string();
+        assert_eq!(
+            got,
+            "[1.0, 0.1, -0.0, 100.0, 123456789.0, 3.14159265358979, 1e+22, 1e-07, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 1.5e+300, -2.5e-10]"
+        );
+    }
+
+    /// Pack tokenizer for the streaming-detokenizer tests. Panics when the pack is absent, like
+    /// `wire_test::load_text`: a skipped test would print "ok" and prove nothing.
+    fn pack_text() -> Text {
+        let pack = std::env::var("BARO_WIRE_PACK").map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.work/ailab/pack-kq"));
+        Text::load(&pack.join("tokenizer.json"), None).unwrap_or_else(|e| panic!("BARO_WIRE_PACK {}: {e}", pack.display()))
+    }
+
+    /// `n_ids` tokens of mixed text: prose, code, CJK, emoji (multi-byte ids split across tokens), accents.
+    fn corpus_ids(t: &Text, n_ids: usize) -> Vec<u32> {
+        let parts = [
+            "The quick brown fox jumps over the lazy dog. ",
+            "fn main() {\n    let x = vec![1, 2, 3];\n    println!(\"{x:?}\");\n}\n",
+            "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}\u{3002}\u{8fd9}\u{662f}\u{4e00}\u{4e2a}\u{6d4b}\u{8bd5}\u{3002}",
+            " \u{1f600}\u{1f389}\u{1f44d}\u{1f3fd} caf\u{e9} na\u{ef}ve \u{627}\u{644}\u{639}\u{631}\u{628}\u{64a}\u{629}\n\n",
+            "   indented\ttext  with   runs   of   spaces. ",
+            "\u{1f600}\u{1f601}\u{1f602}\u{1f923}\u{1f60a}\u{1f60d}\u{1f929}\u{1f973}\u{1f9d1}\u{200d}\u{1f4bb}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} ",
+        ];
+        let mut ids = Vec::new();
+        let mut k = 0;
+        while ids.len() < n_ids {
+            ids.extend(t.encode(parts[k % parts.len()], false).unwrap());
+            k += 1;
+        }
+        ids.truncate(n_ids);
+        ids
+    }
+
+    /// The whole-prefix algorithm `Detok` replaced, kept as the reference.
+    fn detok_reference(t: &Text, ids: &[u32]) -> Vec<String> {
+        let mut emitted = 0;
+        (1..=ids.len())
+            .map(|k| {
+                let Ok(full) = t.decode(&ids[..k]) else { return String::new() };
+                let stable = full.strip_suffix('\u{FFFD}').unwrap_or(&full);
+                if stable.len() <= emitted || !stable.is_char_boundary(emitted) {
+                    return String::new();
+                }
+                let d = stable[emitted..].to_string();
+                emitted = stable.len();
+                d
+            })
+            .collect()
+    }
+
+    #[test]
+    fn detok_matches_the_whole_prefix_reference_step_by_step() {
+        let t = pack_text();
+        let ids = corpus_ids(&t, 3000);
+        let want = detok_reference(&t, &ids);
+        let mut d = Detok::new();
+        let got: Vec<String> = ids.iter().map(|&id| d.push(&t, id)).collect();
+        assert_eq!(got, want);
+        assert!(got.iter().any(|s| s.contains('\u{1f600}')), "corpus must exercise a multi-byte token split");
+    }
+
+    /// `BARO_DETOK_N` tokens through one `Detok` (a long stream); prints ms and token count.
+    #[test]
+    fn detok_stream_cost() {
+        let t = pack_text();
+        let n: usize = std::env::var("BARO_DETOK_N").ok().and_then(|s| s.parse().ok()).unwrap_or(256);
+        let ids = corpus_ids(&t, n);
+        let t0 = std::time::Instant::now();
+        let mut d = Detok::new();
+        let bytes: usize = ids.iter().map(|&id| d.push(&t, id).len()).sum();
+        if n > 256 {
+            eprintln!("detok {n} tokens: {} ms, {bytes} bytes out", t0.elapsed().as_millis());
+        }
     }
 }

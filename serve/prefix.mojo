@@ -28,7 +28,7 @@ from std.os import stat
 
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 
-from registry import CONV_SLOT, SSM_SLOT, KVPAGE, KVHSTR, NKVH, N_ATT, KVT
+from registry import CONV_SLOT, SSM_SLOT, KVPAGE, KVHSTR, NKVH, N_ATT, KVT, SEQ_CAP
 
 comptime f32 = DType.float32
 comptime CKPT_PERIOD = 1024
@@ -341,7 +341,9 @@ struct Chain(Movable):
         self.salt = pack_identity_salt(packdir)
         self.items = List[Checkpoint]()
         self.npages = 0
-        self.lives = [List[Int32](), List[Int32]()]
+        self.lives = List[List[Int32]]()
+        for _ in range(max(2, SEQ_CAP)):
+            self.lives.append(List[Int32]())
         for _ in range(cap):
             var c = ctx.enqueue_create_host_buffer[f32](CONV_SLOT)
             var s = ctx.enqueue_create_host_buffer[f32](SSM_SLOT)
@@ -490,20 +492,9 @@ struct Chain(Movable):
                 kvtab_h[seq * tpages + lp] = Int32(seq * tpages + lp)
         ctx.enqueue_copy(dst_buf=kvtab_d, src_buf=kvtab_h)
 
-    def map_pages(
-        mut self, ctx: DeviceContext, idx: Int, pos: Int, need: Int, kc_d: DeviceBuffer[KVT], vc_d: DeviceBuffer[KVT],
-        kvtab_h: HostBuffer[DType.int32], mut kvtab_d: DeviceBuffer[DType.int32], tpages: Int, seq: Int = 0,
-    ) raises:
-        # BARO_KV_SHARE: the request restored at checkpoint `idx` (pos tokens) reads that
-        # checkpoint's full pages in place, gets a copy of the page holding pos, and fresh pages
-        # for the rest of its `need` logical pages. Every other checkpoint keeps its pages, so a
-        # second conversation no longer replays over the first one's KV (invalidate_above).
-        comptime PAGE = N_ATT * NKVH * KVHSTR
-        var shared = pos // KVPAGE if idx >= 0 else 0
-        var cow = idx >= 0 and pos % KVPAGE != 0
-        self.lives[seq] = List[Int32]()
-        for lp in range(shared):
-            self.lives[seq].append(self.page_of(idx, lp))
+    def _alloc(mut self, seq: Int, need: Int, idx: Int) raises:
+        # Free pages (no live sequence, no valid or pending checkpoint holds them) appended to
+        # `seq` until it has `need`; evicts unpinned checkpoints other than `idx`, oldest first.
         while len(self.lives[seq]) < need:
             var used = List[Bool](length=self.npages, fill=False)
             for lv in self.lives:
@@ -527,6 +518,53 @@ struct Chain(Movable):
             if victim < 0:
                 raise Error("BARO_KV_SHARE: " + String(self.npages) + " KV pages cannot hold " + String(need) + " for this request")
             self.items[victim].valid = False
+
+    def grow(
+        mut self, ctx: DeviceContext, seq: Int, need: Int, kvtab_h: HostBuffer[DType.int32],
+        mut kvtab_d: DeviceBuffer[DType.int32], tpages: Int,
+    ) raises:
+        # BARO_SEQS > 2: a decoding sequence takes its next page when it reaches it, not
+        # prompt + n pages at admission. The host table is rewritten only after the stream
+        # drains, so no queued copy reads it mid-write.
+        if len(self.lives[seq]) >= need:
+            return
+        self._alloc(seq, need, -1)
+        ctx.synchronize()
+        for lp in range(tpages):
+            kvtab_h[seq * tpages + lp] = self.lives[seq][lp] if lp < need else self.lives[seq][need - 1]
+        ctx.enqueue_copy(dst_buf=kvtab_d, src_buf=kvtab_h)
+
+    def free_pages(self) -> Int:
+        # Pages no live sequence and no valid or pending checkpoint holds.
+        var used = List[Bool](length=self.npages, fill=False)
+        for lv in self.lives:
+            for p in lv:
+                used[Int(p)] = True
+        for i in range(len(self.items)):
+            if self.items[i].valid or self.items[i].pending:
+                for lp in range((self.items[i].pos + KVPAGE - 1) // KVPAGE):
+                    used[Int(self.page_of(i, lp))] = True
+        var n = 0
+        for p in range(self.npages):
+            if not used[p]:
+                n += 1
+        return n
+
+    def map_pages(
+        mut self, ctx: DeviceContext, idx: Int, pos: Int, need: Int, kc_d: DeviceBuffer[KVT], vc_d: DeviceBuffer[KVT],
+        kvtab_h: HostBuffer[DType.int32], mut kvtab_d: DeviceBuffer[DType.int32], tpages: Int, seq: Int = 0,
+    ) raises:
+        # BARO_KV_SHARE: the request restored at checkpoint `idx` (pos tokens) reads that
+        # checkpoint's full pages in place, gets a copy of the page holding pos, and fresh pages
+        # for the rest of its `need` logical pages. Every other checkpoint keeps its pages, so a
+        # second conversation no longer replays over the first one's KV (invalidate_above).
+        comptime PAGE = N_ATT * NKVH * KVHSTR
+        var shared = pos // KVPAGE if idx >= 0 else 0
+        var cow = idx >= 0 and pos % KVPAGE != 0
+        self.lives[seq] = List[Int32]()
+        for lp in range(shared):
+            self.lives[seq].append(self.page_of(idx, lp))
+        self._alloc(seq, need, idx)
         if cow:
             var src = Int(self.page_of(idx, shared)) * PAGE
             var dst = Int(self.lives[seq][shared]) * PAGE

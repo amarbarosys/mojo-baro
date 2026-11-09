@@ -25,37 +25,18 @@ pidfile="$out/server-pids"
 
 cleanup() {
   set +e
-  if [ -f "$pidfile" ]; then
-    while read -r pid pgid; do
-      [ -n "${pid:-}" ] || continue
-      kill -INT -- "-$pgid" 2>/dev/null || true
-    done < "$pidfile"
+  [ -f "$pidfile" ] || return 0
+  for sig in INT TERM KILL; do
+    while read -r pid pgid; do [ -n "${pid:-}" ] && kill -"$sig" -- "-$pgid" 2>/dev/null; done < "$pidfile"
+    [ "$sig" = KILL ] && break
     for _ in $(seq 1 100); do
       alive=0
-      while read -r pid _; do
-        [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null && alive=1
-      done < "$pidfile"
+      while read -r pid _; do [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null && alive=1; done < "$pidfile"
       [ "$alive" = 0 ] && break
       sleep 0.1
     done
-    while read -r pid pgid; do
-      [ -n "${pid:-}" ] || continue
-      kill -TERM -- "-$pgid" 2>/dev/null || true
-    done < "$pidfile"
-    for _ in $(seq 1 100); do
-      alive=0
-      while read -r pid _; do
-        [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null && alive=1
-      done < "$pidfile"
-      [ "$alive" = 0 ] && break
-      sleep 0.1
-    done
-    while read -r pid pgid; do
-      [ -n "${pid:-}" ] || continue
-      kill -KILL -- "-$pgid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-    done < "$pidfile"
-  fi
+  done
+  while read -r pid _; do [ -n "${pid:-}" ] && wait "$pid" 2>/dev/null; done < "$pidfile"
 }
 trap cleanup EXIT
 

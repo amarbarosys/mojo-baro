@@ -289,3 +289,39 @@ def amar_gemv_kq_splitk[
         comptime for i in range(S):
             sum += rebind[Scalar[f32]](part[wave + i])
         gemv_epi[EPI, ODT=ADT](C, Ob, row, sum)
+
+
+def amar_gemv_kq_rows[
+    GT: Int, R: Int, ALayout: TensorLayout, CLayout: TensorLayout, ADT: DType = bf16
+](
+    A: TileTensor[ADT, ALayout, MutAnyOrigin],
+    W: UP,
+    C: TileTensor[f32, CLayout, MutAnyOrigin],
+    n: Int32,
+    k_dim: Int32,
+    m: Int32,
+):
+    comptime assert A.flat_rank == 2
+    var K = Int(k_dim)
+    var lane = Int(lane_id())
+    var row = Int(block_idx.x) * ROW_WAVES + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var rb = row * (K // 256) * kq_bytes[GT]()
+    var Xv = A.vectorize[1, 16]()
+    var s = lane % 16
+    var b = lane // 16
+    var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+    while b < K // 256:
+        var r = kq_lane16[GT](W, rb + b * kq_bytes[GT](), s)
+        var v = fma(r[0].cast[f32](), SIMD[f32, 16](r[1]), SIMD[f32, 16](-r[2]))
+        comptime for j in range(R):
+            if j < Int(m):
+                var x = rebind[SIMD[ADT, 16]](Xv[j, (b * 256 + r[3]) // 16]).cast[f32]()
+                acc[j] = fma(v, x, acc[j])
+        b += 2
+    comptime for j in range(R):
+        if j < Int(m):
+            var total = kq_wave_sum(kq_tree16(acc[j]))
+            if lane == 0:
+                C[j * Int(n) + row] = rebind[C.ElementType](total)

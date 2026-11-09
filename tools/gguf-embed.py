@@ -24,6 +24,7 @@ the closure walk above stays harness-free:
 """
 import fcntl
 import hashlib
+import json
 import os
 import re
 import struct
@@ -78,7 +79,7 @@ def mojo_closure(entry):
                     break
     return out
 
-def rewrite(src, dst, new_kv, drop=("baro.kernel.", "baro.hw.", "baro.run.", PAD_KEY)):
+def rewrite(src, dst, new_kv, drop=("baro.kernel.", "baro.hw.", "baro.run.", "baro.data.", PAD_KEY)):
     """Write dst = src with every KV whose key starts with one of `drop`
     replaced by `new_kv` (a list of (key, string value) pairs), tensor infos
     and tensor data copied byte for byte.
@@ -105,6 +106,13 @@ def rewrite(src, dst, new_kv, drop=("baro.kernel.", "baro.hw.", "baro.run.", PAD
     ge = module_from_spec(spec)
     spec.loader.exec_module(ge)
     _, infos, data_start, kv = ge.parse(src)
+    # baro.data.sha256: the tensor data region, which the closure gate never
+    # reads. Same bytes in src and dst (only the header moves), so hashing src
+    # here is hashing dst. Rewritten only when the caller drops the old one.
+    if "baro.data." in drop:
+        with open(src, "rb") as h:
+            h.seek(data_start)
+            new_kv = list(new_kv) + [("baro.data.sha256", hashlib.file_digest(h, "sha256").hexdigest())]
     f.seek(kv_start)
     keep = []
     for _ in range(n_kv):
@@ -304,7 +312,23 @@ def main():
     # set: re-embedding from a BARO file replaces its sources and its scoreboard,
     # it never appends a second one.
     added, dropped = rewrite(src, dst, new_kv)
+    print(f"wrote {write_challenge(dst)}")
     print(f"wrote {dst} (+{added} kv, dropped {dropped} earlier baro.kernel.*/baro.hw.*/baro.run.* kv)")
+
+
+def write_challenge(dst):
+    """The reference lives OUTSIDE the file too: a file carrying its own ref can
+    never fail its own gate. tools/gguf-check.py compares the two."""
+    from importlib.util import spec_from_file_location, module_from_spec
+    spec = spec_from_file_location("ge", Path(__file__).parent / "gguf-extract.py")
+    ge = module_from_spec(spec)
+    spec.loader.exec_module(ge)
+    _, _, _, kv = ge.parse(str(dst))
+    ch = {k: kv[k] for k in ("baro.kernel.commit", "baro.data.sha256", "baro.run.harness.sha",
+                             "baro.run.prompt.tokens", "baro.run.ref.tokens") if k in kv}
+    out = Path(str(dst) + ".challenge.json")
+    out.write_text(json.dumps(ch, indent=1) + "\n")
+    return out
 
 
 if __name__ == "__main__":

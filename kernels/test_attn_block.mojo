@@ -13,6 +13,7 @@ from std.sys import has_accelerator
 from max.gpu.host import DeviceContext
 from layout import TileTensor, row_major
 
+from tio import load_exact
 from elementwise import amar_rmsnorm
 from matmul_skinny import amar_matmul_skinny, amar_skinny_reduce, SM, SBN, SPLITK, SK_THREADS
 from ssm import amar_cast_bf16, amar_residual_add
@@ -52,17 +53,6 @@ comptime c_kv = row_major[1, KV]()
 comptime c_h = row_major[1, H]()
 
 
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
 def check(name: String, got: MutPointer[Float32, MutUntrackedOrigin],
           want: MutPointer[Float32, MutUntrackedOrigin], n: Int,
           gate: Float64 = 1e-3) raises:
@@ -94,23 +84,23 @@ def main() raises:
     var wo_h = ctx.enqueue_create_host_buffer[bf16](H * H)
     ctx.synchronize()
 
-    load_into(D + "attn_x.bin", x_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "attn_kcache.bin", kc_h.unsafe_ptr().unsafe_bitcast[UInt8](), NKVH * T_PRE * HD * 4)
-    load_into(D + "attn_vcache.bin", vc_h.unsafe_ptr().unsafe_bitcast[UInt8](), NKVH * T_PRE * HD * 4)
-    load_into(D + "blk_3_attn_q_norm_weight.bin", qn_h.unsafe_ptr().unsafe_bitcast[UInt8](), HD * 4)
-    load_into(D + "blk_3_attn_k_norm_weight.bin", kn_h.unsafe_ptr().unsafe_bitcast[UInt8](), HD * 4)
-    load_into(D + "blk_3_attn_norm_weight.bin", an_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "blk_3_attn_q_weight.t.bin", wq_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * QF * 2)
-    load_into(D + "blk_3_attn_k_weight.t.bin", wk_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * KV * 2)
-    load_into(D + "blk_3_attn_v_weight.t.bin", wv_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * KV * 2)
-    load_into(D + "blk_3_attn_output_weight.t.bin", wo_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * H * 2)
+    load_exact(D + "attn_x.bin", x_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "attn_kcache.bin", kc_h.unsafe_ptr().unsafe_bitcast[UInt8](), NKVH * T_PRE * HD * 4)
+    load_exact(D + "attn_vcache.bin", vc_h.unsafe_ptr().unsafe_bitcast[UInt8](), NKVH * T_PRE * HD * 4)
+    load_exact(D + "blk_3_attn_q_norm_weight.bin", qn_h.unsafe_ptr().unsafe_bitcast[UInt8](), HD * 4)
+    load_exact(D + "blk_3_attn_k_norm_weight.bin", kn_h.unsafe_ptr().unsafe_bitcast[UInt8](), HD * 4)
+    load_exact(D + "blk_3_attn_norm_weight.bin", an_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "blk_3_attn_q_weight.t.bin", wq_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * QF * 2)
+    load_exact(D + "blk_3_attn_k_weight.t.bin", wk_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * KV * 2)
+    load_exact(D + "blk_3_attn_v_weight.t.bin", wv_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * KV * 2)
+    load_exact(D + "blk_3_attn_output_weight.t.bin", wo_h.unsafe_ptr().unsafe_bitcast[UInt8](), H * H * 2)
 
     var y_ref = alloc[Float32](H)
     var knew_ref = alloc[Float32](NKVH * HD)
     var vnew_ref = alloc[Float32](NKVH * HD)
-    load_into(D + "attn_y_ref.bin", y_ref.unsafe_bitcast[UInt8](), H * 4)
-    load_into(D + "attn_knew_ref.bin", knew_ref.unsafe_bitcast[UInt8](), NKVH * HD * 4)
-    load_into(D + "attn_vnew_ref.bin", vnew_ref.unsafe_bitcast[UInt8](), NKVH * HD * 4)
+    load_exact(D + "attn_y_ref.bin", y_ref.unsafe_bitcast[UInt8](), H * 4)
+    load_exact(D + "attn_knew_ref.bin", knew_ref.unsafe_bitcast[UInt8](), NKVH * HD * 4)
+    load_exact(D + "attn_vnew_ref.bin", vnew_ref.unsafe_bitcast[UInt8](), NKVH * HD * 4)
 
     var x_d = ctx.enqueue_create_buffer[f32](H)
     var cur_d = ctx.enqueue_create_buffer[f32](H)

@@ -1,5 +1,5 @@
 BARO_ATT_SPLIT_MIN sweep (prereg 4bfd169), binary 95f7e47b2ff23dff, TMAX 16384
-spark=/home/mario/Projects/mojo/mojo-baro/lab/wavegroup/.work/pf16/spark.att2 sha=95f7e47b2ff23dff pack=/home/mario/Projects/mojo/mojo-baro/lab/wavegroup/.work/baro-head/pack arms=base:BARO_ATT_SPLIT=0 m64:BARO_ATT_SPLIT=1,BARO_ATT_SPLIT_MIN=64 m128:BARO_ATT_SPLIT=1,BARO_ATT_SPLIT_MIN=128 m192:BARO_ATT_SPLIT=1,BARO_ATT_SPLIT_MIN=192 load=12.76 16.10 12.73
+spark=~/Projects/mojo/mojo-baro/lab/wavegroup/.work/pf16/spark.att2 sha=95f7e47b2ff23dff pack=~/Projects/mojo/mojo-baro/lab/wavegroup/.work/baro-head/pack arms=base:BARO_ATT_SPLIT=0 m64:BARO_ATT_SPLIT=1,BARO_ATT_SPLIT_MIN=64 m128:BARO_ATT_SPLIT=1,BARO_ATT_SPLIT_MIN=128 m192:BARO_ATT_SPLIT=1,BARO_ATT_SPLIT_MIN=192 load=12.76 16.10 12.73
 g64 base     median  551.9 tok/s, /base median 1.0000 (min 1.0000, max 1.0000), ids same 21/21, prefill_s median 0.0188
 g64 m64      median  549.2 tok/s, /base median 0.9974 (min 0.9717, max 1.1732), ids same 21/21, prefill_s median 0.0193
 g64 m128     median  554.9 tok/s, /base median 1.0051 (min 0.7315, max 1.1698), ids same 21/21, prefill_s median 0.0189

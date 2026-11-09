@@ -19,6 +19,7 @@ from matmul_skinny import (
     amar_matmul_skinny_m1, amar_matmul_skinny_m1_row,
     SM, SPLITK, SK_THREADS, ROW_WAVES, ROW_THREADS,
 )
+from tio import load_into
 
 comptime M = 1
 comptime K = 4096
@@ -35,17 +36,6 @@ comptime p_layout = row_major[SPLITK, SM, N]()
 
 comptime bf16 = DType.bfloat16
 comptime f32 = DType.float32
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) < size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
 
 
 def max_rel(r_buf: HostBuffer[f32], got: HostBuffer[f32]) -> Float64:

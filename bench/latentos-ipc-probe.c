@@ -15,6 +15,7 @@
  *   ~/.local/bin/gpu-wait run --vram 5 -- .work/latentos-ipc-probe-c
  */
 #include <hip/hip_runtime.h>
+#include <openssl/evp.h>
 #include <openssl/sha.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,7 @@
 #define SOCK_PATH ".work/latentos-ipc-probe-c.sock"
 #define SIZE (2UL * 1024 * 1024 * 1024) /* 2 GiB, same as the Mojo probe */
 #define CANARY 64
+#define HASH_CHUNK (64UL * 1024 * 1024) /* divides SIZE */
 
 static void check(hipError_t rc, const char *what) {
     if (rc != hipSuccess) {
@@ -60,10 +62,19 @@ static long now_ns(void) {
     return ts.tv_sec * 1000000000L + ts.tv_nsec;
 }
 
+/* Streams the buffer through one HASH_CHUNK host bounce: the whole 2 GiB never sits in host memory. */
 static void hash_device(void *dptr, unsigned char *out) {
-    void *h = malloc(SIZE);
-    check(hipMemcpy(h, dptr, SIZE, hipMemcpyDeviceToHost), "hipMemcpy D2H (hash)");
-    SHA256((unsigned char *)h, SIZE, out);
+    void *h = malloc(HASH_CHUNK);
+    EVP_MD_CTX *md = EVP_MD_CTX_new();
+    if (!h || !md) { fprintf(stderr, "hash_device: out of memory\n"); exit(1); }
+    EVP_DigestInit_ex(md, EVP_sha256(), NULL);
+    for (size_t off = 0; off < SIZE; off += HASH_CHUNK) {
+        check(hipMemcpy(h, (char *)dptr + off, HASH_CHUNK, hipMemcpyDeviceToHost), "hipMemcpy D2H (hash)");
+        EVP_DigestUpdate(md, h, HASH_CHUNK);
+    }
+    unsigned len = 0;
+    EVP_DigestFinal_ex(md, out, &len);
+    EVP_MD_CTX_free(md);
     free(h);
 }
 

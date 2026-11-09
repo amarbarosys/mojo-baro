@@ -3,6 +3,7 @@
 Full notes in `docs/releases/`. Newest first. Format: `~/iTools/dev/release-note/TEMPLATE.md`.
 
 - Unreleased (2026-09-25): versioned LatentOS capability/envelope contract, reference lifecycle client with branch isolation/TTL/quota gates, measured handoff router, XChaCha20-Poly1305 chunk transport shim, ciphertext-only relay session, and CPU rectangular binding export/parity fixture. These are conformance/plumbing gates; heterogeneous semantic quality and physical-host transport remain unverified.
+- [v0.6.0](docs/releases/v0.6.0.md) (2026-11-08): multi-session serving (`BARO_SEQS`, `--parallel`), native K-quant packs on the megakernel and in prefill (0.87x / 0.80x of llama.cpp's prefill time), OpenAI `tool_choice`, spark batched prefill, Mojo 1.2.0 pin, repo debloat
 - [v0.5.11](docs/releases/v0.5.11.md) (2026-10-18): q4x over HTTP, 16K floor, split decode attention (16K-context decode 77.9 -> 27.4 ms/token, same ids)
 - [v0.5.10](docs/releases/v0.5.10.md) (2026-10-14): q4x resident stdin mode, default warm list, 0.5 GB cache margin, opt-in chunked prefill
 - [v0.5.9](docs/releases/v0.5.9.md) (2026-10-12): token_embd in host memory (BARO_EMBD_HOST), 2.03 GB less VRAM per weight copy, decode 0.997x

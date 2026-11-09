@@ -19,7 +19,11 @@ PAPERS=$HOME/Projects/AiTrainer/experiments/mojo-baro/work/research-paper-corpus
 DOCS=$HOME/Projects/AiTrainer/datasets/external/python-3.14-docs-text
 CATS="skills papers notes mojo python math prose docs"
 NT=1024; NE=256
+# mojo and python documents come from a pinned tree (default: the round-1 tree in the pre-squash archive,
+# which reproduces the round-1 manifest sha256), so edits and deletions on main cannot move the corpus
+SRC=${FLASH_SLIM_SRC:-$HOME/Projects/mojo/mojo-baro-archive}; REV=${FLASH_SLIM_REV:-b78da09}; SNAP=$OUT/repo-$REV
 mkdir -p "$OUT/text"
+[ -d "$SNAP" ] || { mkdir -p "$SNAP" && git -C "$SRC" archive "$REV" serve tools | tar -x -C "$SNAP"; } || { echo "FAIL rev: cannot archive $REV"; exit 1; }
 [ -x "$TOK" ] || { echo "FAIL tokenizer: $TOK missing (build tools/baro-tokenize.mojo)"; exit 1; }
 
 # docs CAT: one document path or record per line, sorted, before the index filter
@@ -27,8 +31,8 @@ files() {
   case $1 in
     skills) find -L "$HOME/Brain/Skills" -name SKILL.md -not -path '*/.git/*' -print0 | xargs -0 realpath | sort -u ;;
     notes) ls "$HOME"/Brain/mojo/mojo-baro/2026-*.md | sort ;;
-    mojo) git -C "$REPO" ls-files 'serve/*.mojo' | sort | sed "s|^|$REPO/|" ;;
-    python) git -C "$REPO" ls-files 'tools/*.py' | sort | sed "s|^|$REPO/|" ;;
+    mojo) git -C "$SRC" ls-tree -r --name-only "$REV" | grep -E '^serve/.*\.mojo$' | sort | sed "s|^|$SNAP/|" ;;
+    python) git -C "$SRC" ls-tree -r --name-only "$REV" | grep -E '^tools/.*\.py$' | sort | sed "s|^|$SNAP/|" ;;
     docs) find "$DOCS" -type f -name '*.txt' | sort ;;
   esac
 }

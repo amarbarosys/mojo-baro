@@ -19,7 +19,7 @@ else
   origin=$(printf '%s' "$info" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["gpu"]+" ("+d["gfx"]+")")')
 fi
 
-orig=$(mktemp); cp "$src" "$orig"; trap 'cp "$orig" "$src"; rm -f "$orig"' EXIT
+mkdir -p .work; orig=$(mktemp .work/wmma-peak.XXXXXX); cp "$src" "$orig"; trap 'cp "$orig" "$src"; rm -f "$orig"' EXIT
 sed -i -E "s/^comptime NUM_CU = [0-9]+$/comptime NUM_CU = $CU/" "$src"
 grep -qE "^comptime NUM_CU = $CU$" "$src" || { echo "wmma-peak.sh: failed to patch NUM_CU in $src" >&2; exit 1; }
 

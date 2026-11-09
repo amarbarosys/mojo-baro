@@ -1549,20 +1549,6 @@ def moe_matmul_q8d_m1_add[
         X[row] = rebind[X.ElementType](rebind[Scalar[f32]](X[row]) + dot)
 
 
-def moe_sig_gate_q8_0[
-    XLayout: TensorLayout, OLayout: TensorLayout,
-](
-    X: TileTensor[bf16, XLayout, MutAnyOrigin],
-    W: MutPointer[Scalar[u8], MutAnyOrigin],
-    O: TileTensor[f32, OLayout, MutAnyOrigin],
-    k_dim: Int32,
-):
-    comptime assert X.flat_rank == 2 and O.flat_rank == 1
-    var dot = q8_0_row_dot(X, W, 0, 0, Int(k_dim))
-    if lane_id() == 0:
-        O[0] = rebind[O.ElementType](Scalar[f32](1) / (Scalar[f32](1) + exp(-dot)))
-
-
 def moe_gate_up_q8_0[
     NSEL: Int, FFN: Int,
     XLayout: TensorLayout, ILayout: TensorLayout, HLayout: TensorLayout, out_dt: DType = f32,

@@ -20,6 +20,7 @@ from matmul_skinny import (
     amar_matmul_skinny, amar_matmul_skinny_q8b, amar_matmul_skinny_v2,
     SM, SBN, SPLITK, SK_THREADS, Q8_BLOCK,
 )
+from tio import load_exact
 
 comptime M = 8
 comptime K = 4096
@@ -38,17 +39,6 @@ comptime bf16 = DType.bfloat16
 comptime f32 = DType.float32
 
 
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
@@ -57,7 +47,7 @@ def main() raises:
 
     var a_host = ctx.enqueue_create_host_buffer[bf16](M * K)
     ctx.synchronize()
-    load_into(base + ".a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2)
+    load_exact(base + ".a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2)
 
     var t_host = ctx.enqueue_create_host_buffer[bf16](N * K)
     var qt_host = ctx.enqueue_create_host_buffer[DType.int8](N * K)
@@ -65,9 +55,9 @@ def main() raises:
     var h16_host = ctx.enqueue_create_host_buffer[DType.float16](N * K)
     var a16_host = ctx.enqueue_create_host_buffer[DType.float16](M * K)
     ctx.synchronize()
-    load_into(base + ".t.bin", t_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K * 2)
-    load_into(base + ".qt.bin", qt_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K)
-    load_into(base + ".scales_t.bin", st_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K // Q8_BLOCK * 4)
+    load_exact(base + ".t.bin", t_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K * 2)
+    load_exact(base + ".qt.bin", qt_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K)
+    load_exact(base + ".scales_t.bin", st_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K // Q8_BLOCK * 4)
     for i in range(N * K):
         h16_host[i] = t_host[i].cast[DType.float16]()
     for i in range(M * K):

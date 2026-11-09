@@ -41,7 +41,7 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, "tools")
-from mtp_head import MTPHead, build_causal_mask, load_trunk, H, read_v2_dump  # noqa: E402
+from mtp_head import MTPHead, build_causal_mask, load_trunk, read_v2_dump  # noqa: E402
 
 
 def flatten_document(doc):

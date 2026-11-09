@@ -3,7 +3,7 @@
 
     LLAMA=bench/stub-llama-server.py bench/regescore-blender-ab.sh llama OUT
 
-Takes llama-server's flags (only --port, --temp, --top-p, --top-k, --min-p are read,
+Takes llama-server's flags (only --port, --parallel, -c, --temp, --top-p, --top-k, --min-p are read,
 last one wins as in llama.cpp), answers /health, /props with the parsed sampling
 defaults, and every /v1/chat/completions with empty content plus usage and timings.
 STUB_PREDICTED=N reports N generated tokens per request (default 0), so a dry run can
@@ -14,7 +14,7 @@ import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-args, flags = sys.argv[1:], {"--port": "8080", "--temp": "0.8", "--top-p": "0.95", "--top-k": "40", "--min-p": "0.05"}
+args, flags = sys.argv[1:], {"--port": "8080", "--temp": "0.8", "--top-p": "0.95", "--top-k": "40", "--min-p": "0.05", "--parallel": "1", "-c": "32768"}
 for i, a in enumerate(args[:-1]):
     if a in flags:
         flags[a] = args[i + 1]
@@ -36,7 +36,7 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health":
             self.send({"status": "ok"})
         elif self.path == "/props":
-            self.send({"default_generation_settings": {"params": params, "n_ctx": 32768}})
+            self.send({"total_slots": int(flags["--parallel"]), "default_generation_settings": {"params": params, "n_ctx": int(flags["-c"])}})
         else:
             self.send_error(404)
 

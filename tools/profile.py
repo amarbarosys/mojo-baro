@@ -41,7 +41,7 @@ def problems(name, d):
     if model not in MODELS:
         out.append(f"[profile] model '{model}' not one of {MODELS}")
     if meta.get("source", "file") not in ("file", "checkout"):
-        out.append(f"[profile] source must be file or checkout")
+        out.append("[profile] source must be file or checkout")
     if not str(meta.get("description", "")).strip():
         out.append("[profile] description is empty")
     for section, kinds in (("env", ("env", "server-env")), ("build", ("build",))):

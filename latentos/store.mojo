@@ -13,14 +13,6 @@ def fnv_payload_tag(payload: List[UInt8]) -> UInt64:
     return h
 
 
-def payload_equal(a: List[UInt8], b: List[UInt8]) -> Bool:
-    if len(a) != len(b):
-        return False
-    for i in range(len(a)):
-        if a[i] != b[i]:
-            return False
-    return True
-
 struct StoreLimits(Copyable, Movable):
     var max_handles: Int
     var max_bytes: UInt64

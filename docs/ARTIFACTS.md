@@ -83,3 +83,18 @@ Status words: **live** (a tracked script, profile or gate reads it), **record** 
 
 What this index cannot tell: whether an **idle** artifact will be wanted again. That is a decision per row,
 not a property of the bytes.
+
+## 2026-11-08: pack binaries removed for disk, small files kept
+
+`pack.bin`/`experts.bin` (and the mtp-head / mojo-gguf l1 binaries) were deleted to free 64 GB; identity.json,
+index.txt, meta.json and the token files stay. sha256 of every removed file: `~/Brain/OS/2026-11-08-disk-packs-binaries-removed.md`.
+Rebuild a pack with the Python oracle (the Mojo tool needs its closure dir, `tools/pack-run.sh`), then compare the hash:
+
+    .venv/bin/python3 -I tools/engine-pack.py <source.gguf from identity.json> <dir> --q4     # dense q4 trunk
+    .venv/bin/python3 -I tools/engine-pack.py <source.gguf> <dir> --arch qwen35moe            # RegesCore MoE
+
+Measured: `.work/e11b-qwythos-pack` (= `.work/engine-pack-q4`, the dense champion) was rebuilt the same day in 90 s
+CPU / 1.27 GB peak, sha256 715d4c34 identical, and is back. Still removed: `.work/moe-ngram/pack` (source now the
+rebake `RegesCore-1.0-35B-UD-Q4_K_S-BARO-3c6c25c.gguf`), `.work/latent-spec/pack-tier` (split it after moe-ngram with
+`tools/pack-split-experts.py`), `.work/bake27/verify3/pack` (source 27B gguf to identify by hash), `.work/mtp-head`
+binaries (parked for good).

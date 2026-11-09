@@ -22,6 +22,7 @@ from std.sys import has_accelerator
 from max.gpu.host import DeviceContext
 from layout import TileTensor, TensorLayout, row_major
 
+from tio import load_exact
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from matmul_ternary import (
     amar_matmul_skinny_q2b3row, amar_matmul_skinny_tq1row,
@@ -34,17 +35,6 @@ comptime bf16 = DType.bfloat16
 comptime f16 = DType.float16
 comptime f32 = DType.float32
 comptime u8 = DType.uint8
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
 
 
 def launch[
@@ -92,10 +82,10 @@ def check[KIND: Int, MR: Int, N: Int, K: Int](
     var c_host = ctx.enqueue_create_host_buffer[f32](M * N)
     var cref = alloc[Float32](M * N)
     ctx.synchronize()
-    load_into(base + ".tern.a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2)
-    load_into(base + "." + fam + ".bin", q_host.unsafe_ptr(), N * NB * PB)
-    load_into(base + "." + fam + ".scales.bin", s_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * NB * 2)
-    load_into(base + "." + fam + ".c.bin", cref.unsafe_bitcast[UInt8](), M * N * 4)
+    load_exact(base + ".tern.a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2)
+    load_exact(base + "." + fam + ".bin", q_host.unsafe_ptr(), N * NB * PB)
+    load_exact(base + "." + fam + ".scales.bin", s_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * NB * 2)
+    load_exact(base + "." + fam + ".c.bin", cref.unsafe_bitcast[UInt8](), M * N * 4)
 
     var a_dev = ctx.enqueue_create_buffer[bf16](M * K)
     var q_dev = ctx.enqueue_create_buffer[u8](N * NB * PB)

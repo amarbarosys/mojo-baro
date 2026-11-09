@@ -16,6 +16,7 @@ from layout import TileTensor, TensorLayout, row_major
 
 from matmul_prefill import amar_matmul_prefill_q4, PF_THREADS
 from matmul_prefill_lds import amar_matmul_prefill_lds, LDS_THREADS
+from tio import median
 
 comptime N = get_defined_int["TS_N", 4096]()
 comptime K = get_defined_int["TS_K", 4096]()
@@ -117,12 +118,6 @@ def vtile(v: Int) -> Tuple[Int, Int]:
     return (bm[v], bn[v])
 
 
-def median(v: List[Float64]) -> Float64:
-    var s = v.copy()
-    sort(s)
-    return s[len(s) // 2]
-
-
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
@@ -185,4 +180,4 @@ def main() raises:
                 mx = max(mx, meds[i])
             var t = vtile(var_id)
             var label = "rule=" + vname(var_id) if v == NVAR else vname(v)
-            print(m, label, String(t[0]) + "x" + String(t[1]), String(ceildiv(N, t[1])) + "x" + String(ceildiv(m, t[0])), median(meds), mn, mx)
+            print(m, label, String(t[0]) + "x" + String(t[1]), String(ceildiv(N, t[1])) + "x" + String(ceildiv(m, t[0])), median(meds.copy()), mn, mx)

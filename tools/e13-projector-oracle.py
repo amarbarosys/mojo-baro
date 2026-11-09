@@ -8,7 +8,6 @@ only live there), e.g.:
     ~/AMDHQ/.venv/bin/python tools/e13-projector-oracle.py
 """
 import os
-import struct
 
 import torch
 import torch.nn as nn
@@ -19,9 +18,13 @@ WORK_DIR = os.environ.get("E13_WORK_DIR", ".work/e13")
 SEED = int(os.environ.get("E13_PROJ_SEED", "1234"))
 
 
+def f32_bytes(tensor):
+    return tensor.detach().contiguous().numpy().astype("<f4", copy=False).tobytes()
+
+
 def write_f32(path, tensor):
     with open(path, "wb") as f:
-        f.write(struct.pack(f"<{tensor.numel()}f", *tensor.flatten().tolist()))
+        f.write(f32_bytes(tensor))
 
 
 def main():
@@ -39,10 +42,8 @@ def main():
 
     weights_path = os.path.join(WORK_DIR, "projector-check-weights.bin")
     with open(weights_path, "wb") as f:
-        f.write(struct.pack(f"<{fc1.weight.numel()}f", *fc1.weight.detach().flatten().tolist()))
-        f.write(struct.pack(f"<{fc1.bias.numel()}f", *fc1.bias.detach().flatten().tolist()))
-        f.write(struct.pack(f"<{fc2.weight.numel()}f", *fc2.weight.detach().flatten().tolist()))
-        f.write(struct.pack(f"<{fc2.bias.numel()}f", *fc2.bias.detach().flatten().tolist()))
+        for t in (fc1.weight, fc1.bias, fc2.weight, fc2.bias):
+            f.write(f32_bytes(t))
 
     write_f32(os.path.join(WORK_DIR, "projector-check-input.bin"), x)
     write_f32(os.path.join(WORK_DIR, "projector-check-expected.bin"), y)

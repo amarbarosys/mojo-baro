@@ -70,32 +70,6 @@ const READY_TIMEOUT: Duration = Duration::from_secs(600);
 const QUEUE_CAP: usize = 64;
 
 impl Engine {
-
-    #[allow(dead_code)]
-    pub fn submit_latent(
-        &self, id: u64, latent_fork: Option<bool>, latent_resume: Option<String>
-    ) -> Result<mpsc::UnboundedReceiver<Event>, String> {
-        let (out, rx) = mpsc::unbounded_channel();
-        let job = Job {
-            req: crate::protocol::Request { 
-                id, prompt: vec![], n: 1, spec: false, stop: vec![], ckpt: vec![], 
-                state_save: None, state_load: None, state_prefix: false, 
-                sample: crate::protocol::SampleParams::default(), 
-                schema: None, reasoning: None, embed: None, embeds: vec![], 
-                latent_fork, latent_resume, ipc: Default::default()
-            },
-            out,
-        };
-        self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        match self.tx.try_send(job) {
-            Ok(()) => Ok(rx),
-            Err(_) => {
-                self.queued.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                Err("queue full".to_string())
-            }
-        }
-    }
-
     /// Spawn the engine, wait for its ready line, start the worker.
     /// The child inherits this process's environment (BARO_* knobs pass
     /// through); `BARO_SERVE=1` and `BARO_PACK` are set here. `extra_env`
@@ -118,6 +92,22 @@ impl Engine {
             } else {
                 cmd.env(k, v);
             }
+        }
+        // The engine dies with baro-serve, even a SIGKILL of it while the engine is stuck mid-decode and never
+        // reads the stdin EOF: an orphaned engine holds the card's VRAM (bench/ailab/serve-selftest.sh kill-stuck).
+        // PDEATHSIG fires when the spawning THREAD exits, not the process: spawn only from main's block_on, never spawn_blocking.
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only async-signal-safe calls (prctl, getppid) run between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::getppid() != parent {
+                    return Err(std::io::Error::other("baro-serve exited during engine spawn"));
+                }
+                Ok(())
+            });
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -272,19 +262,6 @@ pub struct EnginePool {
 }
 
 impl EnginePool {
-
-    #[allow(dead_code)]
-    pub fn submit_latent(
-        &self, latent_fork: Option<bool>, latent_resume: Option<String>
-    ) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
-        if self.engines.is_empty() {
-            return Err("no engine loaded (--audio-only)".into());
-        }
-        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let rx = self.engines[0].submit_latent(id, latent_fork, latent_resume)?;
-        Ok((id, rx))
-    }
-
     /// No LLM engine (`--audio-only`, P3a): every text/decode route's existing
     /// `submit` error path answers 503 with no engine process spawned, no
     /// pack load, no VRAM held. `tmax` is `u32::MAX` so `check_and_submit`'s
@@ -478,7 +455,7 @@ async fn worker(
                         }
                         EngineMsg::Ipc { id, value } => {
                             if let Some(out) = active.remove(&id) {
-                                let _ = out.send(Event::Ipc(value));
+                                let _ = out.send(Event::Ipc(*value));
                                 queued.fetch_sub(1, Ordering::SeqCst);
                                 order.retain(|queued_id| *queued_id != id);
                                 *current.lock().await = order.front().copied();

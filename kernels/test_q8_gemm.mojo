@@ -20,6 +20,7 @@ from std.sys import has_accelerator
 from max.gpu.host import DeviceContext
 from layout import TileTensor, row_major
 
+from tio import load_exact
 from elementwise import amar_swiglu
 from matmul_skinny import (
     amar_matmul_skinny, amar_matmul_skinny_q8b,
@@ -42,17 +43,6 @@ comptime bf16 = DType.bfloat16
 comptime f32 = DType.float32
 
 
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int
-) raises:
-    with open(path, "r") as f:
-        var data = f.read_bytes()
-        if len(data) != size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
@@ -67,9 +57,9 @@ def main() raises:
     var ref_u = alloc[Float32](M * N)
     ctx.synchronize()
 
-    load_into(base_g + ".a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2)
-    load_into(base_g + ".cq.bin", ref_g.unsafe_bitcast[UInt8](), M * N * 4)
-    load_into(base_u + ".cq.bin", ref_u.unsafe_bitcast[UInt8](), M * N * 4)
+    load_exact(base_g + ".a.bin", a_host.unsafe_ptr().unsafe_bitcast[UInt8](), M * K * 2)
+    load_exact(base_g + ".cq.bin", ref_g.unsafe_bitcast[UInt8](), M * N * 4)
+    load_exact(base_u + ".cq.bin", ref_u.unsafe_bitcast[UInt8](), M * N * 4)
 
     var a_dev = ctx.enqueue_create_buffer[bf16](M * K)
     var c_dev = ctx.enqueue_create_buffer[f32](M * N)
@@ -102,10 +92,10 @@ def main() raises:
     var qtu_host = ctx.enqueue_create_host_buffer[DType.int8](N * K)
     var stu_host = ctx.enqueue_create_host_buffer[f32](N * K // Q8_BLOCK)
     ctx.synchronize()
-    load_into(base_g + ".qt.bin", qtg_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K)
-    load_into(base_g + ".scales_t.bin", stg_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K // Q8_BLOCK * 4)
-    load_into(base_u + ".qt.bin", qtu_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K)
-    load_into(base_u + ".scales_t.bin", stu_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K // Q8_BLOCK * 4)
+    load_exact(base_g + ".qt.bin", qtg_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K)
+    load_exact(base_g + ".scales_t.bin", stg_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K // Q8_BLOCK * 4)
+    load_exact(base_u + ".qt.bin", qtu_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K)
+    load_exact(base_u + ".scales_t.bin", stu_host.unsafe_ptr().unsafe_bitcast[UInt8](), N * K // Q8_BLOCK * 4)
     var qtg_dev = ctx.enqueue_create_buffer[DType.int8](N * K)
     var stg_dev = ctx.enqueue_create_buffer[f32](N * K // Q8_BLOCK)
     var qtu_dev = ctx.enqueue_create_buffer[DType.int8](N * K)

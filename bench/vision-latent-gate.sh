@@ -7,7 +7,6 @@ OUT=${OUT:-"$ROOT/.work/vision-latent-gate"}
 GPU_WAIT=${GPU_WAIT:-"$HOME/.local/bin/gpu-wait"}
 mkdir -p "$OUT"
 
-GGUF=${BARO_TEXT_GGUF:-"$HOME/Models/RegesCore-1.0-35/RegesCore-1.0-35B-UD-Q4_K_S-BARO-e340ee1.gguf"}
 PACK=${PACK:-"$ROOT/.work/moe-ngram/pack"}
 ENG=${ENGINE:-"$ROOT/.work/vision/engine-moe"}
 ADAPTER_DIR="$ROOT/.work/regescore-latent/adapter-mlp-256"

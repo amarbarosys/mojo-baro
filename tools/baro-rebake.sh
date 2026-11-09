@@ -51,7 +51,7 @@ fi
 [ ! -e "$dst" ] || { echo "destination exists: $dst" >&2; exit 1; }
 
 # Extract prompt and ref from the old file into a temp dir
-tmp=$(mktemp -d)
+mkdir -p .work; tmp=$(mktemp -d .work/rebake.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 
 prompt_str=$(jget baro.run.prompt.tokens)

@@ -48,9 +48,6 @@ struct SemanticInput(Movable):
         self.binding = contract.BindingManifest()
         self.consumed = 0
 
-    def receiver_id(self) -> String:
-        return contract.hex32(self.binding.receiver_digest)
-
     def binding_id(self) -> String:
         return contract.hex32(self.binding.adapter_digest)
 

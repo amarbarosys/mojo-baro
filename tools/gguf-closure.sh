@@ -37,6 +37,12 @@ if [ -s "$out/ref-embedded.txt" ]; then
 else
   rm -f "$out/ref-embedded.txt"
 fi
+# A challenge beside the file wins over the file's own ref: a file that carries
+# its own reference can never fail its own gate (tools/gguf-check.py diffs them).
+if [ -z "$ref" ] && [ -f "$model.challenge.json" ]; then
+  jq -r '.["baro.run.ref.tokens"] // empty' "$model.challenge.json" | tr -s ' ' '\n' | grep -v '^$' > "$out/ref-challenge.txt" || true
+  [ -s "$out/ref-challenge.txt" ] && ref="$out/ref-challenge.txt" && echo "reference: from the challenge ($(wc -l < "$ref") ids)"
+fi
 [ -n "$ref" ] || { [ -s "$out/ref-embedded.txt" ] && ref="$out/ref-embedded.txt"; } || true
 [ -n "${BARO_PROMPT:-}" ] || { [ -s "$out/prompt.tokens" ] && export BARO_PROMPT="$out/prompt.tokens"; } || true
 export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=10

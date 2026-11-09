@@ -1,2 +1,0 @@
-blk.0.ffn_gate.weight kind 12 N 12288 K 4096 m 1024  dequant 173.29725 us  pipe 1649.92875 us  dequant+pipe 1823.226 us  lds 1384.994625 us  (dequant+pipe)/lds 1.3164137730859424  pipe/lds 1.1912889192620513
-blk.0.ffn_down.weight kind 14 N 4096 K 12288 m 1024  dequant 191.496125 us  pipe 1647.332375 us  dequant+pipe 1838.8285 us  lds 2026.76225 us  (dequant+pipe)/lds 0.9072739044749822  pipe/lds 0.8127901410241877

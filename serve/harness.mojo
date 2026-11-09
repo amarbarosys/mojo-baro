@@ -308,6 +308,11 @@ def load_pack(ctx: DeviceContext, packdir: String) raises -> Pack:
 
 def kv_pool_seqs() raises -> Int:
     # KV pool size in sequences of tmax; BARO_KV_SHARE=N grows it for shared prefix pages.
+    # BARO_KV_POOL=P sets it outright (BARO_SEQS > 2: slots take pages as they decode, so the
+    # pool is sized by VRAM, not by SEQ_CAP x tmax).
+    var pool = atol(getenv("BARO_KV_POOL", "0"))
+    if pool > 0:
+        return pool
     return max(SEQ_CAP, atol(getenv("BARO_KV_SHARE", "0")))
 
 

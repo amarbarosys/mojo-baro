@@ -13,8 +13,8 @@ bench=${SRC:-bench/bench_fp16_pipe.mojo}
 S=$PWD/.work/shim-build
 export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=10
 
-korig=$(mktemp); cp "$kernel" "$korig"
-borig=$(mktemp); cp "$bench" "$borig"
+korig=$(mktemp -p .work); cp "$kernel" "$korig"
+borig=$(mktemp -p .work); cp "$bench" "$borig"
 trap 'cp "$korig" "$kernel"; cp "$borig" "$bench"; rm -f "$korig" "$borig"' EXIT
 
 sed -i -E "s/^comptime (M|N|K) = [0-9]+$/comptime \1 = $size/" "$bench"

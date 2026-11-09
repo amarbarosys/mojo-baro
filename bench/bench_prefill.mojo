@@ -17,6 +17,7 @@ from layout import TileTensor, TensorLayout, row_major
 from matmul_skinny import amar_matmul_skinny_q4rowb, amar_skinny_reduce, SM, ROW_WAVES, ROW_THREADS
 from matmul_prefill import amar_matmul_prefill_q4, PF_THREADS
 from matmul_prefill_lds import amar_matmul_prefill_lds, LDS_THREADS
+from tio import load_into, pack_offset
 
 comptime K = 4096
 comptime N = 12288
@@ -38,29 +39,6 @@ comptime bf16 = DType.bfloat16
 comptime f16 = DType.float16
 comptime f32 = DType.float32
 comptime u8 = DType.uint8
-
-
-def load_into(
-    path: String, dst: MutPointer[UInt8, MutUntrackedOrigin], size: Int, skip: Int
-) raises:
-    with open(path, "r") as f:
-        _ = f.seek(skip)
-        var data = f.read_bytes(size)
-        if len(data) < size:
-            raise Error("size mismatch for " + path)
-        for i in range(size):
-            dst[unsafe_offset=i] = data[i]
-
-
-def pack_offset(name: String) raises -> Int:
-    with open(".work/engine-pack-q4/index.txt", "r") as f:
-        for line in f.read().splitlines():
-            var parts = line.split(" ")
-            if parts[0] == name:
-                if String(parts[1]) != "q4":
-                    raise Error("not q4: " + name)
-                return Int(parts[2])
-    raise Error("missing " + name)
 
 
 def lcg(mut st: UInt64) -> Float32:
@@ -231,7 +209,7 @@ def main() raises:
     var c_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
     var c2_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
     ctx.synchronize()
-    load_into(".work/engine-pack-q4/pack.bin", q_h.unsafe_ptr(), Q4BYTES, pack_offset("blk.0.ffn_gate.weight"))
+    load_into(".work/engine-pack-q4/pack.bin", q_h.unsafe_ptr(), Q4BYTES, pack_offset("q4", "blk.0.ffn_gate.weight"))
     var st = UInt64(99)
     for i in range(MMAX * K):
         a_h[i] = Scalar[bf16](lcg(st))

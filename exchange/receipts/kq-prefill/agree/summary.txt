@@ -1,2 +1,0 @@
-candidate median 93.75 min 78.12 n 20
-control median 93.75 min 78.12 n 20

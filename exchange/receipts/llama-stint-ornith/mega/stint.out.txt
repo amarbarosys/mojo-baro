@@ -1,8 +1,0 @@
-0.01.879.957 I load_tensors: offloaded 34/34 layers to GPU
-0.02.200.167 I llama_context: flash_attn            = enabled
-0.02.208.340 I llama_kv_cache: size =  512.00 MiB ( 16384 cells,   8 layers,  1/1 seqs), K (f16):  256.00 MiB, V (f16):  256.00 MiB
-ours       median 99.53 tok/s_gen  spread 1.1%  n=20
-ours-tail  median ratio to the same prompts in the first block 1.0031 (drift control, n=5)
-llama1     median 94.14 tok/s  spread 1.7%  n=20  |  ours / llama1 = 1.057  |  per-prompt ours faster 20/20  |  same 64 ids 7/20 (not a gate)
-clock-probe: busy 117/177 samples (skipped 10 in first 3.5s)  sclk min/med/max 1249/2959/3069 MHz  power 63-326 W (cap 290 W, 37 busy samples above it: rocm-smi package power is instantaneous, the cap is a moving average)  junction max 72 C  -- .work/clock-probe-20261026-152228.log
-exit 0
