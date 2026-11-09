@@ -176,15 +176,26 @@ impl PrefixLocks {
     }
 }
 
+/// How long a waiter holds for the owner of its cold prefix before it goes on without the lock
+/// (`ROUTER_PREFIX_WAIT_MS`, default 60 s): an upstream that accepts and never answers must not hold every waiter.
+fn prefix_wait_timeout() -> std::time::Duration {
+    let ms = std::env::var("ROUTER_PREFIX_WAIT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(60_000);
+    std::time::Duration::from_millis(ms)
+}
+
 impl PrefixLease {
-    async fn wait(&self) {
-        while !self.entry.done.load(Ordering::Acquire) {
-            let notified = self.entry.notify.notified();
-            if self.entry.done.load(Ordering::Acquire) {
-                break;
+    /// Waits for the owner to finish; returns false when `prefix_wait_timeout` ran out first (the caller proceeds).
+    async fn wait(&self) -> bool {
+        let released = async {
+            while !self.entry.done.load(Ordering::Acquire) {
+                let notified = self.entry.notify.notified();
+                if self.entry.done.load(Ordering::Acquire) {
+                    break;
+                }
+                notified.await;
             }
-            notified.await;
-        }
+        };
+        tokio::time::timeout(prefix_wait_timeout(), released).await.is_ok()
     }
 }
 
@@ -904,8 +915,8 @@ async fn proxy(State(Shared(state)): State<Shared>, request: Request) -> Respons
     let _prefix_lease = match affinity.as_ref().filter(|affinity| affinity.resident.is_none()) {
         Some(affinity) => {
             let lease = state.prefix_locks.acquire(affinity.hash).await;
-            if !lease.owner {
-                lease.wait().await;
+            if !lease.owner && !lease.wait().await {
+                eprintln!("router: prefix {:x}: owner did not answer within {:?}; proceeding without the lock", affinity.hash, prefix_wait_timeout());
             }
             Some(lease)
         }
@@ -1208,6 +1219,17 @@ mod tests {
         assert!(!waiter.owner);
         drop(owner);
         waiter.wait().await;
+    }
+
+    /// A-M12: an owner whose upstream never answers held every waiter forever; the wait has a deadline now.
+    #[tokio::test]
+    async fn a_waiter_does_not_wait_forever_for_a_stuck_owner() {
+        std::env::set_var("ROUTER_PREFIX_WAIT_MS", "100");
+        let locks = PrefixLocks(Arc::new(tokio::sync::Mutex::new(HashMap::new())));
+        let _owner = locks.acquire(7).await;
+        let waiter = locks.acquire(7).await;
+        let r = tokio::time::timeout(std::time::Duration::from_millis(1500), waiter.wait()).await;
+        assert!(r.is_ok(), "the waiter is still blocked on a stuck owner");
     }
 
     #[test]
