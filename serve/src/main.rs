@@ -816,6 +816,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
     let mut acc = Acc::new();
     let mut text_out = String::new();
     let mut stats = Value::Null;
+    let mut terminal = false;
     while let Some(ev) = rx.recv().await {
         match ev {
             Event::Tok { tok, logprob, top_logprobs } => {
@@ -836,6 +837,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::LogitsTopK(values) => acc.logits_topk.push(values),
             Event::Done(s) => {
                 stats = stats_json(&s);
+                terminal = true;
                 break;
             }
             // serve/PROTOCOL.md: an {"id","error"} line means the request
@@ -851,6 +853,10 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::Latent { .. } | Event::Ipc(_) => {},
         }
     }
+    // A closed channel with no Done or Error (the worker task died) is not a finished answer.
+    if !terminal {
+        return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, "engine stream ended without a terminal event".into()));
+    }
     Ok((acc, text_out, stats))
 }
 
@@ -860,10 +866,11 @@ fn sse_stream(
     mut chunk: impl FnMut(&App, ChunkKind) -> Value + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let mut acc = Acc::new();
-    let mut ended = false;
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (ended_in, ended_tail) = (ended.clone(), ended);
     let body = tokio_stream::wrappers::UnboundedReceiverStream::new(rx)
         .filter_map(move |ev| {
-            if ended {
+            if ended_in.load(std::sync::atomic::Ordering::SeqCst) {
                 return None;
             }
             let v = match ev {
@@ -876,12 +883,12 @@ fn sse_stream(
                 Event::Hidden(vector) => chunk(&app, ChunkKind::Hidden(vector)),
                 Event::LogitsTopK(values) => chunk(&app, ChunkKind::LogitsTopK(values)),
                 Event::Done(s) => {
-                    ended = true;
+                    ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     let reason = acc.finish_reason(s.finish.as_deref());
                     chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: std::mem::take(&mut acc.tokens) })
                 }
                 Event::Error(e) => {
-                    ended = true;
+                    ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     json!({"error": {"message": format!("engine: {e}"), "type": "engine_error"}})
                 }
                 // Latent fork/resume confirmation - ignore for streaming
@@ -889,6 +896,13 @@ fn sse_stream(
             };
             Some(Ok(SseEvent::default().data(v.to_string())))
         })
+        // The channel closed with no Done or Error: say so before `[DONE]` instead of ending as a success.
+        .chain(tokio_stream::once(()).filter_map(move |_| {
+            (!ended_tail.load(std::sync::atomic::Ordering::SeqCst)).then(|| {
+                let m = "engine: stream ended without a terminal event";
+                Ok(SseEvent::default().data(json!({"error": {"message": m, "type": "engine_error"}}).to_string()))
+            })
+        }))
         .chain(tokio_stream::once(Ok(SseEvent::default().data("[DONE]"))));
     Sse::new(body).keep_alive(KeepAlive::default())
 }
@@ -2184,6 +2198,35 @@ mod sse_tests {
         assert_eq!(deltas.load(Ordering::SeqCst), n as usize);
         assert_eq!(with_top.load(Ordering::SeqCst), n as usize);
         assert_eq!(finish_len.load(Ordering::SeqCst), n as usize);
+    }
+
+    /// A-M3: the engine worker died (senders dropped) after a token: the stream used to end with a bare
+    /// `[DONE]` and `collect` returned the partial answer as a success with null stats.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stream_with_no_terminal_event_is_an_error_not_a_partial_success() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        drop(tx);
+        match collect(&test_app(), rx).await {
+            Err(ApiError::Plain(code, msg)) => {
+                assert_eq!(code, StatusCode::BAD_GATEWAY);
+                assert!(msg.contains("without a terminal event"), "{msg}");
+            }
+            Ok(_) => panic!("collect returned a partial answer as success"),
+            Err(_) => panic!("wrong error shape"),
+        }
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        drop(tx);
+        let sse = sse_stream(test_app(), rx, |_, _| Value::Null);
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        let mut text = String::new();
+        while let Some(b) = body.next().await {
+            text.push_str(&String::from_utf8_lossy(&b.unwrap()));
+        }
+        let (err, done) = (text.find("engine_error"), text.find("[DONE]"));
+        assert!(err.is_some() && err < done, "an error chunk must come before [DONE]: {text}");
     }
 }
 
