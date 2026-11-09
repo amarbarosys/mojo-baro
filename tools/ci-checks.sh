@@ -96,14 +96,21 @@ if [ ! -f "$UP" ]; then ok "upstream not on this machine, nothing to compare"
 elif diff -q <(tail -n +6 tools/gguf_reader.mojo) "$UP" >/dev/null; then ok "vendored copy is in sync"
 else bad "tools/gguf_reader.mojo has drifted from $UP"; diff -u <(tail -n +6 tools/gguf_reader.mojo) "$UP" | head -20; fi
 
-step "vendored uregex/ and toml/ match their upstream"
+step "vendored uregex/, toml/ and the front libraries match their upstream"
 # serve/tokenizer.mojo imports uregex; it is
 # vendored as real files (repo root uregex/, -I .), not a symlink
 # or a build flag pointing outside the tree, so a clone builds without the
 # sibling trees checked out. latentos/ and minja/ are not vendored: canonical here
 # (next step).
-for pkg_up in "uregex:$HOME/Projects/mojo/mojo-uregex/src/uregex" "toml:$HOME/Projects/imports/databooth-mojo-toml/src/toml"; do
-  pkg=${pkg_up%%:*}; up=${pkg_up#*:}
+# serve/front/ imports aio, json, posix, systemd and bento (the Mojo HTTP front, docs/lanes/2026-11-09-mojo-front.md).
+# A third field `subset` marks a package vendored in part (bento: http, server, sync only): upstream files
+# that are not vendored are not drift there.
+M=$HOME/Projects/mojo
+for pkg_up in "uregex:$M/mojo-uregex/src/uregex" "toml:$HOME/Projects/imports/databooth-mojo-toml/src/toml" \
+    "aio:$M/mojo-aio/src/aio" "json:$M/mojo-json/src/json" "posix:$M/mojo-posix/src/posix" \
+    "systemd:$M/mojo-systemd/src/systemd" "bento:$M/mojo-bento/src/bento:subset"; do
+  pkg=${pkg_up%%:*}; up=${pkg_up#*:}; subset=""
+  case $up in *:subset) subset=1; up=${up%:subset} ;; esac
   if [ ! -d "$up" ]; then ok "$pkg: upstream not on this machine, nothing to compare"; continue
   fi
   drift=""
@@ -114,7 +121,7 @@ for pkg_up in "uregex:$HOME/Projects/mojo/mojo-uregex/src/uregex" "toml:$HOME/Pr
   done
   for f in "$up"/*.mojo; do
     base=$(basename "$f")
-    [ -f "$pkg/$base" ] || drift="$drift $base(missing-vendored)"
+    [ -n "$subset" ] || [ -f "$pkg/$base" ] || drift="$drift $base(missing-vendored)"
   done
   if [ -z "$drift" ]; then ok "$pkg: vendored copy is in sync"
   else bad "$pkg: drifted from $up:$drift"; fi
@@ -194,7 +201,7 @@ for f in bench/*.mojo bench/e11b/e11b_harness.mojo; do
   grep -q '^def main' "$f" || continue
   if grep -q '^# ci-checks: needs' "$f"; then benchskip="$benchskip $(basename "$f")"; continue; fi
   benchn=$((benchn + 1))
-  echo "$MOJO build ${accel[*]} ${emit[*]} $f -o .work/ci-bench-bin -I . -I kernels -I serve -I bench ${link[*]}"
+  echo "$MOJO build ${accel[*]} ${emit[*]} $f -o .work/ci-bench-bin-$(basename "$f" .mojo) -I . -I kernels -I serve -I bench ${link[*]}"
 done > .work/ci-bench-cmds.txt
 if [ "$hasmax" = 0 ]; then skip "bench builds: no MAX on this host"; benchbad=1; else
 tools/build-many.sh ci-bench < .work/ci-bench-cmds.txt > .work/ci-bench-build.log 2>&1 || { bad "bench builds: $(tail -1 .work/ci-bench-build.log)"; grep '  FAIL' .work/ci-bench-build.log | head -5; benchbad=1; }

@@ -1360,3 +1360,43 @@ default = "0"
 doc = "Allocate the steering buffer so serve requests can carry steer_file / steer_bank per request."
 models = ["all"]
 group = "research"
+
+[settings.BARO_CAPTURE]
+kind = "env"
+type = "path"
+default = ""
+doc = "Directory for per-token activation capture (neuron v2 A1): L<layer>.f16 records, tokens.i32, req.i32, meta.json. Dense qwen35 only. Turns batched prefill, speculation, the megakernel and checkpoint reuse off; a serve request may carry capture NAME to record under DIR/NAME."
+models = ["qwen35"]
+group = "research"
+
+[settings.BARO_CAPTURE_LAYERS]
+kind = "env"
+type = "string"
+default = ""
+doc = "Comma list of layers BARO_CAPTURE records (0-based), for example 16,20."
+models = ["qwen35"]
+group = "research"
+
+[settings.BARO_CAPTURE_FIELDS]
+kind = "env"
+type = "string"
+default = "xyr"
+doc = "Rows of each capture record, letters from x (FFN input), y (FFN output), r (residual after the layer), in the order given."
+models = ["qwen35"]
+group = "research"
+
+[settings.BARO_CAPTURE_MODEL]
+kind = "env"
+type = "string"
+default = ""
+doc = "Model name written to the capture's meta.json (default: the pack directory)."
+models = ["qwen35"]
+group = "research"
+
+[settings.BARO_IMPLANTS]
+kind = "env"
+type = "path"
+default = ""
+doc = "implants.bin (mojo-neuron docs/format-implants.md): rank-k side FFN per layer added to the residual after that layer's FFN, host side. Turns batched prefill, speculation and the megakernel off; a request with implants 0 switches it off. Dense qwen35 only."
+models = ["qwen35"]
+group = "research"
