@@ -422,7 +422,10 @@ struct LatentAgent:
         var manifest = self.stage_l6_publish()
         print("\n--- Published Manifest ---")
         print(manifest)
-        print("latentos-agent verification check completed successfully.")
+        if self.manifest_written:
+            print("latentos-agent verification check completed successfully.")
+        else:
+            print("latentos-agent verification check FAILED at stage " + self.last_stage + ": the manifest was not written.")
 
 def main() raises:
     var args = argv()

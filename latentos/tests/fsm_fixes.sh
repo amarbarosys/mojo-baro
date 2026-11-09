@@ -6,7 +6,7 @@ ROOT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 MOJO=${MOJO:-$(cd "$(dirname "$0")/../.." && pwd)/.venv/bin/mojo}
 OUT=$(cd "$(dirname "$0")/../.." && pwd)/.work/fix-front-test/latentos-$(basename "$ROOT"); mkdir -p "$OUT"
 cc -shared -fPIC "$ROOT/latentos/crypto_shim.c" -lsodium -o "$OUT/libLatentCrypto.so" || { echo "FAIL shim: cc" >&2; exit 1; }
-for t in fsm_fixes fsm_fixes_recv; do
+for t in ${TESTS:-fsm_fixes fsm_fixes_recv boot_result}; do
   [ -f "$ROOT/latentos/tests/$t.mojo" ] || continue
   rm -f "$OUT/$t"
   "$MOJO" build "$ROOT/latentos/tests/$t.mojo" -I "$ROOT" -o "$OUT/$t" -Xlinker -L"$OUT" -Xlinker -lLatentCrypto -Xlinker -lsodium -Xlinker -rpath -Xlinker "$OUT" > "$OUT/$t.build.log" 2>&1 \
