@@ -168,9 +168,8 @@ def stream(mut c: Counts, t: Text, ids: List[Int32], what: String) -> List[Strin
 
 
 def row_checks(mut c: Counts, t: Text, r: Json, mutant: Bool) raises:
-    """ids, decode and Detok on the oracle's prompt text (the prompt bytes are checked by the caller)."""
+    """Ids, decode and Detok on the oracle's prompt text (the prompt bytes are checked by the caller)."""
     var what = r.text("pack") + "/" + r.text("kind") + "/" + r.text("id")
-    var d = 0
     var text = r.text("prompt")
     var ids = t.encode(text, flip(mutant, True))
     var di = ids_diff(ids, r.get("ids"))
@@ -181,7 +180,7 @@ def row_checks(mut c: Counts, t: Text, r: Json, mutant: Bool) raises:
     check(c, di < 0, what + ": ids (plain) differ, first id index " + String(di))
     var dec = t.decode(Span(ids))
     var want_dec = text if r.get("decode_is_prompt").truthy() else r.text("decode")
-    d = first_diff(dec, want_dec)
+    var d = first_diff(dec, want_dec)
     check(c, d < 0, what + ": decode differs, first byte " + String(d))
     var got = stream(c, t, ids, what)
     check(c, r.get("detok_concat_is_decode").truthy(), what + ": oracle's own Detok pieces differ from its decode")
@@ -326,7 +325,6 @@ def extra_checks(mut c: Counts, t: Text, h: Json) raises:
         f.write("{}")
     with open(dir + "/badpath/tokenizer-meta.json", "w") as f:
         f.write('{"source_gguf": "/nonexistent/x.gguf"}')
-    var base = h.text("tokenizer_json")
     expect_error(c, "/nonexistent/tokenizer.json", "tokenizer: source_gguf", "missing sidecar")
     expect_error(c, dir + "/nokey/tokenizer.json", "tokenizer: source_gguf", "sidecar without source_gguf")
     expect_error(c, dir + "/badpath/tokenizer.json", "tokenizer: source_gguf /nonexistent/x.gguf not found", "gguf path not found")

@@ -25,7 +25,7 @@ def _utf8_prefix(b: Span[UInt8, _], i: Int) -> Int:
     var b0 = Int(b[i])
     if b0 < 0x80:
         return 1
-    var need = 0
+    var need: Int
     var lo = 0x80
     var hi = 0xBF
     if b0 >= 0xC2 and b0 <= 0xDF:
@@ -186,7 +186,7 @@ struct Text(Movable):
             tok = Tokenizer(gguf)
         except e:
             raise Error("tokenizer: source_gguf " + gguf + " not found (" + String(e) + ")")
-        var eos_id = -1
+        var eos_id: Int
         if from_gguf:
             self.template = tok.chat_template
             self.bos_id = tok.bos_id
