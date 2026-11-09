@@ -371,6 +371,8 @@ enum ApiError {
     /// contract's, not this repo's usual `{"error":{"message",...}}`
     /// envelope -- P0b's rank term and P4/P6 are written against it.
     StateIdentity { field: String, ours: String, theirs: String },
+    /// An engine failure with its own `type` word (`engine_invalid_tokens`): clients branch on it.
+    Typed(StatusCode, &'static str, String),
 }
 
 impl ApiError {
@@ -386,6 +388,10 @@ impl IntoResponse for ApiError {
         match self {
             ApiError::Plain(code, msg) => {
                 let body = json!({"error": {"message": msg, "type": "invalid_request_error", "code": code.as_u16()}});
+                (code, Json(body)).into_response()
+            }
+            ApiError::Typed(code, kind, msg) => {
+                let body = json!({"error": {"message": msg, "type": kind, "code": code.as_u16()}});
                 (code, Json(body)).into_response()
             }
             ApiError::Mismatch(field) => {
@@ -863,6 +869,10 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::Hidden(vector) => acc.hidden.push(vector),
             Event::LogitsTopK(values) => acc.logits_topk.push(values),
             Event::Done(s) => {
+                // The engine's grid-barrier fail word: the generated tokens are invalid, not a plain length cut.
+                if let Some(f) = s.fail.filter(|&f| f > 0) {
+                    return Err(ApiError::Typed(StatusCode::BAD_GATEWAY, "engine_invalid_tokens", invalid_tokens_msg(f)));
+                }
                 stats = stats_json(&s);
                 terminal = true;
                 break;
@@ -887,6 +897,10 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
     Ok((acc, text_out, stats))
 }
 
+fn invalid_tokens_msg(fail: u64) -> String {
+    format!("engine: the run produced invalid tokens (fail word {fail}); the output must not be used")
+}
+
 fn sse_stream(
     app: Shared,
     rx: mpsc::UnboundedReceiver<Event>,
@@ -909,6 +923,10 @@ fn sse_stream(
                 Event::Embed(_) => return None,
                 Event::Hidden(vector) => chunk(&app, ChunkKind::Hidden(vector)),
                 Event::LogitsTopK(values) => chunk(&app, ChunkKind::LogitsTopK(values)),
+                Event::Done(s) if s.fail.is_some_and(|f| f > 0) => {
+                    ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
+                    json!({"error": {"message": invalid_tokens_msg(s.fail.unwrap_or(0)), "type": "engine_invalid_tokens"}})
+                }
                 Event::Done(s) => {
                     ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     let reason = acc.finish_reason(s.finish.as_deref());
@@ -2234,6 +2252,30 @@ mod sse_tests {
         let Json(h) = health(State(test_app())).await;
         assert_eq!(h["status"], "ok");
         assert_eq!(h["engine_state"], "none");
+    }
+
+    /// B-M1 consumer: a run whose grid barrier timed out ends with fail != 0 on the done line; it used to read as a
+    /// normal `finish:"length"`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_done_line_with_a_fail_word_is_a_named_502() {
+        let failed = || Event::Done(Box::new(protocol::DoneStats { n: 1, fail: Some(2), finish: Some("length".into()), ..Default::default() }));
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        tx.send(failed()).unwrap();
+        match collect(&test_app(), rx).await {
+            Err(ApiError::Typed(code, kind, msg)) => assert_eq!((code, kind, msg.contains("fail word 2")), (StatusCode::BAD_GATEWAY, "engine_invalid_tokens", true)),
+            _ => panic!("collect did not refuse a run with a fail word"),
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(failed()).unwrap();
+        drop(tx);
+        let sse = sse_stream(test_app(), rx, |_, k| if matches!(k, ChunkKind::Finish { .. }) { json!({"finish": true}) } else { Value::Null });
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        let mut text = String::new();
+        while let Some(b) = body.next().await {
+            text.push_str(&String::from_utf8_lossy(&b.unwrap()));
+        }
+        assert!(text.contains("engine_invalid_tokens") && !text.contains("\"finish\""), "{text}");
     }
 
     /// A-M3: the engine worker died (senders dropped) after a token: the stream used to end with a bare
