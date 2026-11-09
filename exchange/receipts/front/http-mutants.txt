@@ -1,0 +1,8 @@
+nodone exit=1 PASS 228/240 first: FAIL stream is well formed (got `no [DONE] at the end`, want ``)
+nocancel exit=1 PASS 419/421 first: FAIL disconnect mid-stream: the engine saw cancel
+noterm exit=1  first: Unhandled exception caught during execution: test: no response head (got 0 bytes)
+holdback exit=132  first: 
+usage exit=1 PASS 404/421 first: FAIL total_tokens (got 6, want 5)
+fitn exit=1  first: FAIL fit_n window (got 1048576, want 16284)
+nodeadreason exit=1 PASS 420/421 first: FAIL death mid-stream: message (got `engine died: `, want `engine died: killed by signal 9
+badstop exit=1 PASS 418/421 first: FAIL stop id cuts the text (got `ok`, want `o`)
