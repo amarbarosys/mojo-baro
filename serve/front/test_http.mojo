@@ -657,7 +657,7 @@ def gen_status(mut g: GenRequest, inflight: Int) -> Int:
 
 
 # ---- the Rust front as oracle -------------------------------------------------
-# exchange/receipts/front/http-oracle.jsonl: what baro-serve (Rust) answered for the same requests, captured by
+# serve/front/testdata/http-oracle.jsonl: what baro-serve (Rust) answered for the same requests, captured by
 # oracle-http/capture.py with a scripted engine behind it. PARSED values are compared (key order differs: Rust
 # keeps insertion order, ours is the same, but nothing here relies on it); `id` and `created` are masked at the top.
 
@@ -709,7 +709,7 @@ def row_policy(name: String) -> String:
 
 def case_oracle(mut t: Tally) raises:
     var text = String()
-    with open("exchange/receipts/front/http-oracle.jsonl", "r") as f:
+    with open("serve/front/testdata/http-oracle.jsonl", "r") as f:
         text = f.read()
     var n_rows = 0
     for line in text.split("\n"):

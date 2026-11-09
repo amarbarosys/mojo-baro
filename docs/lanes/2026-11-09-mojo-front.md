@@ -107,7 +107,7 @@ Steps:
 1. `api.mojo`: request parsing and response building for the routes (OpenAI shapes, `ApiError` shapes), pure functions over `Json`.
 2. `fakes.mojo`: `FakeText`, `FakeEngine` with scripted events (normal, error before a token, error after a token, no terminal, slow).
 3. `Front[T, E]` with the dispatcher; SSE; client disconnect sends cancel.
-4. Oracle: capture the Rust front's responses for the same requests to `exchange/receipts/front/http-oracle.jsonl`. If the Rust binary cannot run without a real engine, build the oracle from Rust unit tests that call the response builders, and say which rows are covered that way.
+4. Oracle: capture the Rust front's responses for the same requests to `serve/front/testdata/http-oracle.jsonl`. If the Rust binary cannot run without a real engine, build the oracle from Rust unit tests that call the response builders, and say which rows are covered that way.
 5. `test_http.mojo` over a real socket (`Server` on port 0). Per route and for `stream: true`: status, the headers a client reads, PARSED body equal to the oracle with `id` and `created` masked; SSE event sequence with `data: [DONE]` last. Errors: bad JSON, unknown model, engine DEAD, engine stream with no terminal, disconnect mid-stream (FakeEngine saw cancel). Mutant: omit `[DONE]`; the test must fail.
 
 Pitfalls:
