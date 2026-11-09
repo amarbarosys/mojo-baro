@@ -3,7 +3,7 @@
 Branch `ablate` at 006fbb7, merge base 16fea23. Steering, ablation, layer dump and steer lens for the mojo-neuron explorer.
 
 ## Receipts
-- `./run-tests.sh` (RUN_ALL=1, gpu-wait, lane tree, pack ~/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack, STATE_ENGINE .work/preflight/engine-dense): rc=0, PASS run-tests, FAIL: 0. Log `exchange/receipts/ablate/run-tests.log.txt`.
+- `./run-tests.sh` (RUN_ALL=1, gpu-wait, lane tree, pack = main checkout e11b-qwythos-pack (absolute path in the receipt log), STATE_ENGINE .work/preflight/engine-dense): rc=0, PASS run-tests, FAIL: 0. Log `exchange/receipts/ablate/run-tests.log.txt`.
   - SKIP test_kq_prefill_gemm: no kq pack on this machine (ornith-stint/pack-kq); the lane does not touch that path.
 - `bench/preflight.sh`: PASS on the tree after merging main (5584029), BARO_WIRE_PACK = main's ailab/pack-kq.
 - `tools/ci-checks.sh`: green inside preflight.
