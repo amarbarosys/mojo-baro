@@ -18,6 +18,9 @@ struct Matcher(Copyable, Movable):
     var vocab: ArcPointer[Vocab]
     var ms: MatcherState
     var snaps: List[Snap]
+    # accept() calls that returned False (a special token, or a byte the grammar forbids): a masked draw
+    # can never produce one, so a non-zero count on a served request is a host/device desync (C6).
+    var rejected: Int
 
     def __init__(out self, var automaton: Automaton, trie: ArcPointer[TokenTrie], vocab: ArcPointer[Vocab]):
         self.automaton = automaton^
@@ -26,6 +29,7 @@ struct Matcher(Copyable, Movable):
         self.ms = MatcherState(self.automaton.start_rule)
         resolve_epsilon(self.automaton, self.ms)
         self.snaps = []
+        self.rejected = 0
 
     def is_terminated(self) -> Bool:
         return self.ms.terminated
@@ -43,6 +47,7 @@ struct Matcher(Copyable, Movable):
 
     def accept(mut self, token_id: Int) -> Bool:
         if self.vocab[].is_special[token_id]:
+            self.rejected += 1
             return False
         var saved_rule = self.ms.cur_rule
         var saved_state = self.ms.cur_state
@@ -60,6 +65,7 @@ struct Matcher(Copyable, Movable):
             self.ms.cur_state = saved_state
             self.ms.call_stack = saved_stack^
             self.ms.terminated = saved_term
+            self.rejected += 1
             return False
         return True
 

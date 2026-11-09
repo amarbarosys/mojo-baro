@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+from wire import grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1296,6 +1296,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     var dw = DoneWords()
     dw.fail = Int(flw[2])
     dw.path = path
+    dw.grammar = grammar_word(False, False, False)  # pair and seqs serve no response_format
     print(done_line + dw.json() + "}")
 
 
@@ -3116,6 +3117,11 @@ def main() raises:
             var dw = DoneWords()
             dw.fail = Int(flw[2])
             dw.path = plan.tag
+            dw.grammar = grammar_word(wst.grammar.__bool__(), wst.grammar_pending_think, wst.grammar_stop)
+            if wst.grammar.__bool__():
+                dw.gdraws = wst.grammar_masked_draws
+                dw.gaccepted = wst.grammar_accepted
+                dw.grejected = wst.grammar.value().rejected
             done_line += dw.json()
             if spec:
                 done_line += ",\"drafted\":" + String(wst.n_drafted) + ",\"accepted\":" + String(wst.n_accepted) + ",\"k\":" + String(kcfg)

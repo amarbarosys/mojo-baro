@@ -132,6 +132,17 @@ def path_word(p: Int) -> String:
     return "launch"
 
 
+def grammar_word(has_grammar: Bool, pending_think: Bool, stopped: Bool) -> String:
+    # B-M6: none (no grammar), wait (until </think>), match (constraining), done (terminated).
+    if not has_grammar:
+        return "none"
+    if pending_think:
+        return "wait"
+    if stopped:
+        return "done"
+    return "match"
+
+
 struct PathPlan(Copyable, Movable):
     var tag: Int
     var mega: Bool  # cfg.mega: the single-token persistent kernel
@@ -181,13 +192,25 @@ struct DoneWords:
     Wire seam). The engine fills the ones it knows and appends json() once, at both done-line sites."""
     var fail: Int  # mega fail word, 0 = ok, non-zero = tokens after a timed-out grid barrier are invalid
     var path: Int  # PATH_*, PATH_NONE = not stated
+    var grammar: String  # grammar_word(), "" = not stated
+    var gdraws: Int  # masked draws; accepted and rejected are matcher.accept() results; -1 = no grammar
+    var gaccepted: Int
+    var grejected: Int
 
     def __init__(out self):
         self.fail = 0
         self.path = PATH_NONE
+        self.grammar = ""
+        self.gdraws = -1
+        self.gaccepted = -1
+        self.grejected = -1
 
     def json(self) -> String:
         var out = ",\"fail\":" + String(self.fail)
         if self.path != PATH_NONE:
             out += ",\"path\":\"" + path_word(self.path) + "\""
+        if self.grammar != "":
+            out += ",\"grammar\":\"" + self.grammar + "\""
+        if self.gdraws >= 0:
+            out += ",\"gdraws\":" + String(self.gdraws) + ",\"gaccepted\":" + String(self.gaccepted) + ",\"grejected\":" + String(self.grejected)
         return out

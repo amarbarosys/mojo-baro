@@ -7,6 +7,7 @@ from std.testing import assert_equal
 from max.gpu.host import DeviceContext
 from prefix import Checkpoint
 from serve_proto import is_cancel_line, idle_cancel_note
+from wire import grammar_word
 from wire import PATH_NONE, PATH_LAUNCH, PATH_MEGA, PATH_MEGA_WIN, PATH_SPEC, PATH_PAIR, PATH_SEQS, path_word, decide_path
 from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
 from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
@@ -136,6 +137,23 @@ def test_decide_path() raises:
     assert_equal(PATH_NONE < 0, True)
 
 
+def test_grammar_words() raises:
+    # B-M6: draws != accepted was a log line only; C6: window.mojo counted the attempt, dropped accept()'s result.
+    assert_equal(grammar_word(False, False, False), String("none"))
+    assert_equal(grammar_word(True, True, False), String("wait"))
+    assert_equal(grammar_word(True, False, False), String("match"))
+    assert_equal(grammar_word(True, False, True), String("done"))
+    var dw = DoneWords()
+    dw.grammar = grammar_word(True, False, True)
+    dw.gdraws = 12
+    dw.gaccepted = 11
+    dw.grejected = 1  # the desync a reader can now see: one draw the matcher refused
+    assert_equal(dw.json(), String(',"fail":0,"grammar":"done","gdraws":12,"gaccepted":11,"grejected":1'))
+    var plain = DoneWords()
+    plain.grammar = grammar_word(False, False, False)
+    assert_equal(plain.json(), String(',"fail":0,"grammar":"none"'))
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
@@ -145,4 +163,5 @@ def main() raises:
     test_seq_tag()
     test_checkpoint_install()
     test_decide_path()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path")
+    test_grammar_words()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words")

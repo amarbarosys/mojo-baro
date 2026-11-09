@@ -2396,8 +2396,8 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                             if reasoning_boundary_observe(st.grammar_think_buf, mm2.vocab[].token_bytes[chosen_tok]):
                                 st.grammar_pending_think = False
                         else:
-                            st.grammar_accepted += 1
-                            _ = mm2.accept(chosen_tok)
+                            if mm2.accept(chosen_tok):  # counted on success only (C6): a refusal is mm2.rejected
+                                st.grammar_accepted += 1
                             if mm2.is_terminated():
                                 st.grammar_stop = True
                     if did_sample_lp:
