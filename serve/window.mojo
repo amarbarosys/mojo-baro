@@ -815,6 +815,7 @@ struct WindowBufs(Copyable, Movable):
     # request fields splice_layer / splice / splice_zero (docs/prereg-splice.md in mojo-neuron): the FFN output of spl_layer is replaced by rows of spl_d (row p = absolute position p) or dropped
     var spl_layer: Int
     var spl_zero: Bool
+    var spl_n: Int  # rows of the loaded splice file (admission refuses requests that visit more positions)
     var spl_d: DeviceBuffer[f32]
     # BARO_IMPLANTS (docs/format-implants.md in mojo-neuron): host-side rank-k side FFN per layer. imp_set[layer] = set index or -1.
     var imp_on: Bool

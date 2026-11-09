@@ -2192,6 +2192,7 @@ def main() raises:
                 bufs.imp_layer = lsel
             bufs.spl_layer = -1  # request fields splice_layer + (splice FILE | splice_zero:1), docs/prereg-splice.md
             bufs.spl_zero = False
+            bufs.spl_n = 0
             var spk = json_key(line_in.value(), "splice_layer")
             if perr == "" and spk >= 0:
                 var spl = 0
@@ -2211,6 +2212,9 @@ def main() raises:
                         var sb = open(spf, "r").read_bytes()
                         if len(sb) % (H * 4) != 0 or len(sb) // (H * 4) > SPLICE_MAX or len(sb) == 0:
                             raise Error("splice file: f32[n][" + String(H) + "] with n <= " + String(SPLICE_MAX))
+                        if len(prompt) + req_n > len(sb) // (H * 4):  # the layer loop reads row pos for every position the request visits: refuse a file with fewer rows (also rows left by an earlier longer file)
+                            raise Error("splice file has " + String(len(sb) // (H * 4)) + " rows, this request visits " + String(len(prompt) + req_n) + " positions (prompt + n)")
+                        bufs.spl_n = len(sb) // (H * 4)
                         var sh = ctx.enqueue_create_host_buffer[f32](len(sb) // 4)
                         for sj in range(len(sb)):
                             sh.unsafe_ptr().unsafe_bitcast[UInt8]()[sj] = sb[sj]
