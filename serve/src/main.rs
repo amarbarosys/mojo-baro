@@ -1623,27 +1623,39 @@ struct ToolDelta {
     arguments: String,
 }
 
+/// Where the streaming parser is in one tool call; written only by `ToolStream::next_tool_delta` and `push`.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum ToolPhase {
+    /// No `<tool_call>` seen: text passes through (holding back a possible marker prefix).
+    #[default]
+    Text,
+    /// `<tool_call>` seen, waiting for `<function=NAME>`.
+    Marker,
+    /// The name is sent; parameters stream as argument fragments until `</function>`.
+    Args,
+    Closed,
+}
+
 #[derive(Default)]
 struct ToolStream {
     raw: String,
     content_sent: usize,
-    marker: Option<usize>,
+    /// Position of `<tool_call>` (meaningful once the phase is past Text).
+    marker: usize,
     function_start: usize,
-    function_end: Option<usize>,
+    function_end: usize,
     scan: usize,
     params: usize,
-    name_sent: bool,
-    args_open: bool,
-    closed: bool,
+    phase: ToolPhase,
 }
 
 impl ToolStream {
     fn has_tool(&self) -> bool {
-        self.marker.is_some()
+        self.phase != ToolPhase::Text
     }
 
     fn finish_content(&mut self) -> String {
-        if self.marker.is_some() {
+        if self.has_tool() {
             return String::new();
         }
         let content = self.raw[self.content_sent..].to_string();
@@ -1654,9 +1666,10 @@ impl ToolStream {
     fn push(&mut self, text: &str) -> (String, Option<ToolDelta>) {
         self.raw.push_str(text);
         const OPEN: &str = "<tool_call>";
-        if self.marker.is_none() {
+        if self.phase == ToolPhase::Text {
             if let Some(i) = self.raw.find(OPEN) {
-                self.marker = Some(i);
+                self.marker = i;
+                self.phase = ToolPhase::Marker;
                 let content = self.raw[self.content_sent..i].to_string();
                 self.content_sent = i;
                 return (content, self.next_tool_delta());
@@ -1673,44 +1686,42 @@ impl ToolStream {
     }
 
     fn next_tool_delta(&mut self) -> Option<ToolDelta> {
-        if self.closed {
-            return None;
+        match self.phase {
+            ToolPhase::Text | ToolPhase::Closed => None,
+            ToolPhase::Marker => {
+                let start = self.marker + "<tool_call>".len();
+                let i = self.raw[start..].find("<function=")? + start;
+                let end = self.raw[i..].find('>')? + i;
+                self.function_start = i + "<function=".len();
+                self.function_end = end + 1;
+                // The model may put whitespace between <tool_call> and <function=.
+                let name = self.raw[self.function_start..self.function_end - 1].trim().to_string();
+                self.scan = self.function_end;
+                self.phase = ToolPhase::Args;
+                Some(ToolDelta { name: Some(name), arguments: String::new() })
+            }
+            ToolPhase::Args => {
+                if let Some(i) = self.raw[self.scan..].find("<parameter=") {
+                    let i = self.scan + i;
+                    let name_end = self.raw[i..].find('>')? + i;
+                    let value_start = name_end + 1;
+                    let value_end = self.raw[value_start..].find("</parameter>")? + value_start;
+                    let name = &self.raw[i + "<parameter=".len()..name_end];
+                    let value = self.raw[value_start..value_end].trim();
+                    let parsed: Value = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_string()));
+                    self.scan = value_end + "</parameter>".len();
+                    let prefix = if self.params == 0 { "{" } else { "," };
+                    self.params += 1;
+                    let key = serde_json::to_string(name).unwrap_or_else(|_| "\"parameter\"".into());
+                    return Some(ToolDelta { name: None, arguments: format!("{prefix}{key}:{parsed}") });
+                }
+                if self.raw[self.scan..].contains("</function>") {
+                    self.phase = ToolPhase::Closed;
+                    return Some(ToolDelta { name: None, arguments: "}".into() });
+                }
+                None
+            }
         }
-        let start = self.marker? + "<tool_call>".len();
-        if self.function_end.is_none() {
-            let i = self.raw[start..].find("<function=")? + start;
-            let end = self.raw[i..].find('>')? + i;
-            self.function_start = i + "<function=".len();
-            self.function_end = Some(end + 1);
-        }
-        let function_end = self.function_end?;
-        if !self.name_sent {
-            // The model may put whitespace between <tool_call> and <function=.
-            let name = self.raw[self.function_start..function_end - 1].trim().to_string();
-            self.name_sent = true;
-            self.scan = function_end;
-            self.args_open = true;
-            return Some(ToolDelta { name: Some(name), arguments: String::new() });
-        }
-        if let Some(i) = self.raw[self.scan..].find("<parameter=") {
-            let i = self.scan + i;
-            let name_end = self.raw[i..].find('>')? + i;
-            let value_start = name_end + 1;
-            let value_end = self.raw[value_start..].find("</parameter>")? + value_start;
-            let name = &self.raw[i + "<parameter=".len()..name_end];
-            let value = self.raw[value_start..value_end].trim();
-            let parsed: Value = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_string()));
-            self.scan = value_end + "</parameter>".len();
-            let prefix = if self.params == 0 { "{" } else { "," };
-            self.params += 1;
-            let key = serde_json::to_string(name).unwrap_or_else(|_| "\"parameter\"".into());
-            return Some(ToolDelta { name: None, arguments: format!("{prefix}{key}:{parsed}") });
-        }
-        if self.raw[self.scan..].contains("</function>") {
-            self.closed = true;
-            return Some(ToolDelta { name: None, arguments: if self.args_open { "}".into() } else { String::new() } });
-        }
-        None
     }
 }
 
