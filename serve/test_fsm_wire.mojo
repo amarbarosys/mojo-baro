@@ -4,7 +4,7 @@ No accelerator, no pack. One test per row id; each reproduced its symptom on the
 Build: ./.venv/bin/mojo build serve/test_fsm_wire.mojo -I . -I serve -o .work/test_fsm_wire
 """
 from std.testing import assert_equal
-from wire import err_line, json_escape, DoneWords, window_exceeded, window_error
+from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 
 
 def test_errline_escapes() raises:
@@ -31,8 +31,17 @@ def test_window_after_extension() raises:
     assert_equal(err_line(5, window_error(100, 29, 128)).startswith('{"id":5,"error":"prompt+n exceeds TMAX 128'), True)
 
 
+def test_latent_guards() raises:
+    # B-M5: latent_resume with an unknown id raised a Dict key error out of main (engine dead, no wire line).
+    assert_equal(line_id(String('{"id":9,"latent_resume":"lat_1"}')), 9)
+    assert_equal(line_id(String('{"latent_resume":"lat_1"}')), 0)
+    assert_equal(err_line(9, latent_resume_error(String("lat_1"))), String('{"id":9,"error":"latent_resume: unknown latent_id lat_1"}'))
+    assert_equal(latent_fork_error(), String("latent_fork: no checkpoint in the chain"))
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
     test_window_after_extension()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension")
+    test_latent_guards()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards")

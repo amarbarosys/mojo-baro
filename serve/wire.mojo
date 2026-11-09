@@ -4,6 +4,7 @@ No GPU, no MAX: serve/test_fsm_wire.mojo builds this module on the CPU. One word
 terminal state (docs/state-machines.md, decision 2); the engines call these, they do
 not spell the JSON by hand.
 """
+from serve_proto import json_key, json_int
 
 
 def json_escape(s: String) -> String:
@@ -43,6 +44,23 @@ def window_exceeded(n_prompt: Int, n_gen: Int, tmax: Int) -> Bool:
 
 def window_error(n_prompt: Int, n_gen: Int, tmax: Int) -> String:
     return "prompt+n exceeds TMAX " + String(tmax) + " (prompt " + String(n_prompt) + ", n " + String(n_gen) + ", after prefix extension)"
+
+
+def line_id(line: String) -> Int:
+    # The request id of a control line; 0 when absent, like the ipc ops.
+    var i = json_key(line, "id")
+    var out = 0
+    if i < 0 or not json_int(line, i, out):
+        return 0
+    return out
+
+
+def latent_fork_error() -> String:
+    return "latent_fork: no checkpoint in the chain"
+
+
+def latent_resume_error(cid: String) -> String:
+    return "latent_resume: unknown latent_id " + cid
 
 
 struct DoneWords:

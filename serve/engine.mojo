@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import DoneWords, window_exceeded, window_error
+from wire import DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1982,10 +1982,11 @@ def main() raises:
                 break
 
             if json_key(line_in.value(), "latent_fork") >= 0:
+                if chain.count_valid() < 1:
+                    print(err_line(line_id(line_in.value()), latent_fork_error()))
+                    continue
                 var cid = "lat_" + String(perf_counter_ns())
                 var idx = chain.count_valid() - 1
-                if idx < 0:
-                    idx = 0
                 var active_ckpt_pos = chain.items[idx].pos
                 var minted = mint_checkpoint_latent(chain.items[idx])
                 latent_header_table[cid] = minted[0].copy()
@@ -1997,7 +1998,9 @@ def main() raises:
                 var resume_pos = json_key(line_in.value(), "latent_resume")
                 var cid = String("")
                 _ = json_str(line_in.value(), resume_pos, cid)
-                
+                if cid not in latent_fd_table or cid not in latent_header_table or cid not in latent_tokens_table:
+                    print(err_line(line_id(line_in.value()), latent_resume_error(cid)))
+                    continue
                 var fd = latent_fd_table[cid]
                 var header = latent_header_table[cid].copy()
                 var tokens = latent_tokens_table[cid]
