@@ -148,6 +148,9 @@ fn edge_chats() -> Vec<(&'static str, Value)> {
             {"role": "user", "content": "go"},
             {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "f", "arguments": float_args()}}]},
             {"role": "tool", "content": "ok"}, {"role": "user", "content": "again"}]})),
+        ("tojson-control", json!({"messages": [{"role": "user", "content": "go"}], "kwargs": {"enable_thinking": false},
+            "tools": [{"type": "function", "function": {"name": "c", "description": "bs\u{8} ff\u{c} soh\u{1} del\u{7f} nel\u{85} ls\u{2028} tab\t nl\n cr\r q\" bs\\ slash/ amp& lt<",
+                "parameters": {"type": "object", "properties": {}}}}]})),
         ("empty-user", json!({"messages": [{"role": "user", "content": ""}]})),
     ]
 }
