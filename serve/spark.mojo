@@ -1,6 +1,6 @@
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
-from std.math import log
+from std.math import log, exp
 from std.os import getenv, setenv
 from std.sys import has_accelerator, get_defined_int
 from std.time import perf_counter_ns
@@ -13,7 +13,7 @@ from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
-from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, json_str, parse_schema_field, parse_reasoning_field
+from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
@@ -66,6 +66,79 @@ def load_steer(ctx: DeviceContext, sv_d: DeviceBuffer[f32], sv_h: HostBuffer[f32
         dst[o + j] = b[j]
     ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
     ctx.synchronize()
+
+
+def load_steer_row(ctx: DeviceContext, sv_d: DeviceBuffer[f32], sv_h: HostBuffer[f32], path: String, layer: Int, row: Int, scale: Float32) raises:
+    """sv_d = zeros with row `layer` = scale * (row `row` of the f32[*, H] bank at path)."""
+    if layer < 0 or layer >= N_LAYERS or row < 0:
+        raise Error("steer_layer / steer_row out of range")
+    var f = open(path, "r")
+    _ = f.seek(row * H * 4)
+    var b = f.read_bytes(H * 4)
+    if len(b) != H * 4:
+        raise Error("steer_bank " + path + ": row " + String(row) + " past the end")
+    var fp = b.unsafe_ptr().unsafe_bitcast[Float32]()
+    var dst = sv_h.unsafe_ptr()
+    for j in range(N_LAYERS * H):
+        dst[j] = 0
+    for j in range(H):
+        dst[layer * H + j] = fp[j] * scale
+    ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
+    ctx.synchronize()
+
+
+def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], c: Int, k: Int, id: Int) raises:
+    """Steer lens, one context c. k == 0: keep log_softmax(row) as the base. k > 0: print the k tokens whose
+    log-prob rose most (up) and fell most (dn) against that base."""
+    var p = row.unsafe_ptr()
+    var m = p[0]
+    for j in range(VOCAB):
+        m = max(m, p[j])
+    var z: Float64 = 0
+    for j in range(VOCAB):
+        z += Float64(exp(p[j] - m))
+    var lse = m + Float32(log(z))
+    while len(base) <= c:
+        base.append(List[Float32]())
+    if k == 0:
+        base[c] = List[Float32](length=VOCAB, fill=0)
+        for j in range(VOCAB):
+            base[c][j] = p[j] - lse
+        return
+    if len(base[c]) != VOCAB:
+        raise Error("slens: no base for context " + String(c))
+    var uv = List[Float32](length=k, fill=-1e30)
+    var ui = List[Int](length=k, fill=-1)
+    var dv = List[Float32](length=k, fill=-1e30)
+    var di = List[Int](length=k, fill=-1)
+    for j in range(VOCAB):
+        var d = p[j] - lse - base[c][j]
+        for sgn in range(2):
+            var x = d if sgn == 0 else -d
+            if x <= (uv[k - 1] if sgn == 0 else dv[k - 1]):
+                continue
+            var q = k - 1
+            while q > 0 and (uv[q - 1] if sgn == 0 else dv[q - 1]) < x:
+                if sgn == 0:
+                    uv[q] = uv[q - 1]
+                    ui[q] = ui[q - 1]
+                else:
+                    dv[q] = dv[q - 1]
+                    di[q] = di[q - 1]
+                q -= 1
+            if sgn == 0:
+                uv[q] = x
+                ui[q] = j
+            else:
+                dv[q] = x
+                di[q] = j
+    var out = String("{\"id\":") + String(id) + ",\"slens\":{\"up\":["
+    for q in range(k):
+        out += ("," if q > 0 else "") + "[" + String(ui[q]) + "," + String(uv[q]) + "]"
+    out += "],\"dn\":["
+    for q in range(k):
+        out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
+    print(out + "]}}")
 
 
 comptime f32 = DType.float32
@@ -601,11 +674,14 @@ def main() raises:
     # BARO_STEER_SERVE=1: allocate the buffer so serve requests can carry "steer_file" (+ "steer_layer").
     var steer = steer_path != "" or getenv("BARO_STEER_SERVE", "0") == "1"
     var steer_now = steer_path != ""
+    var slens_c = -1
+    var slens_k = 0
     var sv_d = ctx.enqueue_create_buffer[f32](N_LAYERS * H if steer else 1)
     var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H if steer else 1)
     if steer_now:
         load_steer(ctx, sv_d, sv_h, steer_path, -1)
     var SV = TileTensor(sv_d, sv_l)
+    var slens_base = List[List[Float32]]()
     var abl_h = ctx.enqueue_create_host_buffer[f32](H)
     var force = List[Int]()
     var force_path = getenv("BARO_FORCE", "")
@@ -798,7 +874,26 @@ def main() raises:
             if perr == "" and steer:
                 var sf = String("")
                 var sk = json_key(line_in.value(), "steer_file")
-                if sk >= 0 and json_str(line_in.value(), sk, sf):
+                var bank = String("")
+                var bk = json_key(line_in.value(), "steer_bank")
+                if bk >= 0 and json_str(line_in.value(), bk, bank):
+                    var bl = -1
+                    var br = -1
+                    var bs: Float64 = 1.0
+                    var k1 = json_key(line_in.value(), "steer_layer")
+                    var k2 = json_key(line_in.value(), "steer_row")
+                    var k3 = json_key(line_in.value(), "steer_scale")
+                    if k1 < 0 or k2 < 0 or not json_int(line_in.value(), k1, bl) or not json_int(line_in.value(), k2, br):
+                        perr = "steer_bank needs integer steer_layer and steer_row"
+                    elif k3 >= 0 and not json_float(line_in.value(), k3, bs):
+                        perr = "steer_scale must be a number"
+                    if perr == "":
+                        try:
+                            load_steer_row(ctx, sv_d, sv_h, bank, bl, br, Float32(bs))
+                            steer_now = True
+                        except e:
+                            perr = String(e)
+                elif sk >= 0 and json_str(line_in.value(), sk, sf):
                     var sl = -1
                     var sk2 = json_key(line_in.value(), "steer_layer")
                     if sk2 >= 0 and not json_int(line_in.value(), sk2, sl):
@@ -809,6 +904,15 @@ def main() raises:
                             steer_now = True
                         except e:
                             perr = String(e)
+            slens_c = -1
+            slens_k = 0
+            var lk = json_key(line_in.value(), "slens_ctx")
+            if perr == "" and lk >= 0:
+                if not json_int(line_in.value(), lk, slens_c):
+                    perr = "slens_ctx must be an integer"
+                var lk2 = json_key(line_in.value(), "slens_k")
+                if lk2 >= 0 and not json_int(line_in.value(), lk2, slens_k):
+                    perr = "slens_k must be an integer"
             if perr == "" and len(prompt) < 1:
                 perr = "empty prompt"
             if perr == "" and req_n < 1:
@@ -1045,6 +1149,10 @@ def main() raises:
                 # temperature > 0 amar_sample_row replaces the argmax pair;
                 # at 0 (including one-shot, which never sets sample) the
                 # path below is untouched, byte for byte.
+                if slens_c >= 0 and pos + 1 == n_prompt:
+                    ctx.enqueue_copy(dst_buf=row_h, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
+                    ctx.synchronize()
+                    slens_step(row_h, slens_base, slens_c, slens_k, req_id)
                 var want_lp = serve and sample.top_logprobs > 0
                 if want_lp and dump_dir != "":
                     ctx.enqueue_copy(dst_buf=row_h, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
