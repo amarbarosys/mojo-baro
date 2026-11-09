@@ -87,7 +87,7 @@ def load_steer_row(ctx: DeviceContext, sv_d: DeviceBuffer[f32], sv_h: HostBuffer
     ctx.synchronize()
 
 
-def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, c: Int, k: Int, flags: Int, id: Int) raises:
+def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, c: Int, k: Int, flags: Int, id: Int) raises:
     """Steer lens, context c. k == 0: keep log_softmax(row) as the base of c. k > 0: add the log-prob change against
     that base into acc (flags bit0: start a new sum); flags bit1: print the k tokens whose mean change rose most (up)
     and fell most (dn) over the contexts added since the last start."""
@@ -111,8 +111,13 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     if flags & 1 != 0 or len(acc) != VOCAB:
         acc = List[Float32](length=VOCAB, fill=0)
         cnt = 0
+        kl = 0
+    var kc: Float64 = 0
     for j in range(VOCAB):
-        acc[j] += p[j] - lse - base[c][j]
+        var dl = p[j] - lse - base[c][j]
+        acc[j] += dl
+        kc -= Float64(exp(base[c][j])) * Float64(dl)  # KL(base || steered) = sum p_base (lsm_base - lsm_steered)
+    kl += kc
     cnt += 1
     if flags & 2 == 0:
         return
@@ -148,7 +153,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     out += "],\"dn\":["
     for q in range(k):
         out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
-    print(out + "]}}")
+    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + "}}")
 
 
 comptime f32 = DType.float32
@@ -692,6 +697,7 @@ def main() raises:
     var slens_flags = 3
     var slens_acc = List[Float32]()
     var slens_cnt = 0
+    var slens_kl: Float64 = 0
     var sv_d = ctx.enqueue_create_buffer[f32](N_LAYERS * H if steer else 1)
     var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H if steer else 1)
     if steer_now:
@@ -1196,7 +1202,7 @@ def main() raises:
                 if slens_c >= 0 and pos + 1 == n_prompt:
                     ctx.enqueue_copy(dst_buf=row_h, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
                     ctx.synchronize()
-                    slens_step(row_h, slens_base, slens_acc, slens_cnt, slens_c, slens_k, slens_flags, req_id)
+                    slens_step(row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_c, slens_k, slens_flags, req_id)
                 var want_lp = serve and sample.top_logprobs > 0
                 if want_lp and dump_dir != "":
                     ctx.enqueue_copy(dst_buf=row_h, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
