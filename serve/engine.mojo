@@ -2173,6 +2173,11 @@ def main() raises:
             bufs.imp_scale = 1.0
             bufs.imp_layer = -1
             bufs.imp_klim = -1
+            bufs.imp_lo = 0
+            var ilo = json_key(line_in.value(), "implants_lo")
+            var losel = 0
+            if perr == "" and imp_loaded and ilo >= 0 and json_int(line_in.value(), ilo, losel):
+                bufs.imp_lo = losel
             var ikk = json_key(line_in.value(), "implants_k")
             var ksel = -1
             if perr == "" and imp_loaded and ikk >= 0 and json_int(line_in.value(), ikk, ksel):

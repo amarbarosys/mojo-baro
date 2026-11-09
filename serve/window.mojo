@@ -810,6 +810,7 @@ struct WindowBufs(Copyable, Movable):
     # BARO_IMPLANTS (docs/format-implants.md in mojo-neuron): host-side rank-k side FFN per layer. imp_set[layer] = set index or -1.
     var imp_on: Bool
     var imp_scale: Float32  # request implants_scale: multiplies every gate (the harness sweeps the scale in one process)
+    var imp_lo: Int  # request implants_lo: rows below this index do not apply (a file can hold several families' rows)
     var imp_klim: Int  # request implants_k: only the first k rows of a set apply (-1 = all)
     var imp_layer: Int  # request implants_layer: only that layer's set applies (-1 = every set)
     var imp_set: List[Int]
@@ -2062,7 +2063,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         xn = sqrt(xn)
                         var fired = False
                         var dl = List[Float32](length=H, fill=0)
-                        for i in range(kk):
+                        for i in range(max(b.imp_lo, 0), kk):
                             var dt: Float32 = 0
                             for j in range(H):
                                 dt += hp[j] * kp[i * H + j]
