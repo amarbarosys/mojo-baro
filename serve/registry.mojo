@@ -48,6 +48,8 @@ comptime GEN_N = 64
 # longer request stops tracing rather than wrapping, so a trace is never a
 # mixture of two positions.
 comptime TRACE_TOK = 64
+comptime PF_CAP_ROWS = 1024  # rows of one batched-prefill chunk the capture staging holds
+comptime SPLICE_MAX = 1024  # positions a splice rows file may cover
 # The trace plane's width is a literal 8 rather than the MoE profile's TOPK,
 # because registry is shared with the dense profiles, which have no experts.
 comptime TOPK_TRACE = get_defined_int["BARO_TOPK", 8]()

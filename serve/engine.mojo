@@ -635,7 +635,7 @@ def state_hot(chain: Chain, path: String, prompt: List[Int]) raises -> Int:
     return -1
 
 
-def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1) raises:
+def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, mut dld: Float64, mut nll: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1, foil: Int = -1) raises:
     """Steer lens, context c. k == 0: keep log_softmax(row) as the base of c. k > 0: add the log-prob change against
     that base into acc (flags bit0: start a new sum); flags bit1: print the k tokens whose mean change rose most (up)
     and fell most (dn) over the contexts added since the last start."""
@@ -661,6 +661,8 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
         cnt = 0
         kl = 0
         dnll = 0
+        dld = 0
+        nll = 0
     var kc: Float64 = 0
     for j in range(VOCAB):
         var dl = p[j] - lse - base[c][j]
@@ -669,6 +671,9 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     kl += kc
     if tgt >= 0 and tgt < VOCAB:
         dnll += Float64(base[c][tgt] - (p[tgt] - lse))  # NLL change of the target token: nll_new - nll_base
+        nll += Float64(lse - p[tgt])  # absolute NLL of the target token
+        if foil >= 0 and foil < VOCAB:
+            dld += Float64((p[tgt] - lse - (p[foil] - lse)) - (base[c][tgt] - base[c][foil]))  # change of logit(target) - logit(foil)
     cnt += 1
     if flags & 2 == 0:
         return
@@ -704,7 +709,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     out += "],\"dn\":["
     for q in range(k):
         out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
-    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + "}}")
+    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ("" if tgt < 0 else ",\"dnll\":" + String(dnll / Float64(cnt)) + ",\"nll\":" + String(nll / Float64(cnt)) + ("" if foil < 0 else ",\"dld\":" + String(dld / Float64(cnt)))) + "}}")
 
 
 def a3b_state() -> WindowState:
@@ -1703,6 +1708,9 @@ def main() raises:
     # row's ids, so both fall back to replay.
     var cap_dir = getenv("BARO_CAPTURE", "")  # docs/format-capture.md: per-token ffn in/out + residual of BARO_CAPTURE_LAYERS to f16 files
     var cap_on = cap_dir != ""
+    comptime assert PF_CAP_ROWS >= CP, "capture staging must hold a whole prefill chunk (PF_CAP_ROWS >= CP)"
+    if cap_on and pf_chunk > PF_CAP_ROWS:
+        raise Error("BARO_CAPTURE: prefill chunk " + String(pf_chunk) + " is over PF_CAP_ROWS " + String(PF_CAP_ROWS))
     var cap_fields = getenv("BARO_CAPTURE_FIELDS", "xyr")
     comptime if IS_MOE:
         if cap_on:
@@ -1713,7 +1721,7 @@ def main() raises:
                 raise Error("BARO_CAPTURE_FIELDS: letters x y r only")
     var steer_serve = getenv("BARO_STEER_SERVE", "0") == "1"
     var imp_loaded = getenv("BARO_IMPLANTS", "") != ""
-    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not cap_on and not imp_loaded  # steering has no batched-prefill hook here
+    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not imp_loaded  # steering has no batched-prefill hook here
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -1784,6 +1792,8 @@ def main() raises:
     var slens_acc = List[Float32]()
     var slens_cnt = 0
     var slens_dnll: Float64 = 0
+    var slens_dld: Float64 = 0
+    var slens_nll: Float64 = 0
     var slens_kl: Float64 = 0
     print_vram_log("after_alloc_bufs")
     gtt_base = gtt_check("after_alloc_bufs", gtt_base)
@@ -1938,6 +1948,7 @@ def main() raises:
         var slens_k = 0
         var slens_flags = 3
         var cap_req = cap_dir  # capture target of this request: BARO_CAPTURE, or BARO_CAPTURE/NAME
+        var slens_foil = -1  # request slens_foil: with slens_tgt, the line adds "dld", the change of logit(target) - logit(foil)
         var slens_tgt = -1  # request slens_tgt: token whose NLL change slens adds as "dnll"
         var restore_s = 0.0
         var load_s = 0.0
@@ -2131,12 +2142,19 @@ def main() raises:
                     var lk2 = json_key(sline, "slens_k")
                     if lk2 >= 0 and not json_int(sline, lk2, slens_k):
                         perr = "slens_k must be an integer"
+                    var lk5 = json_key(sline, "slens_foil")
+                    if lk5 >= 0 and not json_int(sline, lk5, slens_foil):
+                        perr = "slens_foil must be an integer"
                     var lk4 = json_key(sline, "slens_tgt")
                     if lk4 >= 0 and not json_int(sline, lk4, slens_tgt):
                         perr = "slens_tgt must be an integer"
                     var lk3 = json_key(sline, "slens_flags")
                     if lk3 >= 0 and not json_int(sline, lk3, slens_flags):
                         perr = "slens_flags must be an integer"
+                    if perr == "" and slens_foil >= 0 and slens_tgt < 0:
+                        perr = "slens_foil needs slens_tgt (the logit difference is target minus foil)"
+                    if perr == "" and (slens_tgt >= VOCAB or slens_foil >= VOCAB):
+                        perr = "slens_tgt and slens_foil must be below the vocabulary size " + String(VOCAB)
                     if sample.top_logprobs < 1:
                         sample.top_logprobs = 1  # the staged logits row exists only on the top-logprobs path (launch-path head)
             # request field "capture": NAME records into BARO_CAPTURE/NAME (engine started with BARO_CAPTURE)
@@ -2159,6 +2177,65 @@ def main() raises:
             var ival = 1
             if perr == "" and ikey >= 0 and imp_loaded and json_int(line_in.value(), ikey, ival):
                 bufs.imp_on = ival != 0
+            bufs.imp_scale = 1.0
+            bufs.imp_layer = -1
+            bufs.imp_klim = -1
+            bufs.imp_lo = 0
+            var ilo = json_key(line_in.value(), "implants_lo")
+            var losel = 0
+            if perr == "" and imp_loaded and ilo >= 0 and json_int(line_in.value(), ilo, losel):
+                bufs.imp_lo = losel
+            var ikk = json_key(line_in.value(), "implants_k")
+            var ksel = -1
+            if perr == "" and imp_loaded and ikk >= 0 and json_int(line_in.value(), ikk, ksel):
+                bufs.imp_klim = ksel
+            var iks = json_key(line_in.value(), "implants_scale")
+            var ikl = json_key(line_in.value(), "implants_layer")
+            var fsc = 1.0
+            var lsel = -1
+            if perr == "" and imp_loaded and iks >= 0 and json_float(line_in.value(), iks, fsc):
+                bufs.imp_scale = Float32(fsc)
+            if perr == "" and imp_loaded and ikl >= 0 and json_int(line_in.value(), ikl, lsel):
+                bufs.imp_layer = lsel
+            if perr == "" and (ilo >= 0 or ikk >= 0 or iks >= 0 or ikl >= 0) and not imp_loaded:
+                perr = "implants_lo / implants_k / implants_scale / implants_layer need the engine started with BARO_IMPLANTS=FILE"
+            if perr == "" and bufs.imp_klim >= 0 and bufs.imp_lo > bufs.imp_klim:
+                perr = "implants_lo " + String(bufs.imp_lo) + " is above implants_k " + String(bufs.imp_klim) + ": empty row range"
+            bufs.spl_layer = -1  # request fields splice_layer + (splice FILE | splice_zero:1), docs/prereg-splice.md
+            bufs.spl_zero = False
+            bufs.spl_n = 0
+            var spk = json_key(line_in.value(), "splice_layer")
+            if perr == "" and spk >= 0:
+                var spl = 0
+                var spz = 0
+                var spf = String("")
+                var spkf = json_key(line_in.value(), "splice")
+                var spkz = json_key(line_in.value(), "splice_zero")
+                if not json_int(line_in.value(), spk, spl) or spl < 0 or spl >= N_LAYERS:
+                    perr = "splice_layer must be an integer layer"
+                elif not steer_serve:
+                    perr = "splice needs BARO_STEER_SERVE=1 (layer loop, no batched prefill)"
+                elif spkz >= 0 and json_int(line_in.value(), spkz, spz) and spz != 0:
+                    bufs.spl_layer = spl
+                    bufs.spl_zero = True
+                elif spkf >= 0 and json_str(line_in.value(), spkf, spf):
+                    try:
+                        var sb = open(spf, "r").read_bytes()
+                        if len(sb) % (H * 4) != 0 or len(sb) // (H * 4) > SPLICE_MAX or len(sb) == 0:
+                            raise Error("splice file: f32[n][" + String(H) + "] with n <= " + String(SPLICE_MAX))
+                        if len(prompt) + req_n > len(sb) // (H * 4):  # the layer loop reads row pos for every position the request visits: refuse a file with fewer rows (also rows left by an earlier longer file)
+                            raise Error("splice file has " + String(len(sb) // (H * 4)) + " rows, this request visits " + String(len(prompt) + req_n) + " positions (prompt + n)")
+                        bufs.spl_n = len(sb) // (H * 4)
+                        var sh = ctx.enqueue_create_host_buffer[f32](len(sb) // 4)
+                        for sj in range(len(sb)):
+                            sh.unsafe_ptr().unsafe_bitcast[UInt8]()[sj] = sb[sj]
+                        ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, bufs.spl_d.unsafe_ptr(), len(sb) // 4, owning=False), src_buf=sh)
+                        ctx.synchronize()
+                        bufs.spl_layer = spl
+                    except e:
+                        perr = String(e)
+                else:
+                    perr = "splice_layer needs splice FILE or splice_zero:1"
             bufs.gain_l = List[Int]()
             bufs.gain_n = List[Int]()
             bufs.gain_k = List[Float32]()
@@ -2492,7 +2569,7 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on
+        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0
         if want_extra or want_grammar or has_img:
             mega_req = False
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
@@ -2500,7 +2577,7 @@ def main() raises:
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0 and sample.temperature <= 0 and not want_extra and not want_grammar
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
@@ -2562,9 +2639,13 @@ def main() raises:
             else:
                 step_window(ctx, bufs, cfg, wst, ngram_n)
             if cap_on:
-                if wst.pos != pos_before + 1:
-                    raise Error("BARO_CAPTURE: a step advanced " + String(wst.pos - pos_before) + " positions (prefill, speculation or megakernel is on)")
-                capture_write(ctx, bufs, cap_req, cap_fields, pos_before, req_id)
+                var adv = wst.pos - pos_before
+                if adv == 1:
+                    capture_write(ctx, bufs, cap_req, cap_fields, pos_before, req_id)
+                elif adv > 1 and pos_before < pf_rows and adv <= PF_CAP_ROWS:  # a batched prefill chunk (BARO_STEER_SERVE unset keeps it on)
+                    capture_write_chunk(ctx, bufs, cap_req, cap_fields, pos_before, adv, req_id)
+                else:
+                    raise Error("BARO_CAPTURE: a step advanced " + String(adv) + " positions (speculation or the megakernel is on, or a prefill chunk over " + String(PF_CAP_ROWS) + " rows)")
             if pos_before == len(prompt) - 1 and wst.pos == pos_before + 1 and getenv("BARO_VRAM_LOG", "0") == "1":
                 ctx.synchronize()
                 print_vram_log("after_first_token")
@@ -2630,7 +2711,7 @@ def main() raises:
                 print(el + "]}")
             if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt):
                 ctx.synchronize()
-                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_c, slens_k, slens_flags, req_id, slens_tgt)
+                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_dld, slens_nll, slens_c, slens_k, slens_flags, req_id, slens_tgt, slens_foil)
             if cfg.dump_pen and dump_pen_dir != "" and wst.pos == pos_before + 1 and pos_before + 1 >= len(prompt):
                 ctx.synchronize()
                 var step = pos_before + 1 - len(prompt)
@@ -2994,11 +3075,11 @@ def main() raises:
         if expert_trace:
             ctx.enqueue_copy(dst_buf=bufs.etrace_h, src_buf=bufs.etrace_d)
             ctx.synchronize()
-            var tl = String("# trace n_gen=") + String(n_gen) + " layers=" + String(N_LAYERS) + " topk=" + String(TOPK_TRACE) + " prompt_tokens=" + String(len(prompt)) + "\n"
+            var tl = String("# trace n_gen=") + String(n_gen) + " layers=" + String(N_LAYERS) + " topk=" + String(TOPK_TRACE) + " gates=1 prompt_tokens=" + String(len(prompt)) + "\n"
             var rows = min(n_gen, TRACE_TOK)
             for tk in range(rows):
                 for ly in range(N_LAYERS):
-                    var base = (tk * N_LAYERS + ly) * TOPK_TRACE
+                    var base = (tk * N_LAYERS + ly) * 2 * TOPK_TRACE
                     var any_set = False
                     for e in range(TOPK_TRACE):
                         if bufs.etrace_h[base + e] >= 0:
@@ -3008,6 +3089,8 @@ def main() raises:
                     tl += String(tk) + " " + String(ly)
                     for e in range(TOPK_TRACE):
                         tl += " " + String(bufs.etrace_h[base + e])
+                    for e in range(TOPK_TRACE):  # routing weights of the same top-k, f32 stored as int32 bits
+                        tl += " " + String(bitcast[DType.float32](bufs.etrace_h[base + TOPK_TRACE + e]))
                     tl += "\n"
             with open(expert_trace_path, "a") as tf:
                 tf.write(tl)
