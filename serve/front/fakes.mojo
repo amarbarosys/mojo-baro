@@ -185,6 +185,7 @@ comptime M_NO_TERMINAL = 3  # two tokens, then the engine is idle with the reque
 comptime M_SLOW = 4  # one token per poll (10 ms) until n or a cancel
 comptime M_DEAD_MID = 5  # two tokens, then the child dies
 comptime M_DEAD_IDLE = 6  # dead before any request
+comptime M_SUBMIT_FAIL = 7  # submit raises, the engine stays up
 
 
 struct FakeEngine(EngineLike):
@@ -193,11 +194,12 @@ struct FakeEngine(EngineLike):
     var st: Int
     var reason: String
     var probe: Int  # address of a Probe, 0: none
-    var pending_id: Int  # request being answered, 0: none
+    var queue: List[Int]  # request ids in arrival order; the head is being answered
+    var ns: List[Int]  # max_tokens of each queued request
+    var pending_id: Int  # the head, 0: none
     var sent: Int  # tokens already sent for it
     var n: Int
     var cancelled: Bool
-    var stage: Int  # 0 start, 1 mid, 2 finished (modes that stop early)
 
     def __init__(out self, mode: Int = M_NORMAL, var script: List[Int32] = List[Int32](), probe: Int = 0):
         self.mode = mode
@@ -205,25 +207,33 @@ struct FakeEngine(EngineLike):
         self.st = ENG_DEAD if mode == M_DEAD_IDLE else ENG_IDLE
         self.reason = "exit code 3" if mode == M_DEAD_IDLE else ""
         self.probe = probe
+        self.queue = List[Int]()
+        self.ns = List[Int]()
         self.pending_id = 0
         self.sent = 0
         self.n = 0
         self.cancelled = False
-        self.stage = 0
 
     def submit(mut self, req: GenRequest) raises:
         if self.st != ENG_IDLE and self.st != ENG_BUSY:
             raise Error("engine is " + self.state_name())
+        if self.mode == M_SUBMIT_FAIL:
+            raise Error("request line too long")
         if self.probe != 0:
             _probe_add(self.probe, P_SUBMITS)
             _probe_set(self.probe, P_LAST_PROMPT_LEN, len(req.prompt))
             _probe_set(self.probe, P_LAST_N, req.n)
-        self.pending_id = req.id
-        self.sent = 0
-        self.n = req.n
-        self.cancelled = False
-        self.stage = 0
+        self.queue.append(req.id)
+        self.ns.append(req.n)
+        if self.pending_id == 0:
+            self._head()
         self.st = ENG_BUSY
+
+    def _head(mut self):
+        self.pending_id = self.queue[0]
+        self.n = self.ns[0]
+        self.sent = 0
+        self.cancelled = False
 
     def cancel(mut self, id: Int) -> Bool:
         if self.probe != 0:
@@ -232,6 +242,11 @@ struct FakeEngine(EngineLike):
         if id == self.pending_id:
             self.cancelled = True
             return True
+        for i in range(len(self.queue)):
+            if self.queue[i] == id:
+                _ = self.queue.pop(i)
+                _ = self.ns.pop(i)
+                return True
         return False
 
     def _done(self, finish: String) -> Ev:
@@ -282,16 +297,23 @@ struct FakeEngine(EngineLike):
             elif self.mode == M_DEAD_MID:
                 self.st = ENG_DEAD
                 self.reason = "killed by signal 9"
-                out.append(Ev(EV_DEAD, 0, 0, self.reason))
+                out.append(Ev(EV_DEAD, 0, 0, ""))  # like the real client: the reason is read from dead_reason()
                 self.pending_id = 0
+                self.queue.clear()
+                self.ns.clear()
             else:
                 out.append(self._done("length"))
                 self._finish()
         return len(out) - before
 
     def _finish(mut self):
+        _ = self.queue.pop(0)
+        _ = self.ns.pop(0)
         self.pending_id = 0
-        self.st = ENG_IDLE
+        if len(self.queue) > 0:
+            self._head()
+        else:
+            self.st = ENG_IDLE
 
     def state(self) -> Int:
         return self.st

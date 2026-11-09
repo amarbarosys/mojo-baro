@@ -9,7 +9,7 @@ A streaming handler holds its bento worker for the whole stream: size `Server.se
 concurrent streams you want, and state it (bento has no idle-connection timeout, a finding for upstream).
 """
 from api import (
-    TextLike, EngineLike, GenRequest, Ev, ApiError, Call, Acc, ToolStream, ToolDelta, ENG_IDLE, ENG_BUSY, ENG_DEAD,
+    TextLike, EngineLike, GenRequest, Ev, ApiError, Call, Acc, ToolStream, ToolDelta, ENG_IDLE, ENG_BUSY, ENG_DEAD, ENG_STOPPING,
     EV_TOKEN, EV_DONE, EV_ERROR, EV_DEAD, plain, bad, parse_body, parse_completion, parse_chat, check_gen,
     tokenize_response, detokenize_response, cancel_id, cancel_response, stats_json, completion_response,
     completion_delta, completion_finish, chat_response, chat_delta, chat_finish, parse_tool_calls, models_response,
@@ -134,8 +134,11 @@ def _dispatch[E: EngineLike](mut h: Hub[E]):
             if addr != 0:
                 if err == "":
                     _slot(addr)[].submitted = True
+                elif h.engine.state() == ENG_DEAD or h.engine.state() == ENG_STOPPING:
+                    var why = h.engine.dead_reason()
+                    _deliver(h, Ev(EV_DEAD, g.id, 0, why if why != "" else err))  # ends every live request
                 else:
-                    _deliver(h, Ev(EV_DEAD, g.id, 0, err))  # ends every live request, as a dead engine would
+                    _deliver(h, Ev(EV_ERROR, g.id, 0, err))  # this request only
             h.mu.unlock()
         for id in cans:
             _ = h.engine.cancel(id)
@@ -147,7 +150,10 @@ def _dispatch[E: EngineLike](mut h: Hub[E]):
             perr = String(e)
         h.mu.lock()
         for ev in evs:
-            _deliver(h, ev.copy())
+            var e2 = ev.copy()
+            if e2.kind == EV_DEAD and e2.text == "":
+                e2.text = h.engine.dead_reason()  # the client puts the exit code or signal there
+            _deliver(h, e2^)
         if perr != "":
             _deliver(h, Ev(EV_DEAD, 0, 0, "engine poll failed: " + perr))
         var st = h.engine.state()
@@ -197,6 +203,8 @@ struct Front[T: TextLike, E: EngineLike](Handler):
         var tids = List[UInt64](length=1, fill=0)
         var rc = external_call["pthread_create", Int32](tids.unsafe_ptr(), Int(0), _dispatch_main[Self.E], self.hub)
         if rc != 0:
+            _ = hp.unsafe_take_pointee()
+            hp.unsafe_free()
             raise Error("front: pthread_create rc ", rc)
         self.tid = tids[0]
 
@@ -329,25 +337,31 @@ struct Front[T: TextLike, E: EngineLike](Handler):
 
     def _generate(self, var call: Call, mut resp: Response) raises ApiError:
         var h = self._h()
-        h[].mu.lock()
-        var st = h[].snap_state
-        var name = h[].snap_name
-        var reason = h[].snap_reason
-        var tmax = h[].snap_info.get("tmax").int()
-        var inflight = len(h[].slots)
-        h[].mu.unlock()
-        if st != ENG_IDLE and st != ENG_BUSY:
-            raise plain(503, "engine is " + name + (": " + reason if reason != "" else ""))
-        check_gen(call.gen, tmax, inflight, self.max_inflight, call.requested_n)
         var slot = Slot()
         var sp = Int(Pointer(to=slot))
+        var id = 0
+        var err = Optional[ApiError]()
+        # one critical section: engine state, the length and admission check, and the registration, so two
+        # requests cannot both slip under max_inflight
         h[].mu.lock()
-        var id = h[].next_id
-        h[].next_id += 1
-        h[].slots[id] = sp
-        call.gen.id = id
-        h[].inbox.append(call.gen.copy())
+        if h[].snap_state != ENG_IDLE and h[].snap_state != ENG_BUSY:
+            var why = h[].snap_reason
+            err = plain(503, "engine is " + h[].snap_name + (": " + why if why != "" else ""))
+        else:
+            try:
+                check_gen(call.gen, h[].snap_info.get("tmax").int(), len(h[].slots), self.max_inflight, call.requested_n)
+            except e:
+                err = e^
+        if not err:
+            id = h[].next_id
+            h[].next_id += 1
+            h[].slots[id] = sp
+            call.gen.id = id
+            h[].inbox.append(call.gen.copy())
         h[].mu.unlock()
+        if err:
+            _ = len(slot.events)
+            raise err.take()
         var oid = ("chatcmpl-" if call.chat else "cmpl-") + String(id)
         try:
             if call.stream:

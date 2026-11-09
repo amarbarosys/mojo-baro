@@ -10,7 +10,7 @@ from api import (
 )
 from fakes import (
     FakeText, FakeEngine, Probe, FAKE_EOS, M_NORMAL, M_ERR_BEFORE, M_ERR_AFTER, M_NO_TERMINAL, M_SLOW, M_DEAD_MID,
-    M_DEAD_IDLE, P_SUBMITS, P_CANCELS, P_LAST_CANCEL, P_LAST_N
+    M_DEAD_IDLE, M_SUBMIT_FAIL, P_SUBMITS, P_CANCELS, P_LAST_CANCEL, P_LAST_N
 )
 from http import Front
 from bento.server import Server
@@ -562,6 +562,13 @@ def case_engine_failures(mut t: Tally) raises:
     t.eqi(e.status, 503, "submit when dead: status")
     t.check(err_of(e).text("message").find("killed by signal 9") >= 0, "submit when dead names the reason")
     r4^.close()
+    # a submit that fails while the engine stays up ends that request only
+    var r6 = Rig(M_SUBMIT_FAIL)
+    var f1 = call(r6.port, "POST", "/v1/completions", '{"prompt":[1],"max_tokens":4}')
+    t.eqi(f1.status, 400, "submit failure, engine up: status")
+    t.eq(err_of(f1).text("message"), "engine: request line too long", "submit failure, engine up: message")
+    t.eq(parse(call(r6.port, "GET", "/health", "").body).text("status"), "ok", "submit failure does not kill the front")
+    r6^.close()
     # dead before any request
     var r5 = Rig(M_DEAD_IDLE)
     t.eq(parse(call(r5.port, "GET", "/health", "").body).text("status"), "engine_dead", "idle death: health")
@@ -747,6 +754,106 @@ def case_oracle(mut t: Tally) raises:
     t.check(n_rows >= 40, "oracle rows read: " + String(n_rows))
 
 
+struct Job(Movable):
+    var port: Int
+    var body: String
+    var status: Int
+    var out: String
+
+    def __init__(out self, port: Int, body: String):
+        self.port = port
+        self.body = body
+        self.status = 0
+        self.out = String()
+
+
+def _client_main(arg: Int) abi("C") -> Int:
+    var j = Pointer[Job, MutUntrackedOrigin](unsafe_from_address=arg)
+    try:
+        var r = call(j[].port, "POST", "/v1/completions", j[].body)
+        j[].status = r.status
+        j[].out = r.body
+    except:
+        j[].status = -1
+    return 0
+
+
+def case_concurrent(mut t: Tally) raises:
+    """16 clients at once on 4 workers: every answer goes to its own request (prompt_tokens = its prompt length)."""
+    var rig = Rig(M_NORMAL, ids("ok"))
+    var n = 16
+    var jobs = List[Job](capacity=n)
+    for i in range(n):
+        var prompt = String("[")
+        for k in range(i + 1):
+            prompt += ("," if k > 0 else "") + "1"
+        jobs.append(Job(rig.port, '{"prompt":' + prompt + '],"max_tokens":8}'))
+    var tids = List[UInt64](length=n, fill=0)
+    for i in range(n):
+        _ = external_call["pthread_create", Int32](tids.unsafe_ptr().unsafe_offset(i), Int(0), _client_main, Int(jobs.unsafe_ptr().unsafe_offset(i)))
+    for i in range(n):
+        _ = external_call["pthread_join", Int32](tids[i], Int(0))
+    var ids_seen = List[String]()
+    var routed = True
+    var all_ok = True
+    for i in range(n):
+        if jobs[i].status != 200:
+            all_ok = False
+            continue
+        var j = parse(jobs[i].out)
+        if j.get("usage").get("prompt_tokens").int() != i + 1 or j.get("choices").at(0).text("text") != "ok":
+            routed = False
+        ids_seen.append(j.text("id"))
+    t.check(all_ok, "16 concurrent requests all answered 200")
+    t.check(routed, "each answer belongs to its request")
+    var distinct = True
+    for a in range(len(ids_seen)):
+        for b in range(a + 1, len(ids_seen)):
+            if ids_seen[a] == ids_seen[b]:
+                distinct = False
+    t.check(distinct, "request ids are distinct")
+    t.eqi(rig.probe.get(P_SUBMITS), n, "the engine saw all 16")
+    t.eq(parse(call(rig.port, "GET", "/health", "").body).get("queue").dumps(), "0", "nothing left in flight")
+    rig^.close()
+
+
+def rss_kb() raises -> Int:
+    var text = String()
+    with open("/proc/self/status", "r") as f:
+        text = f.read()
+    for ln in text.split("\n"):
+        if ln.startswith("VmRSS:"):
+            return Int(String(ln.split()[1]))
+    return -1
+
+
+def cpu_ticks() raises -> Int:
+    var text = String()
+    with open("/proc/self/stat", "r") as f:
+        text = f.read()
+    var f2 = text.split(") ")[1].split(" ")  # after the comm field: state is index 0, utime 11, stime 12
+    return Int(String(f2[11])) + Int(String(f2[12]))
+
+
+def case_footprint(mut t: Tally) raises:
+    """No leak: RSS after 1000 requests on one rig stays within 4 MB of RSS after 200. Prints the idle CPU of
+    the dispatcher poll (2 ms) and the per-request wall time, as numbers for the commit body."""
+    var rig = Rig(M_NORMAL, ids("ok"))
+    for _ in range(200):
+        _ = call(rig.port, "POST", "/v1/completions", '{"prompt":[1,107],"max_tokens":8}')
+    var before = rss_kb()
+    var t0 = cpu_ticks()
+    for _ in range(1000):
+        _ = call(rig.port, "POST", "/v1/completions", '{"prompt":[1,107],"max_tokens":8}')
+    var after = rss_kb()
+    var busy = cpu_ticks() - t0
+    t.check(after - before < 4096, "no leak over 1000 requests: RSS " + String(before) + " -> " + String(after) + " KB")
+    var i0 = cpu_ticks()
+    _ = external_call["usleep", Int32](Int32(2000000))
+    print("footprint: 1000 requests cost", busy * 10, "ms CPU (client + server, one process); idle 2 s cost", (cpu_ticks() - i0) * 10, "ms CPU; RSS", after, "KB")
+    rig^.close()
+
+
 def case_units(mut t: Tally) raises:
     t.eqi(cid(parse('{"id":"chatcmpl-12"}')), 12, "cancel_id chatcmpl")
     t.eqi(cid(parse('{"id":"chatcmpl-"}')), -1, "cancel_id without a number")
@@ -792,6 +899,8 @@ def main() raises:
     case_engine_failures(t)
     case_cancel(t)
     case_inflight_and_keepalive(t)
+    case_concurrent(t)
+    case_footprint(t)
     case_oracle(t)
     print("PASS " + String(t.ok) + "/" + String(t.n))
     if t.ok != t.n:
