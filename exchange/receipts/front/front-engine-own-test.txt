@@ -1,0 +1,4 @@
+poll(out, 2) on an idle engine, 100 calls: median 2059 us, max 6552 us
+1000 cycles in 9563 ms, slowest shutdown 11 ms
+hot path: classify of a token line 374 ns, Request.line 254 ns, check True
+PASS 141 / 141
