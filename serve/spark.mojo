@@ -13,7 +13,7 @@ from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
-from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, parse_schema_field, parse_reasoning_field
+from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, json_str, parse_schema_field, parse_reasoning_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
@@ -48,6 +48,23 @@ def ablate_project(ctx: DeviceContext, x_d: DeviceBuffer[f32], h: HostBuffer[f32
         p[j] -= lam * v[j] * d
         prev[j] = p[j]
     ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False), src_buf=h)
+    ctx.synchronize()
+
+
+def load_steer(ctx: DeviceContext, sv_d: DeviceBuffer[f32], sv_h: HostBuffer[f32], path: String, layer: Int) raises:
+    """sv_d = f32[N_LAYERS * H] from path (layer < 0), or zeros with row `layer` = f32[H] from path."""
+    var b = open(path, "r").read_bytes()
+    if len(b) != (N_LAYERS * H if layer < 0 else H) * 4:
+        raise Error("steer file " + path + ": wrong size " + String(len(b)))
+    if layer >= N_LAYERS:
+        raise Error("steer_layer out of range")
+    var dst = sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()
+    for j in range(N_LAYERS * H * 4):
+        dst[j] = 0
+    var o = 0 if layer < 0 else layer * H * 4
+    for j in range(len(b)):
+        dst[o + j] = b[j]
+    ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
     ctx.synchronize()
 
 
@@ -581,17 +598,13 @@ def main() raises:
     # BARO_STEER file: f32[N_LAYERS * H], row L is added to X after layer L (llama.cpp --control-vector
     # position). Fused into the next RMSNorm launch, so it adds no launch and no host sync.
     var steer_path = getenv("BARO_STEER", "")
-    var steer = steer_path != ""
+    # BARO_STEER_SERVE=1: allocate the buffer so serve requests can carry "steer_file" (+ "steer_layer").
+    var steer = steer_path != "" or getenv("BARO_STEER_SERVE", "0") == "1"
+    var steer_now = steer_path != ""
     var sv_d = ctx.enqueue_create_buffer[f32](N_LAYERS * H if steer else 1)
-    if steer:
-        var sv_b = open(steer_path, "r").read_bytes()
-        if len(sv_b) != N_LAYERS * H * 4:
-            raise Error("BARO_STEER: wrong file size, want f32[" + String(N_LAYERS) + " * " + String(H) + "]")
-        var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H)
-        for j in range(N_LAYERS * H * 4):
-            sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()[j] = sv_b[j]
-        ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
-        ctx.synchronize()
+    var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H if steer else 1)
+    if steer_now:
+        load_steer(ctx, sv_d, sv_h, steer_path, -1)
     var SV = TileTensor(sv_d, sv_l)
     var abl_h = ctx.enqueue_create_host_buffer[f32](H)
     var force = List[Int]()
@@ -781,6 +794,21 @@ def main() raises:
                     if persistent_adapter:
                         persistent_adapter.value().forward_batch_in_place(semantic_input.values, semantic_input.positions)
                         print("semantic adapter: applied non-linear MLP (rank 256) in-place per-request")
+            steer_now = steer_path != ""
+            if perr == "" and steer:
+                var sf = String("")
+                var sk = json_key(line_in.value(), "steer_file")
+                if sk >= 0 and json_str(line_in.value(), sk, sf):
+                    var sl = -1
+                    var sk2 = json_key(line_in.value(), "steer_layer")
+                    if sk2 >= 0 and not json_int(line_in.value(), sk2, sl):
+                        perr = "steer_layer must be an integer"
+                    if perr == "":
+                        try:
+                            load_steer(ctx, sv_d, sv_h, sf, sl)
+                            steer_now = True
+                        except e:
+                            perr = String(e)
             if perr == "" and len(prompt) < 1:
                 perr = "empty prompt"
             if perr == "" and req_n < 1:
@@ -930,7 +958,7 @@ def main() raises:
                         abl_prev[j] = abl_h.unsafe_ptr()[j]
                 var AttnNorm = wf(ctx, wbuf, off[e], H, h_l)
                 var FfnNorm = wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l)
-                if steer and i > 0:
+                if steer_now and i > 0:
                     ctx.enqueue_function[k_rms_steer](X, AttnNorm, Xb, Int32(H), NORM_EPS, SV, Int32((i - 1) * H), grid_dim=1, block_dim=256)
                 else:
                     ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
@@ -982,7 +1010,7 @@ def main() raises:
                     with open(dump_layers_path, "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
             if pos >= n_prompt - 1:
-                if steer:
+                if steer_now:
                     ctx.enqueue_function[k_rms_steer](X, OutNorm, Xb, Int32(H), NORM_EPS, SV, Int32((N_LAYERS - 1) * H), grid_dim=1, block_dim=256)
                 else:
                     ctx.enqueue_function[k_rms](X, OutNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
