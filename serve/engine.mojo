@@ -709,7 +709,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     out += "],\"dn\":["
     for q in range(k):
         out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
-    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + ",\"dld\":" + String(dld / Float64(cnt)) + ",\"nll\":" + String(nll / Float64(cnt)) + "}}")
+    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ("" if tgt < 0 else ",\"dnll\":" + String(dnll / Float64(cnt)) + ",\"nll\":" + String(nll / Float64(cnt)) + ("" if foil < 0 else ",\"dld\":" + String(dld / Float64(cnt)))) + "}}")
 
 
 def a3b_state() -> WindowState:
@@ -2148,6 +2148,10 @@ def main() raises:
                     var lk3 = json_key(sline, "slens_flags")
                     if lk3 >= 0 and not json_int(sline, lk3, slens_flags):
                         perr = "slens_flags must be an integer"
+                    if perr == "" and slens_foil >= 0 and slens_tgt < 0:
+                        perr = "slens_foil needs slens_tgt (the logit difference is target minus foil)"
+                    if perr == "" and (slens_tgt >= VOCAB or slens_foil >= VOCAB):
+                        perr = "slens_tgt and slens_foil must be below the vocabulary size " + String(VOCAB)
                     if sample.top_logprobs < 1:
                         sample.top_logprobs = 1  # the staged logits row exists only on the top-logprobs path (launch-path head)
             # request field "capture": NAME records into BARO_CAPTURE/NAME (engine started with BARO_CAPTURE)
