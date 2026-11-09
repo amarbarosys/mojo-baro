@@ -523,6 +523,7 @@ def prefill_forward(
     mut qp_d: DeviceBuffer[f32], mut gatep_d: DeviceBuffer[f32], mut kp_d: DeviceBuffer[f32], mut vp_d: DeviceBuffer[f32],
     mut aop_d: DeviceBuffer[f32], mut gp_d: DeviceBuffer[f32], mut up_d: DeviceBuffer[f32], mut fgbp_d: DeviceBuffer[bf16],
     mut pfx: List[Int], tune: List[Int],
+    mut capp_d: DeviceBuffer[f32], cap_slot: List[Int],
 ) raises:
     # Prompt rows pos .. pos+m-1 through the 32-block trunk in one chunk
     # (bench/prefill-protocol.md): WMMA GEMMs over the weight-native q4/q8
@@ -621,6 +622,11 @@ def prefill_forward(
             ssm_i += 1
             w += 10
         ctx.enqueue_function[rmsc_p](Xp, tens_f32(ctx, wbuf, off[w], H, h_layout), CurBp, Int32(H), Float32(1e-6), grid_dim=m, block_dim=256)
+        var cs = cap_slot[layer]  # BARO_CAPTURE on the batched path: plane 0 = FFN input (widened), plane 1 = residual before the FFN add, plane 2 = after it (y = plane 2 - plane 1)
+        if cs >= 0:
+            for cr in range(m):
+                ctx.enqueue_function[amar_widen_bf16[type_of(moe_vec_layout), type_of(moe_vec_layout)]](row_bf16(ctx, curbp_d, cr * H, H, moe_vec_layout), row_f32(ctx, capp_d, ((cs * 3) * PF_CAP_ROWS + cr) * H, H, moe_vec_layout), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
+            ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, capp_d.unsafe_ptr().unsafe_offset(((cs * 3 + 1) * PF_CAP_ROWS) * H), m * H, owning=False), src_buf=DeviceBuffer[f32](ctx, xp_d.unsafe_ptr(), m * H, owning=False))
         var Gp = TileTensor(gp_d, ffnp_layout)
         var Up = TileTensor(up_d, ffnp_layout)
         var FgBp = TileTensor(fgbp_d, ffnp_layout)
@@ -628,6 +634,8 @@ def prefill_forward(
         gemm_pw[FFN, H, False](ctx, CurBp, wbuf, off[w + 2], kind[w + 2], Up, m, prof, gemm_ns, tune)
         ctx.enqueue_function[swiglu_p](Gp, Up, FgBp, Int32(m), Int32(FFN), grid_dim=ceildiv(m * FFN, 256), block_dim=256)
         gemm_pw[H, FFN, True](ctx, FgBp, wbuf, off[w + 3], kind[w + 3], Xp, m, prof, gemm_ns, tune)
+        if cs >= 0:
+            ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, capp_d.unsafe_ptr().unsafe_offset(((cs * 3 + 2) * PF_CAP_ROWS) * H), m * H, owning=False), src_buf=DeviceBuffer[f32](ctx, xp_d.unsafe_ptr(), m * H, owning=False))
         w += 4
     if prof:
         ctx.synchronize()
@@ -798,13 +806,23 @@ struct WindowBufs(Copyable, Movable):
     # after the layer), filled by device copies in step_window (m == 1, no sync); the harness reads and writes it.
     var cap_d: DeviceBuffer[f32]
     var cap_slot: List[Int]  # layer -> staging slot, -1 = not captured
+    var capp_d: DeviceBuffer[f32]  # batched-prefill capture staging: [slot][plane 0..2][PF_CAP_ROWS][H]
     # per-request neuron gains (request field "gain": "L:N:k,..."): FFN activation N of layer L times k before the down
     # projection (k = 0 ablates). Needs the layer loop (the harness turns the megakernel off while any gain is set).
     var gain_l: List[Int]
     var gain_n: List[Int]
     var gain_k: List[Float32]
+    # request fields splice_layer / splice / splice_zero (docs/prereg-splice.md in mojo-neuron): the FFN output of spl_layer is replaced by rows of spl_d (row p = absolute position p) or dropped
+    var spl_layer: Int
+    var spl_zero: Bool
+    var spl_n: Int  # rows of the loaded splice file (admission refuses requests that visit more positions)
+    var spl_d: DeviceBuffer[f32]
     # BARO_IMPLANTS (docs/format-implants.md in mojo-neuron): host-side rank-k side FFN per layer. imp_set[layer] = set index or -1.
     var imp_on: Bool
+    var imp_scale: Float32  # request implants_scale: multiplies every gate (the harness sweeps the scale in one process)
+    var imp_lo: Int  # request implants_lo: rows below this index do not apply (a file can hold several families' rows)
+    var imp_klim: Int  # request implants_k: only the first k rows of a set apply (-1 = all)
+    var imp_layer: Int  # request implants_layer: only that layer's set applies (-1 = every set)
     var imp_set: List[Int]
     var imp_k: List[Int]
     var imp_tau: List[Float32]
@@ -1223,8 +1241,13 @@ def moe_ffn(ctx: DeviceContext, mut b: WindowBufs, Xm: TileTensor[f32, type_of(x
     if trace_slot >= 0 and trace_slot < TRACE_TOK:
         # Device to device, no sync: the ids are read out once per request.
         ctx.enqueue_copy(
-            dst_buf=DeviceBuffer[DType.int32](ctx, b.etrace_d.unsafe_ptr().unsafe_offset((trace_slot * N_LAYERS + layer) * TOPK), TOPK, owning=False),
+            dst_buf=DeviceBuffer[DType.int32](ctx, b.etrace_d.unsafe_ptr().unsafe_offset((trace_slot * N_LAYERS + layer) * 2 * TOPK), TOPK, owning=False),
             src_buf=DeviceBuffer[DType.int32](ctx, b.hidx_d.unsafe_ptr(), TOPK, owning=False),
+        )
+        # A5: the routing weights of the same top-k (f32 bits) sit right after the ids
+        ctx.enqueue_copy(
+            dst_buf=DeviceBuffer[DType.int32](ctx, b.etrace_d.unsafe_ptr().unsafe_offset((trace_slot * N_LAYERS + layer) * 2 * TOPK + TOPK), TOPK, owning=False),
+            src_buf=DeviceBuffer[DType.int32](ctx, b.hmax_d.unsafe_ptr().bitcast[Int32](), TOPK, owning=False),
         )
     var routed = row_f32(ctx, b.p_qf_d, 0, H, moe_vec_layout)
     var routed_h_flat = TileTensor[bf16, type_of(moe_expert_flat_layout), MutAnyOrigin](b.fgb_d, moe_expert_flat_layout)
@@ -1353,7 +1376,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         else:
             prefill_forward(ctx, b.wbuf, b.off, b.kind, mc, st.pos, st.ring, cfg.prof, b.toks_d, b.convstate_d, b.sstate_d, b.kc_d, b.vc_d, b.kvtab_d,
                 b.xp_d, b.curbp_d, b.qkvp_d, b.zp_d, b.arp_d, b.brp_d, b.egp_d, b.betap_d, b.convp_d, b.sop_d, b.resbp_d, b.qfp_d,
-                b.qp_d, b.gatep_d, b.kp_d, b.vp_d, b.aop_d, b.gp_d, b.up_d, b.fgbp_d, st.pfx, b.tune)
+                b.qp_d, b.gatep_d, b.kp_d, b.vp_d, b.aop_d, b.gp_d, b.up_d, b.fgbp_d, st.pfx, b.tune, b.capp_d, b.cap_slot)
         st.ring = (st.ring + mc) % SLOTS
         st.pos_prev = st.pos
         st.pos += mc
@@ -2028,16 +2051,22 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     if cap >= 0:
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.p_h_d.unsafe_ptr(), H, owning=False))
                     trace_rows[f32](ctx, np_on, "p_ffn", layer, Int(b.p_h_d.unsafe_ptr()), m, H, H)
-                    ctx.enqueue_function[r_add](Ph2, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
+                    if b.spl_layer == layer:
+                        if not b.spl_zero:
+                            for sr in range(m):
+                                ctx.enqueue_function[amar_rows_add_vec](Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.x_d.unsafe_ptr()) + sr * H * 4),
+                                    Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.spl_d.unsafe_ptr()) + (st.pos + sr) * H * 4), Int32(H), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
+                    else:
+                        ctx.enqueue_function[r_add](Ph2, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
                     trace_rows[f32](ctx, np_on, "x_add_ffn", layer, Int(b.x_d.unsafe_ptr()), m, H, H)
                 if cfg.pf4:
                     ctx.synchronize()
                     var nw = perf_counter_ns()
                     st.fc[5] += Int(nw - st.tq)
                     st.tq = nw
-                if b.imp_on and b.imp_set[layer] >= 0:
+                if b.imp_on and b.imp_set[layer] >= 0 and (b.imp_layer < 0 or b.imp_layer == layer):
                     var si = b.imp_set[layer]
-                    var kk = b.imp_k[si]
+                    var kk = b.imp_k[si] if b.imp_klim < 0 else min(b.imp_k[si], b.imp_klim)
                     for ir in range(m):
                         ctx.enqueue_copy(dst_buf=b.imp_xb, src_buf=DeviceBuffer[bf16](ctx, b.curb_d.unsafe_ptr().unsafe_offset(ir * H), H, owning=False))
                         ctx.synchronize()
@@ -2052,14 +2081,14 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         xn = sqrt(xn)
                         var fired = False
                         var dl = List[Float32](length=H, fill=0)
-                        for i in range(kk):
+                        for i in range(max(b.imp_lo, 0), kk):
                             var dt: Float32 = 0
                             for j in range(H):
                                 dt += hp[j] * kp[i * H + j]
                             var ca = dt / xn - b.imp_tau[si]
                             if ca > 0:
                                 fired = True
-                                var gw = b.imp_gate[si][i] * ca
+                                var gw = b.imp_gate[si][i] * ca * b.imp_scale
                                 for j in range(H):
                                     dl[j] += gw * vp[i * H + j]
                         if fired:

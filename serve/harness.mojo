@@ -507,6 +507,8 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
                 cap_slot[cl] = ncap
                 ncap += 1
     var cap_d = ctx.enqueue_create_buffer[f32](max(ncap, 1) * 3 * H)
+    var capp_d = ctx.enqueue_create_buffer[f32](max(ncap, 1) * 3 * PF_CAP_ROWS * H if ncap > 0 else 1)
+    var spl_d = ctx.enqueue_create_buffer[f32](SPLICE_MAX * H)  # splice rows, absolute positions 0..SPLICE_MAX-1
     # BARO_IMPLANTS=path: docs/format-implants.md (mojo-neuron). Keys are re-normalised here.
     var imp_set = List[Int](length=N_LAYERS, fill=-1)
     var imp_k = List[Int]()
@@ -586,8 +588,8 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
         ExpertTier(ctx, pack.packdir, Int(tier_cap), N_LAYERS) if tier_cap != ""
         else ExpertTier(ctx)
     )
-    var etrace_d = ctx.enqueue_create_buffer[DType.int32](TRACE_TOK * N_LAYERS * TOPK_TRACE)
-    var etrace_h = ctx.enqueue_create_host_buffer[DType.int32](TRACE_TOK * N_LAYERS * TOPK_TRACE)
+    var etrace_d = ctx.enqueue_create_buffer[DType.int32](TRACE_TOK * N_LAYERS * 2 * TOPK_TRACE)
+    var etrace_h = ctx.enqueue_create_host_buffer[DType.int32](TRACE_TOK * N_LAYERS * 2 * TOPK_TRACE)
     var zidx_d = ctx.enqueue_create_buffer[DType.int32](1)
     var dids_d = ctx.enqueue_create_buffer[DType.int32](KMAX + 1)
     # R4 (bench/moe-persist-protocol.md): the MoE FFN's shared-expert index and
@@ -648,7 +650,7 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
             sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()[j] = sv_b[j]
         ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
         ctx.synchronize()
-    return WindowBufs(sv_d=sv_d.copy(), steer_on=steer_on, cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir), cap_d=cap_d.copy(), cap_slot=cap_slot.copy(), gain_l=List[Int](), gain_n=List[Int](), gain_k=List[Float32](), imp_on=imp_path != "", imp_set=imp_set^, imp_k=imp_k^, imp_tau=imp_tau^, imp_keys=imp_keys^, imp_gate=imp_gate^, imp_vals=imp_vals^, imp_d=imp_d.copy(), imp_h=imp_h.copy(), imp_xb=imp_xb.copy())
+    return WindowBufs(sv_d=sv_d.copy(), steer_on=steer_on, cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir), cap_d=cap_d.copy(), cap_slot=cap_slot.copy(), capp_d=capp_d.copy(), gain_l=List[Int](), gain_n=List[Int](), gain_k=List[Float32](), spl_layer=-1, spl_zero=False, spl_n=0, spl_d=spl_d.copy(), imp_on=imp_path != "", imp_scale=1.0, imp_lo=0, imp_klim=-1, imp_layer=-1, imp_set=imp_set^, imp_k=imp_k^, imp_tau=imp_tau^, imp_keys=imp_keys^, imp_gate=imp_gate^, imp_vals=imp_vals^, imp_d=imp_d.copy(), imp_h=imp_h.copy(), imp_xb=imp_xb.copy())
 
 
 def load_steer_vec(ctx: DeviceContext, sv_d: DeviceBuffer[f32], path: String, layer: Int) raises:
@@ -756,3 +758,44 @@ def capture_write(ctx: DeviceContext, b: WindowBufs, dir: String, fields: String
         f.write_bytes(Span[UInt8](unsafe_ptr=tk.unsafe_ptr().unsafe_offset(1).bitcast[UInt8](), length=4))
     if sat > 0:
         print("capture: pos", pos, "saturated", sat, "values to f16 range")
+
+
+def capture_write_chunk(ctx: DeviceContext, b: WindowBufs, dir: String, fields: String, pos: Int, n: Int, req_id: Int) raises:
+    """Batched-prefill capture: positions pos .. pos+n-1 of one chunk, same files and record layout as capture_write (docs/format-capture.md). y = residual after the FFN add minus before it."""
+    var ncap = 0
+    for l in range(N_LAYERS):
+        if b.cap_slot[l] >= 0:
+            ncap += 1
+    var h = ctx.enqueue_create_host_buffer[f32](ncap * 3 * PF_CAP_ROWS * H)
+    var tk = ctx.enqueue_create_host_buffer[DType.int32](n)
+    ctx.enqueue_copy(dst_buf=h, src_buf=DeviceBuffer[f32](ctx, b.capp_d.unsafe_ptr(), ncap * 3 * PF_CAP_ROWS * H, owning=False))
+    ctx.enqueue_copy(dst_buf=tk, src_buf=DeviceBuffer[DType.int32](ctx, b.toks_d.unsafe_ptr().unsafe_offset(pos), n, owning=False))
+    ctx.synchronize()
+    var fb = fields.as_bytes()
+    var nf = fields.byte_length()
+    var sat = 0
+    for l in range(N_LAYERS):
+        var s = b.cap_slot[l]
+        if s < 0:
+            continue
+        var o = List[Scalar[DType.float16]](length=n * nf * H, fill=0)
+        for r in range(n):
+            var px = ((s * 3) * PF_CAP_ROWS + r) * H
+            var pm = ((s * 3 + 1) * PF_CAP_ROWS + r) * H
+            var pp = ((s * 3 + 2) * PF_CAP_ROWS + r) * H
+            for fi in range(nf):
+                for j in range(H):
+                    var v = h[px + j] if fb[fi] == UInt8(ord("x")) else (h[pp + j] - h[pm + j] if fb[fi] == UInt8(ord("y")) else h[pp + j])
+                    if v > 65504.0 or v < -65504.0:
+                        sat += 1
+                        v = 65504.0 if v > 0 else -65504.0
+                    o[(r * nf + fi) * H + j] = Scalar[DType.float16](v)
+        with open(dir + "/L" + String(l) + ".f16", "a") as f:
+            f.write_bytes(Span[UInt8](unsafe_ptr=o.unsafe_ptr().bitcast[UInt8](), length=n * nf * H * 2))
+    with open(dir + "/tokens.i32", "a") as f:
+        f.write_bytes(Span[UInt8](unsafe_ptr=tk.unsafe_ptr().bitcast[UInt8](), length=4 * n))
+    var rq = List[Int32](length=n, fill=Int32(req_id))
+    with open(dir + "/req.i32", "a") as f:
+        f.write_bytes(Span[UInt8](unsafe_ptr=rq.unsafe_ptr().bitcast[UInt8](), length=4 * n))
+    if sat > 0:
+        print("capture: chunk at pos", pos, "saturated", sat, "values to f16 range")
