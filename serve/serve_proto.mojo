@@ -46,9 +46,9 @@ def cancel_pending(fd: Int, req_id: Int, mut pending: List[String]) raises -> Bo
     if not line_in:
         return False
     var line = line_in.value()
-    var i = json_key(line, "cancel")
-    var cid = 0
-    if i < 0 or not json_int(line, i, cid):
+    var cancel = is_cancel_line(line)
+    var cid = cancel[1]
+    if not cancel[0]:
         # Not a cancel: this is the NEXT REQUEST, already in the pipe because
         # the client queued it while this one was still decoding. Hand it back
         # to the request loop. Dropping it here silently ate 19 of 20 requests
@@ -56,6 +56,21 @@ def cancel_pending(fd: Int, req_id: Int, mut pending: List[String]) raises -> Bo
         pending.append(line)
         return False
     return cid == req_id
+
+
+def is_cancel_line(line: String) -> Tuple[Bool, Int]:
+    # The one definition of a {"cancel":ID} line, for every engine (B-M12): the key with an integer value
+    # and no request body. A request line never carries "cancel" as a key of its own.
+    var i = json_key(line, "cancel")
+    var cid = 0
+    if i < 0 or json_key(line, "prompt") >= 0 or not json_int(line, i, cid):
+        return (False, 0)
+    return (True, cid)
+
+
+def idle_cancel_note(cid: Int) -> String:
+    # One defined behaviour for a cancel that arrives while nothing decodes: drop it, say so (a log line, not JSON).
+    return "cancel: id " + String(cid) + " is not decoding, dropped"
 
 
 def json_key(line: String, key: String) -> Int:

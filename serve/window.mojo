@@ -20,6 +20,7 @@ from std.os import getenv
 from expert_tier import ExpertTier
 from vision import amar_head_rmsnorm_mrope
 from serve_proto import SampleParams
+from wire import err_line
 from moe import (
     moe_embed_q8_0_pos, moe_matmul_q8d_m1, moe_matmul_q8d_m1_add, moe_matmul_q8d_m1x,
     amar_moe_router_top8_sig, moe_gate_up_q4k_pack,
@@ -463,9 +464,6 @@ def tok_line_lp(id: Int, tok: Int, logprob: Float64, top_ids: List[Int], top_lp:
     s += "]}"
     return s
 
-
-def err_line(id: Int, msg: String) -> String:
-    return String("{\"id\":") + String(id) + ",\"error\":\"" + msg + "\"}"
 
 def gemm_pw_kq[
     N: Int, K: Int, ACC: Bool, AL: TensorLayout, CL: TensorLayout
@@ -2406,8 +2404,8 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                             if reasoning_boundary_observe(st.grammar_think_buf, mm2.vocab[].token_bytes[chosen_tok]):
                                 st.grammar_pending_think = False
                         else:
-                            st.grammar_accepted += 1
-                            _ = mm2.accept(chosen_tok)
+                            if mm2.accept(chosen_tok):  # counted on success only (C6): a refusal is mm2.rejected
+                                st.grammar_accepted += 1
                             if mm2.is_terminated():
                                 st.grammar_stop = True
                     if did_sample_lp:

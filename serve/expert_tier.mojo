@@ -1167,6 +1167,7 @@ struct ExpertTier(Copyable, Movable):
 
     def _release(mut self):
         """Unblock every spinning kernel (hang guard)."""
+        print("expert tier: HANG GUARD released the spinning kernels (a doorbell or cpu-worker wait passed 5 s); the run is void")
         ptr_i32(self.flag).unsafe_store[volatile=True](Int32(1 << 30))
         ptr_i32(self.flag2).unsafe_store[volatile=True](Int32(1 << 30))
 

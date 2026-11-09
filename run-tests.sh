@@ -102,6 +102,8 @@ t .work/test_latent "kernels/test_latent.mojo -I . -I kernels -I serve" -- ./.wo
 # JSON-enforcement lane item 1 prep: the request-line schema slice
 # (briefs/2026-09-16-json-enforcement-lane.md), pure string handling.
 t .work/test_serve_proto "serve/test_serve_proto.mojo -I . -I serve" -- ./.work/test_serve_proto
+# engine wire words on the CPU (serve/wire.mojo): err_line escaping, done-line fields, finish words, is_cancel_line, decide_path
+t .work/test_fsm_wire "serve/test_fsm_wire.mojo -I . -I serve -I kernels" -- ./.work/test_fsm_wire
 
 t .work/test_semantic_latent "serve/test_semantic_latent.mojo -I . -I serve" latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 -- ./.work/test_semantic_latent latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 3 2
 

@@ -215,6 +215,21 @@ struct Checkpoint(Copyable, Movable):
     # Restores served; a checkpoint two requests restored (a shared persona) is evicted last.
     var hits: Int
 
+    # B-M4: (valid, pending) is one of free (F,F), pending (F,T), valid (T,F); (T,T) must not exist.
+    # Every writer outside this file goes through these two, never through the Bools.
+    def set_valid(mut self):
+        self.valid = True
+        self.pending = False
+
+    def install(mut self, pos: Int, var hash: List[UInt8], gen: Int, pinned: Bool, boundary: Bool):
+        # A checkpoint whose payload was written from outside a decode (state file, IPC): all metadata at once, then valid.
+        self.pos = pos
+        self.hash = hash^
+        self.gen = gen
+        self.pinned = pinned
+        self.boundary = boundary
+        self.set_valid()
+
 
 # ---- P1 CONTRACT 2 identity salt (P1-STATE-API.md, coordinator amendment
 # 0c68cb4): <packdir>/identity.json, written by tools/engine-pack.py, is the
@@ -454,8 +469,14 @@ struct Chain(Movable):
     def commit(mut self):
         for i in range(len(self.items)):
             if self.items[i].pending:
-                self.items[i].pending = False
-                self.items[i].valid = True
+                self.items[i].set_valid()
+
+    def install(mut self, idx: Int, pos: Int, var hash: List[UInt8], pinned: Bool, boundary: Bool):
+        self.gen += 1
+        self.items[idx].install(pos, hash^, self.gen, pinned, boundary)
+
+    def mark_valid(mut self, idx: Int):
+        self.items[idx].set_valid()
 
     def restore(
         self, ctx: DeviceContext, convstate_d: DeviceBuffer[f32], sstate_d: DeviceBuffer[f32], slot: Int, idx: Int

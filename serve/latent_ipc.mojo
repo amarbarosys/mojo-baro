@@ -339,14 +339,7 @@ def ingest_ckpt_ipc(
         _ipc_close(src)
         raise e^
     _ipc_close(src)
-    chain.gen += 1
-    chain.items[idx].pos = pos
-    chain.items[idx].hash = prefix_hash(chain.salt, tokens, pos)
-    chain.items[idx].gen = chain.gen
-    chain.items[idx].valid = True
-    chain.items[idx].pending = False
-    chain.items[idx].pinned = True
-    chain.items[idx].boundary = True
+    chain.install(idx, pos, prefix_hash(chain.salt, tokens, pos), True, True)
     for i in range(tpages):
         kvtab_h[i] = Int32(i)
     ctx.enqueue_copy(dst_buf=kvtab_d, src_buf=kvtab_h)

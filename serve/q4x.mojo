@@ -67,7 +67,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major, Idx
 from shard_index import ShardIndex, TensorRef, ggml_row_bytes
 from q4x_cpu import cpu_experts
-from serve_proto import read_line, parse_request, default_sample_params, cancel_pending
+from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
 from q4x_kernels import (
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_delta, amar_q4x_fmv,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcup, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
@@ -1816,7 +1816,9 @@ def main() raises:
             var line = Optional[String](pending.pop(0)) if len(pending) > 0 else read_line(0)
             if not line:
                 break
-            if line.value().startswith("{\"cancel\""):
+            var idle_cancel = is_cancel_line(line.value())
+            if idle_cancel[0]:
+                print(idle_cancel_note(idle_cancel[1]))
                 continue
             var rid = 0
             var prompt = List[Int]()

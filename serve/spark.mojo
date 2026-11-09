@@ -14,7 +14,8 @@ from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
-from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
+from wire import err_line
+from serve_proto import is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
@@ -822,10 +823,6 @@ def tok_line(id: Int, tok: Int) -> String:
     return String("{\"id\":") + String(id) + ",\"tok\":" + String(tok) + "}"
 
 
-def err_line(id: Int, msg: String) -> String:
-    return String("{\"id\":") + String(id) + ",\"error\":\"" + msg + "\"}"
-
-
 # Export-only state file for the llama.cpp bridge (P1 item 4): serve/engine.mojo's
 # BAROST01 with conv_n = ssm_n = 0 and a zero salt, the first ceil(pos/KVPAGE) pages
 # of the page-major pool. Spark keeps the identity page table and has no state_load.
@@ -940,6 +937,7 @@ def main() raises:
     var semantic_hidden_d = ctx.enqueue_create_buffer[f32](H)
     var qkv_d = ctx.enqueue_create_buffer[f32](QKV)
     var semantic_input = SemanticInput()
+    var semantic_req_loaded = False  # the live semantic_input came from a request line, not from the boot paths
     var semantic_pins = DirectionalPins()
     semantic_pins.sender_digest = getenv("BARO_SEMANTIC_SENDER_SHA256", "")
     semantic_pins.receiver_digest = getenv("BARO_SEMANTIC_RECEIVER_SHA256", "")
@@ -1082,6 +1080,10 @@ def main() raises:
             var line_in = read_line(0)
             if not line_in:
                 break
+            var idle_cancel = is_cancel_line(line_in.value())
+            if idle_cancel[0]:
+                print(idle_cancel_note(idle_cancel[1]))
+                continue
             var opk = json_key(line_in.value(), "op")
             var opn = String("")
             if opk >= 0 and json_str(line_in.value(), opk, opn) and opn == "slens":
@@ -1103,9 +1105,15 @@ def main() raises:
             var sp_state_load = String("")
             var sp_state_prefix = False
             var perr = parse_request(line_in.value(), req_id, prompt, req_n, req_spec, req_has_spec, stop_seqs, ckpt_hints, sample, sp_state_save, sp_state_load, sp_state_prefix, sp_semantic_manifest_path, sp_semantic_values_path, sp_semantic_positions, sp_semantic_now_s)
-            if semantic_manifest_path == "" and semantic_values_path == "":
-                # Per-request transfers must not poison the next plain request.
+            if semantic_req_loaded or (semantic_manifest_path == "" and semantic_values_path == ""):
+                # Per-request transfers must not poison the next plain request: a per-request input lives one
+                # request (B-M14), and with boot paths set the boot input is loaded again from them.
+                semantic_req_loaded = False
                 semantic_input = SemanticInput()
+                if semantic_manifest_path != "" or semantic_values_path != "":
+                    semantic_input = load_semantic_input(semantic_manifest_path, semantic_values_path, H, semantic_positions, semantic_now_s, semantic_pins)
+                    if persistent_adapter:
+                        persistent_adapter.value().forward_batch_in_place(semantic_input.values, semantic_input.positions)
             if perr == "" and (sp_semantic_manifest_path != "" or sp_semantic_values_path != ""):
                 if sp_semantic_manifest_path == "" or sp_semantic_values_path == "":
                     perr = "semantic_manifest and semantic_values must be set together"
@@ -1113,6 +1121,7 @@ def main() raises:
                     var req_semantic_positions = sp_semantic_positions if sp_semantic_positions > 0 else semantic_positions
                     var req_semantic_now_s = sp_semantic_now_s if sp_semantic_now_s > 0 else semantic_now_s
                     semantic_input = load_semantic_input(sp_semantic_manifest_path, sp_semantic_values_path, H, req_semantic_positions, req_semantic_now_s, semantic_pins)
+                    semantic_req_loaded = True
                     if persistent_adapter:
                         persistent_adapter.value().forward_batch_in_place(semantic_input.values, semantic_input.positions)
                         print("semantic adapter: applied non-linear MLP (rank 256) in-place per-request")
