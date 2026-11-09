@@ -373,6 +373,8 @@ enum ApiError {
     StateIdentity { field: String, ours: String, theirs: String },
     /// An engine failure with its own `type` word (`engine_invalid_tokens`): clients branch on it.
     Typed(StatusCode, &'static str, String),
+    /// A multi-step operation (cross-node fork) failed in `phase`: the body names it.
+    Phase(StatusCode, &'static str, String),
 }
 
 impl ApiError {
@@ -388,6 +390,10 @@ impl IntoResponse for ApiError {
         match self {
             ApiError::Plain(code, msg) => {
                 let body = json!({"error": {"message": msg, "type": "invalid_request_error", "code": code.as_u16()}});
+                (code, Json(body)).into_response()
+            }
+            ApiError::Phase(code, phase, msg) => {
+                let body = json!({"error": {"message": msg, "type": "fork_failed", "phase": phase, "code": code.as_u16()}});
                 (code, Json(body)).into_response()
             }
             ApiError::Typed(code, kind, msg) => {

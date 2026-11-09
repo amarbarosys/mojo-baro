@@ -19,6 +19,7 @@ while IFS= read -r line; do
   case "$line" in *'"cancel":'*) echo "idle-cancel" >>"$log"; continue ;; esac
   id=${line#*\"id\":}; id=${id%%,*}
   echo "request $id" >>"$log"
+  echo "line $line" >>"$log"
   case "$mode" in
     ok) for t in 1 2 3; do echo "{\"id\":$id,\"tok\":$t}"; done; done_line "$id" length ;;
     error) echo "{\"id\":$id,\"error\":\"boom\"}" ;;

@@ -775,6 +775,8 @@ enum SendState {
     /// granularity (a streamed request body, HTTP/2 multiplexing).
     #[allow(dead_code)]
     ConnectedNoBytes,
+    /// Never constructed since A-M11 (the body guard carries the phase); kept for `retry_allowed`'s documented rule.
+    #[allow(dead_code)]
     FirstByteSent,
 }
 

@@ -64,6 +64,28 @@ pub fn tamper(msg: &str, what: &str) -> Result<String, ApiError> {
     Ok(format!("{}{b:02x}{}", &msg[..2 * off], &msg[2 * off + 2..]))
 }
 
+/// Frees an engine-side stage when dropped without an explicit release (the handler future dropped by a client
+/// reset between export and release): the stage holds engine resources until released.
+struct StageGuard {
+    app: Shared,
+    stage: u64,
+    released: bool,
+}
+
+impl Drop for StageGuard {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        let (app, stage) = (self.app.clone(), self.stage);
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                let _ = op(&app, IpcFields { ipc_release: Some(stage), ..Default::default() }).await;
+            });
+        }
+    }
+}
+
 pub async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<Response, ApiError> {
     let t0 = Instant::now();
     let t0_unix = unix_s();
@@ -82,6 +104,7 @@ pub async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<
     let ex = op(&app, IpcFields { ipc_export: Some(c.path.to_string_lossy().into_owned()), ..Default::default() }).await?;
     let stage = ex.get("ipc").and_then(Value::as_u64).ok_or_else(|| gateway(format!("engine export answered {ex}")))?;
     let export_s = t0.elapsed().as_secs_f64();
+    let mut guard = StageGuard { app: app.clone(), stage, released: false };
     let relayed = async {
         let mut msg = ex.get("msg").and_then(Value::as_str).unwrap_or("").to_string();
         if let Some(t) = body.get("tamper").and_then(Value::as_str) {
@@ -100,7 +123,9 @@ pub async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<
     }
     .await;
     // The ack: B has answered (or failed), so its ingest is over; A frees the stage either way.
-    let rel = op(&app, IpcFields { ipc_release: Some(stage), ..Default::default() }).await?;
+    // A failed release must not eat the relay's result: it is reported next to the answer.
+    let rel = op(&app, IpcFields { ipc_release: Some(stage), ..Default::default() }).await;
+    guard.released = true;
     let (status, b_body) = relayed?;
     if !status.is_success() {
         return Ok(fork_target::relay(status, b_body));
@@ -114,7 +139,8 @@ pub async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<
         o.insert("ttft_s".into(), json!(first.map(|f| f - t0_unix)));
         o.insert("wall_s".into(), json!(t0.elapsed().as_secs_f64()));
         o.insert("ipc".into(), json!({"node": addr, "stage": stage, "bytes": ex.get("bytes"), "prefix_hash": ex.get("prefix_hash"),
-            "export_s": export_s, "engine_export_s": ex.get("export_s"), "live_after_release": rel.get("live")}));
+            "export_s": export_s, "engine_export_s": ex.get("export_s"), "live_after_release": rel.as_ref().ok().and_then(|r| r.get("live")),
+            "release_error": rel.as_ref().err().map(|_| "the stage release failed; ipc/stats shows the leak")}));
     }
     Ok(Json(answer).into_response())
 }
@@ -224,5 +250,43 @@ mod tests {
         let line = r.line();
         assert!(line.contains("\"ipc_ingest\":\"ab\"") && line.contains("\"ipc_prefix\":\"cd\""), "{line}");
         assert!(!line.contains("ipc_export") && !line.contains("ipc_release"), "{line}");
+    }
+
+    /// A-M8: a handler future dropped between export and release (client reset) left the engine-side stage
+    /// held for good; the guard sends the release.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_dropped_stage_guard_sends_the_release() {
+        let stub = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_engine.sh");
+        let log = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.work/fix-front-test/a-m8.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&log);
+        let env = vec![("STUB_MODE".into(), "ok".into()), ("STUB_LOG".into(), log.display().to_string())];
+        let pool = crate::engine::EnginePool::spawn(&stub, std::path::Path::new("none"), 1, &env).await.expect("stub pool");
+        let mut app = Arc::try_unwrap(crate::sse_tests::test_app()).ok().expect("fresh app");
+        app.engine = pool;
+        let app: Shared = Arc::new(app);
+        drop(StageGuard { app: app.clone(), stage: 5, released: false });
+        for _ in 0..100 {
+            if std::fs::read_to_string(&log).unwrap_or_default().contains("\"ipc_release\":5") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("\"ipc_release\":5"), "no release line reached the engine");
+        // An explicit release disarms it.
+        let before = std::fs::read_to_string(&log).unwrap_or_default().matches("ipc_release").count();
+        drop(StageGuard { app: app.clone(), stage: 6, released: true });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(std::fs::read_to_string(&log).unwrap_or_default().matches("ipc_release").count(), before);
+        app.engine.shutdown().await;
+    }
+
+    /// A-M8: a cross-node fork failure names the phase it reached.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_phase_error_body_names_the_phase() {
+        let resp = ApiError::Phase(StatusCode::BAD_GATEWAY, "import", "target down".into()).into_response();
+        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!((v["error"]["phase"].as_str(), v["error"]["type"].as_str()), (Some("import"), Some("fork_failed")));
     }
 }
