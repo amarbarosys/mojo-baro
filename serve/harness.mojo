@@ -607,12 +607,14 @@ def load_steer_row(ctx: DeviceContext, sv_d: DeviceBuffer[f32], path: String, la
     var b = f.read_bytes(H * 4)
     if len(b) != H * 4:
         raise Error("steer_bank " + path + ": row " + String(row) + " past the end")
-    var fp = b.unsafe_ptr().unsafe_bitcast[Float32]()
     var h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H)
-    for j in range(N_LAYERS * H):
-        h[j] = 0
+    var hb = h.unsafe_ptr().unsafe_bitcast[UInt8]()
+    for j in range(N_LAYERS * H * 4):
+        hb[j] = 0
+    for j in range(H * 4):  # copy by index: a pointer taken from `b` would not keep it alive past its last named use
+        hb[layer * H * 4 + j] = b[j]
     for j in range(H):
-        h[layer * H + j] = fp[j] * scale
+        h[layer * H + j] = h[layer * H + j] * scale
     ctx.enqueue_copy(dst_buf=sv_d, src_buf=h)
     ctx.synchronize()
 
