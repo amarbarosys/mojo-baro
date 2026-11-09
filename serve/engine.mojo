@@ -1718,7 +1718,7 @@ def main() raises:
                 raise Error("BARO_CAPTURE_FIELDS: letters x y r only")
     var steer_serve = getenv("BARO_STEER_SERVE", "0") == "1"
     var imp_loaded = getenv("BARO_IMPLANTS", "") != ""
-    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not cap_on and not imp_loaded  # steering has no batched-prefill hook here
+    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not imp_loaded  # steering has no batched-prefill hook here
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -2624,9 +2624,13 @@ def main() raises:
             else:
                 step_window(ctx, bufs, cfg, wst, ngram_n)
             if cap_on:
-                if wst.pos != pos_before + 1:
-                    raise Error("BARO_CAPTURE: a step advanced " + String(wst.pos - pos_before) + " positions (prefill, speculation or megakernel is on)")
-                capture_write(ctx, bufs, cap_req, cap_fields, pos_before, req_id)
+                var adv = wst.pos - pos_before
+                if adv == 1:
+                    capture_write(ctx, bufs, cap_req, cap_fields, pos_before, req_id)
+                elif adv > 1 and pos_before < pf_rows and adv <= PF_CAP_ROWS:  # a batched prefill chunk (BARO_STEER_SERVE unset keeps it on)
+                    capture_write_chunk(ctx, bufs, cap_req, cap_fields, pos_before, adv, req_id)
+                else:
+                    raise Error("BARO_CAPTURE: a step advanced " + String(adv) + " positions (speculation or the megakernel is on, or a prefill chunk over " + String(PF_CAP_ROWS) + " rows)")
             if pos_before == len(prompt) - 1 and wst.pos == pos_before + 1 and getenv("BARO_VRAM_LOG", "0") == "1":
                 ctx.synchronize()
                 print_vram_log("after_first_token")
