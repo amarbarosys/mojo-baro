@@ -63,6 +63,50 @@ def latent_resume_error(cid: String) -> String:
     return "latent_resume: unknown latent_id " + cid
 
 
+# B-M7: one lifecycle tag per sequence of the pair / seqs scheduler, one transition (SeqTag.end), one finish word.
+comptime SEQ_QUEUED = 0
+comptime SEQ_PREFILL = 1
+comptime SEQ_DECODE = 2
+comptime SEQ_DONE = 3
+comptime FIN_LENGTH = 0
+comptime FIN_STOP = 1
+comptime FIN_CANCELLED = 2
+comptime FIN_ERROR = 3
+
+
+def finish_word(reason: Int) -> String:
+    if reason == FIN_STOP:
+        return "stop"
+    if reason == FIN_CANCELLED:
+        return "cancelled"
+    if reason == FIN_ERROR:
+        return "error"
+    return "length"
+
+
+@fieldwise_init
+struct SeqTag(Copyable, Movable):
+    var phase: Int
+    var reason: Int  # FIN_*, meaningful once phase == SEQ_DONE (SEQ_DONE with FIN_LENGTH = ran to n)
+
+    def __init__(out self):
+        self.phase = SEQ_PREFILL
+        self.reason = FIN_LENGTH
+
+    def decoding(mut self):
+        if self.phase == SEQ_PREFILL:
+            self.phase = SEQ_DECODE
+
+    def end(mut self, reason: Int):
+        # The first end wins: a cancel that arrives after a stop, or a stop after an error, changes nothing.
+        if self.phase != SEQ_DONE:
+            self.phase = SEQ_DONE
+            self.reason = reason
+
+    def ended(self) -> Bool:
+        return self.phase == SEQ_DONE
+
+
 struct DoneWords:
     """Extra fields of the done line, one word per terminal state (docs/lanes/2026-11-09-fsm-fixes.md,
     Wire seam). The engine fills the ones it knows and appends json() once, at both done-line sites."""

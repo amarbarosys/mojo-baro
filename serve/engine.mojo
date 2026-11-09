@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+from wire import SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1088,9 +1088,7 @@ struct PairSeq(Copyable, Movable):
     var restore_s: Float64
     var t0: Int
     var t_prefill_end: Int
-    var prefill_done: Bool
-    var cancelled: Bool
-    var stopped: Bool
+    var tag: SeqTag  # phase + finish reason (wire.mojo, B-M7): one writer, SeqTag.end
     var pair_steps: Int
 
 
@@ -1223,7 +1221,7 @@ def pair_admit(
     st.pos = cached
     st.pos_prev = cached
     print("prompt tokens:", len(prompt), " n:", req_n, " spec: False  temperature:", sample.temperature, " slot:", slot, " cached:", cached, " replay rows:", len(prompt) - 1 - cached)
-    return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, prefill_done=False, cancelled=False, stopped=False, pair_steps=0)
+    return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, tag=SeqTag(), pair_steps=0)
 
 
 def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_before: Int, ckpt_cap: Int, toks_h: HostBuffer[DType.int32], tmax: Int, save_end: Bool = True) raises:
@@ -1247,10 +1245,10 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
             var hi = hint_index(q.ckpt_hints, q.st.pos)
             if hi >= 0:
                 chain.save(ctx, q.view.convstate_d, q.view.sstate_d, q.st.ring, q.st.pos, q.prompt, hi == 0 and chain.npages == 0, True, q.slot)
-    if not q.prefill_done and q.st.pos >= np:
+    if q.tag.phase == SEQ_PREFILL and q.st.pos >= np:
         ctx.synchronize()
         q.t_prefill_end = perf_counter_ns()
-        q.prefill_done = True
+        q.tag.decoding()
     if len(q.stop_seqs) > 0 and q.st.pos >= np:
         ctx.synchronize()
         ctx.enqueue_copy(dst_buf=toks_h, src_buf=DeviceBuffer[DType.int32](ctx, q.view.toks_d.unsafe_ptr(), tmax, owning=False))
@@ -1266,7 +1264,7 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
                     ok = False
                     break
             if ok:
-                q.stopped = True
+                q.tag.end(FIN_STOP)
                 break
 
 
@@ -1274,7 +1272,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     ctx.synchronize()
     chain.commit()
     chain.lives[q.slot] = List[Int32]()
-    var tpe = q.t_prefill_end if q.prefill_done else perf_counter_ns()
+    var tpe = q.t_prefill_end if q.tag.phase != SEQ_PREFILL else perf_counter_ns()
     var dt = Float64(perf_counter_ns() - q.t0) / 1e9
     var prefill_s = Float64(tpe - q.t0) / 1e9
     var decode_s = dt - prefill_s
@@ -1294,11 +1292,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     ctx.synchronize()
     print("mega fail word:", flw[2], "" if flw[2] == 0 else " NOT-RESIDENT: a grid barrier timed out, tokens after it are invalid")
     print("mega barrier gen:", flw[1], " pair steps:", q.pair_steps, " id", q.id)
-    var finish = String("length")
-    if q.cancelled:
-        finish = String("cancelled")
-    elif q.stopped:
-        finish = String("stop")
+    var finish = finish_word(q.tag.reason)
     var done_line = String("{\"id\":") + String(q.id) + ",\"done\":true,\"n\":" + String(n_gen)
     done_line += ",\"prefill_s\":" + String(prefill_s) + ",\"decode_s\":" + String(decode_s)
     done_line += ",\"tok_s\":" + String(Float64(n_gen - 1) / decode_s if n_gen > 1 else 0.0)
@@ -1342,7 +1336,7 @@ def serve_pair(
             if cancel[0]:
                 for ai in range(len(active)):
                     if active[ai].id == cid:
-                        active[ai].cancelled = True
+                        active[ai].tag.end(FIN_CANCELLED)
                 continue
             if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
                 print(err_line(0, "BARO_SEQS=2: control line not served in pair mode"))
@@ -1406,7 +1400,7 @@ def serve_pair(
             pair_after_step(ctx, active[0], chain, pos_before, ckpt_cap, toks_h, tmax)
         var ai = len(active) - 1
         while ai >= 0:
-            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+            if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
                 pair_finish(ctx, active[ai], chain, bufs)
                 _ = active.pop(ai)
             ai -= 1
@@ -1462,7 +1456,7 @@ def serve_seqs(
             if cancel[0]:
                 for ai in range(len(active)):
                     if active[ai].id == cid:
-                        active[ai].cancelled = True
+                        active[ai].tag.end(FIN_CANCELLED)
                 continue
             if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
                 print(err_line(0, "BARO_SEQS>2: control line not served in multi-sequence mode"))
@@ -1526,13 +1520,13 @@ def serve_seqs(
         for ai in range(len(active)):
             if ai == pf or active[ai].st.pos + 1 < active[ai].cfg.n_prompt:
                 continue
-            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+            if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
                 continue
             try:
                 chain.grow(ctx, active[ai].slot, min(bufs.tpages, ceildiv(active[ai].st.pos + 2, KVPAGE)), bufs.kvtab_h, bufs.kvtab_d, bufs.tpages)
             except e:
                 print(err_line(active[ai].id, "kv pool exhausted at pos " + String(active[ai].st.pos) + ": " + String(e)))
-                active[ai].cancelled = True
+                active[ai].tag.end(FIN_ERROR)
                 continue
             dec.append(ai)
         if not rows_on:
@@ -1584,7 +1578,7 @@ def serve_seqs(
             print("seqs time: loops", loops, " prefill steps", n_pf, " ms", Float64(t_pf) / 1e6, " decode steps", n_dec, " ms", Float64(t_dec) / 1e6, " rows", n_rows, " ms/step", Float64(t_dec) / 1e6 / Float64(max(1, n_dec)), " rows/step", Float64(n_rows) / Float64(max(1, n_dec)))
         var ai = len(active) - 1
         while ai >= 0:
-            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+            if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
                 pair_finish(ctx, active[ai], chain, bufs)
                 _ = active.pop(ai)
             ai -= 1

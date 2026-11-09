@@ -5,6 +5,7 @@ Build: ./.venv/bin/mojo build serve/test_fsm_wire.mojo -I . -I serve -o .work/te
 """
 from std.testing import assert_equal
 from serve_proto import is_cancel_line, idle_cancel_note
+from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
 from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 
 
@@ -54,10 +55,36 @@ def test_cancel_line() raises:
     assert_equal(idle_cancel_note(7), String("cancel: id 7 is not decoding, dropped"))
 
 
+def test_seq_tag() raises:
+    # B-M7: KV exhaustion set `cancelled`, so the client read an error line and then finish "cancelled"
+    # for the same id, identical to a real cancel; `cancelled` and `stopped` could both be true.
+    var t = SeqTag()
+    assert_equal(t.phase, SEQ_PREFILL)
+    assert_equal(t.ended(), False)
+    t.decoding()
+    assert_equal(t.phase, SEQ_DECODE)
+    t.end(FIN_ERROR)
+    assert_equal(t.phase, SEQ_DONE)
+    assert_equal(finish_word(t.reason), String("error"))
+    t.end(FIN_CANCELLED)  # a later cancel must not rewrite the error
+    t.end(FIN_STOP)
+    assert_equal(finish_word(t.reason), String("error"))
+    t.decoding()  # DONE never returns to DECODE
+    assert_equal(t.phase, SEQ_DONE)
+    var c = SeqTag()
+    c.end(FIN_CANCELLED)
+    assert_equal(finish_word(c.reason), String("cancelled"))
+    assert_equal(finish_word(SeqTag().reason), String("length"))
+    var s = SeqTag()
+    s.end(FIN_STOP)
+    assert_equal(finish_word(s.reason), String("stop"))
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
     test_window_after_extension()
     test_latent_guards()
     test_cancel_line()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line")
+    test_seq_tag()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag")
