@@ -448,6 +448,17 @@ def parse_schema_field(line: String) -> String:
     return String(line[byte=i:end])
 
 
+def parse_str_field(line: String, key: String) -> String:
+    # A top-level string field ("" when absent or not a string). json_str
+    # decodes only \\ and \" -- main.rs keeps control bytes out of the
+    # tool regexes for that reason.
+    var i = json_key(line, key)
+    var v = String("")
+    if i < 0 or not json_str(line, i, v):
+        return ""
+    return v
+
+
 def parse_reasoning_field(line: String) -> Bool:
     # JSON-enforcement item 2: {"reasoning": BOOL}, main.rs's own read of
     # chat_template_kwargs.enable_thinking (default true, matching Qwythos's

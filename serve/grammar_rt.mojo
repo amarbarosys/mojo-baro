@@ -15,6 +15,7 @@ from std.memory import ArcPointer
 from grammar.automaton import Automaton, Bitset
 from grammar.json_value import parse_json_bytes
 from grammar.json_schema import compile_root_schema
+from grammar.regex import compile_regex_to_rule
 from grammar.vocab import Vocab, load_vocab
 from grammar.trie import TokenTrie, build_trie
 from grammar.matcher import Matcher
@@ -48,7 +49,23 @@ def compile_schema_matcher(rt: GrammarRuntime, schema_json: String) raises -> Ma
     return Matcher(a^, rt.trie, rt.vocab)
 
 
-comptime THINK_CLOSE_BYTES = "</think>".as_bytes()
+def compile_tool_matcher(rt: GrammarRuntime, pattern: String) raises -> Matcher:
+    # Tool-name constraint (briefs/2026-11-07-ailab-tools-and-cast.md item 1):
+    # main.rs sends the regex for the text after `<tool_call>` up to the end
+    # of the name (`\s*<function=(hold|turn)>`). release=True: the matcher
+    # governs only that prefix; the token that completes it may carry more
+    # bytes, and the arguments after it stay free.
+    var a = Automaton()
+    a.start_rule = compile_regex_to_rule(a, pattern, "tool_name")
+    return Matcher(a^, rt.trie, rt.vocab, release=True)
+
+
+def tool_open_observe(mut buf: List[UInt8], tok_bytes: List[UInt8]) -> Bool:
+    # The same substring scan as reasoning_boundary_observe, for the
+    # tool-call opening; the special <tool_call> token decodes to its own
+    # text in the pack vocab, so one scan covers the special id and a
+    # spelled-out opening.
+    return _needle_observe(buf, tok_bytes, "<tool_call>")
 
 
 def reasoning_boundary_observe(mut buf: List[UInt8], tok_bytes: List[UInt8]) -> Bool:
@@ -59,16 +76,21 @@ def reasoning_boundary_observe(mut buf: List[UInt8], tok_bytes: List[UInt8]) -> 
     # stops calling this; buf is cleared here so a model that reasons for
     # thousands of tokens does not grow buf without bound before the
     # boundary, and so nothing lingers after it.
+    return _needle_observe(buf, tok_bytes, "</think>")
+
+
+def _needle_observe(mut buf: List[UInt8], tok_bytes: List[UInt8], needle: String) -> Bool:
+    var nb = needle.as_bytes()
     for i in range(len(tok_bytes)):
         buf.append(tok_bytes[i])
-    var n = len(THINK_CLOSE_BYTES)
+    var n = len(nb)
     var found = False
     if len(buf) >= n:
         var limit = len(buf) - n
         for start in range(limit + 1):
             var ok = True
             for i in range(n):
-                if buf[start + i] != THINK_CLOSE_BYTES[i]:
+                if buf[start + i] != nb[i]:
                     ok = False
                     break
             if ok:

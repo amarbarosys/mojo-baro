@@ -913,6 +913,14 @@ struct WindowState(Copyable, Movable):
     # RESIDENT-style silent skip on either side would desync them.
     var grammar_masked_draws: Int
     var grammar_accepted: Int
+    # Tool-name constraint (briefs/2026-11-07-ailab-tools-and-cast.md item 1):
+    # tool_re is the regex for the text after each `<tool_call>` up to the end
+    # of the name, "" when the request has no tools. tool_buf scans generated
+    # bytes for the opening; grammar_tool marks the active matcher as a
+    # name matcher, released (not stopped) when it terminates.
+    var tool_re: String
+    var tool_buf: List[UInt8]
+    var grammar_tool: Bool
 
     def reset(mut self, t0: Int):
         # per request; n_dumped spans requests (BARO_DUMP)

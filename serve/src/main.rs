@@ -1485,6 +1485,27 @@ fn resolve_tool_choice(tools: Option<Value>, choice: Option<&Value>, xml: bool) 
     Ok((tools, force))
 }
 
+/// Item 1 (briefs/2026-11-07-ailab-tools-and-cast.md): with tools on, a drawn call may only name a tool of the
+/// request (llama-server's chat grammar does the same). The engine compiles these regexes into a masked draw
+/// (`serve/grammar_rt.mojo::compile_tool_matcher`): `tool_re` covers the text after each `<tool_call>` through the
+/// end of the name, `tool_re0` the name alone when the forced text ("required") already ends inside the opening.
+/// Plain text stays legal: nothing is constrained until the model draws `<tool_call>`. None when there are no
+/// tools or a name holds a control byte (the engine's line parser decodes only `\\` and `\"`).
+fn tool_name_regexes(tools: Option<&Value>, force: &str, xml: bool) -> (Option<String>, Option<String>) {
+    let names: Vec<&str> = tools
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect())
+        .unwrap_or_default();
+    if names.is_empty() || names.iter().any(|n| n.is_empty() || n.chars().any(char::is_control)) {
+        return (None, None);
+    }
+    let esc = |n: &str| n.chars().map(|c| if c.is_ascii_alphanumeric() || !c.is_ascii() { c.to_string() } else { format!("\\{c}") }).collect::<String>();
+    let alt = names.iter().map(|n| esc(n)).collect::<Vec<_>>().join("|");
+    let (head, end) = if xml { (r"\s*<function=", ">") } else { (r#"\s*\{\s*"name"\s*:\s*""#, "\"") };
+    let open = force.ends_with("<function=") || force.ends_with("{\"name\": \"");
+    (Some(format!("{head}({alt}){end}")), open.then(|| format!("({alt}){end}")))
+}
+
 fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
     let mut calls = Vec::new();
     let mut rest = text;
@@ -1816,6 +1837,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         .apply_chat_template(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref())
         .map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     rendered.push_str(&force);
+    let tool_re = if schema.is_some() || !t.tool_wire_known() { (None, None) } else { tool_name_regexes(tools.as_ref(), &force, t.tool_wire_xml()) };
     // A5: the rendered prompt is otherwise invisible to a caller (no
     // endpoint returns it directly); a debug print is the brief's own
     // suggested check for chat_template_kwargs actually changing the
@@ -1878,7 +1900,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         state,
         state_prefix,
         embeds,
-        sample,
+        sample: protocol::SampleParams { tool_re: tool_re.0, tool_re0: tool_re.1, ..sample },
         schema,
         reasoning,
         embed: None,
@@ -1967,6 +1989,28 @@ async fn latent_resume(State(_app): State<Shared>, Json(_body): Json<serde_json:
 #[cfg(test)]
 mod a5_tests {
     use super::*;
+
+    #[test]
+    fn tool_names_become_the_engine_regexes() {
+        let tools = json!([{"type": "function", "function": {"name": "hold"}}, {"type": "function", "function": {"name": "turn_left.v2"}}]);
+        let (re, re0) = tool_name_regexes(Some(&tools), "", true);
+        assert_eq!(re.as_deref(), Some(r"\s*<function=(hold|turn\_left\.v2)>"));
+        assert_eq!(re0, None);
+        let (_, force) = resolve_tool_choice(Some(tools.clone()), Some(&json!("required")), true).ok().unwrap();
+        assert_eq!(tool_name_regexes(Some(&tools), &force, true).1.as_deref(), Some(r"(hold|turn\_left\.v2)>"));
+        let (_, force) = resolve_tool_choice(Some(tools.clone()), Some(&json!("required")), false).ok().unwrap();
+        let (re, re0) = tool_name_regexes(Some(&tools), &force, false);
+        assert_eq!(re.as_deref(), Some(r#"\s*\{\s*"name"\s*:\s*"(hold|turn\_left\.v2)""#));
+        assert_eq!(re0.as_deref(), Some(r#"(hold|turn\_left\.v2)""#));
+        let (_, force) = resolve_tool_choice(Some(tools.clone()), Some(&json!({"type": "function", "function": {"name": "hold"}})), true).ok().unwrap();
+        assert_eq!(tool_name_regexes(Some(&tools), &force, true).1, None, "a named choice forces the name itself");
+        assert_eq!(tool_name_regexes(None, "", true), (None, None));
+        let bad = json!([{"function": {"name": "a\nb"}}]);
+        assert_eq!(tool_name_regexes(Some(&bad), "", true), (None, None));
+        // the wire: only \\ and \" escapes, which serve_proto.mojo::json_str decodes
+        let line = protocol::Request { sample: protocol::SampleParams { tool_re: re, ..Default::default() }, ..Default::default() }.line();
+        assert!(line.contains(r#""tool_re":"\\s*\\{\\s*\"name\"\\s*:\\s*\"(hold|turn\\_left\\.v2)\"""#), "{line}");
+    }
 
     #[test]
     fn omitted_max_tokens_fills_the_window() {
