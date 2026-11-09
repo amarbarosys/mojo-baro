@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+from wire import PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1261,7 +1261,7 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
                 break
 
 
-def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBufs) raises:
+def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBufs, path: Int) raises:
     ctx.synchronize()
     chain.commit()
     chain.lives[q.slot] = List[Int32]()
@@ -1295,6 +1295,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     done_line += ",\"finish\":\"" + finish + "\""
     var dw = DoneWords()
     dw.fail = Int(flw[2])
+    dw.path = path
     print(done_line + dw.json() + "}")
 
 
@@ -1394,7 +1395,7 @@ def serve_pair(
         var ai = len(active) - 1
         while ai >= 0:
             if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
-                pair_finish(ctx, active[ai], chain, bufs)
+                pair_finish(ctx, active[ai], chain, bufs, PATH_PAIR)
                 _ = active.pop(ai)
             ai -= 1
 
@@ -1572,7 +1573,7 @@ def serve_seqs(
         var ai = len(active) - 1
         while ai >= 0:
             if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
-                pair_finish(ctx, active[ai], chain, bufs)
+                pair_finish(ctx, active[ai], chain, bufs, PATH_SEQS)
                 _ = active.pop(ai)
             ai -= 1
 
@@ -2562,15 +2563,15 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0
-        if want_extra or want_grammar or has_img:
-            mega_req = False
+        var plan = decide_path(mega, mega_win, spec, cap_on, len(bufs.gain_l) != 0 or bufs.imp_on or bufs.spl_layer >= 0, want_extra, want_grammar, has_img, sample.temperature > 0)
+        var mega_req = plan.mega
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
         # cannot host the speculative sampling rule (which needs the target's
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0 and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = plan.mega_win
+        print("path:", path_word(plan.tag), "" if plan.why == "" else " (megakernel off: " + plan.why + ")")
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
@@ -3114,6 +3115,7 @@ def main() raises:
             done_line += ",\"finish\":\"" + finish + "\""
             var dw = DoneWords()
             dw.fail = Int(flw[2])
+            dw.path = plan.tag
             done_line += dw.json()
             if spec:
                 done_line += ",\"drafted\":" + String(wst.n_drafted) + ",\"accepted\":" + String(wst.n_accepted) + ",\"k\":" + String(kcfg)

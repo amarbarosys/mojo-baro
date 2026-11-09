@@ -107,13 +107,87 @@ struct SeqTag(Copyable, Movable):
         return self.phase == SEQ_DONE
 
 
+# B-M3: the decode path a request ran on. "prefill" and "replay" of the seam describe the prompt phase, which
+# pf_rows (> 0 = batched prefill, else replay) and prefill_rows already carry on the same line: not repeated here.
+comptime PATH_NONE = -1
+comptime PATH_LAUNCH = 0
+comptime PATH_MEGA = 1
+comptime PATH_MEGA_WIN = 2
+comptime PATH_SPEC = 3
+comptime PATH_PAIR = 4
+comptime PATH_SEQS = 5
+
+
+def path_word(p: Int) -> String:
+    if p == PATH_MEGA:
+        return "mega"
+    if p == PATH_MEGA_WIN:
+        return "mega_win"
+    if p == PATH_SPEC:
+        return "spec"
+    if p == PATH_PAIR:
+        return "pair"
+    if p == PATH_SEQS:
+        return "seqs"
+    return "launch"
+
+
+struct PathPlan(Copyable, Movable):
+    var tag: Int
+    var mega: Bool  # cfg.mega: the single-token persistent kernel
+    var mega_win: Bool  # cfg.mega_win: the persistent window kernel
+    var why: String  # the first exclusion that turned the megakernel off, "" when none
+
+    def __init__(out self, tag: Int, mega: Bool, mega_win: Bool, var why: String):
+        self.tag = tag
+        self.mega = mega
+        self.mega_win = mega_win
+        self.why = why^
+
+
+def decide_path(
+    mega_on: Bool, mega_win_on: Bool, spec: Bool, cap_on: Bool, knobs_on: Bool, want_extra: Bool,
+    want_grammar: Bool, has_img: Bool, sampling: Bool,
+) -> PathPlan:
+    # The one exclusion table (B-M3). knobs_on = a per-request device knob is set (gain, implants, and
+    # whatever a later knob adds): the megakernels do not read it. An image excludes BOTH kernels; the
+    # window kernel used to skip that test (mega_win_req had no has_img).
+    var why = String("")
+    if cap_on:
+        why = "capture"
+    elif knobs_on:
+        why = "per-request knob"
+    elif want_extra:
+        why = "penalties/logprobs/hidden/slens"
+    elif want_grammar:
+        why = "grammar"
+    elif has_img:
+        why = "image"
+    var open = why == ""
+    var mega = mega_on and open
+    var mega_win = mega_win_on and open and not sampling  # sampling needs the target's probability rows, not its argmax
+    var tag = PATH_LAUNCH
+    if spec and mega_win:
+        tag = PATH_MEGA_WIN
+    elif spec:
+        tag = PATH_SPEC
+    elif mega:
+        tag = PATH_MEGA
+    return PathPlan(tag, mega, mega_win, why^)
+
+
 struct DoneWords:
     """Extra fields of the done line, one word per terminal state (docs/lanes/2026-11-09-fsm-fixes.md,
     Wire seam). The engine fills the ones it knows and appends json() once, at both done-line sites."""
     var fail: Int  # mega fail word, 0 = ok, non-zero = tokens after a timed-out grid barrier are invalid
+    var path: Int  # PATH_*, PATH_NONE = not stated
 
     def __init__(out self):
         self.fail = 0
+        self.path = PATH_NONE
 
     def json(self) -> String:
-        return ",\"fail\":" + String(self.fail)
+        var out = ",\"fail\":" + String(self.fail)
+        if self.path != PATH_NONE:
+            out += ",\"path\":\"" + path_word(self.path) + "\""
+        return out

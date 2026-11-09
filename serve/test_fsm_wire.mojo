@@ -7,6 +7,7 @@ from std.testing import assert_equal
 from max.gpu.host import DeviceContext
 from prefix import Checkpoint
 from serve_proto import is_cancel_line, idle_cancel_note
+from wire import PATH_NONE, PATH_LAUNCH, PATH_MEGA, PATH_MEGA_WIN, PATH_SPEC, PATH_PAIR, PATH_SEQS, path_word, decide_path
 from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
 from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 
@@ -102,6 +103,39 @@ def test_checkpoint_install() raises:
     assert_equal(c.pinned and c.boundary, True)
 
 
+def test_decide_path() raises:
+    # B-M3: the chosen path was not stated, and mega_win_req skipped the image test that mega_req had.
+    # args: mega_on, mega_win_on, spec, cap_on, knobs_on, want_extra, want_grammar, has_img, sampling
+    var plain = decide_path(True, False, False, False, False, False, False, False, False)
+    assert_equal(plain.tag, PATH_MEGA)
+    assert_equal(plain.mega, True)
+    assert_equal(plain.why, String(""))
+    assert_equal(decide_path(False, False, False, False, False, False, False, False, False).tag, PATH_LAUNCH)
+    assert_equal(decide_path(True, False, True, False, False, False, False, False, False).tag, PATH_SPEC)
+    var win = decide_path(True, True, True, False, False, False, False, False, False)
+    assert_equal(win.tag, PATH_MEGA_WIN)
+    assert_equal(win.mega_win, True)
+    var img = decide_path(True, True, True, False, False, False, False, True, False)  # image on a MEGA_WIN engine
+    assert_equal(img.mega, False)
+    assert_equal(img.mega_win, False)  # was True before
+    assert_equal(img.tag, PATH_SPEC)
+    assert_equal(img.why, String("image"))
+    var samp = decide_path(True, True, True, False, False, False, False, False, True)
+    assert_equal(samp.mega_win, False)  # sampling keeps the window on the launch path
+    assert_equal(samp.mega, True)
+    assert_equal(decide_path(True, True, False, True, False, False, False, False, False).why, String("capture"))
+    assert_equal(decide_path(True, False, False, False, True, False, False, False, False).why, String("per-request knob"))
+    assert_equal(decide_path(True, False, False, False, False, False, True, False, False).why, String("grammar"))
+    assert_equal(path_word(PATH_PAIR), String("pair"))
+    assert_equal(path_word(PATH_SEQS), String("seqs"))
+    assert_equal(path_word(PATH_MEGA_WIN), String("mega_win"))
+    var dw = DoneWords()
+    assert_equal(dw.json(), String(',"fail":0'))  # not stated: no path field
+    dw.path = PATH_SPEC
+    assert_equal(dw.json(), String(',"fail":0,"path":"spec"'))
+    assert_equal(PATH_NONE < 0, True)
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
@@ -110,4 +144,5 @@ def main() raises:
     test_cancel_line()
     test_seq_tag()
     test_checkpoint_install()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install")
+    test_decide_path()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path")
