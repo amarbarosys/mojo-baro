@@ -2287,7 +2287,7 @@ mod sse_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn test_app() -> Shared {
+    pub(crate) fn test_app() -> Shared {
         Arc::new(App {
             engine: EnginePool::empty(),
             text: None,

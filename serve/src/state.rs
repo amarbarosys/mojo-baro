@@ -278,6 +278,32 @@ fn identity_mismatch(field: &str, ours: impl Into<String>, theirs: impl Into<Str
     ApiError::StateIdentity { field: field.into(), ours: ours.into(), theirs: theirs.into() }
 }
 
+/// A scratch state file that is removed when this guard drops (an early return, an error, a handler future
+/// dropped by a client reset). `into_path` hands ownership to whoever streams or relays it next.
+pub struct Scratch(Option<std::path::PathBuf>);
+
+impl Scratch {
+    pub fn new(path: std::path::PathBuf) -> Scratch {
+        Scratch(Some(path))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        self.0.as_deref().unwrap_or(std::path::Path::new(""))
+    }
+
+    pub fn into_path(mut self) -> std::path::PathBuf {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 fn scratch_path(app: &App, prefix: &str) -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     app.ckpts.dir.join(format!("{prefix}-{}-{nanos}.baro", std::process::id()))
@@ -558,27 +584,19 @@ impl ExportReq {
 /// bytes to another node's import route). The caller owns the scratch file.
 pub async fn export_lat1_file(app: &Shared, r: &ExportReq) -> Result<(std::path::PathBuf, lat1::Header), ApiError> {
     let server_format = state_file_format();
-    let path = scratch_path(app, "lat1-export");
+    let scratch = Scratch::new(scratch_path(app, "lat1-export"));
+    let path = scratch.path().to_path_buf();
     std::fs::create_dir_all(&app.ckpts.dir).map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", app.ckpts.dir.display())))?;
     let path_s = path.to_string_lossy().into_owned();
     let (prompt, pos) = match export_prefill(app, r, &path_s).await {
         Ok(v) => v,
-        Err(e) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(e);
-        }
+        Err(e) => return Err(e),
     };
     let payload_len = match std::fs::metadata(&path) {
         Ok(m) => m.len(),
         Err(e) => return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, format!("engine finished but wrote no state file at {path_s}: {e}"))),
     };
-    let payload_sha = match hash_file(&path).await {
-        Ok(h) => h,
-        Err(e) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(e);
-        }
-    };
+    let payload_sha = hash_file(&path).await?;
     let dtype = if server_format == "int8" { lat1::DTYPE_I8_BLOCK } else { lat1::DTYPE_F32 };
     let role_sha = hex32_decode(&app.identity.pack).unwrap_or([0u8; 32]);
     let mut weights_uuid = [0u8; 16];
@@ -604,7 +622,7 @@ pub async fn export_lat1_file(app: &Shared, r: &ExportReq) -> Result<(std::path:
     if let Some(key) = state_hmac_key() {
         header.hmac = hmac_file(&path, &header, &key).await?;
     }
-    Ok((path, header))
+    Ok((scratch.into_path(), header))
 }
 
 /// `(pos, tokens[0:pos])` embedded in a `BAROST01`/`BAROST02`/`BAROST03` file (03 = an int8-KV engine's pool pages,
@@ -783,7 +801,8 @@ async fn import_stream(app: &Shared, req: AxumRequest) -> Result<Json<Value>, Ap
     }
 
     std::fs::create_dir_all(&app.ckpts.dir).map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", app.ckpts.dir.display())))?;
-    let path = scratch_path(app, "lat1-import");
+    let scratch = Scratch::new(scratch_path(app, "lat1-import"));
+    let path = scratch.path().to_path_buf();
     let mut file = match tokio::fs::File::create(&path).await {
         Ok(f) => f,
         Err(e) => return Err(ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display()))),
@@ -794,7 +813,6 @@ async fn import_stream(app: &Shared, req: AxumRequest) -> Result<Json<Value>, Ap
     let mut received = first_payload.len() as u64;
     let write_err = |e: std::io::Error| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, format!("writing scratch state file: {e}"));
     if let Err(e) = file.write_all(&first_payload).await {
-        let _ = std::fs::remove_file(&path);
         return Err(write_err(e));
     }
     loop {
@@ -802,61 +820,47 @@ async fn import_stream(app: &Shared, req: AxumRequest) -> Result<Json<Value>, Ap
             Some(Ok(chunk)) => {
                 hasher.update(&chunk);
                 if let Err(e) = file.write_all(&chunk).await {
-                    let _ = std::fs::remove_file(&path);
                     return Err(write_err(e));
                 }
                 received += chunk.len() as u64;
             }
-            Some(Err(e)) => {
-                let _ = std::fs::remove_file(&path);
-                return Err(bad(format!("body stream error: {e}")));
-            }
+            Some(Err(e)) => return Err(bad(format!("body stream error: {e}"))),
             None => break,
         }
     }
     if let Err(e) = file.flush().await {
-        let _ = std::fs::remove_file(&path);
         return Err(write_err(e));
     }
     drop(file);
     let payload_sha = hasher.finalize();
-    let cleanup = || {
-        let _ = std::fs::remove_file(&path);
-    };
 
     // CONTRACT 2's ordered identity checks: payload_sha, role_sha,
     // tokenizer_sha, then pos against BARO_TMAX. Any miss is 409
     // state_identity and nothing is restored -- the scratch file is removed
     // before returning in every branch below, so `state_load` never sees it.
     if received != header.payload_len {
-        cleanup();
         return Err(identity_mismatch("payload_len", header.payload_len.to_string(), received.to_string()));
     }
     if payload_sha != header.payload_sha {
-        cleanup();
         return Err(identity_mismatch("payload_sha", hex32_encode(&header.payload_sha), hex32_encode(&payload_sha)));
     }
     let expected_hmac = match state_hmac_key() {
-        Some(key) => hmac_file(&path, &header, &key).await.inspect_err(|_e| { cleanup(); })?,
+        Some(key) => hmac_file(&path, &header, &key).await?,
         None => [0u8; 32],
     };
     if !constant_time_eq(&header.hmac, &expected_hmac) {
-        cleanup();
         return Err(identity_mismatch("hmac", hex32_encode(&expected_hmac), hex32_encode(&header.hmac)));
     }
     let role_sha = hex32_decode(&app.identity.pack).unwrap_or([0u8; 32]);
     if header.role_sha != role_sha {
-        cleanup();
         return Err(identity_mismatch("role_sha", hex32_encode(&role_sha), hex32_encode(&header.role_sha)));
     }
     let tokenizer_sha = app.identity.tokenizer_sha.as_deref().and_then(hex32_decode).unwrap_or([0u8; 32]);
     if header.tokenizer_sha != tokenizer_sha {
-        cleanup();
         return Err(identity_mismatch("tokenizer_sha", hex32_encode(&tokenizer_sha), hex32_encode(&header.tokenizer_sha)));
     }
     let tmax = app.engine.limits.tmax;
     if header.pos_hi == 0 || header.pos_hi as u64 >= tmax as u64 {
-        cleanup();
         return Err(identity_mismatch("pos", format!("1..{tmax}"), header.pos_hi.to_string()));
     }
     // "A differing runtime is reported (runtime_differs:true), not
@@ -865,9 +869,8 @@ async fn import_stream(app: &Shared, req: AxumRequest) -> Result<Json<Value>, Ap
     let runtime_differs = sha256(app.identity.runtime.as_bytes()) != header.runtime;
 
     let path_s = path.to_string_lossy().into_owned();
-    let response = import_from_path(app, &path_s, Value::Bool(runtime_differs)).await;
-    cleanup();
-    response
+    // `scratch` removes the file when this function returns, after the engine has loaded it.
+    import_from_path(app, &path_s, Value::Bool(runtime_differs)).await
 }
 
 #[cfg(test)]
@@ -1037,5 +1040,35 @@ mod tests {
         let path = write_temp("truncated", &bytes);
         assert!(read_state_header(path.to_str().unwrap()).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::*;
+
+    /// A-M7: a client reset mid-upload drops the import handler's future; the scratch file (hundreds of MB in real
+    /// life, outside the disk cap) was never removed.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_dropped_import_leaves_no_scratch_file() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.work/fix-front-test/scratch-drop");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = Arc::try_unwrap(crate::sse_tests::test_app()).ok().expect("fresh app");
+        app.ckpts = checkpoints::Registry::new(dir.clone(), 1);
+        let app: Shared = Arc::new(app);
+        let mut h = lat1::Header::from_bytes(&[0u8; lat1::HEADER_LEN]);
+        h.magic = lat1::MAGIC;
+        h.version = lat1::VERSION;
+        h.kind = lat1::KIND_KV_PAGES;
+        h.dtype = lat1::DTYPE_F32;
+        let mut first = h.to_bytes().to_vec();
+        first.extend_from_slice(&[7u8; 10]);
+        let body = Body::from_stream(tokio_stream::iter(vec![Ok::<Bytes, std::io::Error>(Bytes::from(first))]).chain(tokio_stream::pending()));
+        let req = AxumRequest::new(body);
+        let r = tokio::time::timeout(std::time::Duration::from_millis(200), import_stream(&app, req)).await;
+        assert!(r.is_err(), "the upload should still be pending");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+        assert!(left.is_empty(), "scratch files left behind: {left:?}");
     }
 }
