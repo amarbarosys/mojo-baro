@@ -8,7 +8,7 @@ from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from attn import KVQ, KVT, KVPAGE, KVPAD
-from elementwise import amar_rmsnorm_cast, amar_tok_copy, amar_rmsnorm
+from elementwise import amar_rmsnorm_cast, amar_rmsnorm_cast_steer, amar_tok_copy, amar_rmsnorm
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
@@ -146,6 +146,8 @@ comptime k_att_p = amar_attn_decode_swa_gated[type_of(pq_l), type_of(cache_l), t
 
 comptime k_emb = amar_embed_lookup_f32[type_of(emb_l), type_of(x_l), type_of(toks_l)]
 comptime k_rms = amar_rmsnorm_cast[type_of(x_l), type_of(h_l), type_of(xb_l), ADT]
+comptime sv_l = row_major[N_LAYERS * H]()
+comptime k_rms_steer = amar_rmsnorm_cast_steer[type_of(x_l), type_of(h_l), type_of(xb_l), type_of(sv_l), ADT]
 comptime k_rms_f32 = amar_rmsnorm[type_of(x_l), type_of(h_l), type_of(hf_l)]
 comptime k_bias = amar_bias_add[type_of(qkv1_l), type_of(qkv1_l)]
 comptime k_rope_full = amar_rope_plain[NROT_FULL, type_of(q_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
@@ -576,6 +578,21 @@ def main() raises:
             raise Error("BARO_ABLATE: wrong file size")
     var abl_lam = abl_b.unsafe_ptr().unsafe_bitcast[Float32]()
     var abl_prev = List[Float32](length=H, fill=0.0)
+    # BARO_STEER file: f32[N_LAYERS * H], row L is added to X after layer L (llama.cpp --control-vector
+    # position). Fused into the next RMSNorm launch, so it adds no launch and no host sync.
+    var steer_path = getenv("BARO_STEER", "")
+    var steer = steer_path != ""
+    var sv_d = ctx.enqueue_create_buffer[f32](N_LAYERS * H if steer else 1)
+    if steer:
+        var sv_b = open(steer_path, "r").read_bytes()
+        if len(sv_b) != N_LAYERS * H * 4:
+            raise Error("BARO_STEER: wrong file size, want f32[" + String(N_LAYERS) + " * " + String(H) + "]")
+        var sv_h = ctx.enqueue_create_host_buffer[f32](N_LAYERS * H)
+        for j in range(N_LAYERS * H * 4):
+            sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()[j] = sv_b[j]
+        ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
+        ctx.synchronize()
+    var SV = TileTensor(sv_d, sv_l)
     var abl_h = ctx.enqueue_create_host_buffer[f32](H)
     var force = List[Int]()
     var force_path = getenv("BARO_FORCE", "")
@@ -661,7 +678,7 @@ def main() raises:
     var att_split = att_split_min < TMAX
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
     var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
-    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0" and not ablate
+    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0" and not ablate and not steer
     var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes() if pf_on else 1)
     ctx.synchronize()
 
@@ -913,7 +930,10 @@ def main() raises:
                         abl_prev[j] = abl_h.unsafe_ptr()[j]
                 var AttnNorm = wf(ctx, wbuf, off[e], H, h_l)
                 var FfnNorm = wf(ctx, wbuf, off[e + OFF_FFN_NORM], H, h_l)
-                ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
+                if steer and i > 0:
+                    ctx.enqueue_function[k_rms_steer](X, AttnNorm, Xb, Int32(H), NORM_EPS, SV, Int32((i - 1) * H), grid_dim=1, block_dim=256)
+                else:
+                    ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 gemv[0, S=QKV_S](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy) # split-K: QKV is narrow
                 comptime if QKV_BIAS:
                     var QkvBias = wf(ctx, wbuf, off[e + OFF_QKV_BIAS], QKV, qkv1_l)
@@ -962,7 +982,10 @@ def main() raises:
                     with open(dump_layers_path, "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
             if pos >= n_prompt - 1:
-                ctx.enqueue_function[k_rms](X, OutNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
+                if steer:
+                    ctx.enqueue_function[k_rms_steer](X, OutNorm, Xb, Int32(H), NORM_EPS, SV, Int32((N_LAYERS - 1) * H), grid_dim=1, block_dim=256)
+                else:
+                    ctx.enqueue_function[k_rms](X, OutNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 if semantic_dump_path != "":
                     var append_mode = getenv("BARO_SEMANTIC_DUMP_APPEND", "0") == "1"
                     if (append_mode and pos < n_prompt) or (not append_mode and pos == n_total - 2):

@@ -116,6 +116,73 @@ def amar_rmsnorm_cast[
         i += EW_THREADS
 
 
+def amar_rmsnorm_cast_steer[
+    XLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout, SLayout: TensorLayout, ODT: DType = DType.bfloat16
+](
+    X: TileTensor[f32, XLayout, MutAnyOrigin],
+    G: TileTensor[f32, GLayout, MutAnyOrigin],
+    O: TileTensor[ODT, OLayout, MutAnyOrigin],
+    n: Int32,
+    eps: Float32,
+    S: TileTensor[f32, SLayout, MutAnyOrigin],
+    soff: Int32,
+):
+    """amar_rmsnorm_cast after X += S[soff : soff + n] (a steering vector, written back to X)."""
+    comptime assert X.flat_rank == 2 and G.flat_rank == 1 and O.flat_rank == 2 and S.flat_rank == 1
+
+    var N = Int(n)
+    var row = block_idx.x
+    var tid = thread_idx.x
+
+    var partial: Float32 = 0
+    var i = tid
+    while i + 3 * EW_THREADS < N:
+        var vs = Array[Float32, 4](uninitialized=True)
+        comptime for k in range(4):
+            vs[k] = rebind[Scalar[f32]](X[row, i + k * EW_THREADS]) + rebind[Scalar[f32]](S[Int(soff) + i + k * EW_THREADS])
+            X[row, i + k * EW_THREADS] = rebind[X.ElementType](vs[k])
+        comptime for k in range(4):
+            partial += vs[k] * vs[k]
+        i += 4 * EW_THREADS
+    while i < N:
+        var v = rebind[Scalar[f32]](X[row, i]) + rebind[Scalar[f32]](S[Int(soff) + i])
+        X[row, i] = rebind[X.ElementType](v)
+        partial += v * v
+        i += EW_THREADS
+
+    var sums = stack_allocation[
+        f32, address_space = AddressSpace.SHARED
+    ](row_major[EW_THREADS // WARP_SIZE]())
+    var wsum = warp.sum(partial)
+    if lane_id() == 0:
+        sums[tid // WARP_SIZE] = rebind[sums.ElementType](wsum)
+    barrier()
+    var total: Float32 = 0
+    comptime for w in range(EW_THREADS // WARP_SIZE):
+        total += rebind[Scalar[f32]](sums[w])
+
+    var scale = rsqrt(total / Float32(N) + eps)
+    i = tid
+    while i + 3 * EW_THREADS < N:
+        var xs = Array[Float32, 4](uninitialized=True)
+        var gs = Array[Float32, 4](uninitialized=True)
+        comptime for k in range(4):
+            xs[k] = rebind[Scalar[f32]](X[row, i + k * EW_THREADS])
+            gs[k] = rebind[Scalar[f32]](G[i + k * EW_THREADS])
+        comptime for k in range(4):
+            O[row, i + k * EW_THREADS] = rebind[O.ElementType]((xs[k] * scale * gs[k]).cast[ODT]())
+        i += 4 * EW_THREADS
+    while i < N:
+        O[row, i] = rebind[O.ElementType](
+            (
+                rebind[Scalar[f32]](X[row, i])
+                * scale
+                * rebind[Scalar[f32]](G[i])
+            ).cast[ODT]()
+        )
+        i += EW_THREADS
+
+
 def amar_rmsnorm_cast2[
     XLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout,
     FLayout: TensorLayout
