@@ -46,6 +46,7 @@
 set -uo pipefail
 export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT="${MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT:-2}"
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/baro-lib.sh"
 
 die() { echo "baro: $*" >&2; exit 1; }
 kvget() { jq -r --arg k "$1" '.[$k] // empty' "$meta"; }
@@ -147,8 +148,10 @@ kmodel=$(kvget baro.kernel.model)
 # qwen35moe-family checkpoint of another size compiles its own engine.
 shape_dflags() { "$py" "$here/tools/model-id.py" "$model" --json | jq -r '.fields | to_entries[] | select(.key != "BARO_MODEL" and (.key | startswith("BARO_"))) | "-D \(.key)=\(.value)"' | tr '\n' ' '; kvget baro.run.build.flags; }
 [ -n "$commit" ] || die "not a BARO file: no baro.kernel.commit"
+tok_state=none
 ensure_tokenizer() {
   local packdir=$1
+  [ -s "$packdir/tokenizer.json" ] && [ -s "$packdir/tokenizer-meta.json" ] && tok_state=present
   # Text endpoints need tokenizer.json + tokenizer-meta.json in the pack. Built
   # from the GGUF by tools/gguf-tokenizer-json.mojo (byte-level BPE); for any
   # other tokenizer (SPM, spark2_5) the meta is still written and a shipped
@@ -159,10 +162,13 @@ ensure_tokenizer() {
     # libKGENCompilerRTShared.so, and every pack built after that had no tokenizer (chat 503, 2026-10-12)
     { [ -x "$tj" ] && [ "$tj" -nt "$here/tools/gguf-tokenizer-json.mojo" ] && [ "$tj" -nt "$(readlink -f "$here/.venv/bin/mojo")" ]; } || "$here/.venv/bin/mojo" build "$here/tools/gguf-tokenizer-json.mojo" -I "$here" -I "$here/serve" -o "$tj" > "$work/tokjson-build.log" 2>&1 \
       || die "tokenizer tool build FAILED, see $work/tokjson-build.log"
-    if ! "$tj" "$model" "$packdir" > "$work/tokjson.log" 2>&1; then
+    if "$tj" "$model" "$packdir" > "$work/tokjson.log" 2>&1; then
+      tok_state=built
+    else
       shipped=$(dirname "$model")/hf/tokenizer.json
       if [ -s "$shipped" ]; then
         cp "$shipped" "$packdir/tokenizer.json"
+        tok_state=copied
         echo "tokenizer: $(head -1 "$work/tokjson.log"); copied $shipped"
       else
         echo "tokenizer: none ($(head -1 "$work/tokjson.log")); text endpoints will return 503, token-id requests work"
@@ -237,7 +243,8 @@ verify)
       --arg driver "$(cat /sys/module/amdgpu/version 2>/dev/null || uname -r)" \
       --arg cap_w "$(( ${cap:-0} / 1000000 ))" --arg tok_s_gen "${tps:-}" \
       --arg date "$(date -Is)" --arg host "$(hostname)" \
-      '{mode:$mode, checked_against_commit:$commit, gfx:$gfx, card:$card, rocm:$rocm,
+      --argjson harness_checked "$([ -n "$esha" ] && echo true || echo false)" \
+      '{mode:$mode, harness_checked:$harness_checked, checked_against_commit:$commit, gfx:$gfx, card:$card, rocm:$rocm,
         driver:$driver, power_cap_w:($cap_w|tonumber), tok_s_gen_one_prompt:$tok_s_gen,
         date:$date, host:$host}')"
   fi
@@ -332,14 +339,7 @@ PYEOF
   # GGUF sha (item 2: packs keyed by id + the checkpoint's own weights, never
   # just id), cached by (path, size, mtime) so a warm `baro serve` never
   # re-hashes a multi-GB file it already hashed this box.
-  shacache=${BARO_CACHE:-$HOME/.cache/baro}/sha-cache.tsv
-  touch "$shacache"
-  statkey=$(stat -c '%s %Y' "$model")
-  gsha=$(awk -v m="$model" -v k="$statkey" '$1==m && ($2 FS $3)==k {print $4}' "$shacache" | tail -1)
-  if [ -z "$gsha" ]; then
-    gsha=$(sha256sum "$model" | cut -d' ' -f1)
-    echo "$model $statkey $gsha" >> "$shacache"
-  fi
+  gsha=$(model_sha "$model")
   packdir=${pack:-$cache/packs/$gsha}
   pbuilt=0
   # A bake whose run env sets BARO_TIER serves the expert tier: the pack is split into trunk pack.bin + experts.bin
@@ -387,7 +387,10 @@ PYEOF
   ensure_tokenizer "$packdir"
 
   total_s=$(( $(date +%s) - t0 ))
-  echo "receipt: id=$id engine=$([ $built = 1 ] && echo miss || echo hit) pack=$([ $pbuilt = 1 ] && echo miss || echo hit) elapsed_s=$total_s"
+  # engine= and pack= stay hit|miss; the paths and the two states a user had to dig for ride on the same line
+  # (tools/baro-multi-serve reads engine_path= and pack_path=, nothing scrapes the prose lines).
+  tune_rows=0; [ -s "$packdir/tune.txt" ] && tune_rows=$(grep -c . "$packdir/tune.txt")
+  echo "receipt: id=$id engine=$([ $built = 1 ] && echo miss || echo hit) pack=$([ $pbuilt = 1 ] && echo miss || echo hit) elapsed_s=$total_s engine_path=$cache/$ename pack_path=$packdir tokenizer=$tok_state tune_rows=$tune_rows"
 
   [ $serve = 1 ] || { echo "--no-serve: stopping after build"; exit 0; }
   bs=$here/serve/target/release/baro-serve
@@ -412,6 +415,11 @@ run)
   # Run mode needs the harness FROM THE FILE. Without it there is nothing to
   # build a runnable engine from, and taking it from git would make this mode
   # need the checkout, which is exactly what it exists to avoid.
+  # The work dir is named by basename: two files with one name in different directories would share it and the
+  # second would serve the first one's engine and pack. model.sha says whose build the dir holds.
+  gsha=$(model_sha "$model")
+  work_identity_check "$work" "$gsha" || die "refusing to reuse $work"
+  printf '%s\n' "$gsha" > "$work/model.sha"
   src=$work/src
   rm -rf "$src"; mkdir -p "$src"
   hpath=$(kvget baro.run.harness.path); hpath=${hpath:-serve/engine.mojo}

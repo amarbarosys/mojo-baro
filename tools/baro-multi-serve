@@ -2,6 +2,7 @@
 # Launch one pinned baro-serve process per device behind baro-router.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tools/baro-lib.sh"
 die() { echo "baro multi-serve: $*" >&2; exit 1; }
 
 model=${1:-}; shift || true
@@ -30,10 +31,13 @@ mkdir -p "$work"
 cache_log=$work/cache.log
 "$here/tools/baro" serve "$model" --no-serve --work "$work/cache" > "$cache_log" 2>&1 \
   || die "model preparation failed, see $cache_log"
-engine=$(awk '/^engine: .* \/.*\/engine$/{print $3; exit}' "$cache_log")
-pack=$(awk '/^pack: .* \/.*\/pack/{print $3; exit}' "$cache_log")
-[ -x "$engine" ] || die "prepared engine missing, see $cache_log"
-[ -s "$pack/index.txt" ] || die "prepared pack missing, see $cache_log"
+# The paths come from the one machine-readable `receipt:` line, never from the prose lines around it.
+receipt=$(grep '^receipt: ' "$cache_log" | tail -1)
+engine=$(receipt_get "$receipt" engine_path)
+pack=$(receipt_get "$receipt" pack_path)
+[ -n "$receipt" ] || die "baro serve printed no receipt line, see $cache_log"
+[ -x "$engine" ] || die "prepared engine missing (receipt engine_path='${engine}'), see $cache_log"
+[ -s "$pack/index.txt" ] || die "prepared pack missing (receipt pack_path='${pack}'), see $cache_log"
 
 serve=$here/serve/target/release/baro-serve
 router=$here/serve/target/release/router
