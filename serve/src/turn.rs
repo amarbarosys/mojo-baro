@@ -86,7 +86,8 @@ pub struct TurnReq {
 
 pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<Response, ApiError> {
     let t0 = Instant::now();
-    let c = app.ckpts.get(&r.checkpoint, now()).ok_or_else(|| checkpoints::not_found(&r.checkpoint))?;
+    // The lease keeps the sweep from deleting the state file before the engine has loaded it.
+    let (c, _lease) = app.ckpts.lease(&r.checkpoint, now()).ok_or_else(|| checkpoints::not_found(&r.checkpoint))?;
     if c.identity.pack != app.identity.pack {
         return Err(ApiError::Mismatch("pack".into()));
     }
@@ -115,7 +116,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         embed: None,
     };
     let (req_id, rx) = check_and_submit(&app, &g)?;
-    let (acc, text_out, stats) = collect(&app, rx).await?;
+    let (acc, text_out, stats) = collect(&app, rx).await.map_err(|e| checkpoints::expired_if_gone(e, &c))?;
     let ttft_s = acc.first_tok_at.map(|t| (t - t0).as_secs_f64());
     let (tier, tier_source) = app.metrics.record_fork(&stats);
     app.metrics.turns.fetch_add(1, Ordering::Relaxed);
@@ -128,7 +129,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         "object": "turn", "id": format!("turn-{req_id}"), "model": model, "checkpoint": c.id, "pos": c.pos,
         "text": text_out, "tokens": acc.tokens, "finish_reason": acc.finish_reason(stats.get("finish").and_then(Value::as_str)),
         "restored": cached >= c.pos, "cached_tokens": cached, "suffix_tokens": suffix.len(),
-        "tier": tier, "tier_source": tier_source, "ttft_s": ttft_s, "wall_s": t0.elapsed().as_secs_f64(),
+        "tier": tier, "tier_source": tier_source, "state_source": checkpoints::StateSource::Explicit.word(), "ttft_s": ttft_s, "wall_s": t0.elapsed().as_secs_f64(),
         "usage": usage_json(n_prompt, acc.tokens.len(), &stats), "timings": stats,
     })).into_response())
 }

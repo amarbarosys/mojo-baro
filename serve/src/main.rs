@@ -13,6 +13,7 @@
 mod audio;
 mod checkpoints;
 mod embeddings;
+mod early;
 mod engine;
 mod fork_target;
 mod handoff;
@@ -199,6 +200,19 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    // Bind first (A-M16): the port answers /health as "starting" while the tokenizer, the pack and the engine load.
+    // The early server serves a clone of the socket; the real server takes it over once the app exists.
+    let listener = match tokio::net::TcpListener::bind((opts.host.as_str(), opts.port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("baro-serve: bind {}:{}: {e}", opts.host, opts.port);
+            std::process::exit(1);
+        }
+    };
+    let std_listener = listener.into_std().expect("listener into std");
+    let early = early::Early::start(std_listener.try_clone().expect("clone the listener"));
+    let listener = tokio::net::TcpListener::from_std(std_listener).expect("listener back into tokio");
+    eprintln!("baro-serve: port bound ({}:{}); /health answers \"starting\" until the engine is ready", opts.host, opts.port);
     let tok_path = if opts.audio_only { PathBuf::new() } else { opts.tokenizer.clone().unwrap_or_else(|| opts.pack.join("tokenizer.json")) };
     let text = if opts.audio_only {
         eprintln!("audio-only: tokenizer not loaded, text endpoints disabled");
@@ -263,6 +277,7 @@ async fn main() {
     let audio = audio::AudioSidecar::from_env();
     let app = Arc::new(App { engine, text, model, ckpts, identity, audio, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
     if opts.warm {
+        early.set("warming");
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
             Some(Err(e)) => {
                 eprintln!("FAIL --warm-tools: {e}");
@@ -328,16 +343,11 @@ async fn main() {
         .layer(DefaultBodyLimit::max(4 << 30))
         .layer(middleware::from_fn(access_log));
 
-    let listener = match tokio::net::TcpListener::bind((opts.host.as_str(), opts.port)).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("baro-serve: bind {}:{}: {e}", opts.host, opts.port);
-            std::process::exit(1);
-        }
-    };
     let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
-    // The one line on stdout: scripts read the bound port from it.
+    early.stop().await;
+    // The one line on stdout: scripts read the bound port from it. It still comes only when the server can serve.
     println!("listening on http://{addr}");
+    println!("ready");
     let serve = axum::serve(listener, router).with_graceful_shutdown(async {
         // A gate script's cleanup trap sends SIGTERM, not Ctrl+C's SIGINT;
         // without a handler for it the kernel's default disposition kills
@@ -1969,8 +1979,12 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     let mut prompt = full_prompt.clone();
     let mut made_ckpt: Option<Value> = None;
     let mut from_ckpt: Option<checkpoints::Ckpt> = None;
+    let mut state_source = checkpoints::StateSource::None;
+    // Held to the end of the request: the sweep must not delete the state file the engine is about to load.
+    let mut _lease: Option<checkpoints::Lease> = None;
     if let Some(cid) = &r.checkpoint_id {
-        let c = app.ckpts.get(cid, now()).ok_or_else(|| checkpoints::not_found(cid))?;
+        let (c, l) = app.ckpts.lease(cid, now()).ok_or_else(|| checkpoints::not_found(cid))?;
+        _lease = Some(l);
         if c.identity.pack != app.identity.pack {
             return Err(ApiError::Mismatch("pack".into()));
         }
@@ -1981,6 +1995,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
         base_pos = c.pos;
+        state_source = checkpoints::StateSource::Explicit;
         from_ckpt = Some(c);
     } else if r.checkpoint {
         if r.stream {
@@ -1988,12 +2003,18 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         }
         let c = checkpoints::create_from_tokens(&app, full_prompt.clone(), None, spec_default(&app, r.spec)).await?;
         made_ckpt = Some(c.json());
+        state_source = checkpoints::StateSource::Created;
+        if let Some((_, l)) = app.ckpts.lease(&c.id, now()) {
+            _lease = Some(l);
+        }
         prompt = full_prompt[c.pos..].to_vec();
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
         base_pos = c.pos;
-    } else if let Some(c) = app.ckpts.find_longest_prefix(&full_prompt, now()) {
+    } else if let Some((c, l)) = app.ckpts.find_longest_prefix(&full_prompt, now()).and_then(|c| app.ckpts.lease(&c.id, now())) {
         if c.identity.pack == app.identity.pack && c.tokens.len() > 16 && full_prompt.len() > c.pos {
+            _lease = Some(l);
+            state_source = checkpoints::StateSource::Auto;
             prompt = full_prompt[c.pos..].to_vec();
             state = (None, Some(c.path.to_string_lossy().into_owned()));
             state_prefix = true;
@@ -2064,12 +2085,16 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
                     "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
                     "choices": [{"index": 0, "delta": delta, "finish_reason": if tool_stream.has_tool() { "tool_calls" } else { &reason }}],
                     "usage": usage_json(n_prompt, tokens.len(), &stats),
+                    "state_source": state_source.word(),
                     "timings": stats})
             }
         });
         return Ok(sse.into_response());
     }
-    let (acc, text_out, stats) = collect(&app, rx).await?;
+    let (acc, text_out, stats) = collect(&app, rx).await.map_err(|e| match &from_ckpt {
+        Some(c) => checkpoints::expired_if_gone(e, c),
+        None => e,
+    })?;
     let reason = acc.finish_reason(stats.get("finish").and_then(Value::as_str));
     // A5: tool_calls parsed out of the generated text for the non-streaming
     // response. The streaming path emits the same calls incrementally.
@@ -2080,7 +2105,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         message["tool_calls"] = tool_calls_response_json(&calls);
     }
     let mut response = json!({
-        "checkpoint": made_ckpt, "checkpoint_from": from_ckpt.as_ref().map(|c| c.id.clone()),
+        "checkpoint": made_ckpt, "checkpoint_from": from_ckpt.as_ref().map(|c| c.id.clone()), "state_source": state_source.word(),
         "id": id, "object": "chat.completion", "created": now(), "model": model,
         "choices": [{"index": 0, "message": message, "tokens": acc.tokens, "finish_reason": reason, "logprobs": chat_logprobs_json(&acc.logprobs)}],
         "usage": usage_json(n_prompt, acc.tokens.len(), &stats),

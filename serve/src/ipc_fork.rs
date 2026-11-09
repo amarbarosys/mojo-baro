@@ -92,7 +92,7 @@ pub async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<
     let id = body.get("checkpoint").and_then(Value::as_str).ok_or_else(|| bad("checkpoint (id) is required"))?.to_string();
     let target = body.get("target").and_then(Value::as_str).ok_or_else(|| bad("target HOST:PORT is required"))?;
     let addr = fork_target::parse_target(target)?;
-    let c = app.ckpts.get(&id, now()).ok_or_else(|| checkpoints::not_found(&id))?;
+    let (c, _lease) = app.ckpts.lease(&id, now()).ok_or_else(|| checkpoints::not_found(&id))?;
     let suffix = match body.get("suffix") {
         Some(Value::String(s)) => need_text(&app)?.encode(s, false).map_err(bad)?,
         Some(other) => prompt_ids(&app, other)?,
@@ -136,6 +136,7 @@ pub async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<
         o.insert("checkpoint".into(), json!(c.id));
         o.insert("pos".into(), json!(c.pos));
         o.insert("tier".into(), json!("ipc"));
+        o.insert("state_source".into(), json!("explicit"));
         o.insert("ttft_s".into(), json!(first.map(|f| f - t0_unix)));
         o.insert("wall_s".into(), json!(t0.elapsed().as_secs_f64()));
         o.insert("ipc".into(), json!({"node": addr, "stage": stage, "bytes": ex.get("bytes"), "prefix_hash": ex.get("prefix_hash"),

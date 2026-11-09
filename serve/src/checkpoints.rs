@@ -24,7 +24,7 @@ use axum::extract::Path as UrlPath;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 // ---- sha256, dependency-free -----------------------------------------------
@@ -327,6 +327,52 @@ pub struct Registry {
     /// would exceed it is rejected with HTTP 507 and leaves no state file.
     pub disk_cap: Option<u64>,
     items: Mutex<HashMap<String, Ckpt>>,
+    /// Checkpoints a request is using right now (id -> holders): `sweep` leaves them and their files alone.
+    leases: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+/// A request's hold on a checkpoint: while it lives the sweep neither forgets the entry nor deletes its file, so the
+/// engine finds the state file it was told to load. Dropped when the request ends.
+pub struct Lease {
+    id: String,
+    leases: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut m = self.leases.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// Where a request's restored state came from, reported as `state_source` so a caller reads which branch ran instead of
+/// inferring it from `restored` and `checkpoint_from` (which was set for two of the three).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StateSource {
+    /// No checkpoint: the whole prompt was prefilled.
+    None,
+    /// The caller named it (`checkpoint_id`, `/v1/turn`, checkpoint fork).
+    Explicit,
+    /// The route created it for this request (`checkpoint: true`).
+    Created,
+    /// The longest cached prefix of the rendered prompt, picked by the server.
+    Auto,
+}
+
+impl StateSource {
+    pub fn word(self) -> &'static str {
+        match self {
+            StateSource::None => "none",
+            StateSource::Explicit => "explicit",
+            StateSource::Created => "created",
+            StateSource::Auto => "auto",
+        }
+    }
 }
 
 pub const DEFAULT_TTL_S: u64 = 300;
@@ -336,12 +382,12 @@ impl Registry {
         let dir = PathBuf::from(std::env::var("BARO_CKPT_DIR").unwrap_or_else(|_| ".work/checkpoints".into()));
         let cap = std::env::var("BARO_CKPT_API").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
         let disk_cap = std::env::var("BARO_CKPT_DISK_BYTES").ok().and_then(|s| s.parse().ok()).filter(|&n| n > 0);
-        Registry { dir, cap, disk_cap, items: Mutex::new(HashMap::new()) }
+        Registry { dir, cap, disk_cap, items: Mutex::new(HashMap::new()), leases: Default::default() }
     }
 
     #[cfg(test)]
     pub fn new(dir: PathBuf, cap: usize) -> Registry {
-        Registry { dir, cap, disk_cap: None, items: Mutex::new(HashMap::new()) }
+        Registry { dir, cap, disk_cap: None, items: Mutex::new(HashMap::new()), leases: Default::default() }
     }
 
     /// `lat:state@pos<pos>:<first 16 hex of sha256(tokens as little-endian u32)>`.
@@ -370,12 +416,21 @@ impl Registry {
             let Ok(bytes) = std::fs::read(&path) else { continue };
             let Ok(meta) = serde_json::from_slice::<DiskCkpt>(&bytes) else { continue };
             if meta.expires_at <= now {
+                if self.is_leased(&meta.id) {
+                    continue;
+                }
                 let _ = std::fs::remove_file(self.path_for(&meta.id));
                 let _ = std::fs::remove_file(path);
                 continue;
             }
             let state_path = self.path_for(&meta.id);
-            let Ok(file_meta) = std::fs::metadata(&state_path) else { continue };
+            let Ok(file_meta) = std::fs::metadata(&state_path) else {
+                // A sidecar with no state file is an orphan (an engine error, or a file removed by hand): nothing can
+                // load it, and it used to pile up in BARO_CKPT_DIR for good.
+                eprintln!("checkpoints: removing orphan sidecar {} (no state file)", path.display());
+                let _ = std::fs::remove_file(path);
+                continue;
+            };
             if file_meta.len() != meta.bytes { continue }
             items.entry(meta.id.clone()).or_insert(Ckpt {
                 id: meta.id,
@@ -393,7 +448,7 @@ impl Registry {
 
     /// Drop expired entries (and their files); returns the live count.
     fn sweep(&self, items: &mut HashMap<String, Ckpt>, now: u64) -> usize {
-        let gone: Vec<String> = items.values().filter(|c| c.expires_at <= now).map(|c| c.id.clone()).collect();
+        let gone: Vec<String> = items.values().filter(|c| c.expires_at <= now && !self.is_leased(&c.id)).map(|c| c.id.clone()).collect();
         for id in gone {
             if let Some(c) = items.remove(&id) {
                 let _ = std::fs::remove_file(&c.path);
@@ -401,6 +456,21 @@ impl Registry {
             }
         }
         items.len()
+    }
+
+    fn is_leased(&self, id: &str) -> bool {
+        self.leases.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id)
+    }
+
+    /// `get` plus a lease taken under the same lock, so no sweep can run between the lookup and the hold. The
+    /// caller keeps the `Lease` until the engine request that reads the file is done.
+    pub fn lease(&self, id: &str, now: u64) -> Option<(Ckpt, Lease)> {
+        let mut items = self.items.lock().unwrap_or_else(|e| e.into_inner());
+        self.hydrate(&mut items, now);
+        self.sweep(&mut items, now);
+        let c = items.get(id).cloned()?;
+        *self.leases.lock().unwrap_or_else(|e| e.into_inner()).entry(id.to_string()).or_insert(0) += 1;
+        Some((c, Lease { id: id.to_string(), leases: self.leases.clone() }))
     }
 
     pub fn live(&self, now: u64) -> Vec<Ckpt> {
@@ -510,6 +580,17 @@ pub fn not_found(id: &str) -> ApiError {
 fn map_engine_err(e: ApiError) -> ApiError {
     match &e {
         ApiError::Plain(_, msg) if msg.contains("saved from a different pack") => ApiError::Mismatch("pack".into()),
+        _ => e,
+    }
+}
+
+/// An engine error for a request that loads checkpoint `c`, while its state file is gone from disk: the checkpoint
+/// expired or was removed before the engine read it. That is 410, not a 400 the caller cannot tell from a malformed request.
+pub fn expired_if_gone(e: ApiError, c: &Ckpt) -> ApiError {
+    match &e {
+        ApiError::Plain(StatusCode::BAD_REQUEST | StatusCode::BAD_GATEWAY, _) if !c.path.exists() => {
+            ApiError::Plain(StatusCode::GONE, format!("checkpoint {} expired or was removed before the engine loaded it", c.id))
+        }
         _ => e,
     }
 }
@@ -638,7 +719,8 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
     if r.branches.is_empty() {
         return Err(bad("branches must be non-empty"));
     }
-    let c = app.ckpts.get(&id, now()).ok_or_else(|| not_found(&id))?;
+    // Held until the last branch is done: a later request's sweep must not delete the file between two branches.
+    let (c, _lease) = app.ckpts.lease(&id, now()).ok_or_else(|| not_found(&id))?;
     if c.identity.pack != app.identity.pack {
         return Err(ApiError::Mismatch("pack".into()));
     }
@@ -682,11 +764,11 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
         };
         let n_prompt = c.pos + g.prompt.len();
         let (req_id, rx) = check_and_submit(&app, &g)?;
-        let (acc, text_out, stats) = collect(&app, rx).await.map_err(map_engine_err)?;
+        let (acc, text_out, stats) = collect(&app, rx).await.map_err(map_engine_err).map_err(|e| expired_if_gone(e, &c))?;
         let cached = stats.get("cached").and_then(Value::as_u64).unwrap_or(0) as usize;
         let (tier, tier_source) = app.metrics.record_fork(&stats);
         let reason = acc.finish_reason(stats.get("finish").and_then(Value::as_str));
-        branches.push(json!({"tier": tier, "tier_source": tier_source,
+        branches.push(json!({"tier": tier, "tier_source": tier_source, "state_source": StateSource::Explicit.word(),
             "index": i, "id": format!("fork-{req_id}"), "text": text_out, "tokens": acc.tokens,
             "finish_reason": reason, "restored": cached >= c.pos, "cached_tokens": cached,
             "usage": usage_json(n_prompt, acc.tokens.len(), &stats), "timings": stats,
@@ -821,6 +903,69 @@ mod tests {
         assert!(reg.insert(mk("b", 20), 11).is_ok(), "cap frees after expiry");
         assert_eq!(reg.live(11).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn lease_dir(tag: &str) -> PathBuf {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.work/fix-front-test").join(tag);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn ckpt_with_file(reg: &Registry, tokens: Vec<u32>, expires_at: u64) -> Ckpt {
+        let id = Registry::id_for(&tokens);
+        let path = reg.path_for(&id);
+        std::fs::write(&path, b"state").unwrap();
+        let identity = Identity { pack: "p".into(), runtime: "r".into(), tokenizer_sha: None, weights_uuid: None, portable: false };
+        Ckpt { id, pos: tokens.len() - 1, tokens, path, bytes: 5, created: 1, ttl_s: 60, expires_at, identity }
+    }
+
+    /// A-M6: a request read `c.path` from the registry and a later request's sweep deleted the file before the engine
+    /// loaded it (the engine error came back as a 400). A lease holds the entry and its file until the request ends.
+    #[test]
+    fn a_lease_keeps_the_state_file_through_a_sweep() {
+        let dir = lease_dir("a-m6-lease");
+        let reg = Registry::new(dir.clone(), 4);
+        let c = ckpt_with_file(&reg, vec![1, 2, 3], 10);
+        let id = c.id.clone();
+        reg.insert(c, 5).ok().unwrap();
+        let (held, lease) = reg.lease(&id, 5).expect("live at 5");
+        assert!(reg.live(100).len() == 1 && reg.get(&id, 100).is_some(), "a leased entry survives the sweep");
+        assert!(held.path.exists(), "the file is still there for the engine");
+        drop(lease);
+        assert!(reg.get(&id, 100).is_none(), "once the lease is dropped the sweep takes it");
+        assert!(!held.path.exists(), "and removes the file");
+    }
+
+    /// A-M14: the response says which branch of the ladder ran.
+    #[test]
+    fn state_source_words_are_the_documented_four() {
+        let words: Vec<&str> = [StateSource::None, StateSource::Explicit, StateSource::Created, StateSource::Auto].iter().map(|s| s.word()).collect();
+        assert_eq!(words, ["none", "explicit", "created", "auto"]);
+    }
+
+    #[test]
+    fn a_sidecar_with_no_state_file_is_removed() {
+        let dir = lease_dir("a-m6-orphan");
+        let reg = Registry::new(dir.clone(), 4);
+        let c = ckpt_with_file(&reg, vec![4, 5, 6], 1000);
+        let sidecar = reg.sidecar_for(&c.id);
+        std::fs::write(&sidecar, serde_json::to_vec(&DiskCkpt::from(&c)).unwrap()).unwrap();
+        std::fs::remove_file(&c.path).unwrap();
+        assert!(reg.live(5).is_empty());
+        assert!(!sidecar.exists(), "the orphan sidecar must not pile up");
+    }
+
+    #[test]
+    fn an_engine_error_for_a_vanished_checkpoint_file_is_a_410() {
+        let dir = lease_dir("a-m6-gone");
+        let reg = Registry::new(dir.clone(), 4);
+        let c = ckpt_with_file(&reg, vec![7, 8, 9], 1000);
+        let plain = |code| ApiError::Plain(code, "engine: cannot open".into());
+        assert!(matches!(expired_if_gone(plain(StatusCode::BAD_REQUEST), &c), ApiError::Plain(StatusCode::BAD_REQUEST, _)), "file present: unchanged");
+        std::fs::remove_file(&c.path).unwrap();
+        assert!(matches!(expired_if_gone(plain(StatusCode::BAD_REQUEST), &c), ApiError::Plain(StatusCode::GONE, _)));
+        assert!(matches!(expired_if_gone(plain(StatusCode::TOO_MANY_REQUESTS), &c), ApiError::Plain(StatusCode::TOO_MANY_REQUESTS, _)), "other statuses are not rewritten");
     }
 
     #[test]
