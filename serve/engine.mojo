@@ -1431,7 +1431,7 @@ def main() raises:
     # prompt rows through the m=1 path. A tier without the pinned store
     # cannot stage a layer per chunk, and an expert trace wants every prompt
     # row's ids, so both fall back to replay.
-    var pf_on = getenv("BARO_PREFILL", "1") == "1"
+    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == ""  # steering has no batched-prefill hook here
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -1456,7 +1456,7 @@ def main() raises:
     # llama-handoff.sh) and the engine raises if the two are combined, so an
     # unpinned identity gate fails loudly rather than measuring the wrong arm.
     # Still gated on MEGA_ALLOWED: the MoE profile has no draft head.
-    var spec_env = (MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")
+    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == ""
     print("BARO_SPEC:", spec_env)
     if not MEGA_ALLOWED and getenv("BARO_SPEC", "") == "1":
         print("BARO_SPEC=1 ignored: this profile has no draft head")

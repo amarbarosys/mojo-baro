@@ -79,3 +79,10 @@ def amar_micro_init(xp: P32, xc: P32, bank: P32, scale: Float32, T: Int32, H: In
         var t = row % Int(T)
         var u = row // Int(T)
         xp[i] = xc[t * Int(H) + h] + scale * bank[u * Int(H) + h]
+
+
+def amar_rows_add_vec(x: P32, v: P32, n: Int32, H: Int32):
+    """x[r, :] += v for every row r of an [n / H, H] block: the steering vector added after a layer (engine.mojo path)."""
+    var i = Int(global_idx.x)
+    if i < Int(n):
+        x[i] += v[i % Int(H)]
