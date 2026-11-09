@@ -1,0 +1,13 @@
+== gate 2026-11-09T21:40:34+01:00 HEAD 1176500
+== own test: .work/test_engine_client .work/stub_engine (built against posix with spawn_pair, mojo-posix lane-spawn-pair 0d9f0ad)
+1000 cycles in 8218 ms, slowest shutdown 8 ms
+hot path: classify of a token line 355 ns, Request.line 251 ns, check True
+PASS 133 / 133
+== preflight (posix/ as committed)
+== ci-checks
+== builds
+OK build-many preflight: 29 builds, 29 cached, jobs 2 x 8 threads
+== baro-serve
+PASS preflight 76bdaaa15111
+preflight exit 0
+GATE DONE rc=0
