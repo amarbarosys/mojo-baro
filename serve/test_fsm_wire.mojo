@@ -7,7 +7,7 @@ from std.testing import assert_equal
 from max.gpu.host import DeviceContext
 from prefix import Checkpoint
 from serve_proto import is_cancel_line, idle_cancel_note
-from wire import grammar_word
+from wire import grammar_word, tier_word, ready_words
 from wire import PATH_NONE, PATH_LAUNCH, PATH_MEGA, PATH_MEGA_WIN, PATH_SPEC, PATH_PAIR, PATH_SEQS, path_word, decide_path
 from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
 from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
@@ -154,6 +154,21 @@ def test_grammar_words() raises:
     assert_equal(plain.json(), String(',"fail":0,"grammar":"none"'))
 
 
+def test_ready_and_capture_words() raises:
+    # B-M9: a slow tier mode had no name on the wire (a log string only). B-M13: no way to check capture files.
+    assert_equal(tier_word(False, False, False, False, False, False), String("off"))
+    assert_equal(tier_word(True, False, False, False, False, False), String("page-cache"))
+    assert_equal(tier_word(True, False, True, True, False, False), String("pinned+zc"))
+    assert_equal(tier_word(True, True, True, True, False, False), String("pinned+cpu"))
+    assert_equal(tier_word(True, False, False, True, False, True), String("pinned+mmap"))
+    assert_equal(tier_word(True, False, False, False, True, False), String("hot"))
+    assert_equal(ready_words(String("pinned+zc"), 2), String(',"tier":"pinned+zc","seqs":2'))
+    var dw = DoneWords()
+    assert_equal(dw.json(), String(',"fail":0'))  # capture off: no field
+    dw.captured = 37
+    assert_equal(dw.json(), String(',"fail":0,"captured":37'))
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
@@ -164,4 +179,5 @@ def main() raises:
     test_checkpoint_install()
     test_decide_path()
     test_grammar_words()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words")
+    test_ready_and_capture_words()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words, ready and capture words")

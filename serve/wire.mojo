@@ -187,6 +187,28 @@ def decide_path(
     return PathPlan(tag, mega, mega_win, why^)
 
 
+def tier_word(active: Bool, cpu_on: Bool, zc: Bool, pinned: Bool, hot: Bool, mmap: Bool) -> String:
+    # B-M9: the expert tier's mode as one word (the log line prints it with its numbers; the wire gets the word).
+    if not active:
+        return "off"
+    var w = String("page-cache")
+    if cpu_on:
+        w = "pinned+cpu"
+    elif zc:
+        w = "pinned+zc"
+    elif pinned:
+        w = "pinned"
+    elif hot:
+        w = "hot"
+    if mmap:
+        w += "+mmap"
+    return w
+
+
+def ready_words(tier: String, seqs: Int) -> String:
+    return ",\"tier\":\"" + tier + "\",\"seqs\":" + String(seqs)
+
+
 struct DoneWords:
     """Extra fields of the done line, one word per terminal state (docs/lanes/2026-11-09-fsm-fixes.md,
     Wire seam). The engine fills the ones it knows and appends json() once, at both done-line sites."""
@@ -196,8 +218,10 @@ struct DoneWords:
     var gdraws: Int  # masked draws; accepted and rejected are matcher.accept() results; -1 = no grammar
     var gaccepted: Int
     var grejected: Int
+    var captured: Int  # positions appended to the BARO_CAPTURE files by this request, -1 = capture off
 
     def __init__(out self):
+        self.captured = -1
         self.fail = 0
         self.path = PATH_NONE
         self.grammar = ""
@@ -213,4 +237,6 @@ struct DoneWords:
             out += ",\"grammar\":\"" + self.grammar + "\""
         if self.gdraws >= 0:
             out += ",\"gdraws\":" + String(self.gdraws) + ",\"gaccepted\":" + String(self.gaccepted) + ",\"grejected\":" + String(self.grejected)
+        if self.captured >= 0:
+            out += ",\"captured\":" + String(self.captured)
         return out

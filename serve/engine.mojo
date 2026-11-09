@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+from wire import tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1897,7 +1897,7 @@ def main() raises:
     # nothing, not even the trie build).
     var grt: Optional[GrammarRuntime] = None
     if serve:
-        print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(0 if pack_kq else kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"}")
+        print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(0 if pack_kq else kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"" + ready_words(tier_word(bufs.tier.active, bufs.tier.cpu.on, bufs.tier.zc, bufs.tier.pinned, bufs.tier.hot_active, bufs.tier.store_mmap), max(1, atol(getenv("BARO_SEQS", "1")))) + "}")
 
     var seqs_mode = atol(getenv("BARO_SEQS", "1"))
     print("BARO_SEQS:", seqs_mode)
@@ -3117,6 +3117,8 @@ def main() raises:
             var dw = DoneWords()
             dw.fail = Int(flw[2])
             dw.path = plan.tag
+            if cap_on:
+                dw.captured = wst.pos  # capture appends every advanced position (replay_m is 1 under capture)
             dw.grammar = grammar_word(wst.grammar.__bool__(), wst.grammar_pending_think, wst.grammar_stop)
             if wst.grammar.__bool__():
                 dw.gdraws = wst.grammar_masked_draws
