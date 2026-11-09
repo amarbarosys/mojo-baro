@@ -1,0 +1,34 @@
+# front-http gate a66dcc7 2026-11-09T21:09:05Z
+## build (every owned file: api, http, fakes are imported by test_http)
+/home/mario/Projects/mojo/mojo-baro-lanes/front-http/serve/front/test_http.mojo:1:4: warning: doc string summary should begin with a capital letter or non-alpha character, but this begins with 't'
+"""test_http: the HTTP front over a real socket (`Server` on port 0), with FakeText and a scripted FakeEngine.
+   ^
+/home/mario/Projects/mojo/mojo-baro-lanes/front-http/serve/front/test_http.mojo:700:8: warning: doc string summary should begin with a capital letter or non-alpha character, but this begins with 'f'
+    """full: parsed bodies equal; subset: ours carries every Rust field; shape: both reject, 4xx status may differ.
+       ^
+/home/mario/Projects/mojo/mojo-baro-lanes/front-http/serve/front/test_http.mojo:711:22: warning: assignment to 'text' was never used; assign to '_' instead?
+    var text = String()
+                     ^
+/home/mario/Projects/mojo/mojo-baro-lanes/front-http/serve/front/test_http.mojo:821:22: warning: assignment to 'text' was never used; assign to '_' instead?
+    var text = String()
+                     ^
+/home/mario/Projects/mojo/mojo-baro-lanes/front-http/serve/front/test_http.mojo:831:22: warning: assignment to 'text' was never used; assign to '_' instead?
+    var text = String()
+                     ^
+build exit 0
+binary bytes 770968
+## run
+footprint: 1000 requests cost 120 ms CPU (client + server, one process); idle 2 s cost 0 ms CPU; RSS 17272 KB
+PASS 421/421
+test exit 0
+## mutants (each: build the mutated copy, run the same test, must exit non-zero)
+nodone exit=1 PASS 228/240 first: FAIL stream is well formed (got `no [DONE] at the end`, want ``)
+nocancel exit=1 PASS 419/421 first: FAIL disconnect mid-stream: the engine saw cancel
+noterm exit=1  first: Unhandled exception caught during execution: test: no response head (got 0 bytes)
+holdback exit=132  first: 
+usage exit=1 PASS 404/421 first: FAIL total_tokens (got 6, want 5)
+fitn exit=1  first: FAIL fit_n window (got 1048576, want 16284)
+nodeadreason exit=1 PASS 420/421 first: FAIL death mid-stream: message (got `engine died: `, want `engine died: killed by signal 9
+badstop exit=1 PASS 418/421 first: FAIL stop id cuts the text (got `ok`, want `o`)
+## .venv/.work leak check
+0
