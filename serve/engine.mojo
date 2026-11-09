@@ -635,7 +635,7 @@ def state_hot(chain: Chain, path: String, prompt: List[Int]) raises -> Int:
     return -1
 
 
-def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, c: Int, k: Int, flags: Int, id: Int) raises:
+def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1) raises:
     """Steer lens, context c. k == 0: keep log_softmax(row) as the base of c. k > 0: add the log-prob change against
     that base into acc (flags bit0: start a new sum); flags bit1: print the k tokens whose mean change rose most (up)
     and fell most (dn) over the contexts added since the last start."""
@@ -660,12 +660,15 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
         acc = List[Float32](length=VOCAB, fill=0)
         cnt = 0
         kl = 0
+        dnll = 0
     var kc: Float64 = 0
     for j in range(VOCAB):
         var dl = p[j] - lse - base[c][j]
         acc[j] += dl
         kc -= Float64(exp(base[c][j])) * Float64(dl)  # KL(base || steered) = sum p_base (lsm_base - lsm_steered)
     kl += kc
+    if tgt >= 0 and tgt < VOCAB:
+        dnll += Float64(base[c][tgt] - (p[tgt] - lse))  # NLL change of the target token: nll_new - nll_base
     cnt += 1
     if flags & 2 == 0:
         return
@@ -701,7 +704,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     out += "],\"dn\":["
     for q in range(k):
         out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
-    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + "}}")
+    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + "}}")
 
 
 def a3b_state() -> WindowState:
@@ -1779,6 +1782,7 @@ def main() raises:
     var slens_base = List[List[Float32]]()  # steer lens state (docs/format.md steer.bin): base log-softmax per context, running sum, KL
     var slens_acc = List[Float32]()
     var slens_cnt = 0
+    var slens_dnll: Float64 = 0
     var slens_kl: Float64 = 0
     print_vram_log("after_alloc_bufs")
     gtt_base = gtt_check("after_alloc_bufs", gtt_base)
@@ -1932,6 +1936,7 @@ def main() raises:
         var slens_c = -1
         var slens_k = 0
         var slens_flags = 3
+        var slens_tgt = -1  # request slens_tgt: token whose NLL change slens adds as "dnll"
         var restore_s = 0.0
         var load_s = 0.0
         var load_split = List[Float64]()
@@ -2124,11 +2129,32 @@ def main() raises:
                     var lk2 = json_key(sline, "slens_k")
                     if lk2 >= 0 and not json_int(sline, lk2, slens_k):
                         perr = "slens_k must be an integer"
+                    var lk4 = json_key(sline, "slens_tgt")
+                    if lk4 >= 0 and not json_int(sline, lk4, slens_tgt):
+                        perr = "slens_tgt must be an integer"
                     var lk3 = json_key(sline, "slens_flags")
                     if lk3 >= 0 and not json_int(sline, lk3, slens_flags):
                         perr = "slens_flags must be an integer"
                     if sample.top_logprobs < 1:
                         sample.top_logprobs = 1  # the staged logits row exists only on the top-logprobs path (launch-path head)
+            bufs.gain_l = List[Int]()
+            bufs.gain_n = List[Int]()
+            bufs.gain_k = List[Float32]()
+            var gkey = json_key(line_in.value(), "gain")  # "L:N:k,...": FFN activation N of layer L times k (docs/format-capture.md neighbours: ablation, surgery gate)
+            var gstr = String("")
+            if perr == "" and gkey >= 0 and json_str(line_in.value(), gkey, gstr):
+                if not steer_serve:
+                    perr = "gain needs BARO_STEER_SERVE=1 (batched prefill and speculation off)"
+                try:
+                    for gu in gstr.split(","):
+                        var gq = gu.split(":")
+                        if len(gq) != 3 or Int(gq[0]) < 0 or Int(gq[0]) >= N_LAYERS or Int(gq[1]) < 0 or Int(gq[1]) >= FFN:
+                            raise Error("gain wants L:N:k with L < " + String(N_LAYERS) + ", N < " + String(FFN))
+                        bufs.gain_l.append(Int(gq[0]))
+                        bufs.gain_n.append(Int(gq[1]))
+                        bufs.gain_k.append(Float32(Float64(gq[2])))
+                except e:
+                    perr = String(e)
             bufs.steer_on = steer_boot
             if perr == "" and steer_serve:
                 var sfp = String("")
@@ -2444,7 +2470,7 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega and not cap_on
+        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0
         if want_extra or want_grammar or has_img:
             mega_req = False
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
@@ -2452,7 +2478,7 @@ def main() raises:
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and not cap_on and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and sample.temperature <= 0 and not want_extra and not want_grammar
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
@@ -2582,7 +2608,7 @@ def main() raises:
                 print(el + "]}")
             if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt):
                 ctx.synchronize()
-                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_c, slens_k, slens_flags, req_id)
+                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_c, slens_k, slens_flags, req_id, slens_tgt)
             if cfg.dump_pen and dump_pen_dir != "" and wst.pos == pos_before + 1 and pos_before + 1 >= len(prompt):
                 ctx.synchronize()
                 var step = pos_before + 1 - len(prompt)

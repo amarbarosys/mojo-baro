@@ -798,6 +798,11 @@ struct WindowBufs(Copyable, Movable):
     # after the layer), filled by device copies in step_window (m == 1, no sync); the harness reads and writes it.
     var cap_d: DeviceBuffer[f32]
     var cap_slot: List[Int]  # layer -> staging slot, -1 = not captured
+    # per-request neuron gains (request field "gain": "L:N:k,..."): FFN activation N of layer L times k before the down
+    # projection (k = 0 ablates). Needs the layer loop (the harness turns the megakernel off while any gain is set).
+    var gain_l: List[Int]
+    var gain_n: List[Int]
+    var gain_k: List[Float32]
 
 
 @fieldwise_init
@@ -1971,6 +1976,16 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                 comptime if MEGA_ALLOWED:
                     ctx.enqueue_function[r_swiglu](Pg, Pu, FgBm, Int32(m), Int32(FFN), grid_dim=ceildiv(m * FFN, 256), block_dim=256)
                     trace_rows[bf16](ctx, np_on, "fgb", layer, Int(b.fgb_d.unsafe_ptr()), m, FFN, FFN)
+                    for gi in range(len(b.gain_l)):
+                        if b.gain_l[gi] == layer:
+                            for gr in range(m):
+                                var ge = DeviceBuffer[bf16](ctx, b.fgb_d.unsafe_ptr().unsafe_offset(gr * FFN + b.gain_n[gi]), 1, owning=False)
+                                var gh = ctx.enqueue_create_host_buffer[bf16](1)
+                                ctx.enqueue_copy(dst_buf=gh, src_buf=ge)
+                                ctx.synchronize()
+                                gh[0] = (gh[0].cast[f32]() * b.gain_k[gi]).cast[bf16]()
+                                ctx.enqueue_copy(dst_buf=ge, src_buf=gh)
+                                ctx.synchronize()
                 if cfg.pf4:
                     ctx.synchronize()
                     var nw = perf_counter_ns()
