@@ -573,6 +573,9 @@ struct Gen {
     state: (Option<String>, Option<String>),
     /// P2b: prompt is the suffix only, the engine prepends the state file's tokens.
     state_prefix: bool,
+    /// Positions the engine restores from the state file before `prompt` (0 unless `state_prefix`): the
+    /// whole length is `base_pos + prompt.len()`, and `check_and_submit` guards that, once, for every route.
+    base_pos: usize,
     /// Vision: `.bemb` files for the prompt's image runs (`vision.rs`).
     embeds: Vec<String>,
     /// C3 control block (parsed here, not yet acted on by the engine).
@@ -630,15 +633,33 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     if g.prompt.is_empty() {
         return Err(bad("prompt is empty"));
     }
-    let n = fit_n(g.n, g.prompt.len(), tmax as u64);
+    // Field combinations that mean nothing (a route built the request wrong): a named 400, not a silent wrong wire line.
+    if g.state_prefix && g.state.1.is_none() {
+        return Err(bad("state_prefix needs a state_load file"));
+    }
+    if g.base_pos > 0 && !g.state_prefix {
+        return Err(bad("base_pos needs state_prefix"));
+    }
+    if g.state.0.is_some() && g.state.1.is_some() {
+        return Err(bad("state_save and state_load in one request"));
+    }
+    if g.embed.is_some() && (g.n != 1 || g.spec) {
+        return Err(bad("embed needs n = 1 and spec = false"));
+    }
+    if g.reasoning.is_some() && g.schema.is_none() {
+        return Err(bad("reasoning is only read with a schema"));
+    }
+    // The engine exits on an oversized request: the whole length (restored positions + this prompt + n) is guarded here, once.
+    let whole = g.base_pos + g.prompt.len();
+    let n = fit_n(g.n, whole, tmax as u64);
     if n == 0 && g.n == DEFAULT_MAX_TOKENS {
-        return Err(ApiError::exceed_context(g.prompt.len() as u64, tmax as u64));
+        return Err(ApiError::exceed_context(whole as u64, tmax as u64));
     }
     if n == 0 {
         return Err(bad("max_tokens must be >= 1"));
     }
-    if g.prompt.len() as u64 + n as u64 > tmax as u64 {
-        return Err(ApiError::exceed_context(g.prompt.len() as u64, tmax as u64));
+    if whole as u64 + n as u64 > tmax as u64 {
+        return Err(ApiError::exceed_context(whole as u64, tmax as u64));
     }
     // A checkpoint where this prompt stops matching the previous one: the next
     // request that shares the same prefix (same persona, a new task) restores
@@ -706,6 +727,7 @@ async fn warm(app: &Shared, tools: Option<&Value>, save: Option<String>) {
         ckpt,
         state: (save.clone(), None),
         state_prefix: false,
+        base_pos: 0,
         embeds: vec![],
         sample: protocol::SampleParams::default(),
         schema: None,
@@ -1187,6 +1209,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         ckpt: vec![],
         state: (None, None),
         state_prefix: false,
+        base_pos: 0,
         embeds: vec![],
         sample,
         schema: None,
@@ -1289,6 +1312,7 @@ async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<Resp
             ckpt: vec![],
             state: (None, None),
             state_prefix: false,
+            base_pos: 0,
         embeds: vec![],
             // logprobs not supported on /v1/fork branches yet (not in
             // serve/PROTOCOL.md's branch shape); item 4 scoped to the two
@@ -1891,6 +1915,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     // checkpoints::create_from_tokens, then this request is a hot fork).
     let mut state: (Option<String>, Option<String>) = (None, None);
     let mut state_prefix = false;
+    let mut base_pos = 0usize;
     let mut prompt = full_prompt.clone();
     let mut made_ckpt: Option<Value> = None;
     let mut from_ckpt: Option<checkpoints::Ckpt> = None;
@@ -1905,6 +1930,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         prompt = full_prompt[c.pos..].to_vec();
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
+        base_pos = c.pos;
         from_ckpt = Some(c);
     } else if r.checkpoint {
         if r.stream {
@@ -1915,11 +1941,13 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         prompt = full_prompt[c.pos..].to_vec();
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
+        base_pos = c.pos;
     } else if let Some(c) = app.ckpts.find_longest_prefix(&full_prompt, now()) {
         if c.identity.pack == app.identity.pack && c.tokens.len() > 16 && full_prompt.len() > c.pos {
             prompt = full_prompt[c.pos..].to_vec();
             state = (None, Some(c.path.to_string_lossy().into_owned()));
             state_prefix = true;
+            base_pos = c.pos;
             from_ckpt = Some(c);
         }
     }
@@ -1934,6 +1962,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         ckpt: if from_ckpt.is_some() { vec![] } else { ckpt },
         state,
         state_prefix,
+        base_pos,
         embeds,
         sample,
         schema,
@@ -1941,12 +1970,6 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         embed: None,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
-    if from_ckpt.is_some() {
-        let tmax = app.engine.limits.tmax as u64;
-        if n_full as u64 + fit_n(g.n, n_full, tmax).max(1) as u64 > tmax {
-            return Err(ApiError::exceed_context(n_full as u64, tmax));
-        }
-    }
     let (req_id, rx) = check_and_submit(&app, &g)?;
     let id = format!("chatcmpl-{req_id}");
     let n_prompt = n_full;
@@ -2244,6 +2267,64 @@ mod sse_tests {
         assert_eq!(deltas.load(Ordering::SeqCst), n as usize);
         assert_eq!(with_top.load(Ordering::SeqCst), n as usize);
         assert_eq!(finish_len.load(Ordering::SeqCst), n as usize);
+    }
+
+    fn gen_for(prompt: usize, n: u32) -> Gen {
+        Gen { prompt: vec![1; prompt], n, spec: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
+              base_pos: 0, embeds: vec![], sample: Default::default(), schema: None, reasoning: None, embed: None }
+    }
+
+    async fn stub_app() -> Shared {
+        let stub = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_engine.sh");
+        let engine = EnginePool::spawn(&stub, std::path::Path::new("none"), 1, &[("STUB_MODE".into(), "ok".into())]).await.expect("stub pool");
+        let mut app = Arc::try_unwrap(test_app()).ok().expect("fresh app");
+        app.engine = engine;
+        app.max_inflight = 64;
+        Arc::new(app)
+    }
+
+    /// A-M4: the guard sees `base_pos + prompt + n`, once, for every route. The chat route's `checkpoint: true`
+    /// branch used to have none, and the engine exits on an oversized request. (The stub's window is 4096.)
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_whole_length_is_guarded_in_one_place() {
+        let app = stub_app().await;
+        let mut g = gen_for(10, 5);
+        g.state_prefix = true;
+        g.state = (None, Some("ckpt".into()));
+        g.base_pos = 4090;
+        assert!(matches!(check_and_submit(&app, &g), Err(ApiError::Exceed { n_prompt_tokens: 4100, n_ctx: 4096 })));
+        g.base_pos = 4000;
+        assert!(check_and_submit(&app, &g).is_ok(), "4000 + 10 + 5 fits the window");
+        // An omitted max_tokens fits to the window minus the whole length instead of failing every time.
+        g.n = DEFAULT_MAX_TOKENS;
+        g.base_pos = 4000;
+        assert!(check_and_submit(&app, &g).is_ok(), "an omitted max_tokens fits to the window");
+        app.engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_built_from_contradicting_fields_is_a_named_400() {
+        let app = stub_app().await;
+        let msg = |g: Gen| match check_and_submit(&app, &g) {
+            Err(ApiError::Plain(StatusCode::BAD_REQUEST, m)) => m,
+            _ => panic!("expected a 400"),
+        };
+        let mut g = gen_for(4, 4);
+        g.state_prefix = true;
+        assert!(msg(g).contains("state_prefix needs a state_load"));
+        let mut g = gen_for(4, 4);
+        g.state = (Some("a".into()), Some("b".into()));
+        assert!(msg(g).contains("state_save and state_load"));
+        let mut g = gen_for(4, 4);
+        g.embed = Some(true);
+        assert!(msg(g).contains("embed needs n = 1"));
+        let mut g = gen_for(4, 4);
+        g.reasoning = Some(true);
+        assert!(msg(g).contains("reasoning is only read with a schema"));
+        let mut g = gen_for(4, 4);
+        g.base_pos = 3;
+        assert!(msg(g).contains("base_pos needs state_prefix"));
+        app.engine.shutdown().await;
     }
 
     /// A-M1: `--audio-only` has no engine process on purpose; `/health` used to call that `engine_dead`.

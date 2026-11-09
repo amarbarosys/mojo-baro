@@ -565,6 +565,7 @@ async fn create_from_tokens_full(
         ckpt: vec![],
         state: (Some(abs.to_string_lossy().into_owned()), None),
         state_prefix: false,
+        base_pos: 0,
         embeds: vec![],
         sample,
         schema: None,
@@ -672,6 +673,7 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
             ckpt: vec![],
             state: (None, Some(c.path.to_string_lossy().into_owned())),
             state_prefix: true,
+            base_pos: c.pos,
             embeds: vec![],
             sample: b.sampler.to_sample_params(None),
             schema: None,
@@ -679,12 +681,6 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
             embed: None,
         };
         let n_prompt = c.pos + g.prompt.len();
-        // check_and_submit sees the suffix only; the engine exits on an
-        // oversized request, so the whole prompt is guarded here.
-        let tmax = app.engine.limits.tmax as u64;
-        if n_prompt as u64 + g.n as u64 > tmax {
-            return Err(ApiError::exceed_context(n_prompt as u64, tmax));
-        }
         let (req_id, rx) = check_and_submit(&app, &g)?;
         let (acc, text_out, stats) = collect(&app, rx).await.map_err(map_engine_err)?;
         let cached = stats.get("cached").and_then(Value::as_u64).unwrap_or(0) as usize;

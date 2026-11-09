@@ -98,10 +98,6 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
     prompt.extend(suffix.iter().copied());
     let n = r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let n_prompt = c.pos + prompt.len();
-    let tmax = app.engine.limits.tmax as u64;
-    if n_prompt as u64 + n as u64 > tmax {
-        return Err(ApiError::exceed_context(n_prompt as u64, tmax));
-    }
     let g = Gen {
         prompt,
         n,
@@ -111,6 +107,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         ckpt: vec![],
         state: (None, Some(c.path.to_string_lossy().into_owned())),
         state_prefix: true,
+        base_pos: c.pos,
         embeds: vec![],
         sample: r.sampler.to_sample_params(None),
         schema: None,
