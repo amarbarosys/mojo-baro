@@ -1619,6 +1619,8 @@ fn parse_one_tool_call(body: &str) -> Option<ToolCall> {
 }
 
 struct ToolDelta {
+    /// Which call of the message this fragment belongs to (0 for the first).
+    index: usize,
     name: Option<String>,
     arguments: String,
 }
@@ -1646,6 +1648,8 @@ struct ToolStream {
     function_end: usize,
     scan: usize,
     params: usize,
+    /// Calls finished so far: the index of the call being parsed.
+    call: usize,
     phase: ToolPhase,
 }
 
@@ -1661,6 +1665,21 @@ impl ToolStream {
         let content = self.raw[self.content_sent..].to_string();
         self.content_sent = self.raw.len();
         content
+    }
+
+    /// The fragments that became complete after the last `push` (a chunk can finish several at once).
+    fn drain(&mut self) -> Vec<ToolDelta> {
+        std::iter::from_fn(|| self.next_tool_delta()).collect()
+    }
+
+    /// The generation ended: a call still open (a `length` cut inside it) gets its closing brace, so the
+    /// arguments string is valid JSON.
+    fn finish_tool(&mut self) -> Option<ToolDelta> {
+        if self.phase != ToolPhase::Args {
+            return None;
+        }
+        self.phase = ToolPhase::Closed;
+        Some(ToolDelta { index: self.call, name: None, arguments: "}".into() })
     }
 
     fn push(&mut self, text: &str) -> (String, Option<ToolDelta>) {
@@ -1687,7 +1706,17 @@ impl ToolStream {
 
     fn next_tool_delta(&mut self) -> Option<ToolDelta> {
         match self.phase {
-            ToolPhase::Text | ToolPhase::Closed => None,
+            ToolPhase::Text => None,
+            ToolPhase::Closed => {
+                // Another `<tool_call>` after the closed one is the next call of the same message (as parse_tool_calls does).
+                let after = self.raw[self.scan..].find("</function>").map_or(self.scan, |i| self.scan + i + "</function>".len());
+                let i = self.raw[after..].find("<tool_call>")? + after;
+                self.marker = i;
+                self.call += 1;
+                self.params = 0;
+                self.phase = ToolPhase::Marker;
+                self.next_tool_delta()
+            }
             ToolPhase::Marker => {
                 let start = self.marker + "<tool_call>".len();
                 let i = self.raw[start..].find("<function=")? + start;
@@ -1698,7 +1727,7 @@ impl ToolStream {
                 let name = self.raw[self.function_start..self.function_end - 1].trim().to_string();
                 self.scan = self.function_end;
                 self.phase = ToolPhase::Args;
-                Some(ToolDelta { name: Some(name), arguments: String::new() })
+                Some(ToolDelta { index: self.call, name: Some(name), arguments: String::new() })
             }
             ToolPhase::Args => {
                 if let Some(i) = self.raw[self.scan..].find("<parameter=") {
@@ -1713,11 +1742,11 @@ impl ToolStream {
                     let prefix = if self.params == 0 { "{" } else { "," };
                     self.params += 1;
                     let key = serde_json::to_string(name).unwrap_or_else(|_| "\"parameter\"".into());
-                    return Some(ToolDelta { name: None, arguments: format!("{prefix}{key}:{parsed}") });
+                    return Some(ToolDelta { index: self.call, name: None, arguments: format!("{prefix}{key}:{parsed}") });
                 }
                 if self.raw[self.scan..].contains("</function>") {
                     self.phase = ToolPhase::Closed;
-                    return Some(ToolDelta { name: None, arguments: "}".into() });
+                    return Some(ToolDelta { index: self.call, name: None, arguments: "}".into() });
                 }
                 None
             }
@@ -1726,14 +1755,18 @@ impl ToolStream {
 }
 
 fn tool_delta_json(delta: ToolDelta) -> Value {
+    Value::Array(vec![tool_delta_entry(delta)])
+}
+
+fn tool_delta_entry(delta: ToolDelta) -> Value {
     let function = json!({"arguments": delta.arguments});
-    let mut call = json!({"index": 0, "function": function});
+    let mut call = json!({"index": delta.index, "function": function});
     if let Some(name) = delta.name {
-        call["id"] = json!("call_0");
+        call["id"] = json!(format!("call_{}", delta.index));
         call["type"] = json!("function");
         call["function"]["name"] = json!(name);
     }
-    Value::Array(vec![call])
+    call
 }
 
 /// `tool_calls` in the OpenAI response shape: `arguments` is a JSON-encoded
@@ -1997,8 +2030,10 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
                     first = false;
                     delta["role"] = json!("assistant");
                 }
-                if let Some(tool) = tool {
-                    delta["tool_calls"] = tool_delta_json(tool);
+                // One chunk can finish several fragments, and a message can hold several calls.
+                let tools: Vec<Value> = tool.into_iter().chain(tool_stream.drain()).map(tool_delta_entry).collect();
+                if !tools.is_empty() {
+                    delta["tool_calls"] = Value::Array(tools);
                     if delta["content"] == "" {
                         delta.as_object_mut().unwrap().remove("content");
                     }
@@ -2015,7 +2050,10 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
                 "logits_topk": logits_topk_json(&values), "choices": []}),
             ChunkKind::Finish { reason, stats, tokens } => {
                 let tail = tool_stream.finish_content();
-                let delta = json!({"content": tail});
+                let mut delta = json!({"content": tail});
+                if let Some(close) = tool_stream.finish_tool() {
+                    delta["tool_calls"] = tool_delta_json(close);
+                }
                 json!({
                     "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
                     "choices": [{"index": 0, "delta": delta, "finish_reason": if tool_stream.has_tool() { "tool_calls" } else { &reason }}],
@@ -2144,6 +2182,31 @@ mod a5_tests {
         assert_eq!(stream.push("<parameter=city>Paris</parameter>").1.unwrap().arguments, "{\"city\":\"Paris\"");
         assert_eq!(stream.push("</function></tool_call>").1.unwrap().arguments, "}");
         assert!(stream.has_tool());
+    }
+
+    /// A-M13: the streaming parser stopped after the first call (the non-stream path returns all of them), and a
+    /// `length` cut inside a call left the arguments without their closing brace.
+    #[test]
+    fn streams_several_calls_and_closes_a_cut_call() {
+        let mut stream = ToolStream::default();
+        let mut got: Vec<(usize, Option<String>, String)> = Vec::new();
+        let mut feed = |stream: &mut ToolStream, t: &str| {
+            let (_, first) = stream.push(t);
+            for d in first.into_iter().chain(stream.drain()) {
+                got.push((d.index, d.name, d.arguments));
+            }
+        };
+        feed(&mut stream, "<tool_call><function=a><parameter=x>1</parameter></function></tool_call>");
+        feed(&mut stream, "\n<tool_call><function=b><parameter=y>2</parameter></function></tool_call>");
+        assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), vec![0, 0, 0, 1, 1, 1]);
+        assert_eq!((got[3].1.as_deref(), got[4].2.as_str(), got[5].2.as_str()), (Some("b"), "{\"y\":2", "}"));
+        // A cut inside a call: finish_tool closes it, once.
+        let mut cut = ToolStream::default();
+        let _ = cut.push("<tool_call><function=a><parameter=x>1</parameter>");
+        let _ = cut.drain();
+        assert_eq!(cut.finish_tool().unwrap().arguments, "}");
+        assert!(cut.finish_tool().is_none());
+        assert_eq!(tool_delta_entry(ToolDelta { index: 1, name: Some("b".into()), arguments: String::new() })["id"], "call_1");
     }
 
     #[test]
