@@ -2190,6 +2190,10 @@ def main() raises:
                 bufs.imp_scale = Float32(fsc)
             if perr == "" and imp_loaded and ikl >= 0 and json_int(line_in.value(), ikl, lsel):
                 bufs.imp_layer = lsel
+            if perr == "" and (ilo >= 0 or ikk >= 0 or iks >= 0 or ikl >= 0) and not imp_loaded:
+                perr = "implants_lo / implants_k / implants_scale / implants_layer need the engine started with BARO_IMPLANTS=FILE"
+            if perr == "" and bufs.imp_klim >= 0 and bufs.imp_lo > bufs.imp_klim:
+                perr = "implants_lo " + String(bufs.imp_lo) + " is above implants_k " + String(bufs.imp_klim) + ": empty row range"
             bufs.spl_layer = -1  # request fields splice_layer + (splice FILE | splice_zero:1), docs/prereg-splice.md
             bufs.spl_zero = False
             bufs.spl_n = 0
