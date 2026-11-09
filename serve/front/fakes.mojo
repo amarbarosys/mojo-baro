@@ -13,6 +13,8 @@ from std.memory import alloc, Layout
 
 comptime FAKE_BOS: Int32 = 1
 comptime FAKE_EOS: Int32 = 2
+comptime FAKE_IM_START: Int32 = 259  # `<|im_start|>`
+comptime FAKE_IM_END: Int32 = 260  # `<|im_end|>`; also a stop id, as in Rust
 comptime _BASE: Int32 = 3  # byte b is token b + 3
 
 comptime P_SUBMITS = 0
@@ -74,6 +76,20 @@ def _complete_len(b: Span[UInt8, _]) -> Int:
     return n
 
 
+def _piece(id: Int32, mut out: List[UInt8]):
+    """The bytes one id decodes to: a byte token is one byte, the ChatML markers their name, ids 0 to 2 nothing
+    (what the Rust oracle printed for them, see oracle-http/capture.py `detokenize-special`)."""
+    if id >= _BASE and id < _BASE + 256:
+        out.append(UInt8(Int(id - _BASE)))
+        return
+    var name = String()
+    if id == FAKE_IM_START:
+        name = "<|im_start|>"
+    elif id == FAKE_IM_END:
+        name = "<|im_end|>"
+    out.extend(name.as_bytes())
+
+
 struct FakeDetok(DetokLike):
     var held: List[UInt8]
 
@@ -81,8 +97,7 @@ struct FakeDetok(DetokLike):
         self.held = List[UInt8]()
 
     def push(mut self, id: Int32) -> String:
-        if id >= _BASE and id < _BASE + 256:
-            self.held.append(UInt8(Int(id - _BASE)))
+        _piece(id, self.held)
         var k = _complete_len(Span(self.held))
         var out = String(unsafe_from_utf8=Span(self.held)[0:k])
         var rest = List[UInt8](Span(self.held)[k:])
@@ -109,38 +124,53 @@ struct FakeText(TextLike):
         var out = List[Int32]()
         if add_special:
             out.append(FAKE_BOS)
-        for b in s.as_bytes():
-            out.append(Int32(Int(b)) + _BASE)
+        var b = s.as_bytes()
+        var i = 0
+        while i < len(b):
+            var hit = False
+            for m in range(2):  # the two ChatML markers are single tokens, as in the oracle tokenizer
+                var name = "<|im_start|>" if m == 0 else "<|im_end|>"
+                var nb = name.as_bytes()
+                if i + len(nb) <= len(b):
+                    var same = True
+                    for k in range(len(nb)):
+                        if b[i + k] != nb[k]:
+                            same = False
+                            break
+                    if same:
+                        out.append(FAKE_IM_START if m == 0 else FAKE_IM_END)
+                        i += len(nb)
+                        hit = True
+                        break
+            if not hit:
+                out.append(Int32(Int(b[i])) + _BASE)
+                i += 1
         return out^
 
     def decode(self, ids: Span[Int32, _]) -> String:
         var b = List[UInt8]()
         for id in ids:
-            if id >= _BASE and id < _BASE + 256:
-                b.append(UInt8(Int(id - _BASE)))
+            _piece(id, b)
         return String(unsafe_from_utf8=Span(b))
 
     def apply_chat_template(self, messages: Json, tools: Json, kwargs: Json) raises -> String:
         if self.fail_template:
             raise Error("template: boom")
+        # ChatML, the Rust front's template when the pack carries none: it ignores tools and kwargs
         var out = String()
-        if not tools.is_null():
-            out += "<tools>" + tools.dumps() + "</tools>\n"
         for m in messages.items():
-            out += "<|" + m.get("role").str() + "|>" + m.get("content").str()
+            out += "<|im_start|>" + m.get("role").str() + "\n" + m.get("content").str()
             var tc = m.get("tool_calls")
             if not tc.is_null():
                 out += tc.dumps()
-            out += "\n"
-        if kwargs.get("enable_thinking").kind() == 1 and kwargs.get("enable_thinking").int() == 0:
-            out += "<nothink>"
-        return out + "<|assistant|>\n"
+            out += "<|im_end|>\n"
+        return out + "<|im_start|>assistant\n"
 
     def tool_xml(self) -> Bool:
         return self.xml
 
     def stop_ids(self) -> List[Int32]:
-        return [FAKE_EOS]
+        return [FAKE_EOS, FAKE_IM_END]
 
     def detok(self) -> FakeDetok:
         return FakeDetok()

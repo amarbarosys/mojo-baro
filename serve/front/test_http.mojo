@@ -233,10 +233,10 @@ struct Rig(Movable):
     var port: Int
     var probe: Probe
 
-    def __init__(out self, mode: Int = M_NORMAL, var script: List[Int32] = List[Int32](), max_inflight: Int = 64, keepalive_s: Float64 = 15.0) raises:
+    def __init__(out self, mode: Int = M_NORMAL, var script: List[Int32] = List[Int32](), max_inflight: Int = 64, keepalive_s: Float64 = 15.0, xml: Bool = True, model: String = "mojo-baro") raises:
         self.probe = Probe()
         var eng = FakeEngine(mode, script^, self.probe.addr())
-        var front = _Front(FakeText(), eng^, "mojo-baro", max_inflight, keepalive_s)
+        var front = _Front(FakeText(xml), eng^, model, max_inflight, keepalive_s)
         var srv = _Srv(front^, "127.0.0.1", 0)
         self.port = srv.port()
         self.sp = alloc(Layout[_Srv](count=1)).unsafe_leak()
@@ -387,7 +387,7 @@ def case_completions_stream(mut t: Tally) raises:
 
 def case_chat(mut t: Tally) raises:
     var rig = Rig(M_NORMAL, ids("ok"))
-    var n_prompt = len(FakeText().encode("<|user|>hi\n<|assistant|>\n", True))
+    var n_prompt = len(FakeText().encode("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n", True))
     var r = call(rig.port, "POST", "/v1/chat/completions", chat_body())
     t.eqi(r.status, 200, "chat status")
     var j = r.json()
@@ -649,6 +649,104 @@ def gen_status(mut g: GenRequest, inflight: Int) -> Int:
         return e.status
 
 
+# ---- the Rust front as oracle -------------------------------------------------
+# exchange/receipts/front/http-oracle.jsonl: what baro-serve (Rust) answered for the same requests, captured by
+# oracle-http/capture.py with a scripted engine behind it. PARSED values are compared (key order differs: Rust
+# keeps insertion order, ours is the same, but nothing here relies on it); `id` and `created` are masked at the top.
+
+
+def num_eq(a: Json, b: Json) -> Bool:
+    return a.num() == b.num()
+
+
+def json_eq(a: Json, b: Json, mask_top: Bool, subset: Bool) -> Bool:
+    """Parsed equality; `subset`: every member of `a` is in `b` (b may carry more); mask_top skips id and created."""
+    if a.is_num() and b.is_num():
+        return num_eq(a, b)
+    if a.kind() != b.kind():
+        return False
+    if a.kind() == ARR:
+        if a.len() != b.len():
+            return False
+        for i in range(a.len()):
+            if not json_eq(a.at(i), b.at(i), False, subset):
+                return False
+        return True
+    if a.kind() == OBJ:
+        if not subset and a.len() != b.len():
+            return False
+        for i in range(a.len()):
+            var k = a.key_at(i)
+            if mask_top and (k == "id" or k == "created"):
+                if not b.has(k):
+                    return False
+                continue
+            if not b.has(k) or not json_eq(a.at(i), b.get(k), False, subset):
+                return False
+        return True
+    if a.kind() == STR:
+        return a.str() == b.str()
+    return a.dumps() == b.dumps()
+
+
+def row_policy(name: String) -> String:
+    """full: parsed bodies equal; subset: ours carries every Rust field; shape: both reject, 4xx status may differ.
+
+    Every row not `full` is a DELIBERATE DIFFERENCE, listed in the report."""
+    if name == "get-health" or name == "cancel-unknown":
+        return "subset"  # we add engine_state / engine_reason / state
+    if name == "err-bad-json" or name == "err-no-prompt" or name == "err-tokenize-no-content":
+        return "shape"  # serde rejection text and status (422) are not ours
+    return "full"
+
+
+def case_oracle(mut t: Tally) raises:
+    var text = String()
+    with open("exchange/receipts/front/http-oracle.jsonl", "r") as f:
+        text = f.read()
+    var n_rows = 0
+    for line in text.split("\n"):
+        if line.byte_length() == 0:
+            continue
+        var row = parse(String(line))
+        n_rows += 1
+        var name = row.text("name")
+        var script = List[Int32]()
+        for x in row.get("script").items():
+            script.append(Int32(x.int()))
+        var mode = M_NORMAL
+        if row.text("mode") == "err_before":
+            mode = M_ERR_BEFORE
+        elif row.text("mode") == "err_after":
+            mode = M_ERR_AFTER
+        var rig = Rig(mode, script^, 64, 15.0, False, "pack")  # Rust names the model after the pack directory
+        var got = call(rig.port, row.text("method"), row.text("path"), row.text("request"))
+        rig^.close()
+        var policy = row_policy(name)
+        if policy == "shape":
+            t.check(got.status >= 400 and got.status < 500, "oracle " + name + ": rejected with a 4xx (ours " + String(got.status) + ", Rust " + String(row.get("status").int()) + ")")
+            t.check(got.json().get("error").has("message"), "oracle " + name + ": error shape")
+            continue
+        t.eqi(got.status, row.get("status").int(), "oracle " + name + ": status")
+        var kind = row.text("kind")
+        if kind == "json":
+            t.eq(got.header("content-type"), row.text("content_type"), "oracle " + name + ": content-type")
+            t.check(json_eq(row.get("body"), got.json(), True, policy == "subset"), "oracle " + name + ": parsed body (" + policy + ")\n  rust: " + row.get("body").dumps() + "\n  ours: " + got.body)
+        elif kind == "sse":
+            t.eq(got.header("content-type"), row.text("content_type"), "oracle " + name + ": content-type")
+            var ev = sse_data(got.body)
+            var want = row.get("sse")
+            t.eqi(len(ev), want.len(), "oracle " + name + ": event count")
+            if len(ev) == want.len():
+                for i in range(len(ev)):
+                    var w = want.at(i)
+                    if w.kind() == STR:
+                        t.eq(ev[i], w.str(), "oracle " + name + ": event " + String(i))
+                    else:
+                        t.check(json_eq(w, parse(ev[i]), True, False), "oracle " + name + ": event " + String(i) + "\n  rust: " + w.dumps() + "\n  ours: " + ev[i])
+    t.check(n_rows >= 40, "oracle rows read: " + String(n_rows))
+
+
 def case_units(mut t: Tally) raises:
     t.eqi(cid(parse('{"id":"chatcmpl-12"}')), 12, "cancel_id chatcmpl")
     t.eqi(cid(parse('{"id":"chatcmpl-"}')), -1, "cancel_id without a number")
@@ -694,6 +792,7 @@ def main() raises:
     case_engine_failures(t)
     case_cancel(t)
     case_inflight_and_keepalive(t)
+    case_oracle(t)
     print("PASS " + String(t.ok) + "/" + String(t.n))
     if t.ok != t.n:
         raise Error("test_http: " + String(t.n - t.ok) + " checks failed")
