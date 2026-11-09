@@ -803,6 +803,10 @@ struct WindowBufs(Copyable, Movable):
     var gain_l: List[Int]
     var gain_n: List[Int]
     var gain_k: List[Float32]
+    # request fields splice_layer / splice / splice_zero (docs/prereg-splice.md in mojo-neuron): the FFN output of spl_layer is replaced by rows of spl_d (row p = absolute position p) or dropped
+    var spl_layer: Int
+    var spl_zero: Bool
+    var spl_d: DeviceBuffer[f32]
     # BARO_IMPLANTS (docs/format-implants.md in mojo-neuron): host-side rank-k side FFN per layer. imp_set[layer] = set index or -1.
     var imp_on: Bool
     var imp_set: List[Int]
@@ -2025,7 +2029,13 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     if cap >= 0:
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.p_h_d.unsafe_ptr(), H, owning=False))
                     trace_rows[f32](ctx, np_on, "p_ffn", layer, Int(b.p_h_d.unsafe_ptr()), m, H, H)
-                    ctx.enqueue_function[r_add](Ph2, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
+                    if b.spl_layer == layer:
+                        if not b.spl_zero:
+                            for sr in range(m):
+                                ctx.enqueue_function[amar_rows_add_vec](Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.x_d.unsafe_ptr()) + sr * H * 4),
+                                    Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.spl_d.unsafe_ptr()) + (st.pos + sr) * H * 4), Int32(H), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
+                    else:
+                        ctx.enqueue_function[r_add](Ph2, Xm, Int32(m), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
                     trace_rows[f32](ctx, np_on, "x_add_ffn", layer, Int(b.x_d.unsafe_ptr()), m, H, H)
                 if cfg.pf4:
                     ctx.synchronize()

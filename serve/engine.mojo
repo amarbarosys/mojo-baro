@@ -635,7 +635,7 @@ def state_hot(chain: Chain, path: String, prompt: List[Int]) raises -> Int:
     return -1
 
 
-def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, mut dld: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1, foil: Int = -1) raises:
+def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, mut dld: Float64, mut nll: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1, foil: Int = -1) raises:
     """Steer lens, context c. k == 0: keep log_softmax(row) as the base of c. k > 0: add the log-prob change against
     that base into acc (flags bit0: start a new sum); flags bit1: print the k tokens whose mean change rose most (up)
     and fell most (dn) over the contexts added since the last start."""
@@ -662,6 +662,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
         kl = 0
         dnll = 0
         dld = 0
+        nll = 0
     var kc: Float64 = 0
     for j in range(VOCAB):
         var dl = p[j] - lse - base[c][j]
@@ -670,6 +671,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     kl += kc
     if tgt >= 0 and tgt < VOCAB:
         dnll += Float64(base[c][tgt] - (p[tgt] - lse))  # NLL change of the target token: nll_new - nll_base
+        nll += Float64(lse - p[tgt])  # absolute NLL of the target token
         if foil >= 0 and foil < VOCAB:
             dld += Float64((p[tgt] - lse - (p[foil] - lse)) - (base[c][tgt] - base[c][foil]))  # change of logit(target) - logit(foil)
     cnt += 1
@@ -707,7 +709,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     out += "],\"dn\":["
     for q in range(k):
         out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
-    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + ",\"dld\":" + String(dld / Float64(cnt)) + "}}")
+    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + ",\"dld\":" + String(dld / Float64(cnt)) + ",\"nll\":" + String(nll / Float64(cnt)) + "}}")
 
 
 def a3b_state() -> WindowState:
@@ -1788,6 +1790,7 @@ def main() raises:
     var slens_cnt = 0
     var slens_dnll: Float64 = 0
     var slens_dld: Float64 = 0
+    var slens_nll: Float64 = 0
     var slens_kl: Float64 = 0
     print_vram_log("after_alloc_bufs")
     gtt_base = gtt_check("after_alloc_bufs", gtt_base)
@@ -2167,6 +2170,37 @@ def main() raises:
             var ival = 1
             if perr == "" and ikey >= 0 and imp_loaded and json_int(line_in.value(), ikey, ival):
                 bufs.imp_on = ival != 0
+            bufs.spl_layer = -1  # request fields splice_layer + (splice FILE | splice_zero:1), docs/prereg-splice.md
+            bufs.spl_zero = False
+            var spk = json_key(line_in.value(), "splice_layer")
+            if perr == "" and spk >= 0:
+                var spl = 0
+                var spz = 0
+                var spf = String("")
+                var spkf = json_key(line_in.value(), "splice")
+                var spkz = json_key(line_in.value(), "splice_zero")
+                if not json_int(line_in.value(), spk, spl) or spl < 0 or spl >= N_LAYERS:
+                    perr = "splice_layer must be an integer layer"
+                elif not steer_serve:
+                    perr = "splice needs BARO_STEER_SERVE=1 (layer loop, no batched prefill)"
+                elif spkz >= 0 and json_int(line_in.value(), spkz, spz) and spz != 0:
+                    bufs.spl_layer = spl
+                    bufs.spl_zero = True
+                elif spkf >= 0 and json_str(line_in.value(), spkf, spf):
+                    try:
+                        var sb = open(spf, "r").read_bytes()
+                        if len(sb) % (H * 4) != 0 or len(sb) // (H * 4) > SPLICE_MAX or len(sb) == 0:
+                            raise Error("splice file: f32[n][" + String(H) + "] with n <= " + String(SPLICE_MAX))
+                        var sh = ctx.enqueue_create_host_buffer[f32](len(sb) // 4)
+                        for sj in range(len(sb)):
+                            sh.unsafe_ptr().unsafe_bitcast[UInt8]()[sj] = sb[sj]
+                        ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, bufs.spl_d.unsafe_ptr(), len(sb) // 4, owning=False), src_buf=sh)
+                        ctx.synchronize()
+                        bufs.spl_layer = spl
+                    except e:
+                        perr = String(e)
+                else:
+                    perr = "splice_layer needs splice FILE or splice_zero:1"
             bufs.gain_l = List[Int]()
             bufs.gain_n = List[Int]()
             bufs.gain_k = List[Float32]()
@@ -2500,7 +2534,7 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on
+        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0
         if want_extra or want_grammar or has_img:
             mega_req = False
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
@@ -2508,7 +2542,7 @@ def main() raises:
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0 and sample.temperature <= 0 and not want_extra and not want_grammar
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
@@ -2638,7 +2672,7 @@ def main() raises:
                 print(el + "]}")
             if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt):
                 ctx.synchronize()
-                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_dld, slens_c, slens_k, slens_flags, req_id, slens_tgt, slens_foil)
+                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_dld, slens_nll, slens_c, slens_k, slens_flags, req_id, slens_tgt, slens_foil)
             if cfg.dump_pen and dump_pen_dir != "" and wst.pos == pos_before + 1 and pos_before + 1 >= len(prompt):
                 ctx.synchronize()
                 var step = pos_before + 1 - len(prompt)
