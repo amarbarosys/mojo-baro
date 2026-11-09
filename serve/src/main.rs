@@ -1023,6 +1023,14 @@ struct CompletionReq {
     /// Baro extension: emit raw pre-penalty logits for the top K ids.
     #[serde(default)]
     logits_topk: Option<u32>,
+    /// neuron v2 (E1): `[{"layer":L,"neuron":N,"scale":k}]` (FFN activation gain, 0 ablates) or `{"bank":P,"layer":L,"row":R,"scale":s}`
+    /// or `{"file":P,"layer":L}` (add a vector); needs the engine started with BARO_STEER_SERVE=1.
+    #[serde(default)]
+    steer: Option<Value>,
+    /// neuron v2 (E1): `true`, a name or `{"name":..}`: record this request's activations (engine started with BARO_CAPTURE=DIR
+    /// BARO_CAPTURE_LAYERS=..); the response carries `capture.path`.
+    #[serde(default)]
+    capture: Option<Value>,
     #[serde(flatten)]
     sampler: SamplerFields,
 }
@@ -1041,6 +1049,65 @@ fn prompt_ids(app: &App, prompt: &Value) -> Result<Vec<u32>, ApiError> {
     }
 }
 
+/// E1: fold the request's `steer` and `capture` into the engine's request keys; returns the capture directory when one was asked for.
+fn steer_capture(mut sample: protocol::SampleParams, steer: &Option<Value>, capture: &Option<Value>) -> Result<(protocol::SampleParams, Option<String>), ApiError> {
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+    let int = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).and_then(|x| u32::try_from(x).ok());
+    match steer {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            let mut parts = Vec::new();
+            for it in items {
+                if it.get("feature").is_some() {
+                    return Err(bad("steer: a feature needs a bank row, send {\"bank\":path,\"layer\":L,\"row\":R,\"scale\":s}"));
+                }
+                match (int(it, "layer"), int(it, "neuron")) {
+                    (Some(l), Some(n)) => parts.push(format!("{}:{}:{}", l, n, num(it, "scale").unwrap_or(0.0))),
+                    _ => return Err(bad("steer: each item needs integer layer and neuron (and a number scale)")),
+                }
+            }
+            if parts.is_empty() {
+                return Err(bad("steer: empty list"));
+            }
+            sample.gain = Some(parts.join(","));
+        }
+        Some(o @ Value::Object(_)) => {
+            sample.steer_layer = int(o, "layer");
+            if let Some(b) = o.get("bank").and_then(Value::as_str) {
+                sample.steer_bank = Some(b.to_string());
+                sample.steer_row = Some(int(o, "row").ok_or_else(|| bad("steer: bank needs integer row and layer"))?);
+                sample.steer_scale = Some(num(o, "scale").ok_or_else(|| bad("steer: bank needs a number scale"))?);
+                if sample.steer_layer.is_none() {
+                    return Err(bad("steer: bank needs integer row and layer"));
+                }
+            } else if let Some(f) = o.get("file").and_then(Value::as_str) {
+                sample.steer_file = Some(f.to_string());
+            } else {
+                return Err(bad("steer: an object needs bank or file"));
+            }
+        }
+        _ => return Err(bad("steer must be a list of {layer, neuron, scale} or an object with bank or file")),
+    }
+    let name = match capture {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok((sample, None)),
+        Some(Value::Bool(true)) => format!("cap-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)),
+        Some(Value::String(s)) => s.clone(),
+        Some(o) => o.get("name").and_then(Value::as_str).map(str::to_string).ok_or_else(|| bad("capture: true, a name or {\"name\":..}"))?,
+    };
+    if name.is_empty() || name.contains('/') || name.contains("..") {
+        return Err(bad("capture name: no slash or .. allowed"));
+    }
+    let root = std::env::var("BARO_CAPTURE").map_err(|_| bad("capture needs the server's engine started with BARO_CAPTURE=DIR"))?;
+    sample.capture = Some(name.clone());
+    Ok((sample, Some(format!("{}/{}", root.trim_end_matches('/'), name))))
+}
+
+fn add_capture_field(response: &mut Value, path: &Option<String>) {
+    if let Some(p) = path {
+        response["capture"] = json!({"path": p, "layers": std::env::var("BARO_CAPTURE_LAYERS").unwrap_or_default(), "fields": std::env::var("BARO_CAPTURE_FIELDS").unwrap_or_else(|_| "xyr".into())});
+    }
+}
+
 fn latent_sample(mut sample: protocol::SampleParams, hidden: bool, logits_topk: Option<u32>) -> Result<protocol::SampleParams, ApiError> {
     if logits_topk.unwrap_or(0) > 20 {
         return Err(bad("logits_topk must be an integer from 0 to 20"));
@@ -1051,6 +1118,7 @@ fn latent_sample(mut sample: protocol::SampleParams, hidden: bool, logits_topk: 
 }
 
 async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) -> Result<Response, ApiError> {
+    let (sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(r.logprobs), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
     let g = Gen {
         prompt: prompt_ids(&app, &r.prompt)?,
         n: r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
@@ -1061,7 +1129,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         state: (None, None),
         state_prefix: false,
         embeds: vec![],
-        sample: latent_sample(r.sampler.to_sample_params(r.logprobs), r.hidden, r.logits_topk)?,
+        sample,
         schema: None,
         reasoning: None,
         embed: None,
@@ -1100,6 +1168,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         "timings": stats,
     });
     add_latent_fields(&mut response, &acc, r.hidden, r.logits_topk.unwrap_or(0) > 0);
+    add_capture_field(&mut response, &cap_path);
     Ok(Json(response).into_response())
 }
 
@@ -1251,6 +1320,14 @@ struct ChatReq {
     /// Baro extension: emit raw pre-penalty logits for the top K ids.
     #[serde(default)]
     logits_topk: Option<u32>,
+    /// neuron v2 (E1): `[{"layer":L,"neuron":N,"scale":k}]` (FFN activation gain, 0 ablates) or `{"bank":P,"layer":L,"row":R,"scale":s}`
+    /// or `{"file":P,"layer":L}` (add a vector); needs the engine started with BARO_STEER_SERVE=1.
+    #[serde(default)]
+    steer: Option<Value>,
+    /// neuron v2 (E1): `true`, a name or `{"name":..}`: record this request's activations (engine started with BARO_CAPTURE=DIR
+    /// BARO_CAPTURE_LAYERS=..); the response carries `capture.path`.
+    #[serde(default)]
+    capture: Option<Value>,
     #[serde(flatten)]
     sampler: SamplerFields,
 }
@@ -1788,6 +1865,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         }
     }
     let n_full = full_prompt.len();
+    let (sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
     let g = Gen {
         prompt,
         n: r.max_completion_tokens.or(r.max_tokens).unwrap_or(DEFAULT_MAX_TOKENS),
@@ -1798,7 +1876,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         state,
         state_prefix,
         embeds,
-        sample: latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?,
+        sample,
         schema,
         reasoning,
         embed: None,
@@ -1872,6 +1950,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         "timings": stats,
     });
     add_latent_fields(&mut response, &acc, r.hidden, r.logits_topk.unwrap_or(0) > 0);
+    add_capture_field(&mut response, &cap_path);
     Ok(Json(response).into_response())
 }
 
@@ -2105,5 +2184,35 @@ mod sse_tests {
         assert_eq!(deltas.load(Ordering::SeqCst), n as usize);
         assert_eq!(with_top.load(Ordering::SeqCst), n as usize);
         assert_eq!(finish_len.load(Ordering::SeqCst), n as usize);
+    }
+}
+
+#[cfg(test)]
+mod steer_tests {
+    use super::*;
+
+    #[test]
+    fn steer_and_capture_become_engine_keys() {
+        std::env::set_var("BARO_CAPTURE", "/cap/");
+        let s = Some(json!([{"layer": 16, "neuron": 7, "scale": 0}, {"layer": 3, "neuron": 9, "scale": 2.5}]));
+        let (p, path) = steer_capture(Default::default(), &s, &Some(json!("run1"))).ok().unwrap();
+        assert_eq!(p.gain.as_deref(), Some("16:7:0,3:9:2.5"));
+        assert_eq!((p.capture.as_deref(), path.as_deref()), (Some("run1"), Some("/cap/run1")));
+        let (p, path) = steer_capture(Default::default(), &Some(json!({"bank": "/b.f32", "layer": 5, "row": 2, "scale": 1.5})), &None).ok().unwrap();
+        assert_eq!((p.steer_bank.as_deref(), p.steer_layer, p.steer_row, p.steer_scale, path), (Some("/b.f32"), Some(5), Some(2), Some(1.5), None));
+        assert!(steer_capture(Default::default(), &Some(json!([{"layer": 1, "feature": 4, "scale": 1}])), &None).is_err());
+        assert!(steer_capture(Default::default(), &None, &Some(json!("../x"))).is_err());
+        let (p, path) = steer_capture(Default::default(), &None, &None).ok().unwrap();
+        assert_eq!((p, path), (Default::default(), None)); // nothing asked: the engine request line is unchanged
+    }
+
+    #[test]
+    fn request_line_carries_the_new_keys() {
+        let mut r = protocol::Request { id: 1, prompt: vec![1], n: 1, ..Default::default() };
+        let plain = r.line();
+        r.sample.gain = Some("16:7:0".into());
+        r.sample.capture = Some("c".into());
+        let l = r.line();
+        assert!(l.contains("\"gain\":\"16:7:0\"") && l.contains("\"capture\":\"c\"") && !plain.contains("gain"));
     }
 }

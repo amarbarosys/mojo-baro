@@ -194,7 +194,7 @@ for f in bench/*.mojo bench/e11b/e11b_harness.mojo; do
   grep -q '^def main' "$f" || continue
   if grep -q '^# ci-checks: needs' "$f"; then benchskip="$benchskip $(basename "$f")"; continue; fi
   benchn=$((benchn + 1))
-  echo "$MOJO build ${accel[*]} ${emit[*]} $f -o .work/ci-bench-bin -I . -I kernels -I serve -I bench ${link[*]}"
+  echo "$MOJO build ${accel[*]} ${emit[*]} $f -o .work/ci-bench-bin-$(basename "$f" .mojo) -I . -I kernels -I serve -I bench ${link[*]}"
 done > .work/ci-bench-cmds.txt
 if [ "$hasmax" = 0 ]; then skip "bench builds: no MAX on this host"; benchbad=1; else
 tools/build-many.sh ci-bench < .work/ci-bench-cmds.txt > .work/ci-bench-build.log 2>&1 || { bad "bench builds: $(tail -1 .work/ci-bench-build.log)"; grep '  FAIL' .work/ci-bench-build.log | head -5; benchbad=1; }

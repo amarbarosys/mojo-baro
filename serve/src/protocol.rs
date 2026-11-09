@@ -34,6 +34,23 @@ pub struct SampleParams {
     pub hidden: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logits_topk: Option<u32>,
+    /// neuron v2 (E1): engine steering and capture fields, forwarded as the engine's own request keys. `gain` is "L:N:k,..."
+    /// (FFN activation N of layer L times k); steer_file / steer_bank (+ layer, row, scale) add a vector; `capture` names a
+    /// directory under the engine's BARO_CAPTURE (docs/format-capture.md in mojo-neuron). Absent = byte-identical request line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_bank: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_layer: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_row: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<String>,
 }
 
 /// T3b (AMDHQ 06-experiments `## T3b`): HIP IPC checkpoint handoff. `ipc_export`,

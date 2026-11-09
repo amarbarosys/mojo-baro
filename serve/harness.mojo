@@ -8,7 +8,7 @@ from tune import load_tune
 from expert_tier import ExpertTier
 from std.collections import Dict
 from std.ffi import c_ssize_t, external_call
-from std.math import ceildiv
+from std.math import ceildiv, sqrt
 from std.time import perf_counter_ns
 
 from max.algorithm import parallelize
@@ -495,6 +495,72 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
     var hmax_d = ctx.enqueue_create_buffer[f32](MEGA_MR * MEGA_G_WIN)
     var hidx_d = ctx.enqueue_create_buffer[DType.int32](MEGA_MR * MEGA_G_WIN)
     var dump_h = ctx.enqueue_create_host_buffer[f32](GEN_N * 2 * N_LAYERS * H)
+    # BARO_CAPTURE_LAYERS="16,20": layers whose ffn in/out and residual are staged per token (docs/format-capture.md)
+    var cap_slot = List[Int](length=N_LAYERS, fill=-1)
+    var ncap = 0
+    for part in getenv("BARO_CAPTURE_LAYERS", "").split(","):
+        if part.byte_length() > 0:
+            var cl = atol(String(part))
+            if cl < 0 or cl >= N_LAYERS:
+                raise Error("BARO_CAPTURE_LAYERS: layer out of range " + String(cl))
+            if cap_slot[cl] < 0:
+                cap_slot[cl] = ncap
+                ncap += 1
+    var cap_d = ctx.enqueue_create_buffer[f32](max(ncap, 1) * 3 * H)
+    # BARO_IMPLANTS=path: docs/format-implants.md (mojo-neuron). Keys are re-normalised here.
+    var imp_set = List[Int](length=N_LAYERS, fill=-1)
+    var imp_k = List[Int]()
+    var imp_tau = List[Float32]()
+    var imp_keys = List[List[Float32]]()
+    var imp_gate = List[List[Float32]]()
+    var imp_vals = List[List[Float32]]()
+    var imp_path = getenv("BARO_IMPLANTS", "")
+    if imp_path != "":
+        var ib = open(imp_path, "r").read_bytes()
+        var ip = ib.unsafe_ptr()
+        if len(ib) < 16 or String(unsafe_from_utf8=ib[0:8]) != "NIMP0001":
+            raise Error("BARO_IMPLANTS: not an implants.bin v1 file")
+        var u32 = ip.bitcast[UInt32]()
+        if Int(u32[2]) != H:
+            raise Error("BARO_IMPLANTS: hidden size " + String(Int(u32[2])) + " != " + String(H))
+        var ns = Int(u32[3])
+        var off = 16
+        for si in range(ns):
+            var layer = Int(ip.bitcast[UInt32]()[off // 4])
+            var k = Int(ip.bitcast[UInt32]()[off // 4 + 1])
+            var tau = ip.bitcast[Float32]()[off // 4 + 2]
+            off += 12
+            if layer >= N_LAYERS or imp_set[layer] >= 0 or off + (2 * k * H + k) * 4 > len(ib):
+                raise Error("BARO_IMPLANTS: bad set " + String(si))
+            imp_set[layer] = si
+            imp_k.append(k)
+            imp_tau.append(tau)
+            var kl = List[Float32](length=k * H, fill=0)
+            for i in range(k):
+                var nrm: Float32 = 0
+                for j in range(H):
+                    var v = ip.bitcast[Float32]()[off // 4 + i * H + j]
+                    kl[i * H + j] = v
+                    nrm += v * v
+                nrm = 1.0 / sqrt(nrm) if nrm > 0 else Float32(0)
+                for j in range(H):
+                    kl[i * H + j] *= nrm
+            off += k * H * 4
+            var gl = List[Float32](length=k, fill=0)
+            for i in range(k):
+                gl[i] = ip.bitcast[Float32]()[off // 4 + i]
+            off += k * 4
+            var vl = List[Float32](length=k * H, fill=0)
+            for i in range(k * H):
+                vl[i] = ip.bitcast[Float32]()[off // 4 + i]
+            off += k * H * 4
+            imp_keys.append(kl^)
+            imp_gate.append(gl^)
+            imp_vals.append(vl^)
+        print("BARO_IMPLANTS:", imp_path, ns, "sets")
+    var imp_d = ctx.enqueue_create_buffer[f32](H)
+    var imp_h = ctx.enqueue_create_host_buffer[f32](H)
+    var imp_xb = ctx.enqueue_create_host_buffer[bf16](H)
     ctx.synchronize()
 
 
@@ -582,7 +648,7 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
             sv_h.unsafe_ptr().unsafe_bitcast[UInt8]()[j] = sv_b[j]
         ctx.enqueue_copy(dst_buf=sv_d, src_buf=sv_h)
         ctx.synchronize()
-    return WindowBufs(sv_d=sv_d.copy(), steer_on=steer_on, cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir))
+    return WindowBufs(sv_d=sv_d.copy(), steer_on=steer_on, cert=CertHook(ctx, wbuf, off, cert_w), wbuf=wbuf.copy(), off=off.copy(), kind=pack.kind.copy(), dtok_h=dtok_h.copy(), win_h=win_h.copy(), x_d=x_d.copy(), curb_d=curb_d.copy(), qkv_d=qkv_d.copy(), z_d=z_d.copy(), eg_d=eg_d.copy(), beta_d=beta_d.copy(), conv_d=conv_d.copy(), so_d=so_d.copy(), resb_d=resb_d.copy(), qf_d=qf_d.copy(), q_d=q_d.copy(), gate_d=gate_d.copy(), k_d=k_d.copy(), v_d=v_d.copy(), ao_d=ao_d.copy(), fgb_d=fgb_d.copy(), aq_d=aq_d.copy(), asc_d=asc_d.copy(), logits_d=logits_d.copy(), toks_d=toks_d.copy(), pos3_d=pos3_d.copy(), imgmap_d=imgmap_d.copy(), img_d=img_d.copy(), hn_d=hn_d.copy(), de_d=de_d.copy(), hd_d=hd_d.copy(), cc_d=cc_d.copy(), dtok_d=dtok_d.copy(), p_qf_d=p_qf_d.copy(), p_h_d=p_h_d.copy(), p_kv_d=p_kv_d.copy(), p_32_d=p_32_d.copy(), p_32b_d=p_32b_d.copy(), p_ffn_d=p_ffn_d.copy(), p_ffn2_d=p_ffn2_d.copy(), p_v_d=p_v_d.copy(), xp_d=xp_d.copy(), curbp_d=curbp_d.copy(), qkvp_d=qkvp_d.copy(), zp_d=zp_d.copy(), arp_d=arp_d.copy(), brp_d=brp_d.copy(), egp_d=egp_d.copy(), betap_d=betap_d.copy(), convp_d=convp_d.copy(), sop_d=sop_d.copy(), resbp_d=resbp_d.copy(), qfp_d=qfp_d.copy(), qp_d=qp_d.copy(), gatep_d=gatep_d.copy(), kp_d=kp_d.copy(), vp_d=vp_d.copy(), aop_d=aop_d.copy(), gp_d=gp_d.copy(), up_d=up_d.copy(), fgbp_d=fgbp_d.copy(), convstate_d=convstate_d.copy(), sstate_d=sstate_d.copy(), kvpool=kvpool, kc_d=kc_d.copy(), vc_d=vc_d.copy(), kvtab_d=kvtab_d.copy(), kvtab_h=kvtab_h.copy(), tpages=tpages, kc32_d=kc32_d.copy(), vc32_d=vc32_d.copy(), off_d=off_d.copy(), araw_d=araw_d.copy(), braw_d=braw_d.copy(), ctr_d=ctr_d.copy(), prof_d=prof_d.copy(), dbg_d=dbg_d.copy(), hmax_d=hmax_d.copy(), hidx_d=hidx_d.copy(), dump_h=dump_h.copy(), stream_h=stream_h.copy(), pos3_h=pos3_h.copy(), imgmap_h=imgmap_h.copy(), img_h=img_h.copy(), pt_d=pt_d.copy(), pd_d=pd_d.copy(), tier=tier^, etrace_d=etrace_d.copy(), etrace_h=etrace_h.copy(), zidx_d=zidx_d.copy(), dids_d=dids_d.copy(), sout_d=sout_d.copy(), sacc_d=sacc_d.copy(), sout_h=sout_h.copy(), sacc_h=sacc_h.copy(), pen_hist_h=pen_hist_h.copy(), pen_ids_h=pen_ids_h.copy(), pen_ids_d=pen_ids_d.copy(), pen_cnt_h=pen_cnt_h.copy(), pen_cnt_d=pen_cnt_d.copy(), pen_npen_h=pen_npen_h.copy(), pen_npen_d=pen_npen_d.copy(), topn_ids_d=topn_ids_d.copy(), topn_ids_h=topn_ids_h.copy(), topn_probs_d=topn_probs_d.copy(), topn_probs_h=topn_probs_h.copy(), samp_prob_h=samp_prob_h.copy(), dump_row_h=dump_row_h.copy(), gmask_h=gmask_h.copy(), gmask_d=gmask_d.copy(), pf_idx_d=pf_idx_d.copy(), pf_ge_d=pf_ge_d.copy(), pf_gp_d=pf_gp_d.copy(), pf_gs_d=pf_gs_d.copy(), pf_dn_d=pf_dn_d.copy(), xq_d=xq_d.copy(), xs_d=xs_d.copy(), hq_d=hq_d.copy(), hs_d=hs_d.copy(), moe_dot=moe_dot, down_q6=pack.down_q6, tune=load_tune(pack.packdir), cap_d=cap_d.copy(), cap_slot=cap_slot.copy(), gain_l=List[Int](), gain_n=List[Int](), gain_k=List[Float32](), imp_on=imp_path != "", imp_set=imp_set^, imp_k=imp_k^, imp_tau=imp_tau^, imp_keys=imp_keys^, imp_gate=imp_gate^, imp_vals=imp_vals^, imp_d=imp_d.copy(), imp_h=imp_h.copy(), imp_xb=imp_xb.copy())
 
 
 def load_steer_vec(ctx: DeviceContext, sv_d: DeviceBuffer[f32], path: String, layer: Int) raises:
@@ -641,3 +707,52 @@ def sequence_bufs(ctx: DeviceContext, b: WindowBufs, seq: Int, tmax: Int, share:
     v.pos3_d = DeviceBuffer[DType.int32](ctx, b.pos3_d.unsafe_ptr().unsafe_offset(seq * 3 * tmax), 3 * tmax, owning=False)
     v.imgmap_d = DeviceBuffer[DType.int32](ctx, b.imgmap_d.unsafe_ptr().unsafe_offset(seq * tmax), tmax, owning=False)
     return v^
+
+
+def capture_meta(dir: String, model: String, fields: String, b: WindowBufs) raises:
+    """BARO_CAPTURE=DIR: write DIR/meta.json (docs/format-capture.md); records are appended per token by capture_write."""
+    var ls = String("")
+    for l in range(N_LAYERS):
+        if b.cap_slot[l] >= 0:
+            ls += ("," if ls.byte_length() > 0 else "") + String(l)
+    with open(dir + "/meta.json", "w") as f:
+        f.write(String("{\"model\":\"") + model + "\",\"dtype\":\"f16\",\"h\":" + String(H) + ",\"n_layers\":" + String(N_LAYERS) + ",\"fields\":\"" + fields + "\",\"layers\":[" + ls + "]}\n")
+
+
+def capture_write(ctx: DeviceContext, b: WindowBufs, dir: String, fields: String, pos: Int, req_id: Int) raises:
+    """Append position `pos` to DIR: per captured layer one f16 record of the `fields` rows (x ffn in, y ffn out, r residual
+    after the layer) in L<l>.f16, plus tokens.i32 (the token fed at pos) and req.i32. Values past f16 range saturate and are counted."""
+    var ncap = 0
+    for l in range(N_LAYERS):
+        if b.cap_slot[l] >= 0:
+            ncap += 1
+    var h = ctx.enqueue_create_host_buffer[f32](ncap * 3 * H)
+    var tk = ctx.enqueue_create_host_buffer[DType.int32](2)
+    ctx.enqueue_copy(dst_buf=h, src_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr(), ncap * 3 * H, owning=False))
+    ctx.enqueue_copy(dst_buf=tk.create_sub_buffer[DType.int32](0, 1), src_buf=DeviceBuffer[DType.int32](ctx, b.toks_d.unsafe_ptr().unsafe_offset(pos), 1, owning=False))
+    ctx.synchronize()
+    tk[1] = Int32(req_id)
+    var sat = 0
+    var fb = fields.as_bytes()
+    var nf = fields.byte_length()
+    for l in range(N_LAYERS):
+        var s = b.cap_slot[l]
+        if s < 0:
+            continue
+        var o = List[Scalar[DType.float16]](length=nf * H, fill=0)
+        for fi in range(nf):
+            var row = (s * 3 + (0 if fb[fi] == UInt8(ord("x")) else 1 if fb[fi] == UInt8(ord("y")) else 2)) * H
+            for j in range(H):
+                var v = h[row + j]
+                if v > 65504.0 or v < -65504.0:
+                    sat += 1
+                    v = 65504.0 if v > 0 else -65504.0
+                o[fi * H + j] = Scalar[DType.float16](v)
+        with open(dir + "/L" + String(l) + ".f16", "a") as f:
+            f.write_bytes(Span[UInt8](unsafe_ptr=o.unsafe_ptr().bitcast[UInt8](), length=nf * H * 2))
+    with open(dir + "/tokens.i32", "a") as f:
+        f.write_bytes(Span[UInt8](unsafe_ptr=tk.unsafe_ptr().bitcast[UInt8](), length=4))
+    with open(dir + "/req.i32", "a") as f:
+        f.write_bytes(Span[UInt8](unsafe_ptr=tk.unsafe_ptr().unsafe_offset(1).bitcast[UInt8](), length=4))
+    if sat > 0:
+        print("capture: pos", pos, "saturated", sat, "values to f16 range")
