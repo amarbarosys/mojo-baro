@@ -1708,6 +1708,9 @@ def main() raises:
     # row's ids, so both fall back to replay.
     var cap_dir = getenv("BARO_CAPTURE", "")  # docs/format-capture.md: per-token ffn in/out + residual of BARO_CAPTURE_LAYERS to f16 files
     var cap_on = cap_dir != ""
+    comptime assert PF_CAP_ROWS >= CP, "capture staging must hold a whole prefill chunk (PF_CAP_ROWS >= CP)"
+    if cap_on and pf_chunk > PF_CAP_ROWS:
+        raise Error("BARO_CAPTURE: prefill chunk " + String(pf_chunk) + " is over PF_CAP_ROWS " + String(PF_CAP_ROWS))
     var cap_fields = getenv("BARO_CAPTURE_FIELDS", "xyr")
     comptime if IS_MOE:
         if cap_on:
