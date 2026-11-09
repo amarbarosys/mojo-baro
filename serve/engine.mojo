@@ -10,7 +10,7 @@ Parity target: byte-identical token ids vs llama.cpp on the same GGUF.
 """
 from std.math import ceildiv, sqrt, exp, log
 from std.memory import bitcast, unsafe_memcpy
-from std.os import getenv, setenv
+from std.os import getenv, setenv, makedirs
 from kvpage import PageTable
 from std.sys import exit, has_accelerator
 from std.time import perf_counter_ns
@@ -1936,6 +1936,7 @@ def main() raises:
         var slens_c = -1
         var slens_k = 0
         var slens_flags = 3
+        var cap_req = cap_dir  # capture target of this request: BARO_CAPTURE, or BARO_CAPTURE/NAME
         var slens_tgt = -1  # request slens_tgt: token whose NLL change slens adds as "dnll"
         var restore_s = 0.0
         var load_s = 0.0
@@ -2137,6 +2138,21 @@ def main() raises:
                         perr = "slens_flags must be an integer"
                     if sample.top_logprobs < 1:
                         sample.top_logprobs = 1  # the staged logits row exists only on the top-logprobs path (launch-path head)
+            # request field "capture": NAME records into BARO_CAPTURE/NAME (engine started with BARO_CAPTURE)
+            var cname = String("")
+            var ckey = json_key(line_in.value(), "capture")
+            if perr == "" and ckey >= 0 and json_str(line_in.value(), ckey, cname):
+                if not cap_on:
+                    perr = "capture needs the engine started with BARO_CAPTURE=DIR and BARO_CAPTURE_LAYERS"
+                elif cname.byte_length() == 0 or cname.find("/") >= 0 or cname.find("..") >= 0:
+                    perr = "capture name: no slash or .. allowed"
+                else:
+                    cap_req = cap_dir + "/" + cname
+                    try:
+                        makedirs(cap_req, exist_ok=True)
+                        capture_meta(cap_req, getenv("BARO_CAPTURE_MODEL", pack.packdir), cap_fields, bufs)
+                    except e:
+                        perr = String(e)
             bufs.gain_l = List[Int]()
             bufs.gain_n = List[Int]()
             bufs.gain_k = List[Float32]()
@@ -2542,7 +2558,7 @@ def main() raises:
             if cap_on:
                 if wst.pos != pos_before + 1:
                     raise Error("BARO_CAPTURE: a step advanced " + String(wst.pos - pos_before) + " positions (prefill, speculation or megakernel is on)")
-                capture_write(ctx, bufs, cap_dir, cap_fields, pos_before, req_id)
+                capture_write(ctx, bufs, cap_req, cap_fields, pos_before, req_id)
             if pos_before == len(prompt) - 1 and wst.pos == pos_before + 1 and getenv("BARO_VRAM_LOG", "0") == "1":
                 ctx.synchronize()
                 print_vram_log("after_first_token")
