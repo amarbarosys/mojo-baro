@@ -1944,6 +1944,7 @@ def main() raises:
         var slens_tgt = -1  # request slens_tgt: token whose NLL change slens adds as "dnll"
         var restore_s = 0.0
         var load_s = 0.0
+        var load_tier = String("")  # where a state_load / ipc_ingest came from: hot (chain), file, ipc; "" = nothing loaded
         var load_split = List[Float64]()
         for _ in range(5):
             load_split.append(0.0)
@@ -2388,6 +2389,7 @@ def main() raises:
                     pre.append(t)
                 prompt = pre^
                 load_s = Float64(perf_counter_ns() - t_ipc) / 1e9
+                load_tier = String("ipc")
                 print("ipc ingest: pos", ipc_pos, " bytes", ipc_payload_bytes(ipc_pos), " in", load_s, "s")
             if req_state_load != "":
                 # Checkpoint API: bring the named state file into the chain
@@ -2412,12 +2414,14 @@ def main() raises:
                 var hot_idx = state_hot(chain, req_state_load, prompt)
                 if hot_idx >= 0:
                     load_s = Float64(perf_counter_ns() - t_hot) / 1e9
+                    load_tier = String("hot")
                     print("state hot:", req_state_load, " pos", chain.items[hot_idx].pos, " chain hit, file skipped, in", load_s, "s")
                 else:
                     try:
                         var t_ld = perf_counter_ns()
                         var lpos = load_state(ctx, chain, bufs.kc_d, bufs.vc_d, bufs.kvtab_h, bufs.kvtab_d, bufs.tpages, req_state_load, tmax, load_split, load_stage)
                         load_s = Float64(perf_counter_ns() - t_ld) / 1e9
+                        load_tier = String("file")
                         print("state loaded:", req_state_load, " pos", lpos, " in", load_s, "s", " read", load_split[0], " parse", load_split[1], " pin", load_split[2], " host", load_split[3], " h2d", load_split[4])
                     except e:
                         load_err = String(e)
@@ -3124,6 +3128,7 @@ def main() raises:
             var dw = DoneWords()
             dw.fail = Int(flw[2])
             dw.path = plan.tag
+            dw.load_tier = load_tier
             if cap_on:
                 dw.captured = wst.pos  # capture appends every advanced position (replay_m is 1 under capture)
             dw.grammar = grammar_word(wst.grammar.__bool__(), wst.grammar_pending_think, wst.grammar_stop)

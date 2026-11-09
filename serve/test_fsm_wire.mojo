@@ -169,6 +169,8 @@ def test_ready_and_capture_words() raises:
     assert_equal(dw.json(), String(',"fail":0'))  # capture off: no field
     dw.captured = 37
     assert_equal(dw.json(), String(',"fail":0,"captured":37'))
+    dw.load_tier = "hot"  # A-M15: the engine says where state came from; the front stops guessing from load_s < 0.002
+    assert_equal(dw.json(), String(',"fail":0,"captured":37,"load_tier":"hot"'))
 
 
 def test_reset_request_knobs() raises:

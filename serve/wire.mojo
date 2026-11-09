@@ -262,9 +262,11 @@ struct DoneWords:
     var gaccepted: Int
     var grejected: Int
     var captured: Int  # positions appended to the BARO_CAPTURE files by this request, -1 = capture off
+    var load_tier: String  # where the request's state came from: hot | file | ipc; "" = nothing loaded (the front used to guess from load_s)
 
     def __init__(out self):
         self.captured = -1
+        self.load_tier = ""
         self.fail = 0
         self.path = PATH_NONE
         self.grammar = ""
@@ -282,4 +284,6 @@ struct DoneWords:
             out += ",\"gdraws\":" + String(self.gdraws) + ",\"gaccepted\":" + String(self.gaccepted) + ",\"grejected\":" + String(self.grejected)
         if self.captured >= 0:
             out += ",\"captured\":" + String(self.captured)
+        if self.load_tier != "":
+            out += ",\"load_tier\":\"" + self.load_tier + "\""
         return out
