@@ -4,7 +4,7 @@ No accelerator, no pack. One test per row id; each reproduced its symptom on the
 Build: ./.venv/bin/mojo build serve/test_fsm_wire.mojo -I . -I serve -o .work/test_fsm_wire
 """
 from std.testing import assert_equal
-from wire import err_line, json_escape
+from wire import err_line, json_escape, DoneWords, window_exceeded, window_error
 
 
 def test_errline_escapes() raises:
@@ -15,6 +15,24 @@ def test_errline_escapes() raises:
     assert_equal(json_escape(String("naïve")), String("naïve"))
 
 
+def test_done_fail() raises:
+    # B-M1: the done line carried no fail word; an invalid-token run read finish "length" with nothing else.
+    var dw = DoneWords()
+    assert_equal(dw.json(), String(',"fail":0'))
+    dw.fail = 2  # injected mega fail word (the live NOT-RESIDENT case cannot be forced, see the plan)
+    assert_equal(dw.json(), String(',"fail":2'))
+
+
+def test_window_after_extension() raises:
+    # B-M1: state_prefix / ipc_ingest grow the prompt after the first check; the second check must name the id, not exit(2).
+    assert_equal(window_exceeded(100, 28, 128), False)
+    assert_equal(window_exceeded(100, 29, 128), True)
+    assert_equal(window_error(100, 29, 128), String("prompt+n exceeds TMAX 128 (prompt 100, n 29, after prefix extension)"))
+    assert_equal(err_line(5, window_error(100, 29, 128)).startswith('{"id":5,"error":"prompt+n exceeds TMAX 128'), True)
+
+
 def main() raises:
     test_errline_escapes()
-    print("PASS fsm wire: err_line escaping")
+    test_done_fail()
+    test_window_after_extension()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension")

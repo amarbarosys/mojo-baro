@@ -39,6 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
+from wire import DoneWords, window_exceeded, window_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -1304,8 +1305,10 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     done_line += ",\"cached\":" + String(q.cached) + ",\"prefill_rows\":" + String(len(q.prompt) - 1 - q.cached) + ",\"pf_rows\":" + String(q.pf_rows) + ",\"restore_s\":" + String(q.restore_s) + ",\"checkpoints\":" + String(chain.count_valid())
     done_line += ",\"load_s\":0.0,\"load_read_s\":0.0,\"load_parse_s\":0.0,\"load_pin_s\":0.0,\"load_host_s\":0.0"
     done_line += ",\"pair_steps\":" + String(q.pair_steps) + ",\"slot\":" + String(q.slot)
-    done_line += ",\"finish\":\"" + finish + "\"}"
-    print(done_line)
+    done_line += ",\"finish\":\"" + finish + "\""
+    var dw = DoneWords()
+    dw.fail = Int(flw[2])
+    print(done_line + dw.json() + "}")
 
 
 def serve_pair(
@@ -2425,6 +2428,10 @@ def main() raises:
                 if load_err != "":
                     print(err_line(req_id, load_err))
                     continue
+            if window_exceeded(len(prompt), gen_n, tmax):
+                # state_prefix / ipc_ingest grew the prompt after the first window check: an error line, never exit(2) (B-M1)
+                print(err_line(req_id, window_error(len(prompt), gen_n, tmax)))
+                continue
             ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
             cached = chain.pos_of(ckpt_idx)
             chain.touch(ckpt_idx)
@@ -2500,15 +2507,7 @@ def main() raises:
         # --- decode loop ---------------------------------------------------------
 
 
-        var n_total = len(prompt) + gen_n
-        if n_total > tmax:
-            print(
-                "{\"error\":{\"code\":400,\"message\":\"the request exceeds the"
-                " available context size, try increasing it\",\"type\":"
-                "\"exceed_context_size_error\",\"n_prompt_tokens\":"
-                + String(len(prompt)) + ",\"n_ctx\":" + String(tmax) + "}}"
-            )
-            exit(2)
+        var n_total = len(prompt) + gen_n  # window already checked after prefix extension (B-M1)
         var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
         ctx.synchronize()
         for i in range(tmax):
@@ -3119,6 +3118,9 @@ def main() raises:
             done_line += ",\"cached\":" + String(cached) + ",\"prefill_rows\":" + String(prefill_rows) + ",\"pf_rows\":" + String(pf_rows) + ",\"restore_s\":" + String(restore_s) + ",\"checkpoints\":" + String(chain.count_valid())
             done_line += ",\"load_s\":" + String(load_s) + ",\"load_read_s\":" + String(load_split[0]) + ",\"load_parse_s\":" + String(load_split[1]) + ",\"load_pin_s\":" + String(load_split[2]) + ",\"load_host_s\":" + String(load_split[3]) + ",\"load_h2d_s\":" + String(load_split[4]) + ",\"wall_s\":" + String(Float64(perf_counter_ns() - t_req) / 1e9)
             done_line += ",\"finish\":\"" + finish + "\""
+            var dw = DoneWords()
+            dw.fail = Int(flw[2])
+            done_line += dw.json()
             if spec:
                 done_line += ",\"drafted\":" + String(wst.n_drafted) + ",\"accepted\":" + String(wst.n_accepted) + ",\"k\":" + String(kcfg)
                 comptime if IS_MOE:

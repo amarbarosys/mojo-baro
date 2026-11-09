@@ -35,3 +35,23 @@ def json_escape(s: String) -> String:
 
 def err_line(id: Int, msg: String) -> String:
     return String("{\"id\":") + String(id) + ",\"error\":\"" + json_escape(msg) + "\"}"
+
+
+def window_exceeded(n_prompt: Int, n_gen: Int, tmax: Int) -> Bool:
+    return n_prompt + n_gen > tmax
+
+
+def window_error(n_prompt: Int, n_gen: Int, tmax: Int) -> String:
+    return "prompt+n exceeds TMAX " + String(tmax) + " (prompt " + String(n_prompt) + ", n " + String(n_gen) + ", after prefix extension)"
+
+
+struct DoneWords:
+    """Extra fields of the done line, one word per terminal state (docs/lanes/2026-11-09-fsm-fixes.md,
+    Wire seam). The engine fills the ones it knows and appends json() once, at both done-line sites."""
+    var fail: Int  # mega fail word, 0 = ok, non-zero = tokens after a timed-out grid barrier are invalid
+
+    def __init__(out self):
+        self.fail = 0
+
+    def json(self) -> String:
+        return ",\"fail\":" + String(self.fail)
