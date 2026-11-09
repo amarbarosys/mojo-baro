@@ -21,6 +21,10 @@ serve/front/text.mojo                                            lane front-text
       decode(self, ids: Span[Int32, _]) -> String
       apply_chat_template(self, messages: Json, tools: Json, kwargs: Json) raises -> String
       tool_xml(self) -> Bool                    # template writes Qwen3.5 XML tool calls
+      stop_ids(self) -> List[Int32]             # eos and template stops, as Rust compute_stop defaults
+      detok(self) -> Detok                      # a fresh streaming detokenizer
+      A first argument ending in .gguf is loaded directly; else the engine tokenizer is built
+      from `source_gguf` of the sibling tokenizer-meta.json (named error when it is missing).
   struct Detok(Movable):                        # streaming detokenizer, one per request
       push(mut self, id: Int32) -> String       # text printable now; holds a partial UTF-8 tail
       flush(mut self) -> String
@@ -35,6 +39,8 @@ serve/front/engine_client.mojo                                   lane front-engi
   struct Event(Copyable, Movable): kind: Int; id: Int; tok: Int32; text: String  # text = error or raw JSON
   struct EngineClient(Movable):
       __init__(out self, argv: List[String], env: List[String]) raises   # spawns, does not wait
+          # child stdin+stdout = one AF_UNIX socketpair end (posix.spawn_pair, added upstream
+          # in mojo-posix); the parent end is fd(); shutdown = shutdown_write(fd) then wait
       fd(self) -> Int32                         # child stdout, non-blocking, for an aio loop
       state(self) -> Int;  state_name(self) -> String;  dead_reason(self) -> String
       ready_info(self) -> Json                  # the ready line (tmax, mrows, kmax, spec_k, kv, pack)
@@ -46,7 +52,9 @@ serve/front/engine_client.mojo                                   lane front-engi
   Single-threaded: one owner thread calls every method.
 
 serve/front/http.mojo + api.mojo                                 lane front-http
-  trait TextLike:   encode / decode / apply_chat_template / tool_xml, signatures as Text
+  trait DetokLike:  push / flush, signatures as Detok
+  trait TextLike:   encode / decode / apply_chat_template / tool_xml / stop_ids, signatures as Text;
+                    `comptime D: DetokLike` and `detok(self) -> Self.D`
   trait EngineLike: submit / cancel / poll / state / state_name / ready_info, signatures as EngineClient
   struct Front[T: TextLike, E: EngineLike] is a bento.server.Handler.
   Handlers run on many worker threads; the engine has ONE owner, a dispatcher that holds the
