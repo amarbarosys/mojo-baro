@@ -489,6 +489,44 @@ def t_cost() raises:
     print("hot path: classify of a token line", per, "ns, Request.line", (perf_counter_ns() - t0) // 100000, "ns, check", sum > 0)
 
 
+def t_front_http_assumptions(mut k: Check, stub: String) raises:
+    """What the front-http lane builds on: (1) the state is BUSY right after submit, before any poll;
+    (2) poll(out, 2) returns in about 2 ms; (3) dead_reason() holds the reason of a death, whatever an
+    EV_DEAD carries in its text."""
+    var c = start(stub, "normal")
+    var evs = List[Event]()
+    until_ready(c, evs)
+    k.eq(c.dead_reason(), "", "dead_reason is empty while the engine lives")
+    c.submit(req(1, 3))
+    k.ok(c.state() == ENG_BUSY and c.state_name() == "BUSY", "(1) BUSY right after submit, before any poll")
+    evs = List[Event]()
+    pump(c, evs, 1, 5000)
+    k.ok(c.state() == ENG_IDLE, "(1) back to IDLE after the done")
+    var us = List[Int]()
+    for _ in range(100):
+        var out = List[Event]()
+        var t0 = perf_counter_ns()
+        _ = c.poll(out, 2)
+        us.append(Int((perf_counter_ns() - t0) // 1000))
+    for i in range(1, len(us)):  # insertion sort: 100 values
+        var j = i
+        while j > 0 and us[j - 1] > us[j]:
+            var t = us[j]
+            us[j] = us[j - 1]
+            us[j - 1] = t
+            j -= 1
+    print("poll(out, 2) on an idle engine, 100 calls: median", us[50], "us, max", us[99], "us")
+    k.ok(us[50] < 3500, String("(2) median poll(out, 2) ", us[50], " us"))
+    k.ok(us[99] < 20000, String("(2) slowest poll(out, 2) ", us[99], " us"))
+    _ = kill(c.pid(), SIGKILL)
+    var dead = List[Event]()
+    pump(c, dead, 1, 5000)
+    k.ok(kinds(dead, EV_DEAD) == 1, "(3) one EV_DEAD")
+    k.eq(c.dead_reason(), "killed by signal 9", "(3) dead_reason holds the reason")
+    for i in range(len(dead)):
+        k.ok(dead[i].text == "" or dead[i].text == c.dead_reason(), "(3) an EV_DEAD text is empty or the reason")
+
+
 def main() raises:
     var stub = String(argv()[1]) if len(argv()) > 1 else String(".work/stub_engine")
     var k = Check()
@@ -506,6 +544,7 @@ def main() raises:
     t_write_to_dead_child(k, stub)
     t_cancel(k, stub)
     t_stream_timeout(k, stub)
+    t_front_http_assumptions(k, stub)
     t_cycles(k, stub)
     t_cost()
     if k.bad > 0:
