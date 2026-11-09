@@ -27,6 +27,6 @@ FAIL bos/raw/edge05: Detok piece differs from Rust at id index 0
 FAIL bos/raw/edge06: ids (add_special) differ, first id index 0
 DELIBERATE DIFFERENCE bos/chat/tool-history first differing byte vs Rust: 1736
 DELIBERATE DIFFERENCE bos/chat/float-args first differing byte vs Rust: 113
-rows done: 432 role_boundaries rows: 315 ms: 7192
-Detok.push: 1135134 ids, 578 ns per id
-FAIL 3087 / 3271
+rows done: 435 role_boundaries rows: 318 ms: 6999
+Detok.push: 1135711 ids, 570 ns per id
+FAIL 3109 / 3297

@@ -1,0 +1,26 @@
+Imported from /home/mario/Projects/mojo/mojo-baro-lanes/front-text/tools/minja-cli.mojo:3:
+Imported from ./minja/__init__.mojo:2:
+./minja/render.mojo:128:23: warning: 'String' value is unused; assign to '_' to discard the result
+        self.run_block(False)
+        ~~~~~~~~~~~~~~^~~~~~~
+        _ = 
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/front-text/tools/minja-cli.mojo:3:
+Included from ./minja/__init__.mojo:2:
+./minja/render.mojo:607:24: warning: assignment to 'is_slice' was never used; assign to '_' instead?
+        var is_slice = False
+                       ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/front-text/tools/minja-cli.mojo:3:
+Included from ./minja/__init__.mojo:2:
+./minja/render.mojo:633:20: warning: assignment to 'is_slice' was never used; assign to '_' instead?
+        is_slice = True
+                   ^
+lily-cybersecurity-7b-v0.2               OK
+llama-3.2-1b-instruct                    OK
+ornith-1.5-9b                            OK
+qwen2.5-7b-instruct-gguf                 OK
+qwen3-vl-8b-instruct                     OK
+qwen3.8-27b-obliterated                  OK
+qwythos-9b-claude-mythos-5-1m-mtp-bf16   OK
+spark-x2.5-4b                            OK
+PASS: 96 renders, 0 failures
+negative control: FAILS as required

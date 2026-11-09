@@ -1,4 +1,4 @@
-== gate front-text tip 9c62039 tree 0 dirty files, 2026-11-09T21:11:27Z
+== gate front-text tip 722870f tree 0 dirty files, 2026-11-09T21:16:53Z
 == 1 build serve/front/test_text.mojo (includes serve/front/text.mojo)
 Imported from /home/mario/Projects/mojo/mojo-baro-lanes/front-text/serve/front/test_text.mojo:13:
 Imported from /home/mario/Projects/mojo/mojo-baro-lanes/front-text/serve/front/text.mojo:10:
@@ -47,20 +47,20 @@ DELIBERATE DIFFERENCE kq/chat/tool-history first differing byte vs Rust: 1736
 DELIBERATE DIFFERENCE kq/chat/float-args first differing byte vs Rust: 113
 DELIBERATE DIFFERENCE bos/chat/tool-history first differing byte vs Rust: 1736
 DELIBERATE DIFFERENCE bos/chat/float-args first differing byte vs Rust: 113
-rows done: 432 role_boundaries rows: 315 ms: 8561
-Detok.push: 1135180 ids, 727 ns per id
-PASS 3271 / 3271
-8.75 s wall, 253164 KB peak RSS
+rows done: 435 role_boundaries rows: 318 ms: 6834
+Detok.push: 1135758 ids, 556 ns per id
+PASS 3297 / 3297
+6.97 s wall, 253260 KB peak RSS
 == 3 mutant flip_add_special must FAIL
-FAIL 3087 / 3271
+FAIL 3109 / 3297
 mutant killed
 == 4 build and run serve/src/text_oracle_test.rs (cargo test --release text_oracle)
 test text_oracle_test::text_oracle ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 107 filtered out; finished in 16.91s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 107 filtered out; finished in 21.57s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.00s
 text-oracle.jsonl regenerated, identical to the commit
 == 5 jinja2 oracle rerun
-jinja2 3.1.6: 298 rows, equal to Rust 295, differing 3
+jinja2 3.1.6: 299 rows, equal to Rust 296, differing 3
 jinja2-oracle.jsonl regenerated, identical to the commit
 == 6 tree
 dirty tracked files: 0
