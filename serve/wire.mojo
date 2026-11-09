@@ -1,0 +1,37 @@
+"""Words the engine writes on its stdout wire (serve/PROTOCOL.md), as pure functions.
+
+No GPU, no MAX: serve/test_fsm_wire.mojo builds this module on the CPU. One word per
+terminal state (docs/state-machines.md, decision 2); the engines call these, they do
+not spell the JSON by hand.
+"""
+
+
+def json_escape(s: String) -> String:
+    # Quote, backslash and control bytes; everything else (UTF-8 included) passes through.
+    var out = List[UInt8]()
+    var hex = "0123456789abcdef".as_bytes()
+    for b in s.as_bytes():
+        if b == 34 or b == 92:
+            out.append(92)
+            out.append(b)
+        elif b == 10:
+            out.append(92)
+            out.append(110)
+        elif b == 13:
+            out.append(92)
+            out.append(114)
+        elif b == 9:
+            out.append(92)
+            out.append(116)
+        elif b < 32:
+            for c in "\\u00".as_bytes():
+                out.append(c)
+            out.append(hex[Int(b >> 4)])
+            out.append(hex[Int(b & 15)])
+        else:
+            out.append(b)
+    return String(unsafe_from_utf8=Span[UInt8](out))
+
+
+def err_line(id: Int, msg: String) -> String:
+    return String("{\"id\":") + String(id) + ",\"error\":\"" + json_escape(msg) + "\"}"

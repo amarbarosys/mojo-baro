@@ -14,6 +14,7 @@ from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
+from wire import err_line
 from serve_proto import read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
@@ -820,10 +821,6 @@ def read_prompt(path: String) raises -> List[Int]:
 
 def tok_line(id: Int, tok: Int) -> String:
     return String("{\"id\":") + String(id) + ",\"tok\":" + String(tok) + "}"
-
-
-def err_line(id: Int, msg: String) -> String:
-    return String("{\"id\":") + String(id) + ",\"error\":\"" + msg + "\"}"
 
 
 # Export-only state file for the llama.cpp bridge (P1 item 4): serve/engine.mojo's
