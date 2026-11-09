@@ -372,8 +372,14 @@ async fn worker(
     let mut order = VecDeque::<u64>::new();
     let mut line_buf = String::with_capacity(128);
     while let Some(job) = rx.recv().await {
+        // A request whose consumer is already gone never reaches the engine.
+        if job.out.is_closed() {
+            queued.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
         active.clear();
         order.clear();
+        let mut cancelled = std::collections::HashSet::<u64>::new();
         let mut rx_open = true;
         let mut error = None;
         let first_id = job.req.id;
@@ -392,6 +398,8 @@ async fn worker(
 
         while error.is_none() && !active.is_empty() {
             line_buf.clear();
+            // Set when a send to a request's consumer fails: the receiver was dropped (client gone).
+            let mut dropped: Option<u64> = None;
             tokio::select! {
                 maybe_job = rx.recv(), if rx_open => match maybe_job {
                     Some(job) => {
@@ -417,7 +425,9 @@ async fn worker(
                     Ok(n) if n > 0 => match parse_line(&line_buf) {
                         EngineMsg::Tok { id, tok, logprob, top_logprobs } => {
                             if let Some(out) = active.get(&id) {
-                                let _ = out.send(Event::Tok { tok, logprob, top_logprobs });
+                                if out.send(Event::Tok { tok, logprob, top_logprobs }).is_err() {
+                                    dropped = Some(id);
+                                }
                             } else {
                                 eprintln!("engine: line for unknown request ignored: {}", line_buf.trim_end());
                             }
@@ -494,6 +504,15 @@ async fn worker(
                     }
                 }
             }
+            // The consumer is gone: stop the decode now instead of running the request to its end.
+            if let Some(id) = dropped {
+                if error.is_none() && cancelled.insert(id) {
+                    eprintln!("engine: client dropped request {id}; cancelling");
+                    if let Err(e) = write_line(&mut stdin, cancel_line(id)).await {
+                        error = Some(e);
+                    }
+                }
+            }
         }
 
         *current.lock().await = None;
@@ -543,6 +562,27 @@ mod tests {
         (e, rx)
     }
 
+    /// A real `Engine` over `tests/stub_engine.sh` in the given mode; the stub's event log is `.work/fix-front-test/<tag>.log`.
+    async fn stub(mode: &str, tag: &str) -> (Engine, std::path::PathBuf) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let log = root.join("../.work/fix-front-test").join(format!("{tag}.log"));
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&log);
+        let env = vec![("STUB_MODE".to_string(), mode.to_string()), ("STUB_LOG".to_string(), log.display().to_string())];
+        let e = Engine::spawn(&root.join("tests/stub_engine.sh"), Path::new("none"), &env).await.expect("stub engine");
+        (e, log)
+    }
+
+    async fn until(what: &str, mut f: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
     fn pool(engines: Vec<Engine>) -> EnginePool {
         let limits = engines[0].limits.clone();
         EnginePool { engines, next_id: AtomicU64::new(1), limits }
@@ -569,5 +609,21 @@ mod tests {
         let (b, _rb) = fake(false, 0);
         let p = pool(vec![a, b]);
         assert_eq!(submit(&p).unwrap_err(), "engine process has exited");
+    }
+
+    /// A-M2: a client that drops its receiver (closed tab) must stop the decode. Before, the engine ran the
+    /// request to its end and every later request queued behind it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_dropped_receiver_cancels_the_running_request() {
+        let (e, log) = stub("slow", "a-m2-drop").await;
+        let id = 7;
+        let mut rx = e.submit(id, vec![1], 400, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![]).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(rx.recv().await, Some(Event::Tok { .. })));
+        }
+        drop(rx);
+        until("the engine saw the cancel line", || std::fs::read_to_string(&log).unwrap_or_default().contains("cancel 7")).await;
+        until("the queue to drain", || e.queue_depth() == 0).await;
+        assert!(e.alive());
     }
 }
