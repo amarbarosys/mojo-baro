@@ -1,0 +1,7 @@
+m1_no_holdback exit=1 FAIL 3256 / 3270
+m2_lossy_one_byte exit=1 FAIL 3257 / 3270
+m3_no_bos exit=1 FAIL 3123 / 3270
+m4_no_next_turn_hint exit=1 FAIL 3236 / 3270
+m5_no_endoftext_stop exit=1 FAIL 3267 / 3270
+m6_window_emitted_zero exit=1 FAIL 2854 / 3270
+ALLDONE

@@ -1,0 +1,32 @@
+DELIBERATE DIFFERENCE kq/chat/tool-history first differing byte vs Rust: 1736
+DELIBERATE DIFFERENCE kq/chat/float-args first differing byte vs Rust: 113
+FAIL bos/raw/edge00: ids (add_special) differ, first id index 0
+FAIL bos/raw/edge00: ids (plain) differ, first id index 0
+FAIL bos/raw/edge00: decode differs, first byte 0
+FAIL bos/raw/edge00: Detok piece differs from Rust at id index -1
+FAIL bos/raw/edge01: ids (add_special) differ, first id index 0
+FAIL bos/raw/edge01: ids (plain) differ, first id index 0
+FAIL bos/raw/edge01: decode differs, first byte 0
+FAIL bos/raw/edge01: Detok piece differs from Rust at id index 0
+FAIL bos/raw/edge02: ids (add_special) differ, first id index 0
+FAIL bos/raw/edge02: ids (plain) differ, first id index 0
+FAIL bos/raw/edge02: decode differs, first byte 0
+FAIL bos/raw/edge02: Detok piece differs from Rust at id index 0
+FAIL bos/raw/edge03: ids (add_special) differ, first id index 0
+FAIL bos/raw/edge03: ids (plain) differ, first id index 0
+FAIL bos/raw/edge03: decode differs, first byte 0
+FAIL bos/raw/edge03: Detok piece differs from Rust at id index 0
+FAIL bos/raw/edge04: ids (add_special) differ, first id index 0
+FAIL bos/raw/edge04: ids (plain) differ, first id index 0
+FAIL bos/raw/edge04: decode differs, first byte 0
+FAIL bos/raw/edge04: Detok piece differs from Rust at id index 0
+FAIL bos/raw/edge05: ids (add_special) differ, first id index 0
+FAIL bos/raw/edge05: ids (plain) differ, first id index 0
+FAIL bos/raw/edge05: decode differs, first byte 0
+FAIL bos/raw/edge05: Detok piece differs from Rust at id index 0
+FAIL bos/raw/edge06: ids (add_special) differ, first id index 0
+DELIBERATE DIFFERENCE bos/chat/tool-history first differing byte vs Rust: 1736
+DELIBERATE DIFFERENCE bos/chat/float-args first differing byte vs Rust: 113
+rows done: 432 role_boundaries rows: 315 ms: 7192
+Detok.push: 1135134 ids, 578 ns per id
+FAIL 3087 / 3271
