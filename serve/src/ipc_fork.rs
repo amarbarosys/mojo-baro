@@ -18,6 +18,11 @@ fn unix_s() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// `submit_req` refuses a malformed line by name (a bug in the caller: 500); anything else is the engine not taking it (503).
+fn submit_err(e: String) -> ApiError {
+    ApiError::Plain(if e.starts_with("malformed request") { StatusCode::INTERNAL_SERVER_ERROR } else { StatusCode::SERVICE_UNAVAILABLE }, e)
+}
+
 fn gateway(msg: String) -> ApiError {
     ApiError::Plain(StatusCode::BAD_GATEWAY, msg)
 }
@@ -25,7 +30,7 @@ fn gateway(msg: String) -> ApiError {
 /// One IPC op line to engine 0; its single `ipc_op` reply.
 async fn op(app: &Shared, ipc: IpcFields) -> Result<Value, ApiError> {
     let (_, mut rx) = app.engine.submit_req(Request { n: 1, ipc, ..Default::default() })
-        .map_err(|e| ApiError::Plain(StatusCode::SERVICE_UNAVAILABLE, e))?;
+        .map_err(submit_err)?;
     match rx.recv().await {
         Some(Event::Ipc(v)) => Ok(v),
         Some(Event::Error(e)) => Err(gateway(format!("engine: {e}"))),
@@ -148,7 +153,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<IpcTurnReq>) -> Resul
         ipc: IpcFields { ipc_ingest: Some(r.msg), ipc_prefix: Some(r.prefix), ..Default::default() },
         ..Default::default()
     };
-    let (req_id, rx) = app.engine.submit_req(req).map_err(|e| ApiError::Plain(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let (req_id, rx) = app.engine.submit_req(req).map_err(submit_err)?;
     let (acc, text_out, stats) = collect(&app, rx).await.map_err(|e| match e {
         ApiError::Plain(_, m) if m.contains("IPC refused") => ApiError::Plain(StatusCode::CONFLICT, m),
         e => e,

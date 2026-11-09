@@ -142,7 +142,38 @@ pub fn cancel_line(id: u64) -> String {
     format!("{{\"cancel\":{id}}}\n")
 }
 
+/// What a request line asks for, decided by which Option fields are set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Generation,
+    /// One engine op (`ipc_export`, `ipc_release`, `ipc_sha`, `ipc_stats`), answered by one `ipc_op` line.
+    IpcOp,
+    /// A generation that first lands an exported state (`ipc_ingest` + `ipc_prefix`).
+    IpcIngest,
+}
+
 impl Request {
+    /// The line's kind, or why it is malformed (two ops in one line, an op beside a prompt or an ingest, half an
+    /// ingest). The serialized bytes do not change.
+    pub fn kind(&self) -> Result<Kind, &'static str> {
+        let i = &self.ipc;
+        let ops = [i.ipc_export.is_some(), i.ipc_release.is_some(), i.ipc_sha.is_some(), i.ipc_stats.is_some()].iter().filter(|b| **b).count();
+        let ingest = i.ipc_ingest.is_some() || i.ipc_prefix.is_some();
+        if ops > 1 {
+            Err("malformed request: two IPC ops in one line")
+        } else if ops == 1 && (ingest || !self.prompt.is_empty()) {
+            Err("malformed request: an IPC op shares its line with a prompt or an ingest")
+        } else if ingest && (i.ipc_ingest.is_none() || i.ipc_prefix.is_none()) {
+            Err("malformed request: ipc_ingest and ipc_prefix come together")
+        } else if ops == 1 {
+            Ok(Kind::IpcOp)
+        } else if ingest {
+            Ok(Kind::IpcIngest)
+        } else {
+            Ok(Kind::Generation)
+        }
+    }
+
     /// The wire form: one JSON object plus a trailing newline.
     pub fn line(&self) -> String {
         // A struct of integers, a vector and a bool cannot fail to serialise.
@@ -656,6 +687,23 @@ mod tests {
         assert_eq!(stats.grammar, Some(json!("json")));
         let EngineMsg::Done { stats, .. } = parse_line("{\"id\":1,\"done\":true,\"n\":2,\"prefill_s\":0.1,\"decode_s\":0.2,\"tok_s\":3.0}") else { panic!("not done") };
         assert_eq!((stats.fail, stats.path, stats.grammar, stats.captured, stats.load_tier), (None, None, None, None, None));
+    }
+
+    /// A-M5: two ops (or an op plus a prompt) in one line used to dispatch silently on whichever the engine parsed first.
+    #[test]
+    fn a_request_line_has_one_kind_or_a_named_reason() {
+        let ipc = |f: &dyn Fn(&mut IpcFields)| { let mut r = Request { n: 1, ..Default::default() }; f(&mut r.ipc); r };
+        assert_eq!(ipc(&|i| i.ipc_stats = Some(true)).kind(), Ok(Kind::IpcOp));
+        assert_eq!(ipc(&|_| {}).kind(), Ok(Kind::Generation));
+        let both = ipc(&|i| { i.ipc_stats = Some(true); i.ipc_release = Some(3); });
+        assert!(both.kind().unwrap_err().contains("two IPC ops"));
+        let mut with_prompt = ipc(&|i| i.ipc_sha = Some(1));
+        with_prompt.prompt = vec![5];
+        assert!(with_prompt.kind().unwrap_err().contains("shares its line"));
+        let mut ingest = ipc(&|i| { i.ipc_ingest = Some("ab".into()); i.ipc_prefix = Some("cd".into()); });
+        ingest.prompt = vec![5];
+        assert_eq!(ingest.kind(), Ok(Kind::IpcIngest));
+        assert!(ipc(&|i| i.ipc_ingest = Some("ab".into())).kind().unwrap_err().contains("come together"));
     }
 
     #[test]

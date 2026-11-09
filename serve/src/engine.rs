@@ -282,6 +282,7 @@ impl Engine {
         if !self.alive() {
             return Err("engine process has exited".into());
         }
+        req.kind().map_err(str::to_string)?;
         req.id = id;
         let (out, rx) = mpsc::unbounded_channel();
         self.queued.fetch_add(1, Ordering::SeqCst);
@@ -787,5 +788,16 @@ mod tests {
         assert!(std::fs::read_to_string(&log).unwrap_or_default().contains("stdin-eof"));
         assert_eq!(e.state().word(), "dead");
         assert!(e.state().reason().unwrap_or("").starts_with("stopped"), "{:?}", e.state());
+    }
+
+    /// A-M5: a malformed line is refused before it is queued.
+    #[test]
+    fn submit_req_refuses_a_line_with_two_ops() {
+        let (e, mut rx) = fake(true, 0);
+        let mut req = Request::default();
+        req.ipc.ipc_stats = Some(true);
+        req.ipc.ipc_release = Some(1);
+        assert!(e.submit_req(1, req).unwrap_err().starts_with("malformed request"));
+        assert!(rx.try_recv().is_err() && e.queue_depth() == 0);
     }
 }
