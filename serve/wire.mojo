@@ -144,6 +144,18 @@ def grammar_word(has_grammar: Bool, pending_think: Bool, stopped: Bool) -> Strin
     return "match"
 
 
+def slens_base_ok(base: List[List[Float32]], c: Int, k: Int) -> Bool:
+    # B-M15: k > 0 needs the base row stored by an earlier k == 0 request for the same context; slens_step
+    # raised "slens: no base for context" inside the decode loop and the engine died. A stored base is never empty.
+    if k == 0:
+        return True
+    return c >= 0 and c < len(base) and len(base[c]) > 0
+
+
+def slens_base_error(c: Int) -> String:
+    return "slens: no base for context " + String(c) + " (send slens_k 0 for it first)"
+
+
 def reset_request_knobs(
     mut imp_on: Bool, mut gain_l: List[Int], mut gain_n: List[Int], mut gain_k: List[Float32], mut steer_on: Bool,
     mut grammar: Optional[Matcher], mut pending_think: Bool, mut think_buf: List[UInt8], mut grammar_stop: Bool,

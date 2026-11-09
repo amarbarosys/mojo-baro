@@ -8,7 +8,7 @@ from max.gpu.host import DeviceContext
 from prefix import Checkpoint
 from serve_proto import is_cancel_line, idle_cancel_note
 from grammar.matcher import Matcher
-from wire import reset_request_knobs
+from wire import reset_request_knobs, slens_base_ok, slens_base_error
 from wire import grammar_word, tier_word, ready_words
 from wire import PATH_NONE, PATH_LAUNCH, PATH_MEGA, PATH_MEGA_WIN, PATH_SPEC, PATH_PAIR, PATH_SEQS, path_word, decide_path
 from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
@@ -213,6 +213,20 @@ def test_reset_request_knobs() raises:
     assert_equal(steer_on, True)
 
 
+def test_slens_base() raises:
+    # B-M15: k > 0 before any k == 0 for that context raised inside the decode loop; the engine died.
+    var base = List[List[Float32]]()
+    assert_equal(slens_base_ok(base, 2, 0), True)  # k == 0 stores the base
+    assert_equal(slens_base_ok(base, 2, 1), False)  # no base yet: refuse
+    base.append(List[Float32]())
+    base.append(List[Float32]())
+    base.append(List[Float32](length=4, fill=0.0))
+    assert_equal(slens_base_ok(base, 2, 1), True)
+    assert_equal(slens_base_ok(base, 1, 1), False)  # a hole below the stored context
+    assert_equal(slens_base_ok(base, -1, 1), False)
+    assert_equal(slens_base_error(2), String("slens: no base for context 2 (send slens_k 0 for it first)"))
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
@@ -225,4 +239,5 @@ def main() raises:
     test_grammar_words()
     test_ready_and_capture_words()
     test_reset_request_knobs()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words, ready and capture words, reset request knobs")
+    test_slens_base()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install, decide_path, grammar words, ready and capture words, reset request knobs, slens base")

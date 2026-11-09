@@ -39,7 +39,7 @@ from serve_proto import (
     parse_schema_field, parse_reasoning_field,
 )
 from grammar_rt import GrammarRuntime, compile_schema_matcher
-from wire import reset_request_knobs, tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+from wire import reset_request_knobs, slens_base_ok, slens_base_error, tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -2583,6 +2583,7 @@ def main() raises:
         var prefill_done = False
         var cancelled = False
         var stopped = False
+        var errored = False  # a request-level failure that ends the request with finish "error" (B-M15)
         var predicted = List[Int]()
         var force_tok_h = ctx.enqueue_create_host_buffer[DType.int32](1)
         var lg_h = ctx.enqueue_create_host_buffer[f32](VOCAB if margin else 1)
@@ -2704,6 +2705,10 @@ def main() raises:
                         el += ","
                     el += String(Float32(Float64(emb_h[ei]) * inv))
                 print(el + "]}")
+            if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt) and not slens_base_ok(slens_base, slens_c, slens_k):
+                print(err_line(req_id, slens_base_error(slens_c)))
+                errored = True
+                break
             if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt):
                 ctx.synchronize()
                 slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_dld, slens_nll, slens_c, slens_k, slens_flags, req_id, slens_tgt, slens_foil)
@@ -3104,7 +3109,9 @@ def main() raises:
             print("mtp: drafted", wst.n_drafted, " accepted", wst.n_accepted, " k", kcfg)
         if serve:
             var finish = String("length")
-            if cancelled:
+            if errored:
+                finish = String("error")
+            elif cancelled:
                 finish = String("cancelled")
             elif stopped:
                 finish = String("stop")
