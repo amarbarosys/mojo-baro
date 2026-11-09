@@ -198,6 +198,7 @@ mod tests {
             load_h2d_s: None,
             wall_s: None,
             finish: None,
+            ..Default::default()
         })))
         .unwrap();
         drop(tx);
@@ -240,6 +241,7 @@ mod tests {
             load_h2d_s: None,
             wall_s: None,
             finish: None,
+            ..Default::default()
         })))
         .unwrap();
         drop(tx);

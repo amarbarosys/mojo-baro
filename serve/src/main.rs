@@ -449,7 +449,10 @@ async fn health(State(app): State<Shared>) -> Json<Value> {
         "pool": app.engine.queue_depths(),
         "tokenizer": app.text.is_some(),
         "limits": {"tmax": app.engine.limits.tmax, "mrows": app.engine.limits.mrows,
-                   "kmax": app.engine.limits.kmax, "spec_k": app.engine.limits.spec_k},
+                   "kmax": app.engine.limits.kmax, "spec_k": app.engine.limits.spec_k,
+                   "seqs": app.engine.limits.seqs, "tier": app.engine.limits.tier},
+        // Requests that decode at once across the pool: engines x the sequences each reports (1 on an older engine).
+        "capacity": app.engine.pool_size() as u32 * app.engine.limits.seqs.unwrap_or(1),
         "pack": app.engine.limits.pack,
     }))
 }
@@ -798,11 +801,32 @@ impl Acc {
 }
 
 fn stats_json(s: &protocol::DoneStats) -> Value {
-    json!({"prefill_s": s.prefill_s, "decode_s": s.decode_s, "tok_s_gen": s.tok_s,
+    let mut v = json!({"prefill_s": s.prefill_s, "decode_s": s.decode_s, "tok_s_gen": s.tok_s,
            "drafted": s.drafted, "accepted": s.accepted,
            "cached": s.cached, "prefill_rows": s.prefill_rows, "restore_s": s.restore_s,
            "load_s": s.load_s, "load_read_s": s.load_read_s, "load_parse_s": s.load_parse_s,
-           "load_pin_s": s.load_pin_s, "load_host_s": s.load_host_s, "load_h2d_s": s.load_h2d_s, "wall_s": s.wall_s, "finish": s.finish})
+           "load_pin_s": s.load_pin_s, "load_host_s": s.load_host_s, "load_h2d_s": s.load_h2d_s, "wall_s": s.wall_s, "finish": s.finish});
+    // Wire seam words: present only when the engine sent them, so an older engine's timings keep their old keys.
+    let extra = [
+        ("fail", s.fail.map(Value::from)),
+        ("path", s.path.clone().map(Value::from)),
+        ("grammar", s.grammar.clone()),
+        ("gdraws", s.gdraws.map(Value::from)),
+        ("gaccepted", s.gaccepted.map(Value::from)),
+        ("grejected", s.grejected.map(Value::from)),
+        ("captured", s.captured.map(Value::from)),
+        ("load_tier", s.load_tier.clone().map(Value::from)),
+    ];
+    for (k, x) in extra {
+        if let Some(x) = x {
+            v[k] = x;
+        }
+    }
+    // The grammar let a token through that the matcher rejects: say so next to the numbers.
+    if s.grejected.is_some_and(|n| n > 0) {
+        v["warnings"] = json!(["grammar_rejected_tokens"]);
+    }
+    v
 }
 
 /// OpenAI `usage` plus the engine's prefix-checkpoint receipt (M1a):
@@ -2176,6 +2200,7 @@ mod sse_tests {
                 n, prefill_s: 0.0, decode_s: 0.0, tok_s: 0.0, drafted: None, accepted: None, cached: None, prefill_rows: None,
                 restore_s: None, load_s: None, load_read_s: None, load_parse_s: None, load_pin_s: None, load_host_s: None,
                 load_h2d_s: None, wall_s: None, finish: None,
+                ..Default::default()
             };
             tx.send(Event::Done(Box::new(stats))).unwrap();
         });
