@@ -809,6 +809,9 @@ struct WindowBufs(Copyable, Movable):
     var spl_d: DeviceBuffer[f32]
     # BARO_IMPLANTS (docs/format-implants.md in mojo-neuron): host-side rank-k side FFN per layer. imp_set[layer] = set index or -1.
     var imp_on: Bool
+    var imp_scale: Float32  # request implants_scale: multiplies every gate (the harness sweeps the scale in one process)
+    var imp_klim: Int  # request implants_k: only the first k rows of a set apply (-1 = all)
+    var imp_layer: Int  # request implants_layer: only that layer's set applies (-1 = every set)
     var imp_set: List[Int]
     var imp_k: List[Int]
     var imp_tau: List[Float32]
@@ -2042,9 +2045,9 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var nw = perf_counter_ns()
                     st.fc[5] += Int(nw - st.tq)
                     st.tq = nw
-                if b.imp_on and b.imp_set[layer] >= 0:
+                if b.imp_on and b.imp_set[layer] >= 0 and (b.imp_layer < 0 or b.imp_layer == layer):
                     var si = b.imp_set[layer]
-                    var kk = b.imp_k[si]
+                    var kk = b.imp_k[si] if b.imp_klim < 0 else min(b.imp_k[si], b.imp_klim)
                     for ir in range(m):
                         ctx.enqueue_copy(dst_buf=b.imp_xb, src_buf=DeviceBuffer[bf16](ctx, b.curb_d.unsafe_ptr().unsafe_offset(ir * H), H, owning=False))
                         ctx.synchronize()
@@ -2066,7 +2069,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                             var ca = dt / xn - b.imp_tau[si]
                             if ca > 0:
                                 fired = True
-                                var gw = b.imp_gate[si][i] * ca
+                                var gw = b.imp_gate[si][i] * ca * b.imp_scale
                                 for j in range(H):
                                     dl[j] += gw * vp[i * H + j]
                         if fired:

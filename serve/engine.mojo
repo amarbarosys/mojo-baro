@@ -2170,6 +2170,21 @@ def main() raises:
             var ival = 1
             if perr == "" and ikey >= 0 and imp_loaded and json_int(line_in.value(), ikey, ival):
                 bufs.imp_on = ival != 0
+            bufs.imp_scale = 1.0
+            bufs.imp_layer = -1
+            bufs.imp_klim = -1
+            var ikk = json_key(line_in.value(), "implants_k")
+            var ksel = -1
+            if perr == "" and imp_loaded and ikk >= 0 and json_int(line_in.value(), ikk, ksel):
+                bufs.imp_klim = ksel
+            var iks = json_key(line_in.value(), "implants_scale")
+            var ikl = json_key(line_in.value(), "implants_layer")
+            var fsc = 1.0
+            var lsel = -1
+            if perr == "" and imp_loaded and iks >= 0 and json_float(line_in.value(), iks, fsc):
+                bufs.imp_scale = Float32(fsc)
+            if perr == "" and imp_loaded and ikl >= 0 and json_int(line_in.value(), ikl, lsel):
+                bufs.imp_layer = lsel
             bufs.spl_layer = -1  # request fields splice_layer + (splice FILE | splice_zero:1), docs/prereg-splice.md
             bufs.spl_zero = False
             var spk = json_key(line_in.value(), "splice_layer")
