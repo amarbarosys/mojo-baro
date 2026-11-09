@@ -8,7 +8,7 @@ from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from attn import KVQ, KVT, KVPAGE, KVPAD
-from elementwise import amar_rmsnorm_cast, amar_rmsnorm_cast_steer, amar_tok_copy, amar_rmsnorm
+from elementwise import amar_rmsnorm_cast, amar_rmsnorm_cast_steer, amar_scale_one, amar_tok_copy, amar_rmsnorm
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
@@ -684,6 +684,9 @@ def main() raises:
     # BARO_STEER_SERVE=1: allocate the buffer so serve requests can carry "steer_file" (+ "steer_layer").
     var steer = steer_path != "" or getenv("BARO_STEER_SERVE", "0") == "1"
     var steer_now = steer_path != ""
+    var gain_l = List[Int]()  # per request: neuron gains L:N:k applied to the FFN activation before the down gemv
+    var gain_n = List[Int]()
+    var gain_k = List[Float32]()
     var slens_c = -1
     var slens_k = 0
     var slens_flags = 3
@@ -917,6 +920,26 @@ def main() raises:
                             steer_now = True
                         except e:
                             perr = String(e)
+            gain_l = List[Int]()
+            gain_n = List[Int]()
+            gain_k = List[Float32]()
+            var gk = json_key(line_in.value(), "gain")
+            var gs = String("")
+            if perr == "" and gk >= 0 and json_str(line_in.value(), gk, gs):
+                comptime if ADT != f32:
+                    perr = "gain needs f32 activations (build without BARO_ACT_BF16)"
+                if not steer:
+                    perr = "gain needs BARO_STEER_SERVE=1"
+                try:
+                    for u in gs.split(","):
+                        var q = u.split(":")
+                        if len(q) != 3 or Int(q[0]) < 0 or Int(q[0]) >= N_LAYERS or Int(q[1]) < 0 or Int(q[1]) >= FFN:
+                            raise Error("gain wants L:N:k with L < " + String(N_LAYERS) + ", N < " + String(FFN))
+                        gain_l.append(Int(q[0]))
+                        gain_n.append(Int(q[1]))
+                        gain_k.append(Float32(Float64(q[2])))
+                except e:
+                    perr = String(e)
             slens_c = -1
             slens_k = 0
             slens_flags = 3
@@ -1120,6 +1143,10 @@ def main() raises:
                 if not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
                     gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
+                comptime if ADT == f32:
+                    for gi in range(len(gain_l)):
+                        if gain_l[gi] == i:
+                            ctx.enqueue_function[amar_scale_one](fgb_d.unsafe_ptr(), Int32(gain_n[gi]), gain_k[gi], grid_dim=1, block_dim=1)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)

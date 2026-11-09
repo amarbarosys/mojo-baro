@@ -675,3 +675,9 @@ def amar_graft_mean[
     if i >= Int(n):
         return
     X[i] = (X[i] + V[i]) * 0.5
+
+
+def amar_scale_one(p: MutPointer[Scalar[f32], MutAnyOrigin], idx: Int32, k: Float32):
+    """p[idx] *= k: a neuron's gain applied to its FFN activation before the down projection."""
+    if global_idx.x == 0:
+        p[Int(idx)] = p[Int(idx)] * k
