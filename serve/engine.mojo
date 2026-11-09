@@ -1712,7 +1712,8 @@ def main() raises:
             if cap_fields.as_bytes()[ci] != UInt8(ord("x")) and cap_fields.as_bytes()[ci] != UInt8(ord("y")) and cap_fields.as_bytes()[ci] != UInt8(ord("r")):
                 raise Error("BARO_CAPTURE_FIELDS: letters x y r only")
     var steer_serve = getenv("BARO_STEER_SERVE", "0") == "1"
-    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not cap_on  # steering has no batched-prefill hook here
+    var imp_loaded = getenv("BARO_IMPLANTS", "") != ""
+    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not cap_on and not imp_loaded  # steering has no batched-prefill hook here
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -1737,7 +1738,7 @@ def main() raises:
     # llama-handoff.sh) and the engine raises if the two are combined, so an
     # unpinned identity gate fails loudly rather than measuring the wrong arm.
     # Still gated on MEGA_ALLOWED: the MoE profile has no draft head.
-    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == "" and getenv("BARO_STEER_SERVE", "0") != "1" and not cap_on
+    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == "" and getenv("BARO_STEER_SERVE", "0") != "1" and not cap_on and not imp_loaded
     print("BARO_SPEC:", spec_env)
     if not MEGA_ALLOWED and getenv("BARO_SPEC", "") == "1":
         print("BARO_SPEC=1 ignored: this profile has no draft head")
@@ -2153,6 +2154,11 @@ def main() raises:
                         capture_meta(cap_req, getenv("BARO_CAPTURE_MODEL", pack.packdir), cap_fields, bufs)
                     except e:
                         perr = String(e)
+            bufs.imp_on = imp_loaded  # request field "implants": 0 switches the loaded set off for this request
+            var ikey = json_key(line_in.value(), "implants")
+            var ival = 1
+            if perr == "" and ikey >= 0 and imp_loaded and json_int(line_in.value(), ikey, ival):
+                bufs.imp_on = ival != 0
             bufs.gain_l = List[Int]()
             bufs.gain_n = List[Int]()
             bufs.gain_k = List[Float32]()
@@ -2486,7 +2492,7 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0
+        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on
         if want_extra or want_grammar or has_img:
             mega_req = False
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
@@ -2494,7 +2500,7 @@ def main() raises:
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and sample.temperature <= 0 and not want_extra and not want_grammar
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:

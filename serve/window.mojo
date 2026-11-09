@@ -8,7 +8,7 @@ live in serve/engine.mojo, which is not embedded: a candidate cannot reach
 t0, t_prefill_end or dt from here (exchange/scorer-integrity-report.md, P-A).
 """
 from std.collections import Dict
-from std.math import ceildiv, log
+from std.math import ceildiv, log, sqrt
 from std.time import perf_counter_ns
 
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
@@ -803,6 +803,17 @@ struct WindowBufs(Copyable, Movable):
     var gain_l: List[Int]
     var gain_n: List[Int]
     var gain_k: List[Float32]
+    # BARO_IMPLANTS (docs/format-implants.md in mojo-neuron): host-side rank-k side FFN per layer. imp_set[layer] = set index or -1.
+    var imp_on: Bool
+    var imp_set: List[Int]
+    var imp_k: List[Int]
+    var imp_tau: List[Float32]
+    var imp_keys: List[List[Float32]]
+    var imp_gate: List[List[Float32]]
+    var imp_vals: List[List[Float32]]
+    var imp_d: DeviceBuffer[f32]
+    var imp_h: HostBuffer[f32]
+    var imp_xb: HostBuffer[bf16]
 
 
 @fieldwise_init
@@ -2016,6 +2027,40 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var nw = perf_counter_ns()
                     st.fc[5] += Int(nw - st.tq)
                     st.tq = nw
+                if b.imp_on and b.imp_set[layer] >= 0:
+                    var si = b.imp_set[layer]
+                    var kk = b.imp_k[si]
+                    for ir in range(m):
+                        ctx.enqueue_copy(dst_buf=b.imp_xb, src_buf=DeviceBuffer[bf16](ctx, b.curb_d.unsafe_ptr().unsafe_offset(ir * H), H, owning=False))
+                        ctx.synchronize()
+                        var hp = b.imp_h.unsafe_ptr()
+                        var kp = b.imp_keys[si].unsafe_ptr()
+                        var vp = b.imp_vals[si].unsafe_ptr()
+                        var xn: Float32 = 0
+                        for j in range(H):
+                            var xv = b.imp_xb[j].cast[f32]()
+                            hp[j] = xv
+                            xn += xv * xv
+                        xn = sqrt(xn)
+                        var fired = False
+                        var dl = List[Float32](length=H, fill=0)
+                        for i in range(kk):
+                            var dt: Float32 = 0
+                            for j in range(H):
+                                dt += hp[j] * kp[i * H + j]
+                            var ca = dt / xn - b.imp_tau[si]
+                            if ca > 0:
+                                fired = True
+                                var gw = b.imp_gate[si][i] * ca
+                                for j in range(H):
+                                    dl[j] += gw * vp[i * H + j]
+                        if fired:
+                            for j in range(H):
+                                b.imp_h[j] = dl[j]
+                            ctx.enqueue_copy(dst_buf=b.imp_d, src_buf=b.imp_h)
+                            ctx.synchronize()
+                            ctx.enqueue_function[amar_rows_add_vec](Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.x_d.unsafe_ptr()) + ir * H * 4),
+                                Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.imp_d.unsafe_ptr())), Int32(H), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
                 if b.steer_on:
                     ctx.enqueue_function[amar_rows_add_vec](Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.x_d.unsafe_ptr())),
                         Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(b.sv_d.unsafe_ptr()) + layer * H * 4), Int32(m * H), Int32(H), grid_dim=ceildiv(m * H, 256), block_dim=256)
