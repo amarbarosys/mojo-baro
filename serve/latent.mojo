@@ -142,8 +142,7 @@ def ingest_checkpoint_latent(
     # its payload exactly but is NOT reachable by Chain.lookup, whose bytes_eq
     # never matches an empty hash. Carrying the full sha needs a wire change.
     ckpt.hash = List[UInt8]()
-    ckpt.valid = True
-    ckpt.pending = False
+    ckpt.set_valid()
 
 
 def mint_chain_slot(

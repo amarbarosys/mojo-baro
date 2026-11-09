@@ -497,14 +497,7 @@ def load_state(
                 if not chain.items[i].valid:
                     idx = i
                     break
-            chain.gen += 1
-            chain.items[idx].pos = pos
-            chain.items[idx].hash = prefix_hash(chain.salt, tokens, pos)
-            chain.items[idx].gen = chain.gen
-            chain.items[idx].valid = True
-            chain.items[idx].pending = False
-            chain.items[idx].pinned = True
-            chain.items[idx].boundary = True
+            chain.install(idx, pos, prefix_hash(chain.salt, tokens, pos), True, True)
             var coff = 72 + 4 * pos
             if t16:
                 var h16 = data.unsafe_offset(coff).unsafe_bitcast[Float16]()
@@ -2004,8 +1997,8 @@ def main() raises:
                 var tokens = latent_tokens_table[cid]
                 
                 ingest_checkpoint_latent(header, fd, chain.items[0])
-                chain.items[0].valid = True
                 chain.items[0].pos = tokens
+                chain.mark_valid(0)
                 print("{\"latent_id\": \"" + cid + "\"}")
                 continue
             if json_key(line_in.value(), "ipc_export") >= 0 or json_key(line_in.value(), "ipc_release") >= 0 or json_key(line_in.value(), "ipc_sha") >= 0 or json_key(line_in.value(), "ipc_stats") >= 0:

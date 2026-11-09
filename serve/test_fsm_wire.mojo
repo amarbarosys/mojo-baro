@@ -4,6 +4,8 @@ No accelerator, no pack. One test per row id; each reproduced its symptom on the
 Build: ./.venv/bin/mojo build serve/test_fsm_wire.mojo -I . -I serve -o .work/test_fsm_wire
 """
 from std.testing import assert_equal
+from max.gpu.host import DeviceContext
+from prefix import Checkpoint
 from serve_proto import is_cancel_line, idle_cancel_note
 from wire import SeqTag, SEQ_PREFILL, SEQ_DECODE, SEQ_DONE, FIN_LENGTH, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word
 from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
@@ -80,6 +82,26 @@ def test_seq_tag() raises:
     assert_equal(finish_word(s.reason), String("stop"))
 
 
+def test_checkpoint_install() raises:
+    # B-M4: four files wrote valid/pending by hand; (valid, pending) = (True, True) must not exist.
+    var ctx = DeviceContext()
+    var c = Checkpoint(pos=0, hash=List[UInt8](), gen=0, valid=False, pending=True, pinned=False, boundary=False, conv_h=ctx.enqueue_create_host_buffer[DType.float32](1), ssm_h=ctx.enqueue_create_host_buffer[DType.float32](1), kv_h=ctx.enqueue_create_host_buffer[DType.float32](0), pages=List[Int32](), hits=0)
+    c.set_valid()  # pending -> valid clears pending (commit path)
+    assert_equal(c.valid, True)
+    assert_equal(c.pending, False)
+    var h = List[UInt8]()
+    h.append(7)
+    c.valid = False
+    c.pending = True  # a stale pending flag at install time
+    c.install(40, h^, 9, True, True)
+    assert_equal(c.pos, 40)
+    assert_equal(c.gen, 9)
+    assert_equal(len(c.hash), 1)
+    assert_equal(c.valid, True)
+    assert_equal(c.pending, False)  # install never leaves (True, True)
+    assert_equal(c.pinned and c.boundary, True)
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
@@ -87,4 +109,5 @@ def main() raises:
     test_latent_guards()
     test_cancel_line()
     test_seq_tag()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag")
+    test_checkpoint_install()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line, seq tag, checkpoint install")
