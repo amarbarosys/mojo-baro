@@ -1,0 +1,19 @@
+class                 cycles  share     issues   per wave
+vmem load            1508525   2.0%     100016      25004
+vmem store            123119   0.2%       8856       2214
+smem                    4246   0.0%        308         77
+lds                  3513259   4.7%     310866      77716
+waitcnt vmcnt       42832589  57.7%      94680      23670
+waitcnt lgkmcnt      1642403   2.2%     232178      58044
+waitcnt expcnt             0   0.0%          0          0
+waitcnt vscnt         113749   0.2%       2304        576
+waitcnt depctr         90055   0.1%       4604       1151
+waitcnt mixed          44475   0.1%        724        181
+valu                14493573  19.5%    6621466    1655366
+salu                 1409251   1.9%     193582      48395
+branch                379371   0.5%      76122      19030
+other                   4612   0.0%       4228       1057
+spill                  69417   0.1%       7780       1945
+barrier              8003778  10.8%       2676        669
+
+74232422 cycles in 16 classes (the table total is 74232422); 4 waves

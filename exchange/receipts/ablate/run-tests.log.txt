@@ -28,8 +28,8 @@ pairs_group m 777 MR 8 groups 890 of 1033 differing entries 0
 pairs_group m 1024 MR 8 groups 1137 of 1280 differing entries 0
 pairs_group m 5 MR 32 groups 35 of 257 differing entries 0
 pairs_group m 1024 MR 32 groups 399 of 512 differing entries 0
-gate_up ms: rows 18.101426  wmma 1.617487
-down ms: rows 6.99045  wmma 0.658193
+gate_up ms: rows 17.493913  wmma 1.607517
+down ms: rows 6.783548  wmma 0.655392
 gate_up swiglu wmma vs rows elements 4194304 equal 4167985 nonzero ref 2470637 max|ref| 3260416.0 max|diff| 8192.0 rel 0.002512562814070352 bar 0.02 PASS
 down wmma vs rows elements 16777216 nonzero ref 16775167 max|ref| 9063913472.0 max|diff| 8192.0 rel 9.038038619087117e-07 bar 0.001 PASS
 PASS test_moe_wmma
@@ -91,6 +91,11 @@ q6k act float32 k 1536 split 24 bytes 30240 mismatches 0
 q4k/q6k act float32 k 1280 split 16 bytes 19920 mismatches 0
 q6k-odd act float32 k 768 split 24 bytes 15120 mismatches 0
 PASS test_gemv_kq
+q4k k 1536 m 1.. 8 mismatches 0
+q6k k 1536 m 1.. 8 mismatches 0
+q4k-odd k 768 m 1.. 8 mismatches 0
+q6k-odd k 1280 m 1.. 8 mismatches 0
+PASS test_gemv_kq_rows
 K 5120  MR 3  UNROLL 2  m 1 :  64 words, mismatches 0
 K 5120  MR 3  UNROLL 4  m 1 :  64 words, mismatches 0
 K 5120  MR 4  UNROLL 2  m 1 :  64 words, mismatches 0
@@ -128,40 +133,40 @@ K 17408  MR 2  UNROLL 2  m 2 :  128 words, mismatches 0
 K 17408  MR 1  UNROLL 2  m 1 :  64 words, mismatches 0
 K 17408  MR 1  UNROLL 4  m 1 :  64 words, mismatches 0
 PASS test_turbo_rows: every word equals amar_matmul_skinny_q4rowb
-doorbell max-host-buffer round trip us: 1884.4685126
-doorbell hipHostMalloc-coherent round trip us: 2.0673635999999997
-sync+copy us: 25.3881303  max-buffer ratio: 0.013472302736951552  coherent ratio: 12.280437896846014  N: 10000
+doorbell max-host-buffer round trip us: 1387.8940584000002
+doorbell hipHostMalloc-coherent round trip us: 2.1050297
+sync+copy us: 25.266884700000002  max-buffer ratio: 0.018205196965197987  coherent ratio: 12.003101286409406  N: 10000
 PASS doorbell
 SKIP test_kq_prefill_gemm (no kq pack at /home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq)
-hip stream 94323285070080
-graph nodes 1000 value 6001 want 6001 | us/launch plain 5.123881 graph 3.6277470000000003
+hip stream 94421859963136
+graph nodes 1000 value 6001 want 6001 | us/launch plain 5.081301000000001 graph 3.5079184000000003
 PASS graph-capture
 parity max |cpu - ref| / max|ref| = 0.011503725
-n 1 us/call 52.33252083333333 us/expert 52.33252083333333 GB/s 26.415696740514683
-n 4 us/call 105.98835416666667 us/expert 26.497088541666667 GB/s 52.17176965786925
-n 10 us/call 193.74935416666665 us/expert 19.374935416666666 GB/s 71.34991525240568
+n 1 us/call 54.412083333333335 us/expert 54.412083333333335 GB/s 25.406121495684935
+n 4 us/call 111.65964583333333 us/expert 27.914911458333332 GB/s 49.52191956845048
+n 10 us/call 244.9770625 us/expert 24.49770625 GB/s 56.42977288945164
 PASS test_q4x_cpu
-ruler copy GB/s 866.8827860593691 read GB/s 652.6496556050192 peak 960.0
-48 MB read us: warm 35.7 after read-sweep flush 90.11 after D2D copy 119.401
+ruler copy GB/s 865.6932322631308 read GB/s 648.9403073114598 peak 960.0
+48 MB read us: warm 35.39 after read-sweep flush 90.761 after D2D copy 119.401
 PASS 3/3
 p = 2^61-1 = 2305843009213693951  r source /dev/urandom  operand int8  C int32
 gemm_i8 vs host 17 33 65 mismatches 0
 gemm_i8 vs host 128 128 128 mismatches 0
 gemm_i8 vs host 1 1 1 mismatches 0
 gemm_i8 vs host 3 200 1 mismatches 0
-shape 4096 4096 4096 r0 1359546588555472667 ref-vs-gpu mismatches 0 verdict True
-shape 1 1 1 r0 1933955082443809665 ref-vs-gpu mismatches 0 verdict True
-shape 17 4095 33 r0 69670478322067091 ref-vs-gpu mismatches 0 verdict True
+shape 4096 4096 4096 r0 1499681307965270222 ref-vs-gpu mismatches 0 verdict True
+shape 1 1 1 r0 160846016056201167 ref-vs-gpu mismatches 0 verdict True
+shape 17 4095 33 r0 1954208466968522590 ref-vs-gpu mismatches 0 verdict True
 correct C: PASS 1000 / 1000
 one entry corrupted: FAIL 1000 / 1000
 row corrupted: FAIL 100 / 100  column: FAIL 100 / 100  INT32_MIN wrap: FAIL 100 / 100
-4096^3: D2D copy GB/s 867.4977127779043  read-only GB/s 658.2817681996753  floor(A+B+C bytes at the best of the two) ms 0.11603868750000002  bytes 100663296.0
-4096^3: gemm_i8 ms 2.27661  check cold ms 0.16322  check warm (right after the GEMM) ms 0.089671  kernels-only cold ms 0.165821  one-shot freivalds_check (alloc+draw+check) ms 0.191201
-ratios: cold/floor 1.4065998462797158  warm/floor 0.7727681339036172  cold/gemm 0.07169431742810584  warm/gemm 0.03938794962685748  C stream GB/s (cold, kernels) 404.7066656213628
+4096^3: D2D copy GB/s 868.6346084460646  read-only GB/s 653.8562583121824  floor(A+B+C bytes at the best of the two) ms 0.11588681249999999  bytes 100663296.0
+4096^3: gemm_i8 ms 2.19757  check cold ms 0.162661  check warm (right after the GEMM) ms 0.0897  kernels-only cold ms 0.165721  one-shot freivalds_check (alloc+draw+check) ms 0.192061
+ratios: cold/floor 1.4036195878629418  warm/floor 0.7740311262767712  cold/gemm 0.07401857506245535  warm/gemm 0.04081781240188026  C stream GB/s (cold, kernels) 404.95087526626077
 speed rows not judged (--no-speed); frozen bars: bench/freivalds-gate.sh
 PASS 7 / 7
 loading pack: 6639194112 bytes  tier tensors: 0  device bytes: 6639194112
-pack loaded in 0.494825852 s
+pack loaded in 0.499449909 s
 TUNE rows 0 (no tune.txt)
 test_prefix: pack /home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack  q4 True  tokens bench/prefill-prompts/p8192.tokens  A 1088  B 64  tmax 2048
 checkpoints: cap 8, bytes 52.690944 MB each, period 1024
@@ -229,7 +234,7 @@ checkpoints: cap 8, bytes 52.690944 MB each, period 1024
   PASS head partial max (hmax) (288 words)
   PASS head partial idx (hidx) (288 words)
   PASS next token 691
-arm megakernel done in 2.916249671 s
+arm megakernel done in 2.905938708 s
 == cold_s vs cold_u (chunk split at 1087, no checkpoint) (window path)
   PASS conv slot (589824 words)
   PASS delta slot (12582912 words)
@@ -288,7 +293,7 @@ arm megakernel done in 2.916249671 s
   KV at positions: 0=ok 1=ok 1023=ok 1024=ok 1025=ok 1087=ok 1088=ok 1151=ok
   PASS next-token logits (248320 words)
   PASS next token 691
-arm window done in 2.944083726 s
+arm window done in 2.935089409 s
 == M1b retention: pinned never evicted, periodic evicted before role-boundary
   PASS periodic-grid checkpoint (30) evicted first; pinned (10) and role-boundary (20) kept
   PASS second periodic-grid checkpoint (40) evicted before the role-boundary one (20)
@@ -366,13 +371,13 @@ PASS: spark attention parity at HD 64/128/256
 PASS: latent mint/ingest round trip, conv 589824 ssm 12582912 floats exact
 PASS
 SEMANTIC_LOADER_PASS
-166 kernels, 71 in registry, 0 orphans
-commit=006fbb7 dirty='' engine=/home/mario/Projects/mojo/mojo-baro-lanes/ablate/.work/preflight/engine-dense sha=18adadbed60b36f6 pack=/home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack port=8300 job=mw990de6qjag
+167 kernels, 71 in registry, 0 orphans
+commit=5584029 dirty='' engine=/home/mario/Projects/mojo/mojo-baro-lanes/ablate/.work/preflight/engine-dense sha=0a6899d46c53eb8d pack=/home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack port=8300 job=mw99bsq4fb2i
 PASS checkpoint-api: 4 s, log /home/mario/Projects/mojo/mojo-baro-lanes/ablate/.work/run-tests-state-gates/checkpoint-api.log
 PASS ckpt-share: 6 s, log /home/mario/Projects/mojo/mojo-baro-lanes/ablate/.work/run-tests-state-gates/ckpt-share.log
 PASS ckpt-s4: 11 s, log /home/mario/Projects/mojo/mojo-baro-lanes/ablate/.work/run-tests-state-gates/ckpt-s4.log
 PASS state-gates: checkpoint-api, ckpt-share, ckpt-s4
-PASS create 8k checkpoint 200 (got 200 {'checkpoint': {'bytes': 581205316, 'created': 1794228037, 'expires_at': 1794228937, 'id': 'lat:state@pos7999:0ea1877791c22a14', 'identity': {'pack': '715d4c347)
+PASS create 8k checkpoint 200 (got 200 {'created': True, 'checkpoint': {'id': 'lat:state@pos7999:0ea1877791c22a14', 'object': 'checkpoint', 'pos': 7999, 'bytes': 581205316, 'created': 1794228565, 'tt)
 PASS fork reference for suffix 0 200
 PASS fork reference for suffix 1 200
 PASS fork reference for suffix 2 200
@@ -380,20 +385,20 @@ PASS fork reference for suffix 3 200
 PASS fork reference for suffix 4 200
 PASS fresh15: 20/20 turns ok (cached_tokens 7999, ttft present); first bad: []
 PASS fresh15: ids == fork reference for the same suffix
-INFO fresh15: median ttft_s 0.0665, max 0.0672, tiers ['hot']
+INFO fresh15: median ttft_s 0.0667, max 0.0709, tiers ['hot']
 PASS fresh15: every turn hit the hot tier
 PASS fresh8: 20/20 turns ok (cached_tokens 7999, ttft present); first bad: []
 PASS fresh8: ids == fork reference for the same suffix
-INFO fresh8: median ttft_s 0.0399, max 0.0414, tiers ['hot']
-PASS fresh8 (hot prefix): median ttft_s 0.0399 < 0.060 (QS bar)
+INFO fresh8: median ttft_s 0.0410, max 0.0416, tiers ['hot']
+PASS fresh8 (hot prefix): median ttft_s 0.0410 < 0.060 (QS bar)
 PASS fresh8: every turn hit the hot tier
 PASS repeat: 20/20 turns ok (cached_tokens 7999, ttft present); first bad: []
 PASS repeat: ids == fork reference for the same suffix
-INFO repeat: median ttft_s 0.0105, max 0.0654, tiers ['hot']
-PASS repeat: median ttft_s 0.0105 < 0.035
+INFO repeat: median ttft_s 0.0107, max 0.0669, tiers ['hot']
+PASS repeat: median ttft_s 0.0107 < 0.035
 PASS file: 5/5 turns ok (cached_tokens 7999, ttft present); first bad: []
 PASS file: ids == fork reference for the same suffix
-INFO file: median ttft_s 0.1305, max 0.1339, tiers ['file']
+INFO file: median ttft_s 0.1443, max 0.1494, tiers ['file']
 PASS metrics: scrape parses
 PASS metrics: baro_turns_total 65 == turns made 65
 PASS metrics: forks total 70 == turns + reference forks 70
@@ -401,7 +406,7 @@ INFO chat section skipped: TOKENIZER not set
 PASS file pull 200 (581205316 bytes)
 PASS X-Baro-Meta carries no token ids (curl 100 KB header cap)
 PASS pulled file sha256 == X-Baro-Sha256
-PASS import on server B 200 created (got 200 {'checkpoint': {'bytes': 581205316, 'created': 1794228060, 'expires_at': 1794228960, 'id': 'lat:state@pos7999:0ea1877791)
+PASS import on server B 200 created (got 200 {'created': True, 'checkpoint': {'id': 'lat:state@pos7999:0ea1877791c22a14', 'object': 'checkpoint', 'pos': 7999, 'bytes)
 PASS server B fork suffix 0: ids == server A's, cached 7999
 PASS server B fork suffix 1: ids == server A's, cached 7999
 PASS server B fork suffix 2: ids == server A's, cached 7999
