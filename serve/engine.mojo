@@ -1431,7 +1431,8 @@ def main() raises:
     # prompt rows through the m=1 path. A tier without the pinned store
     # cannot stage a layer per chunk, and an expert trace wants every prompt
     # row's ids, so both fall back to replay.
-    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == ""  # steering has no batched-prefill hook here
+    var steer_serve = getenv("BARO_STEER_SERVE", "0") == "1"
+    var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve  # steering has no batched-prefill hook here
     if IS_MOE and pf_on and getenv("BARO_TIER", "") != "" and getenv("BARO_TIER_PINNED", "1") != "1":
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
@@ -1456,7 +1457,7 @@ def main() raises:
     # llama-handoff.sh) and the engine raises if the two are combined, so an
     # unpinned identity gate fails loudly rather than measuring the wrong arm.
     # Still gated on MEGA_ALLOWED: the MoE profile has no draft head.
-    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == ""
+    var spec_env = ((MEGA_ALLOWED and getenv("BARO_SPEC", "1") == "1") or (IS_MOE and getenv("BARO_NGRAM", "0") == "1")) and getenv("BARO_STEER", "") == "" and getenv("BARO_STEER_SERVE", "0") != "1"
     print("BARO_SPEC:", spec_env)
     if not MEGA_ALLOWED and getenv("BARO_SPEC", "") == "1":
         print("BARO_SPEC=1 ignored: this profile has no draft head")
@@ -1495,6 +1496,7 @@ def main() raises:
                 force_env.append(fval)
         print("BARO_FORCE:", force_path, " (", len(force_env), "ids )")
     var bufs = alloc_bufs(ctx, pack, tmax)
+    var steer_boot = bufs.steer_on  # BARO_STEER from the environment: every request is steered unless it says otherwise
     print_vram_log("after_alloc_bufs")
     gtt_base = gtt_check("after_alloc_bufs", gtt_base)
     print("BARO_MOE_DOT:", bufs.moe_dot)
@@ -1818,6 +1820,36 @@ def main() raises:
                 perr = "n must be >= 1"
             if perr == "" and len(prompt) + req_n > tmax:
                 perr = "prompt+n exceeds TMAX " + String(tmax)
+            # per-request steering (BARO_STEER_SERVE=1): steer_file (f32[N_LAYERS * H], or f32[H] with steer_layer) or
+            # steer_bank + steer_layer + steer_row + steer_scale; a request without them runs unsteered.
+            bufs.steer_on = steer_boot
+            if perr == "" and steer_serve:
+                var sfp = String("")
+                var sbk = String("")
+                var line = line_in.value()
+                var ki = json_key(line, "steer_bank")
+                var kf = json_key(line, "steer_file")
+                var kl = json_key(line, "steer_layer")
+                var sl = -1
+                if kl >= 0 and not json_int(line, kl, sl):
+                    perr = "steer_layer must be an integer"
+                try:
+                    if perr == "" and ki >= 0 and json_str(line, ki, sbk):
+                        var sr = -1
+                        var ks = json_key(line, "steer_row")
+                        var kc = json_key(line, "steer_scale")
+                        var sc: Float64 = 1.0
+                        if kl < 0 or ks < 0 or not json_int(line, ks, sr):
+                            raise Error("steer_bank needs integer steer_layer and steer_row")
+                        if kc >= 0 and not json_float(line, kc, sc):
+                            raise Error("steer_scale must be a number")
+                        load_steer_row(ctx, bufs.sv_d, sbk, sl, sr, Float32(sc))
+                        bufs.steer_on = True
+                    elif perr == "" and kf >= 0 and json_str(line, kf, sfp):
+                        load_steer_vec(ctx, bufs.sv_d, sfp, sl)
+                        bufs.steer_on = True
+                except e:
+                    perr = String(e)
             # C3 fix round (bench/chat-protocol.md, exchange/lane-WIRING-report.md
             # C3 section): serve/sample_ref.mojo's ceil'd top-p mass target was
             # the root cause of the M5 gate-2 finding above; fixed in 054bd22
@@ -1956,7 +1988,7 @@ def main() raises:
                 if load_err != "":
                     print(err_line(req_id, load_err))
                     continue
-            ckpt_idx = -1 if has_img else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))
+            ckpt_idx = -1 if (has_img or bufs.steer_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
             cached = chain.pos_of(ckpt_idx)
             chain.touch(ckpt_idx)
             if chain.npages > 0:
@@ -2004,7 +2036,7 @@ def main() raises:
                     prompt.append(val)
             print("prompt tokens:", len(prompt))
             if chain.cap > 0:
-                ckpt_idx = -1 if has_img else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))
+                ckpt_idx = -1 if (has_img or bufs.steer_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
                 cached = chain.pos_of(ckpt_idx)
                 if ckpt_idx >= 0:
                     var t_rs = perf_counter_ns()
@@ -2281,7 +2313,7 @@ def main() raises:
                     force_tok_h[0] = Int32(force[fi])
                     ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, toks_d.unsafe_ptr().unsafe_offset(wst.pos), 1, owning=False), src_buf=force_tok_h)
                     ctx.synchronize()
-            if ckpt_cap > 0 and not has_img and wst.pos > cached and wst.pos < len(prompt):
+            if ckpt_cap > 0 and not has_img and not bufs.steer_on and wst.pos > cached and wst.pos < len(prompt):
                 if wst.pos == len(prompt) - 1 or wst.pos % CKPT_PERIOD == 0:
                     chain.save(ctx, bufs.convstate_d, bufs.sstate_d, wst.ring, wst.pos, prompt, False, False)
                 else:
