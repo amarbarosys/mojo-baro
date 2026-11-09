@@ -208,6 +208,7 @@ def main() raises:
         "serve/engine.mojo",
         "serve/spark.mojo",
         "serve/q4x.mojo",
+        "serve/window.mojo",
         "kernels/amarbaro.mojo",
     ]
     users += glob("bench", "", False)
