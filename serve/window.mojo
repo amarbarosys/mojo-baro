@@ -1215,8 +1215,13 @@ def moe_ffn(ctx: DeviceContext, mut b: WindowBufs, Xm: TileTensor[f32, type_of(x
     if trace_slot >= 0 and trace_slot < TRACE_TOK:
         # Device to device, no sync: the ids are read out once per request.
         ctx.enqueue_copy(
-            dst_buf=DeviceBuffer[DType.int32](ctx, b.etrace_d.unsafe_ptr().unsafe_offset((trace_slot * N_LAYERS + layer) * TOPK), TOPK, owning=False),
+            dst_buf=DeviceBuffer[DType.int32](ctx, b.etrace_d.unsafe_ptr().unsafe_offset((trace_slot * N_LAYERS + layer) * 2 * TOPK), TOPK, owning=False),
             src_buf=DeviceBuffer[DType.int32](ctx, b.hidx_d.unsafe_ptr(), TOPK, owning=False),
+        )
+        # A5: the routing weights of the same top-k (f32 bits) sit right after the ids
+        ctx.enqueue_copy(
+            dst_buf=DeviceBuffer[DType.int32](ctx, b.etrace_d.unsafe_ptr().unsafe_offset((trace_slot * N_LAYERS + layer) * 2 * TOPK + TOPK), TOPK, owning=False),
+            src_buf=DeviceBuffer[DType.int32](ctx, b.hmax_d.unsafe_ptr().bitcast[Int32](), TOPK, owning=False),
         )
     var routed = row_f32(ctx, b.p_qf_d, 0, H, moe_vec_layout)
     var routed_h_flat = TileTensor[bf16, type_of(moe_expert_flat_layout), MutAnyOrigin](b.fgb_d, moe_expert_flat_layout)

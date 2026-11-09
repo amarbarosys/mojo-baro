@@ -586,8 +586,8 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
         ExpertTier(ctx, pack.packdir, Int(tier_cap), N_LAYERS) if tier_cap != ""
         else ExpertTier(ctx)
     )
-    var etrace_d = ctx.enqueue_create_buffer[DType.int32](TRACE_TOK * N_LAYERS * TOPK_TRACE)
-    var etrace_h = ctx.enqueue_create_host_buffer[DType.int32](TRACE_TOK * N_LAYERS * TOPK_TRACE)
+    var etrace_d = ctx.enqueue_create_buffer[DType.int32](TRACE_TOK * N_LAYERS * 2 * TOPK_TRACE)
+    var etrace_h = ctx.enqueue_create_host_buffer[DType.int32](TRACE_TOK * N_LAYERS * 2 * TOPK_TRACE)
     var zidx_d = ctx.enqueue_create_buffer[DType.int32](1)
     var dids_d = ctx.enqueue_create_buffer[DType.int32](KMAX + 1)
     # R4 (bench/moe-persist-protocol.md): the MoE FFN's shared-expert index and

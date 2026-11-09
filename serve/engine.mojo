@@ -3002,11 +3002,11 @@ def main() raises:
         if expert_trace:
             ctx.enqueue_copy(dst_buf=bufs.etrace_h, src_buf=bufs.etrace_d)
             ctx.synchronize()
-            var tl = String("# trace n_gen=") + String(n_gen) + " layers=" + String(N_LAYERS) + " topk=" + String(TOPK_TRACE) + " prompt_tokens=" + String(len(prompt)) + "\n"
+            var tl = String("# trace n_gen=") + String(n_gen) + " layers=" + String(N_LAYERS) + " topk=" + String(TOPK_TRACE) + " gates=1 prompt_tokens=" + String(len(prompt)) + "\n"
             var rows = min(n_gen, TRACE_TOK)
             for tk in range(rows):
                 for ly in range(N_LAYERS):
-                    var base = (tk * N_LAYERS + ly) * TOPK_TRACE
+                    var base = (tk * N_LAYERS + ly) * 2 * TOPK_TRACE
                     var any_set = False
                     for e in range(TOPK_TRACE):
                         if bufs.etrace_h[base + e] >= 0:
@@ -3016,6 +3016,8 @@ def main() raises:
                     tl += String(tk) + " " + String(ly)
                     for e in range(TOPK_TRACE):
                         tl += " " + String(bufs.etrace_h[base + e])
+                    for e in range(TOPK_TRACE):  # routing weights of the same top-k, f32 stored as int32 bits
+                        tl += " " + String(bitcast[DType.float32](bufs.etrace_h[base + TOPK_TRACE + e]))
                     tl += "\n"
             with open(expert_trace_path, "a") as tf:
                 tf.write(tl)
