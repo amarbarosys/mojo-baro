@@ -34,7 +34,7 @@ from prefix import _hex_to_bytes
 from latentos.ipc import connect_unix_socket
 from state import amar_kv4_unpack, amar_kv6_decode, KV4_TAIL, KV5_TAIL, KV4_PACKED, KV4_ROWS, KV6_TAB, KV6_STREAMS
 from serve_proto import (
-    read_line, cancel_pending, json_key, json_int, json_float, json_str,
+    read_line, cancel_pending, is_cancel_line, idle_cancel_note, json_key, json_int, json_float, json_str,
     SampleParams, default_sample_params, parse_request,
     parse_schema_field, parse_reasoning_field,
 )
@@ -1337,9 +1337,9 @@ def serve_pair(
         var keep = List[String]()
         for li in range(len(pending)):
             var line = pending[li].copy()
-            var ck = json_key(line, "cancel")
-            var cid = 0
-            if ck >= 0 and json_int(line, ck, cid):
+            var cancel = is_cancel_line(line)
+            var cid = cancel[1]
+            if cancel[0]:
                 for ai in range(len(active)):
                     if active[ai].id == cid:
                         active[ai].cancelled = True
@@ -1457,9 +1457,9 @@ def serve_seqs(
         var blocked = False
         for li in range(len(pending)):
             var line = pending[li].copy()
-            var ck = json_key(line, "cancel")
-            var cid = 0
-            if ck >= 0 and json_int(line, ck, cid):
+            var cancel = is_cancel_line(line)
+            var cid = cancel[1]
+            if cancel[0]:
                 for ai in range(len(active)):
                     if active[ai].id == cid:
                         active[ai].cancelled = True
@@ -1981,6 +1981,10 @@ def main() raises:
             if not line_in:
                 break
 
+            var idle_cancel = is_cancel_line(line_in.value())
+            if idle_cancel[0]:
+                print(idle_cancel_note(idle_cancel[1]))
+                continue
             if json_key(line_in.value(), "latent_fork") >= 0:
                 if chain.count_valid() < 1:
                     print(err_line(line_id(line_in.value()), latent_fork_error()))

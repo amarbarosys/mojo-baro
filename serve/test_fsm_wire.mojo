@@ -4,6 +4,7 @@ No accelerator, no pack. One test per row id; each reproduced its symptom on the
 Build: ./.venv/bin/mojo build serve/test_fsm_wire.mojo -I . -I serve -o .work/test_fsm_wire
 """
 from std.testing import assert_equal
+from serve_proto import is_cancel_line, idle_cancel_note
 from wire import err_line, json_escape, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 
 
@@ -39,9 +40,24 @@ def test_latent_guards() raises:
     assert_equal(latent_fork_error(), String("latent_fork: no checkpoint in the chain"))
 
 
+def test_cancel_line() raises:
+    # B-M12: three engines, three behaviours (a missing-id error, silence, a prefix match): one definition now.
+    var c = is_cancel_line(String('{"cancel":7}'))
+    assert_equal(c[0], True)
+    assert_equal(c[1], 7)
+    var spaced = is_cancel_line(String('{ "cancel" : 12 }'))  # q4x's startswith() only matched the first, unspaced key
+    assert_equal(spaced[0], True)
+    assert_equal(spaced[1], 12)
+    assert_equal(is_cancel_line(String('{"id":3,"prompt":[1,2],"n":4}'))[0], False)
+    assert_equal(is_cancel_line(String('{"id":3,"cancel":3,"prompt":[1]}'))[0], False)
+    assert_equal(is_cancel_line(String('{"cancel":"x"}'))[0], False)
+    assert_equal(idle_cancel_note(7), String("cancel: id 7 is not decoding, dropped"))
+
+
 def main() raises:
     test_errline_escapes()
     test_done_fail()
     test_window_after_extension()
     test_latent_guards()
-    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards")
+    test_cancel_line()
+    print("PASS fsm wire: err_line escaping, done fail word, window after extension, latent guards, cancel line")
