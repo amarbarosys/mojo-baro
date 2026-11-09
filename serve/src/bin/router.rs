@@ -343,6 +343,8 @@ struct EngineInfo {
     running: bool,
     healthy: bool,
     adopted: bool,
+    /// The one word for the three bools above plus the hysteresis (the bools stay for compatibility).
+    state: Health,
     pending: usize,
     models: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -454,6 +456,35 @@ impl EngineRegistry {
             engine.info.running = ok;
             engine.info.adopted = ok;
             engine.info.healthy = healthy;
+            engine.info.state = engine.health.state();
+        }
+    }
+
+    /// Why `choose` found nothing: an engine added in the last 5 s has not been probed yet, which is not "down".
+    fn none_reason(&self) -> String {
+        let unknown = self.0.read().expect("engine registry poisoned").iter().filter(|e| e.info.state == Health::Unknown).count();
+        if unknown > 0 {
+            format!("no healthy adopted engine ({unknown} engine(s) not probed yet, retry in a few seconds)")
+        } else {
+            "no healthy adopted engine".into()
+        }
+    }
+
+    /// `/health` status from the engine states: ok (all up, or none registered), degraded (some up), starting
+    /// (none up, some unprobed), down.
+    fn status_word(&self) -> &'static str {
+        let engines = self.0.read().expect("engine registry poisoned");
+        let total = engines.len();
+        let up = engines.iter().filter(|e| e.info.running && e.info.healthy).count();
+        let unknown = engines.iter().filter(|e| e.info.state == Health::Unknown).count();
+        if total == 0 || up == total {
+            "ok"
+        } else if up > 0 {
+            "degraded"
+        } else if unknown > 0 {
+            "starting"
+        } else {
+            "down"
         }
     }
 
@@ -588,6 +619,7 @@ fn engine_info(id: &str, endpoint: &str) -> Option<EngineInfo> {
         running: false,
         healthy: false,
         adopted: false,
+        state: Health::Unknown,
         pending: 0,
         models: Vec::new(),
         prefill_timeout_ms: Some(20_000),
@@ -603,7 +635,28 @@ struct HealthHysteresis {
     passes: u8,
 }
 
+/// unknown: never probed; up; flapping: moving toward up or down (one pass so far, or failing but not yet 3);
+/// down: not healthy and failing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Health {
+    Unknown,
+    Up,
+    Flapping,
+    Down,
+}
+
 impl HealthHysteresis {
+    fn state(&self) -> Health {
+        match (self.healthy, self.passes, self.failures) {
+            (false, 0, 0) => Health::Unknown,
+            (true, _, 0) => Health::Up,
+            (true, _, _) => Health::Flapping,
+            (false, p, _) if p > 0 => Health::Flapping,
+            _ => Health::Down,
+        }
+    }
+
     fn observe(&mut self, ok: bool) -> bool {
         if ok {
             self.failures = 0;
@@ -706,13 +759,13 @@ fn request_filter(request: &Request, request_id: String) -> Result<FilteredReque
 fn choose_engine(registry: &EngineRegistry, affinity: Option<&PrefixAffinity>, exclude: &[String]) -> Result<EngineChoice, String> {
     if let Some(affinity) = affinity {
         if let Some(engine) = affinity.resident.as_deref() {
-            return registry.choose(Some(engine), exclude).ok_or_else(|| "no healthy adopted engine".into());
+            return registry.choose(Some(engine), exclude).ok_or_else(|| registry.none_reason());
         }
         if let Some(choice) = registry.choose_consistent(affinity.hash, exclude) {
             return Ok(choice);
         }
     }
-    registry.choose(None, exclude).ok_or_else(|| "no healthy adopted engine".into())
+    registry.choose(None, exclude).ok_or_else(|| registry.none_reason())
 }
 
 fn fail_to_connect(error: String) -> Response {
@@ -819,7 +872,7 @@ fn log(catalog: &WorkloadCatalog, workload: Workload) {
 }
 
 async fn health(State(Shared(state)): State<Shared>) -> Json<Value> {
-    Json(json!({"status": "ok", "node_id": state.node_id, "engines": state.engines.snapshot().len()}))
+    Json(json!({"status": state.engines.status_word(), "node_id": state.node_id, "engines": state.engines.snapshot().len()}))
 }
 
 async fn node_info(State(Shared(state)): State<Shared>) -> Json<Value> {
@@ -1168,6 +1221,33 @@ mod tests {
         assert!(state.observe(false));
         assert!(state.observe(false));
         assert!(!state.observe(false));
+    }
+
+    /// A-M10: three bools and a hysteresis counter said "not healthy" for a new engine, a failing one and a
+    /// recovering one alike; /health answered ok whatever the engines did.
+    #[test]
+    fn the_health_state_has_one_word() {
+        let mut h = HealthHysteresis::default();
+        assert_eq!(h.state(), Health::Unknown);
+        h.observe(true);
+        assert_eq!(h.state(), Health::Flapping, "one pass is moving toward up");
+        h.observe(true);
+        assert_eq!(h.state(), Health::Up);
+        h.observe(false);
+        assert_eq!(h.state(), Health::Flapping, "one failure of an up engine");
+        h.observe(false);
+        h.observe(false);
+        assert_eq!(h.state(), Health::Down);
+        let registry = healthy_registry(&[("a", "http://127.0.0.1:9001"), ("b", "http://127.0.0.1:9002")]);
+        assert_eq!(registry.status_word(), "ok");
+        registry.set_probe("a", false);
+        registry.set_probe("a", false);
+        registry.set_probe("a", false);
+        assert_eq!(registry.status_word(), "degraded");
+        let fresh = EngineRegistry(Arc::new(RwLock::new(vec![])));
+        fresh.add(parse_engine("n=http://127.0.0.1:9009").unwrap());
+        assert_eq!(fresh.status_word(), "starting");
+        assert!(fresh.none_reason().contains("not probed yet"));
     }
 
     #[test]
