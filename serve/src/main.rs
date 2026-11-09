@@ -2464,6 +2464,40 @@ mod sse_tests {
         assert!(text.contains("engine_invalid_tokens") && !text.contains("\"finish\""), "{text}");
     }
 
+    /// Wire seam, every field has its consumer: the done line's words reach `timings`, and `finish:"error"` reaches the
+    /// client as `finish_reason:"error"` in both the non-stream and the SSE shape.
+    #[tokio::test(flavor = "current_thread")]
+    async fn every_seam_word_reaches_timings_and_finish_error_passes_through() {
+        let done = protocol::DoneStats {
+            n: 1, fail: Some(0), path: Some("pair".into()), grammar: Some(json!("json")), gdraws: Some(9), gaccepted: Some(7), grejected: Some(2),
+            captured: Some(5), load_tier: Some("ipc".into()), finish: Some("error".into()), ..Default::default()
+        };
+        let v = stats_json(&done);
+        for (k, want) in [("fail", json!(0)), ("path", json!("pair")), ("grammar", json!("json")), ("gdraws", json!(9)), ("gaccepted", json!(7)),
+                          ("grejected", json!(2)), ("captured", json!(5)), ("load_tier", json!("ipc")), ("finish", json!("error"))] {
+            assert_eq!(v[k], want, "timings.{k}");
+        }
+        assert_eq!(v["warnings"], json!(["grammar_rejected_tokens"]));
+        assert!(stats_json(&protocol::DoneStats::default()).get("path").is_none(), "absent words stay absent");
+        // non-stream: the stats Value carries finish "error" and Acc maps it verbatim
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        tx.send(Event::Done(Box::new(done.clone()))).unwrap();
+        let (acc, _, stats) = collect(&test_app(), rx).await.ok().expect("a finish:error run still answers");
+        assert_eq!(acc.finish_reason(stats.get("finish").and_then(Value::as_str)), "error");
+        // SSE: the finish chunk's reason is the engine's word
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Done(Box::new(done))).unwrap();
+        drop(tx);
+        let sse = sse_stream(test_app(), rx, |_, k| match k { ChunkKind::Finish { reason, .. } => json!({"reason": reason}), _ => Value::Null });
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        let mut text = String::new();
+        while let Some(b) = body.next().await {
+            text.push_str(&String::from_utf8_lossy(&b.unwrap()));
+        }
+        assert!(text.contains("\"reason\":\"error\""), "{text}");
+    }
+
     /// A-M3: the engine worker died (senders dropped) after a token: the stream used to end with a bare
     /// `[DONE]` and `collect` returned the partial answer as a success with null stats.
     #[tokio::test(flavor = "current_thread")]

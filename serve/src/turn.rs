@@ -25,6 +25,7 @@ pub struct Metrics {
     pub forks_hot: AtomicU64,
     pub forks_file: AtomicU64,
     pub forks_unknown: AtomicU64,
+    pub forks_ipc: AtomicU64,
     pub turns: AtomicU64,
     pub imports: AtomicU64,
     pub file_pulls: AtomicU64,
@@ -41,6 +42,7 @@ impl Metrics {
         let (tier, source) = match stats.get("load_tier").and_then(Value::as_str) {
             Some("hot") => ("hot", "engine"),
             Some("file") => ("file", "engine"),
+            Some("ipc") => ("ipc", "engine"),
             _ => match stats.get("load_s").and_then(Value::as_f64) {
                 Some(l) if l < 0.002 => ("hot", "inferred"),
                 Some(_) => ("file", "inferred"),
@@ -50,6 +52,7 @@ impl Metrics {
         match tier {
             "hot" => self.forks_hot.fetch_add(1, Ordering::Relaxed),
             "file" => self.forks_file.fetch_add(1, Ordering::Relaxed),
+            "ipc" => self.forks_ipc.fetch_add(1, Ordering::Relaxed),
             _ => self.forks_unknown.fetch_add(1, Ordering::Relaxed),
         };
         (tier, source)
@@ -232,6 +235,7 @@ pub async fn metrics(State(app): State<Shared>) -> Response {
     s.push_str("# TYPE baro_checkpoint_forks_total counter\n");
     s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"hot\"}} {}\n", g(&m.forks_hot)));
     s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"file\"}} {}\n", g(&m.forks_file)));
+    s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"ipc\"}} {}\n", g(&m.forks_ipc)));
     s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"unknown\"}} {}\n", g(&m.forks_unknown)));
     s.push_str(&format!("# TYPE baro_turns_total counter\nbaro_turns_total {}\n", g(&m.turns)));
     s.push_str(&format!("# TYPE baro_checkpoint_imports_total counter\nbaro_checkpoint_imports_total {}\n", g(&m.imports)));
@@ -261,6 +265,7 @@ mod tests {
         assert!(got(json!({"load_tier": "file", "load_s": 0.0001})).contains("\"file\""), "engine file tier read as hot");
         assert!(got(json!({"load_tier": "hot", "load_s": 0.5})).contains("\"hot\""), "engine hot tier read as file");
         assert!(got(json!({"load_tier": "file"})).contains("\"engine\""));
+        assert!(got(json!({"load_tier": "ipc", "load_s": 0.5})).contains("\"ipc\""), "the engine's ipc tier is its own word");
         assert!(got(json!({"load_s": 0.0001})).contains("\"inferred\""));
         assert!(got(json!({})).contains("\"unknown\""), "a missing load_s must not count as hot");
     }
