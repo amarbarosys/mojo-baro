@@ -635,7 +635,7 @@ def state_hot(chain: Chain, path: String, prompt: List[Int]) raises -> Int:
     return -1
 
 
-def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1) raises:
+def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: List[Float32], mut cnt: Int, mut kl: Float64, mut dnll: Float64, mut dld: Float64, c: Int, k: Int, flags: Int, id: Int, tgt: Int = -1, foil: Int = -1) raises:
     """Steer lens, context c. k == 0: keep log_softmax(row) as the base of c. k > 0: add the log-prob change against
     that base into acc (flags bit0: start a new sum); flags bit1: print the k tokens whose mean change rose most (up)
     and fell most (dn) over the contexts added since the last start."""
@@ -661,6 +661,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
         cnt = 0
         kl = 0
         dnll = 0
+        dld = 0
     var kc: Float64 = 0
     for j in range(VOCAB):
         var dl = p[j] - lse - base[c][j]
@@ -669,6 +670,8 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     kl += kc
     if tgt >= 0 and tgt < VOCAB:
         dnll += Float64(base[c][tgt] - (p[tgt] - lse))  # NLL change of the target token: nll_new - nll_base
+        if foil >= 0 and foil < VOCAB:
+            dld += Float64((p[tgt] - lse - (p[foil] - lse)) - (base[c][tgt] - base[c][foil]))  # change of logit(target) - logit(foil)
     cnt += 1
     if flags & 2 == 0:
         return
@@ -704,7 +707,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
     out += "],\"dn\":["
     for q in range(k):
         out += ("," if q > 0 else "") + "[" + String(di[q]) + "," + String(-dv[q]) + "]"
-    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + "}}")
+    print(out + "],\"kl\":" + String(kl / Float64(cnt)) + ",\"dnll\":" + String(dnll / Float64(cnt)) + ",\"dld\":" + String(dld / Float64(cnt)) + "}}")
 
 
 def a3b_state() -> WindowState:
@@ -1784,6 +1787,7 @@ def main() raises:
     var slens_acc = List[Float32]()
     var slens_cnt = 0
     var slens_dnll: Float64 = 0
+    var slens_dld: Float64 = 0
     var slens_kl: Float64 = 0
     print_vram_log("after_alloc_bufs")
     gtt_base = gtt_check("after_alloc_bufs", gtt_base)
@@ -1938,6 +1942,7 @@ def main() raises:
         var slens_k = 0
         var slens_flags = 3
         var cap_req = cap_dir  # capture target of this request: BARO_CAPTURE, or BARO_CAPTURE/NAME
+        var slens_foil = -1  # request slens_foil: with slens_tgt, the line adds "dld", the change of logit(target) - logit(foil)
         var slens_tgt = -1  # request slens_tgt: token whose NLL change slens adds as "dnll"
         var restore_s = 0.0
         var load_s = 0.0
@@ -2131,6 +2136,9 @@ def main() raises:
                     var lk2 = json_key(sline, "slens_k")
                     if lk2 >= 0 and not json_int(sline, lk2, slens_k):
                         perr = "slens_k must be an integer"
+                    var lk5 = json_key(sline, "slens_foil")
+                    if lk5 >= 0 and not json_int(sline, lk5, slens_foil):
+                        perr = "slens_foil must be an integer"
                     var lk4 = json_key(sline, "slens_tgt")
                     if lk4 >= 0 and not json_int(sline, lk4, slens_tgt):
                         perr = "slens_tgt must be an integer"
@@ -2630,7 +2638,7 @@ def main() raises:
                 print(el + "]}")
             if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt):
                 ctx.synchronize()
-                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_c, slens_k, slens_flags, req_id, slens_tgt)
+                slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_dld, slens_c, slens_k, slens_flags, req_id, slens_tgt, slens_foil)
             if cfg.dump_pen and dump_pen_dir != "" and wst.pos == pos_before + 1 and pos_before + 1 >= len(prompt):
                 ctx.synchronize()
                 var step = pos_before + 1 - len(prompt)
