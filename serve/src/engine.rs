@@ -318,15 +318,15 @@ impl EnginePool {
         if self.engines.is_empty() {
             return Err("no engine loaded (--audio-only)".into());
         }
-        let mut best = 0;
-        let mut best_q = self.engines[0].queue_depth();
-        for (i, e) in self.engines.iter().enumerate().skip(1) {
+        // A dead engine drains to depth 0 and would win the pick: only live engines compete (ties -> lowest index).
+        let mut pick: Option<(usize, usize)> = None;
+        for (i, e) in self.engines.iter().enumerate().filter(|(_, e)| e.alive()) {
             let q = e.queue_depth();
-            if q < best_q {
-                best = i;
-                best_q = q;
+            if pick.is_none_or(|(_, best_q)| q < best_q) {
+                pick = Some((i, q));
             }
         }
+        let Some((best, _)) = pick else { return Err("engine process has exited".into()) };
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let rx = self.engines[best].submit(id, prompt, n, spec, stop, ckpt, sample, schema, reasoning, state, state_prefix, embed, embeds)?;
         Ok((id, rx))
@@ -520,4 +520,54 @@ async fn worker(
 async fn write_line(stdin: &mut ChildStdin, line: String) -> Result<(), String> {
     stdin.write_all(line.as_bytes()).await.map_err(|e| format!("write to engine stdin: {e}"))?;
     stdin.flush().await.map_err(|e| format!("flush engine stdin: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An `Engine` with no child process: the test owns the queue's receiver.
+    fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
+        let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
+        let (cancel_tx, _) = mpsc::unbounded_channel::<u64>();
+        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into() };
+        let e = Engine {
+            tx,
+            queued: Arc::new(AtomicUsize::new(queued)),
+            alive: Arc::new(AtomicBool::new(alive)),
+            current: Arc::new(tokio::sync::Mutex::new(None)),
+            cancel_tx,
+            limits: limits.clone(),
+            child: tokio::sync::Mutex::new(None),
+        };
+        (e, rx)
+    }
+
+    fn pool(engines: Vec<Engine>) -> EnginePool {
+        let limits = engines[0].limits.clone();
+        EnginePool { engines, next_id: AtomicU64::new(1), limits }
+    }
+
+    fn submit(p: &EnginePool) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
+        p.submit(vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![])
+    }
+
+    /// A-M1: a dead engine drains to queue depth 0, so it used to win the least-queued pick and every
+    /// other request answered 503 while the live engine sat busy.
+    #[test]
+    fn submit_skips_a_dead_engine() {
+        let (dead, _rx0) = fake(false, 0);
+        let (live, mut rx1) = fake(true, 3);
+        let p = pool(vec![dead, live]);
+        assert!(submit(&p).is_ok(), "dead engine 0 must not be preferred");
+        assert!(rx1.try_recv().is_ok(), "the job must land on the live engine");
+    }
+
+    #[test]
+    fn submit_with_every_engine_dead_names_the_exit() {
+        let (a, _ra) = fake(false, 0);
+        let (b, _rb) = fake(false, 0);
+        let p = pool(vec![a, b]);
+        assert_eq!(submit(&p).unwrap_err(), "engine process has exited");
+    }
 }
