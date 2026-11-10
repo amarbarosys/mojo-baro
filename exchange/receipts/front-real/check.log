@@ -1,0 +1,8 @@
+rust: health codes during load:  1 200 2 503 ; SIGTERM exit 0
+mojo: health codes during load:  1 000 1 200 1 503 ; SIGTERM exit 0
+prompt 0: path rust=spec mojo=spec
+prompt 1: path rust=spec mojo=spec
+prompt 2: path rust=spec mojo=spec
+prompt 3: path rust=spec mojo=spec
+prompt 4: path rust=spec mojo=spec
+PASS front-real: 5 prompts equal final answers (1 of 5 with equal full text, reasoning tokens flip on near-ties), Rust front vs Mojo front, real engine, same binary and pack
