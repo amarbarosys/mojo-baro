@@ -148,6 +148,9 @@ def main() raises:
         i += 2
     if i < len(a):
         raise Error("FAIL usage: option without a value: " + String(a[i]))
+    # Same engine defaults as the Rust front (serve/src/main.rs `defaults`), only where unset.
+    for kv in [("BARO_MOE_DOT", "1"), ("BARO_TIER_ZC", "1"), ("BARO_TIER_PINNED", "1"), ("BARO_PREFILL", "1"), ("BARO_SPEC", "1"), ("BARO_TMAX", "32768")]:
+        _ = setenv(kv[0], kv[1], overwrite=False)
     _ = setenv("BARO_SERVE", "1")
     _ = setenv("BARO_PACK", pack)
     var text = TextA(Text(pack + "/tokenizer.json", template))
