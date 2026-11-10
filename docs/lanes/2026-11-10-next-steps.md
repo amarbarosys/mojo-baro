@@ -35,7 +35,9 @@ cold from this file.
 Progress (2026-11-10, second session): 0.1 merged `017ad93`; 0.2 `f747495`; 0.3 PASS on the Turbo 27B
 pack (`ee69934`, found and fixed `72a691a`: the Mojo front did not set the engine defaults);
 0.4 tagged `v0.1.6` in `mojo-posix` (`a50a79d`) and `mojo-posix-public` (`5580d4b`, CI PASS), push
-is the owner's; 0.6 skipped. README rewritten `ddd8206`. Next: 0.5.
+pushed by the owner; 0.5 public main `8acb942` (parent `7eeebc9`, pushed by the owner, `ls-remote`
+checked); 0.6 skipped; 0.7 nine worktrees and eight merged branches removed, cpu-tier receipts kept
+under `exchange/receipts/`. README rewritten `ddd8206`. STEP 0 DONE. Next: rounds A to D, all four at once.
 
 0.1 **Merge `cpu-tier`.** In the lane worktree the report copy `exchange/lane-CPU-TIER-report.md`
     is untracked: add one line naming the receipt (`run-tests: .work/run-tests.log, rc=0`),
