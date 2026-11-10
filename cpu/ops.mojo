@@ -49,41 +49,32 @@ def dpp_sum(v: SIMD[f32, 32], sq: Bool) -> Float32:
     return s[0]
 
 
-def blocksum(p: List[Float32], sq: Bool = False) -> Float32:
+def wsum(p: Pointer[Float32, _], n: Int, sq: Bool) -> Float32:
     var total = Float32(0)
-    for w in range(len(p) // 32):
-        var v = SIMD[f32, 32](0)
-        for l in range(32):
-            v[l] = p[w * 32 + l]
-        total += dpp_sum(v, sq)
+    for w in range(n // 32):
+        total += dpp_sum(p.unsafe_offset(w * 32).unsafe_load[width=32](), sq)
     return total
 
 
-def rmsnorm_cast(x: List[Float32], g: List[Float32], eps: Float32) -> List[BFloat16]:
-    var n = len(x)
-    var part = List[Float32](length=256, fill=0)
+def rmsnorm_cast(x: Pointer[Float32, _], g: Pointer[Float32, _], dst: MutPointer[BFloat16, _], n: Int, eps: Float32):
+    var part = Array[Float32, 256](fill=0)
     for t in range(256):
         var p = Float32(0)
         for i in range(t, n, 256):
-            p = fma(x[i], x[i], p)
+            p = fma(x[unsafe_offset=i], x[unsafe_offset=i], p)
         part[t] = p
-    var scale = frsq32(blocksum(part) / Float32(n) + eps)
-    var out = List[BFloat16](length=n, fill=0)
+    var scale = frsq32(wsum(part.unsafe_ptr(), 256, False) / Float32(n) + eps)
     for i in range(n):
-        out[i] = (x[i] * scale * g[i]).cast[DType.bfloat16]()
-    return out^
+        dst[unsafe_offset=i] = (x[unsafe_offset=i] * scale * g[unsafe_offset=i]).cast[DType.bfloat16]()
 
 
-def head_rmsnorm(mut x: List[Float32], head: Int, hd: Int, g: List[Float32], eps: Float32):
-    var part = List[Float32](length=hd, fill=0)
+def head_rmsnorm(x: MutPointer[Float32, _], hd: Int, g: Pointer[Float32, _], eps: Float32):
+    var scale = frsq32(wsum(x, hd, True) / Float32(hd) + eps)
     for d in range(hd):
-        part[d] = x[head * hd + d]
-    var scale = frsq32(blocksum(part, True) / Float32(hd) + eps)
-    for d in range(hd):
-        x[head * hd + d] = x[head * hd + d] * scale * g[d]
+        x[unsafe_offset=d] = x[unsafe_offset=d] * scale * g[unsafe_offset=d]
 
 
-def rope_yarn(mut x: List[Float32], row: Int, hd: Int, pos: Int, nrot: Int, base: Float32, fscale: Float32, mscale: Float32, lo: Float32, hi: Float32):
+def rope_yarn(x: MutPointer[Float32, _], pos: Int, nrot: Int, base: Float32, fscale: Float32, mscale: Float32, lo: Float32, hi: Float32):
     for j in range(nrot // 2):
         var te = Float32(pos) * exp(Float32(-2 * j) / Float32(nrot) * log(base))
         var ti = fscale * te
@@ -93,60 +84,54 @@ def rope_yarn(mut x: List[Float32], row: Int, hd: Int, pos: Int, nrot: Int, base
         var sc = fsincos32(th)
         var c = sc[1] * mscale
         var s = sc[0] * mscale
-        var x0 = x[row * hd + j]
-        var x1 = x[row * hd + j + nrot // 2]
-        x[row * hd + j] = x0 * c - x1 * s
-        x[row * hd + j + nrot // 2] = x0 * s + x1 * c
+        var x0 = x[unsafe_offset=j]
+        var x1 = x[unsafe_offset=j + nrot // 2]
+        x[unsafe_offset=j] = x0 * c - x1 * s
+        x[unsafe_offset=j + nrot // 2] = x0 * s + x1 * c
 
 
-def attn_head(q: List[Float32], qoff: Int, kc: List[Float32], vc: List[Float32], kvh: Int, T: Int, hd: Int, scale: Float32) -> List[Float32]:
-    var base = kvh * 128 * hd
+def attn_head(q: Pointer[Float32, _], kc: Pointer[Float32, _], vc: Pointer[Float32, _], T: Int, hd: Int, cap: Int, scale: Float32, o: MutPointer[Float32, _]):
+    """One query head over T cached rows; row t of the head's cache is at (t % cap) * hd. hd <= 256."""
     var m_run = Float32(-3.4e38)
     var l_run = Float32(0)
-    var o = List[Float32](length=hd, fill=0)
-    var sc = List[Float32](length=hd, fill=0)
+    var s = Array[Float32, 256](fill=0)
+    var e = Array[Float32, 256](fill=0)
+    for d in range(hd):
+        o[unsafe_offset=d] = 0
     var t0 = 0
     while t0 < T:
         var cmax = Float32(-3.4e38)
-        var s = List[Float32](length=hd, fill=0)
         for tid in range(hd):
             var t = t0 + tid
             var sv = Float32(-3.4e38)
             if t < T:
                 var acc = Float32(0)
-                var kb = base + (t & 127) * hd
+                var kb = (t % cap) * hd
                 for d in range(hd):
-                    acc = fma(q[qoff + d], kc[kb + d], acc)
+                    acc = fma(q[unsafe_offset=d], kc[unsafe_offset=kb + d], acc)
                 sv = acc * scale
             s[tid] = sv
             if sv > cmax:
                 cmax = sv
         var m_new = max(m_run, cmax)
         var alpha = exp(m_run - m_new)
-        var e = List[Float32](length=hd, fill=0)
         for tid in range(hd):
             e[tid] = exp(s[tid] - m_new)
         var csum = Float32(0)
         for w in range(hd // 32):
-            var v = SIMD[f32, 32](0)
-            for l in range(32):
-                v[l] = e[w * 32 + l]
-            csum += fold[32](v, True)
+            csum += fold[32](e.unsafe_ptr().unsafe_offset(w * 32).unsafe_load[width=32](), True)
         l_run = fma(l_run, alpha, csum)
         m_run = m_new
         var n = min(T - t0, hd)
         for d in range(hd):
-            var acc = o[d] * alpha
+            var acc = o[unsafe_offset=d] * alpha
             for tt in range(n):
-                var vv = vc[base + ((t0 + tt) & 127) * hd + d]
-                acc = fma(e[tt], vv, acc)
-            o[d] = acc
+                acc = fma(e[tt], vc[unsafe_offset=((t0 + tt) % cap) * hd + d], acc)
+            o[unsafe_offset=d] = acc
         t0 += hd
     var inv = Float32(1) / l_run
     for d in range(hd):
-        o[d] = o[d] * inv
-    return o^
-
+        o[unsafe_offset=d] = o[unsafe_offset=d] * inv
 
 def swiglu(g: Float32, u: Float32) -> BFloat16:
     var a = Float32(0) + g
@@ -197,11 +182,10 @@ def ssm_delta(st: MutPointer[Float32, _], conv: Pointer[Float32, _], gb: Pointer
             o[unsafe_offset=h * s + j] = acc
 
 
-def ssm_gated(o: List[Float32], z: List[Float32], nw: List[Float32], s: Int, eps: Float32) -> List[BFloat16]:
-    var x = o.copy()
-    var out = List[BFloat16](length=len(o), fill=0)
-    for h in range(len(o) // s):
-        head_rmsnorm(x, h, s, nw, eps)
-    for i in range(len(o)):
-        out[i] = (x[i] * (z[i] / (1 + exp(-z[i])))).cast[DType.bfloat16]()
-    return out^
+def ssm_gated(o: MutPointer[Float32, _], z: Pointer[Float32, _], nw: Pointer[Float32, _], dst: MutPointer[BFloat16, _], n: Int, s: Int, eps: Float32):
+    """Gated rmsnorm per s-wide head; normalizes o in place."""
+    for h in range(n // s):
+        head_rmsnorm(o.unsafe_offset(h * s), s, nw, eps)
+    for i in range(n):
+        var zi = z[unsafe_offset=i]
+        dst[unsafe_offset=i] = (o[unsafe_offset=i] * (zi / (1 + exp(-zi)))).cast[DType.bfloat16]()

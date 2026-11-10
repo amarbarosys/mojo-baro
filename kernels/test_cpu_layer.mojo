@@ -137,6 +137,12 @@ def diff_bf16(name: String, step: Int, a: List[BFloat16], b: List[BFloat16], mut
     bad[name] = bad.get(name, 0) + c
 
 
+def rms(x: List[Float32], g: List[Float32]) -> List[BFloat16]:
+    var o = List[BFloat16](length=len(x), fill=0)
+    rmsnorm_cast(x.unsafe_ptr(), g.unsafe_ptr(), o.unsafe_ptr(), len(x), Float32(1e-6))
+    return o^
+
+
 def gemv[N: Int, K: Int](ctx: DeviceContext, a: DeviceBuffer[bf16], w: Q4W, p: DeviceBuffer[f32]) raises:
     comptime a_l = row_major[1, K]()
     comptime q_l = row_major[N, K // 2]()
@@ -246,7 +252,7 @@ def main() raises:
         var pos = poss[st]
         ctx.enqueue_function[amar_rmsnorm_cast[type_of(xm_l), type_of(h_l), type_of(xm_l)]](X, Gatt, CurB, Int32(H), Float32(1e-6), grid_dim=1, block_dim=256)
         var cur_g = dn_bf16(ctx, curb, H)
-        diff_bf16("rms1", st, rmsnorm_cast(x0, g_att, Float32(1e-6)), cur_g, bad)
+        diff_bf16("rms1", st, rms(x0, g_att), cur_g, bad)
         gemv[QF, H](ctx, curb, wq, p_qf)
         ctx.enqueue_function[amar_skinny_reduce[type_of(p_qf_l), type_of(qfm_l), 1]](Pqf, Qfm, Int32(1), Int32(QF), grid_dim=ceildiv(QF, 256), block_dim=256)
         var qf_g = dn_f32(ctx, qf, QF)
@@ -267,11 +273,11 @@ def main() raises:
         var k_n = dn_f32(ctx, k_d, KV)
         var q_c = q_in.copy()
         for h in range(NQH):
-            head_rmsnorm(q_c, h, HD, g_qn, Float32(1e-6))
+            head_rmsnorm(q_c.unsafe_ptr().unsafe_offset(h * HD), HD, g_qn.unsafe_ptr(), Float32(1e-6))
         diff_f32("hrms_q", st, q_c, q_n, bad)
         var k_c = k_g.copy()
         for h in range(NKVH):
-            head_rmsnorm(k_c, h, HD, g_kn, Float32(1e-6))
+            head_rmsnorm(k_c.unsafe_ptr().unsafe_offset(h * HD), HD, g_kn.unsafe_ptr(), Float32(1e-6))
         diff_f32("hrms_k", st, k_c, k_n, bad)
         ctx.enqueue_function[amar_rope_yarn[type_of(qm_l)]](Q, Int32(pos), Int32(NQH), grid_dim=(NQH, 1), block_dim=32)
         ctx.enqueue_function[amar_rope_yarn[type_of(kvm_l)]](Khd, Int32(pos), Int32(NKVH), grid_dim=(NKVH, 1), block_dim=32)
@@ -279,11 +285,11 @@ def main() raises:
         var k_r = dn_f32(ctx, k_d, KV)
         var q_rc = q_n.copy()
         for h in range(NQH):
-            rope_yarn(q_rc, h, HD, pos, NROT, FREQ_BASE, FREQ_SCALE, MSCALE, YARN_LOW, YARN_HIGH)
+            rope_yarn(q_rc.unsafe_ptr().unsafe_offset(h * HD), pos, NROT, FREQ_BASE, FREQ_SCALE, MSCALE, YARN_LOW, YARN_HIGH)
         diff_f32("rope_q", st, q_rc, q_r, bad)
         var k_rc = k_n.copy()
         for h in range(NKVH):
-            rope_yarn(k_rc, h, HD, pos, NROT, FREQ_BASE, FREQ_SCALE, MSCALE, YARN_LOW, YARN_HIGH)
+            rope_yarn(k_rc.unsafe_ptr().unsafe_offset(h * HD), pos, NROT, FREQ_BASE, FREQ_SCALE, MSCALE, YARN_LOW, YARN_HIGH)
         diff_f32("rope_k", st, k_rc, k_r, bad)
         ctx.enqueue_function[amar_kv_append[type_of(cache_l), type_of(kvm_l), 1]](Kc, Khd, tab.unsafe_ptr(), Int32(pos), Int32(0), grid_dim=(NKVH, 1), block_dim=HD)
         ctx.enqueue_function[amar_kv_append[type_of(cache_l), type_of(kvm_l), 1]](Vc, Vhd, tab.unsafe_ptr(), Int32(pos), Int32(0), grid_dim=(NKVH, 1), block_dim=HD)
@@ -293,9 +299,8 @@ def main() raises:
         var ao_g = dn_f32(ctx, ao_d, ATT)
         var ao_c = List[Float32](length=ATT, fill=0)
         for h in range(NQH):
-            var o = attn_head(q_r, h * HD, kc_h, vc_h, h // (NQH // NKVH), pos + 1, HD, Float32(0.0625))
-            for d in range(HD):
-                ao_c[h * HD + d] = o[d]
+            var kvb = (h // (NQH // NKVH)) * KVPAGE * HD
+            attn_head(q_r.unsafe_ptr().unsafe_offset(h * HD), kc_h.unsafe_ptr().unsafe_offset(kvb), vc_h.unsafe_ptr().unsafe_offset(kvb), pos + 1, HD, KVPAGE, Float32(0.0625), ao_c.unsafe_ptr().unsafe_offset(h * HD))
         diff_f32("attn", st, ao_c, ao_g, bad)
         ctx.enqueue_function[amar_gate_mul_cast[type_of(attf_l), type_of(attf_l), type_of(attf_l)]](Aof, Gate, Aob, Int32(ATT), grid_dim=ceildiv(ATT, 256), block_dim=256)
         var gate_g = dn_f32(ctx, gate_d, ATT)
@@ -314,7 +319,7 @@ def main() raises:
         diff_f32("o_add", st, x1_c, x1_g, bad)
         ctx.enqueue_function[amar_rmsnorm_cast[type_of(xm_l), type_of(h_l), type_of(xm_l)]](X, Gpost, CurB, Int32(H), Float32(1e-6), grid_dim=1, block_dim=256)
         var cur2 = dn_bf16(ctx, curb, H)
-        diff_bf16("rms2", st, rmsnorm_cast(x1_g, g_post, Float32(1e-6)), cur2, bad)
+        diff_bf16("rms2", st, rms(x1_g, g_post), cur2, bad)
         gemv[FFN, H](ctx, curb, wg, p_g)
         gemv[FFN, H](ctx, curb, wu, p_u)
         ctx.enqueue_function[amar_skinny_reduce_swiglu_bf16[type_of(p_ffn_l), type_of(ffnm_l), 1]](Pg, Pu, Fgb, Int32(1), Int32(FFN), grid_dim=ceildiv(FFN, 256), block_dim=256)
@@ -411,7 +416,7 @@ def ssm_layer(ctx: DeviceContext, dir: String, idx: String, toks: List[Int], mut
         ctx.enqueue_copy(x_d, x0.unsafe_ptr())
         ctx.enqueue_function[amar_rmsnorm_cast[type_of(xm_l), type_of(h_l), type_of(xm_l)]](X, TileTensor(d_gn, h_l), TileTensor(curb, xm_l), Int32(H), Float32(1e-6), grid_dim=1, block_dim=256)
         var cur = dn_bf16(ctx, curb, H)
-        diff_bf16("s_rms1", st, rmsnorm_cast(x0, g_n, Float32(1e-6)), cur, bad)
+        diff_bf16("s_rms1", st, rms(x0, g_n), cur, bad)
         gemv[CONV, H](ctx, curb, wqkv, p_c)
         ctx.enqueue_function[amar_skinny_reduce[type_of(row_major[1, 1, CONV]()), type_of(cm_l), 1]](TileTensor(p_c, row_major[1, 1, CONV]()), Qkv, Int32(1), Int32(CONV), grid_dim=ceildiv(CONV, 256), block_dim=256)
         gemv[INNER, H](ctx, curb, wz, p_i)
@@ -451,7 +456,10 @@ def ssm_layer(ctx: DeviceContext, dir: String, idx: String, toks: List[Int], mut
         ctx.enqueue_function[amar_ssm_gated_out_bf16[type_of(o_l), type_of(im_l), type_of(row_major[SSTATE]()), type_of(im_l)]](
             So, Z, TileTensor(d_nw, row_major[SSTATE]()), TileTensor(resb, im_l), Int32(1), grid_dim=NH_V, block_dim=SSTATE)
         var rb_g = dn_bf16(ctx, resb, INNER)
-        diff_bf16("gated", st, ssm_gated(so_g, z_g, nw, SSTATE, SSM_EPS), rb_g, bad)
+        var so_n = so_g.copy()
+        var rb_c = List[BFloat16](length=INNER, fill=0)
+        ssm_gated(so_n.unsafe_ptr(), z_g.unsafe_ptr(), nw.unsafe_ptr(), rb_c.unsafe_ptr(), INNER, SSTATE, SSM_EPS)
+        diff_bf16("gated", st, rb_c, rb_g, bad)
         gemv[H, INNER](ctx, resb, wout, p_h)
         ctx.enqueue_function[amar_skinny_reduce_add[type_of(p_h_l), type_of(xm_l), 1]](TileTensor(p_h, p_h_l), X, Int32(1), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
         var x1_g = dn_f32(ctx, x_d, H)

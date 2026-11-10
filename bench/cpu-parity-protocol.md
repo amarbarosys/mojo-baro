@@ -188,3 +188,18 @@ and nothing else, default-flag GPU digest equal to main's attn/elementwise/ssm (
 - Step 2 pack: HOLDS, 5 of 5 tensors 0 mismatching bytes (2.6 GB compared).
 Limits: one SSM layer (layer 0), states from zero over 8 steps; the FFN of an SSM layer is the same code as the
 attention layer's (not re-run); `log1p` agreement is measured on 256 values only.
+
+# Step 3, engine loop on one thread (2026-11-10; no prediction was frozen for it beyond the plan's done line)
+
+`cpu/engine_cpu.mojo`: the dense m=1 launch path op for op (q4 GEMVs with the NSPLIT=1 reduce `0 + dot`, rmsnorm_cast,
+q/gate split, head rmsnorm, rope, f32 KV in one allocation, attention head, gate mul, SSM gates/conv/delta/gated, swiglu,
+final norm, head, first-max argmax), prompt replayed through the decode step, `"force"` ids as the GPU engine reads them.
+The ops moved from List results to caller buffers (pointer form) so the token loop allocates nothing; the layer gate was
+re-run on the pointer form: PASS, 27 stages 0 (`.work/cpu-tier-gate.txt`).
+Gate `bench/check-cpu-engine.sh`, QUICK=3 NTOK=1 (receipts `exchange/receipts/cpu-parity/3/`): GPU reference built with
+`-D BARO_SHARED_EXP=1` (ISA read-back: conv_l2g has 0 `v_rsq_f32`) and run BARO_SERVE=1 BARO_MEGA=0 BARO_PREFILL=0
+BARO_REPLAY_M=1 BARO_SPEC=0 BARO_CKPT=0 (echoes read back); control (GPU forced on its own ids) 3/3 at 100%; CPU 3/3
+first tokens equal; mutant (gate and up swapped) 0/3. Allocations (heaptide, same prompt, n = 2 vs n = 6): 1935 and 1935
+allocations, 463 and 463 temporaries: four more decode tokens, zero more allocations (`3-heaptide-n2.txt`, `-n6.txt`).
+Memory at done: VmRSS 4.43 GB of which RssAnon 61 MB; the rest is the mapped pack (file pages). Speed, one thread: 0.9 s per
+token (smoke run, not a gate number).
