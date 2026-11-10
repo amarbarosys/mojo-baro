@@ -226,3 +226,29 @@ through it. p01, n = 8, same binary, load 3-5 (`exchange/receipts/cpu-parity/4/t
 - P2 4 to 8 tok/s at 16 threads: MISS, 3.71 (workers spinning on SMT siblings); at 8 threads 7.27 tok/s, inside the
   band; 1 -> 8 threads 5.6x: HOLDS. 7.27 tok/s = 32.5 GB/s, 59% of the 55 GB/s roof.
 - P3 RssAnon under +100 MB: HOLDS, 61.7 MB at one thread, 61.8 MB at eight.
+
+# Step 5, engine gate (prediction copied from docs/lanes/2026-11-10-cpu-tier.md, frozen there before the run)
+
+`bench/check-cpu-engine.sh` defaults: 20 prompts (bench/mtp-prompts), 64 forced ids each, bar 100% per prompt, control and
+mutant arms as in step 3. Plan predictions: agreement 100% on 20 of 20 (confidence 60%); speed bound = bytes per token
+over DRAM bandwidth (12.3 tok/s here, step 4); RSS above the page cache under 1 GB at BARO_TMAX=16384 with f32 KV.
+Added before the run: decode 6 to 7.5 tok/s per arm alone at 8 threads (two CPU arms share the 16 hardware threads in
+the gate, so the gate's own tok/s is not this number); RssAnon at done under 300 MB (KV pages touched for up to 123
+positions plus 50 MB of SSM state).
+
+## Result, step 5 (2026-11-10; written after the data, predictions above stay as frozen)
+
+First run (`exchange/receipts/cpu-parity/5-miss/`): FAIL, CPU 1279 / 1280 (p01 step 30: CPU 42900, GPU 36405, GPU gap
+0.0029), control 1280 / 1280, mutant 62 / 1280. MARGIN lines on both engines showed the logits apart from the first token
+(21.0307 vs 21.0333). Dump diff (BARO_DUMP, 1-token prompt, 30 forced tokens, every position): first divergence token 0,
+layer 7, FFN half; the FFN ops of layer 7 on that very residual row were bitwise in the harness (probe stage), so the
+engine, not an op, differed. Cause: `cpu/ops.mojo` took `exp` and `log` from `bexp`, whose meaning follows
+`-D BARO_SHARED_EXP`; the harness is built with the flag, `engine_cpu` was not, so the engine ran std exp/log. Fix: the CPU
+tier imports `fexp32` / `flog32` directly (one rule now in `tools/ci-checks.sh`). After it the two dumps are equal in
+every element of 30 tokens x 32 layers x 2 halves.
+Rerun on the fixed tree (`5/`): layer gate PASS 28 stages; engine gate PASS: CPU 1280 / 1280 on 20 of 20 prompts at 100%,
+control 1280 / 1280, mutant 62 / 1280 (every prompt under the bar).
+- Agreement 100% on 20 of 20: HOLDS on the rerun (MISS on the first run, 19 of 20, from the build-flag defect above).
+- Speed: p17 (59-token prompt, 64 tokens) alone at 8 threads, load 15: decode 6.18 tok/s, inside 6 to 7.5; the roof is 12.3.
+- Memory: RssAnon at done 68.5 MB (VmRSS 4.45 GB is the mapped pack): HOLDS against both the plan's 1 GB and the 300 MB band.
+Steps 3 and 4 passed with the std-exp engine: their first tokens and 8 ids matched, their logits were not bitwise (stated).

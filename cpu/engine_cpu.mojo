@@ -1,6 +1,6 @@
 """CPU decode engine for the dense qwen35 pack: the m=1 launch path of serve/window.mojo, op for op, in cpu/ops.mojo.
 
-usage: engine_cpu PACKDIR    requests on stdin, one JSON line each (serve/serve_proto.mojo), BARO_TMAX (default 16384),
+usage: engine_cpu [PACKDIR]  (else BARO_PACK) requests on stdin, one JSON line each (serve/serve_proto.mojo), BARO_TMAX (default 16384),
        BARO_THREADS (default online CPUs / 2: on the 7800X3D 8 threads gave 7.3 tok/s, 16 gave 3.7)
 Prefill replays the prompt through the decode step (v1). Buffers, KV and state are allocated once at boot; the token
 loop allocates nothing (token lines go out through a stack buffer). VmRSS/VmHWM are printed at ready and at done.
@@ -10,7 +10,7 @@ from std.os import getenv
 from std.sys import argv, get_defined_int
 from std.time import perf_counter_ns
 from model import H, FFN, VOCAB, QF, KV, HD, NQH, NKVH, N_LAYERS, N_SSM, N_ATT, NROT, YARN_LOW, YARN_HIGH, FREQ_BASE, FREQ_SCALE, MSCALE
-from bexp import exp
+from bexp import fexp32 as exp
 from ops import q4_row_dot, rmsnorm_cast, head_rmsnorm, rope_yarn, attn_head, swiglu, ssm_gates, ssm_conv, ssm_delta, ssm_gated
 from pack import Pack
 from pool import Pool
@@ -142,12 +142,16 @@ struct Engine(Movable):
     var sst: List[Float32]
     var tmax: Int
     var pool: Pool[gemv_rows]
+    var d4: Int
+    var d4l: Int
     var job: List[Int]
 
     def __init__(out self, dir: String, tmax: Int, threads: Int) raises:
         self.pack = Pack(dir)
         self.pool = Pool[gemv_rows](threads)
         self.job = List[Int](length=8, fill=0)
+        self.d4 = 0
+        self.d4l = Int(getenv("BARO_DUMP_LAYER", "-1"))
         self.tmax = tmax
         self.w = List[Int]()
         for i in range(N_LAYERS):
@@ -179,7 +183,8 @@ struct Engine(Movable):
     def lw(self, i: Int, j: Int) -> Int:
         return self.w[i * NW + j]
 
-    def step(mut self, tok: Int, pos: Int, head: Bool):
+    def step(mut self, tok: Int, pos: Int, head: Bool, dump: Int = 0):
+        """One token; dump != 0: x after each sub-block and each FFN goes to rows 2i, 2i + 1 at that address (BARO_DUMP)."""
         var fa = Int(self.f.unsafe_ptr())
         var cur = Int(self.bf.unsafe_ptr())
         var x = fp(fa + OX * 4)
@@ -197,12 +202,18 @@ struct Engine(Movable):
             else:
                 self.ssm(i, s, fa, cur)
                 s += 1
+            if dump != 0 and self.d4 == 0:
+                for j in range(H):
+                    fp(dump + 2 * i * H * 4)[unsafe_offset=j] = x[unsafe_offset=j]
             rmsnorm_cast(x, fp(self.lw(i, o + 1)), bp(cur), H, EPS)
             self.mv(cur, self.lw(i, o + 2), FFN, H, fa + OG * 4, False)
             self.mv(cur, self.lw(i, o + 3), FFN, H, fa + OU * 4, False)
             for j in range(FFN):
                 bp(cur)[unsafe_offset=j] = swiglu(self.f[OG + j], self.f[OU + j])
             self.mv(cur, self.lw(i, o + 4), H, FFN, fa + OX * 4, True)
+            if dump != 0 and self.d4 == 0:
+                for j in range(H):
+                    fp(dump + (2 * i + 1) * H * 4)[unsafe_offset=j] = x[unsafe_offset=j]
         if head:
             rmsnorm_cast(x, fp(self.top[1]), bp(cur), H, EPS)
             self.mv(cur, self.top[2], VOCAB, H, fa + OLOG * 4, False)
@@ -245,8 +256,28 @@ struct Engine(Movable):
             self.f[OGB + NH_V + h] = g[1]
         ssm_conv(fp(fa + OQKV * 4), fp(Int(self.cst.unsafe_ptr()) + s * 3 * CONV * 4), fp(self.lw(i, 4)), fp(fa + OCO * 4), CONV, NH_K, SS, EPS)
         ssm_delta(fp(Int(self.sst.unsafe_ptr()) + s * NH_V * SS * SS * 4), fp(fa + OCO * 4), fp(fa + OGB * 4), fp(fa + OSO * 4), NH_V, NH_K, SS)
+        if self.d4 != 0 and i == self.d4l:
+            for j in range(CONV):
+                fp(self.d4 + (8 * H + j) * 4)[unsafe_offset=0] = self.f[OCO + j]
+            for j in range(2 * NH_V):
+                fp(self.d4 + (5 * H + j) * 4)[unsafe_offset=0] = self.f[OGB + j]
+            for j in range(INNER):
+                fp(self.d4 + (6 * H + j) * 4)[unsafe_offset=0] = self.f[OSO + j]
         ssm_gated(fp(fa + OSO * 4), fp(fa + OZ * 4), fp(self.lw(i, 7)), bp(cur), INNER, SS, EPS)
         self.mv(cur, self.lw(i, 8), H, INNER, fa + OX * 4, True)
+
+    def margin(self, fi: Int, got: Int, want: Int) -> String:
+        """BARO_MARGIN=1 debug line, the GPU engine's MARGIN format: top-2 logits, gap, the forced id's logit."""
+        var i1 = 0
+        var i2 = -1
+        for i in range(1, VOCAB):
+            if self.f[OLOG + i] > self.f[OLOG + i1]:
+                i2 = i1
+                i1 = i
+            elif i2 < 0 or self.f[OLOG + i] > self.f[OLOG + i2]:
+                i2 = i
+        return ("MARGIN pos " + String(fi) + "  engine_argmax " + String(got) + "  ref " + String(want) + "  top1 " + String(i1) + " " + String(self.f[OLOG + i1])
+                + "  top2 " + String(i2) + " " + String(self.f[OLOG + i2]) + "  gap " + String(self.f[OLOG + i1] - self.f[OLOG + i2]) + "  ref_logit " + String(self.f[OLOG + want]) + "\n")
 
     def pick(self, temperature: Float64, top_k: Int, top_p: Float64, min_p: Float64, seed: UInt64, counter: Int) -> Int:
         if temperature <= 0:
@@ -265,13 +296,13 @@ struct Engine(Movable):
 
 def main() raises:
     var a = argv()
-    if len(a) != 2:
-        raise Error("usage: engine_cpu PACKDIR")
-    var dir = String(a[1])
+    var dir = String(a[1]) if len(a) == 2 else getenv("BARO_PACK", "")
+    if len(a) > 2 or dir == "":
+        raise Error("usage: engine_cpu PACKDIR (or BARO_PACK=PACKDIR, as baro-front starts it)")
     var tmax = Int(getenv("BARO_TMAX", "16384"))
     var threads = Int(getenv("BARO_THREADS", String(max(1, external_call["sysconf", Int](Int32(84)) // 2))))
     var e = Engine(dir, tmax, threads)
-    say("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"kv\":\"float32\",\"device\":\"cpu\",\"threads\":" + String(e.pool.n) + ",\"pack\":\"" + dir + "\"" + ready_words("off", 1) + rss() + "}\n")
+    say("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"kv\":\"float32\",\"device\":\"cpu\",\"threads\":" + String(e.pool.n) + ",\"pack\":\"" + dir + "\"" + ready_words("off", 1) + rss() + "}\n")
     while True:
         var got = read_line(0)
         if not got:
@@ -309,10 +340,15 @@ def main() raises:
         for i in range(len(e.sst)):
             e.sst[i] = 0
         var force = int_array(line, "force")
+        var margin = getenv("BARO_MARGIN", "0") == "1"
         var t0 = perf_counter_ns()
+        var dpath = getenv("BARO_DUMP", "")
+        var dbuf = List[Float32](length=(32 * 2 * N_LAYERS * H) if dpath != "" else 0, fill=0)
+        e.d4 = Int(dbuf.unsafe_ptr()) if getenv("BARO_DUMP4", "0") == "1" else 0
         for p in range(len(prompt)):
-            e.step(prompt[p], p, p == len(prompt) - 1)
+            e.step(prompt[p], p, p == len(prompt) - 1, Int(dbuf.unsafe_ptr()) if dpath != "" and p == len(prompt) - 1 else 0)
         var t1 = perf_counter_ns()
+        e.d4 = 0
         var gen = List[Int](capacity=n)
         var fin = FIN_LENGTH
         var pos = len(prompt)
@@ -320,6 +356,8 @@ def main() raises:
             var tok = e.pick(sp.temperature, sp.top_k, sp.top_p, sp.min_p, sp.seed, len(gen))
             gen.append(tok)
             emit_tok(id, tok)
+            if margin and len(gen) <= len(force):
+                say(e.margin(len(gen) - 1, tok, force[len(gen) - 1]))
             for ref st in stop:
                 var hit = len(st) > 0 and len(st) <= len(gen)
                 for j in range(len(st) if hit else 0):
@@ -328,7 +366,8 @@ def main() raises:
                     fin = FIN_STOP
             if fin == FIN_STOP or len(gen) == n:
                 break
-            e.step(force[len(gen) - 1] if len(gen) <= len(force) else tok, pos, True)
+            var dk = len(gen)
+            e.step(force[len(gen) - 1] if len(gen) <= len(force) else tok, pos, True, Int(dbuf.unsafe_ptr()) + dk * 2 * N_LAYERS * H * 4 if dpath != "" and dk < 32 else 0)
             pos += 1
         if len(force) > 0:
             var ps = String("")
@@ -337,6 +376,9 @@ def main() raises:
                 ps += String(gen[i]) + " "
                 agree += Int(i < len(force) and gen[i] == force[i])
             say("predicted: " + ps + "\nforced agreement: " + String(agree) + " / " + String(min(len(gen), len(force))) + "\n")
+        if dpath != "":
+            with open(dpath, "w") as df:
+                df.write_bytes(Span[UInt8](unsafe_ptr=dbuf.unsafe_ptr().unsafe_bitcast[UInt8](), length=len(dbuf) * 4))
         var t2 = perf_counter_ns()
         var dec_s = Float64(t2 - t1) / 1e9
         say("{\"id\":" + String(id) + ",\"done\":true,\"n\":" + String(len(gen)) + ",\"prefill_s\":" + String(Float64(t1 - t0) / 1e9)

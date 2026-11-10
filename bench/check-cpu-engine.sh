@@ -55,7 +55,7 @@ done
 gpu req-force; readback "$OUT/req-force.log"
 cpu() { cool; BARO_TMAX=$TMAX timeout 7200 "$OUT/$1" "$PACK" <"$OUT/req-force.jsonl" >"$OUT/$2.log" 2>&1 || true; }
 cpu engine_cpu cpu & p1=$!; cpu mut/engine_cpu cpu-mut & p2=$!; wait $p1 $p2
-grep -q "\"ready\":true,\"tmax\":$TMAX,\"kv\":\"float32\",\"device\":\"cpu\"" "$OUT/cpu.log" || fail readback "cpu.log: no cpu ready line"
+grep -q "\"ready\":true,\"tmax\":$TMAX,\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"kv\":\"float32\",\"device\":\"cpu\"" "$OUT/cpu.log" || fail readback "cpu.log: no cpu ready line"
 : >"$OUT/agree.txt"; bad=0; mutbad=0
 for arm in req-force cpu cpu-mut; do
   got=$(grep -c '^forced agreement:' "$OUT/$arm.log" || true)

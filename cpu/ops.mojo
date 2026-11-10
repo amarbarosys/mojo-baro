@@ -1,5 +1,5 @@
 from std.math import fma, log1p, sqrt
-from bexp import exp, log, frsq32, fsincos32
+from bexp import fexp32 as exp, flog32 as log, frsq32, fsincos32
 
 comptime f32 = DType.float32
 
@@ -56,7 +56,7 @@ def wsum(p: Pointer[Float32, _], n: Int, sq: Bool) -> Float32:
     return total
 
 
-def rmsnorm_cast(x: Pointer[Float32, _], g: Pointer[Float32, _], dst: MutPointer[BFloat16, _], n: Int, eps: Float32):
+def rmsnorm_cast[dt: DType = DType.bfloat16](x: Pointer[Float32, _], g: Pointer[Float32, _], dst: MutPointer[Scalar[dt], _], n: Int, eps: Float32):
     var part = Array[Float32, 256](fill=0)
     for t in range(256):
         var p = Float32(0)
@@ -65,7 +65,7 @@ def rmsnorm_cast(x: Pointer[Float32, _], g: Pointer[Float32, _], dst: MutPointer
         part[t] = p
     var scale = frsq32(wsum(part.unsafe_ptr(), 256, False) / Float32(n) + eps)
     for i in range(n):
-        dst[unsafe_offset=i] = (x[unsafe_offset=i] * scale * g[unsafe_offset=i]).cast[DType.bfloat16]()
+        dst[unsafe_offset=i] = (x[unsafe_offset=i] * scale * g[unsafe_offset=i]).cast[dt]()
 
 
 def head_rmsnorm(x: MutPointer[Float32, _], hd: Int, g: Pointer[Float32, _], eps: Float32):

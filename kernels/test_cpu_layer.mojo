@@ -6,6 +6,7 @@ Exit 0 only if every stage of every step is bit-equal. Prints one line per stage
 """
 from std.memory import bitcast
 from std.sys import argv
+from std.os import getenv
 from std.math import ceildiv
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, row_major
@@ -338,17 +339,25 @@ def main() raises:
         for i in range(H):
             x2_c[i] = x1_g[i] + (Float32(0) + d_c[i])
         diff_f32("down_add", st, x2_c, x2_g, bad)
+        for xr in [x0.copy(), x1_g.copy(), x2_g.copy()]:
+            ctx.enqueue_copy(sub(p_h, 0, H), xr.unsafe_ptr())
+            ctx.enqueue_function[amar_rmsnorm_cast[type_of(xm_l), type_of(h_l), type_of(xm_l), f32]](TileTensor(p_h, xm_l), Gpost, TileTensor(qf, xm_l), Int32(H), Float32(1e-6), grid_dim=1, block_dim=256)
+            var rf = List[Float32](length=H, fill=0)
+            rmsnorm_cast[f32](xr.unsafe_ptr(), g_post.unsafe_ptr(), rf.unsafe_ptr(), H, Float32(1e-6))
+            diff_f32("rms_f32", st, rf, dn_f32(ctx, sub(qf, 0, H), H), bad)
         dg = digest(x2_g, digest(ao_g, digest(k_r, digest(q_r, dg))))
         print("step", st, "pos", pos, "ao", ao_g[0], ao_g[1], ao_g[300], "x", x2_g[0], x2_g[1])
     dg = ssm_layer(ctx, dir, idx, toks, bad, dg)
+    if getenv("TEST_FFN_X", "") != "":
+        ffn_row(ctx, dir, idx, getenv("TEST_FFN_X", ""), Int(getenv("TEST_FFN_LAYER", "0")), bad)
     print("gpu-digest", dg)
     var total = 0
-    for name in ["rms1", "gemv_q", "gemv_k", "gemv_v", "hrms_q", "hrms_k", "rope_q", "rope_k", "attn", "gate_mul", "o_add", "rms2", "gateup_swiglu", "down_add", "s_rms1", "gemv_qkv", "gemv_z", "gemv_ab", "conv", "conv_state", "gates", "delta_o", "delta_s", "gated", "s_out_add", "argmax", "pack"]:
+    for name in ["rms1", "gemv_q", "gemv_k", "gemv_v", "hrms_q", "hrms_k", "rope_q", "rope_k", "attn", "gate_mul", "o_add", "rms2", "gateup_swiglu", "down_add", "s_rms1", "gemv_qkv", "gemv_z", "gemv_ab", "conv", "conv_state", "gates", "delta_o", "delta_s", "gated", "s_out_add", "argmax", "pack", "rms_f32"]:
         print("stage", name, "mismatches", bad.get(name, 0))
         total += bad.get(name, 0)
     if total != 0:
         raise Error("MISMATCH " + String(total))
-    print("PASS test_cpu_layer: cpu == gpu bitwise on 27 stages x " + String(NSTEP) + " steps")
+    print("PASS test_cpu_layer: cpu == gpu bitwise on 28 stages x " + String(NSTEP) + " steps")
 
 
 def sub(d: DeviceBuffer[f32], off: Int, n: Int) raises -> DeviceBuffer[f32]:
@@ -518,3 +527,42 @@ def pack_check(ctx: DeviceContext, dir: String, idx: String, mut bad: Dict[Strin
         print("pack", name, "bytes", n, "fnv", h, "mismatching bytes", m)
         c += m
     bad["pack"] = c
+
+
+def ffn_row(ctx: DeviceContext, dir: String, idx: String, xpath: String, l: Int, mut bad: Dict[String, Int]) raises:
+    """Debug stage: layer l's FFN ops on one real residual row (H f32 at xpath), each on the GPU's own input."""
+    var p = "blk." + String(l) + "."
+    var wg = Q4W(ctx, dir, idx, p + "ffn_gate.weight")
+    var wu = Q4W(ctx, dir, idx, p + "ffn_up.weight")
+    var wd = Q4W(ctx, dir, idx, p + "ffn_down.weight")
+    var gn = f32_at(dir, idx, p + "post_attention_norm.weight", H)
+    var xb = read_at(xpath, 0, H * 4)
+    var x = List[Float32](length=H, fill=0)
+    for i in range(H):
+        x[i] = xb.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_offset(i).unsafe_load()
+    var x_d = up_f32(ctx, x)
+    var curb = ctx.enqueue_create_buffer[bf16](H)
+    var p_g = ctx.enqueue_create_buffer[f32](FFN)
+    var p_u = ctx.enqueue_create_buffer[f32](FFN)
+    var fgb = ctx.enqueue_create_buffer[bf16](FFN)
+    var p_h = ctx.enqueue_create_buffer[f32](H)
+    ctx.enqueue_function[amar_rmsnorm_cast[type_of(xm_l), type_of(h_l), type_of(xm_l)]](TileTensor(x_d, xm_l), TileTensor(up_f32(ctx, gn), h_l), TileTensor(curb, xm_l), Int32(H), Float32(1e-6), grid_dim=1, block_dim=256)
+    var cur = dn_bf16(ctx, curb, H)
+    diff_bf16("ffn_rms", 0, rms(x, gn), cur, bad)
+    gemv[FFN, H](ctx, curb, wg, p_g)
+    gemv[FFN, H](ctx, curb, wu, p_u)
+    var g_g = dn_f32(ctx, p_g, FFN)
+    var u_g = dn_f32(ctx, p_u, FFN)
+    diff_f32("ffn_gate", 0, cpu_gemv(cur, wg, FFN, H), g_g, bad)
+    diff_f32("ffn_up", 0, cpu_gemv(cur, wu, FFN, H), u_g, bad)
+    ctx.enqueue_function[amar_skinny_reduce_swiglu_bf16[type_of(p_ffn_l), type_of(ffnm_l), 1]](TileTensor(p_g, p_ffn_l), TileTensor(p_u, p_ffn_l), TileTensor(fgb, ffnm_l), Int32(1), Int32(FFN), grid_dim=ceildiv(FFN, 256), block_dim=256)
+    var f_g = dn_bf16(ctx, fgb, FFN)
+    var f_c = List[BFloat16](length=FFN, fill=0)
+    for i in range(FFN):
+        f_c[i] = swiglu(g_g[i], u_g[i])
+    diff_bf16("ffn_swiglu", 0, f_c, f_g, bad)
+    gemv[H, FFN](ctx, fgb, wd, p_h)
+    var dn_g = dn_f32(ctx, p_h, H)
+    diff_f32("ffn_down", 0, cpu_gemv(f_g, wd, H, FFN), dn_g, bad)
+    for name in ["ffn_rms", "ffn_gate", "ffn_up", "ffn_swiglu", "ffn_down"]:
+        print("probe", name, "mismatches", bad.get(name, 0))
