@@ -1,6 +1,7 @@
 """CPU decode engine for the dense qwen35 pack: the m=1 launch path of serve/window.mojo, op for op, in cpu/ops.mojo.
 
-usage: engine_cpu PACKDIR    requests on stdin, one JSON line each (serve/serve_proto.mojo), BARO_TMAX (default 16384)
+usage: engine_cpu PACKDIR    requests on stdin, one JSON line each (serve/serve_proto.mojo), BARO_TMAX (default 16384),
+       BARO_THREADS (default online CPUs / 2: on the 7800X3D 8 threads gave 7.3 tok/s, 16 gave 3.7)
 Prefill replays the prompt through the decode step (v1). Buffers, KV and state are allocated once at boot; the token
 loop allocates nothing (token lines go out through a stack buffer). VmRSS/VmHWM are printed at ready and at done.
 """
@@ -12,6 +13,7 @@ from model import H, FFN, VOCAB, QF, KV, HD, NQH, NKVH, N_LAYERS, N_SSM, N_ATT, 
 from bexp import exp
 from ops import q4_row_dot, rmsnorm_cast, head_rmsnorm, rope_yarn, attn_head, swiglu, ssm_gates, ssm_conv, ssm_delta, ssm_gated
 from pack import Pack
+from pool import Pool
 from serve_proto import read_line, parse_request, default_sample_params, is_cancel_line, idle_cancel_note, json_key, json_int
 from wire import err_line, window_exceeded, window_error, finish_word, FIN_LENGTH, FIN_STOP, DoneWords, ready_words
 from sample_ref import sample_row_ref
@@ -57,13 +59,19 @@ def is_attn(i: Int) -> Bool:
     return (i + 1) % 4 == 0
 
 
-def gemv(a: Int, w: Int, n: Int, k: Int, dst: Int, add: Bool):
-    """Row dots into dst: dst[r] = 0 + dot, or dst[r] += 0 + dot (the q4rowb partial and its NSPLIT=1 reduce)."""
-    var o = fp(dst)
-    for r in range(n):
+def gemv_rows(ctx: Int, lo: Int, hi: Int):
+    """Rows [lo, hi) of the job at ctx (a, w, n, k, dst, add as 6 Ints): dst[r] = 0 + dot, or dst[r] += 0 + dot
+    (the q4rowb partial and its NSPLIT=1 reduce)."""
+    var j = MutPointer[Int, MutUntrackedOrigin](unsafe_from_address=ctx)
+    var a = j[unsafe_offset=0]
+    var w = j[unsafe_offset=1]
+    var n = j[unsafe_offset=2]
+    var k = j[unsafe_offset=3]
+    var o = fp(j[unsafe_offset=4])
+    for r in range(lo, hi):
         var d = Float32(0) + q4_row_dot(bp(a), MutPointer[UInt8, MutUntrackedOrigin](unsafe_from_address=w + r * (k // 2)),
                                          MutPointer[Float16, MutUntrackedOrigin](unsafe_from_address=w + n * (k // 2) + r * (k // 16)), k // 32)
-        o[unsafe_offset=r] = o[unsafe_offset=r] + d if add else d
+        o[unsafe_offset=r] = o[unsafe_offset=r] + d if j[unsafe_offset=5] == 1 else d
 
 
 def say(s: String):
@@ -133,9 +141,13 @@ struct Engine(Movable):
     var cst: List[Float32]
     var sst: List[Float32]
     var tmax: Int
+    var pool: Pool[gemv_rows]
+    var job: List[Int]
 
-    def __init__(out self, dir: String, tmax: Int) raises:
+    def __init__(out self, dir: String, tmax: Int, threads: Int) raises:
         self.pack = Pack(dir)
+        self.pool = Pool[gemv_rows](threads)
+        self.job = List[Int](length=8, fill=0)
         self.tmax = tmax
         self.w = List[Int]()
         for i in range(N_LAYERS):
@@ -154,6 +166,15 @@ struct Engine(Movable):
         self.kv = List[Float32](unsafe_uninit_length=2 * N_ATT * NKVH * tmax * HD)
         self.cst = List[Float32](length=N_SSM * 3 * CONV, fill=0)
         self.sst = List[Float32](length=N_SSM * NH_V * SS * SS, fill=0)
+
+    def mv(mut self, a: Int, w: Int, n: Int, k: Int, dst: Int, add: Bool):
+        self.job[0] = a
+        self.job[1] = w
+        self.job[2] = n
+        self.job[3] = k
+        self.job[4] = dst
+        self.job[5] = Int(add)
+        self.pool.run(Int(self.job.unsafe_ptr()), n, max(16, n // (8 * self.pool.n)))
 
     def lw(self, i: Int, j: Int) -> Int:
         return self.w[i * NW + j]
@@ -177,19 +198,19 @@ struct Engine(Movable):
                 self.ssm(i, s, fa, cur)
                 s += 1
             rmsnorm_cast(x, fp(self.lw(i, o + 1)), bp(cur), H, EPS)
-            gemv(cur, self.lw(i, o + 2), FFN, H, fa + OG * 4, False)
-            gemv(cur, self.lw(i, o + 3), FFN, H, fa + OU * 4, False)
+            self.mv(cur, self.lw(i, o + 2), FFN, H, fa + OG * 4, False)
+            self.mv(cur, self.lw(i, o + 3), FFN, H, fa + OU * 4, False)
             for j in range(FFN):
                 bp(cur)[unsafe_offset=j] = swiglu(self.f[OG + j], self.f[OU + j])
-            gemv(cur, self.lw(i, o + 4), H, FFN, fa + OX * 4, True)
+            self.mv(cur, self.lw(i, o + 4), H, FFN, fa + OX * 4, True)
         if head:
             rmsnorm_cast(x, fp(self.top[1]), bp(cur), H, EPS)
-            gemv(cur, self.top[2], VOCAB, H, fa + OLOG * 4, False)
+            self.mv(cur, self.top[2], VOCAB, H, fa + OLOG * 4, False)
 
     def attn(mut self, i: Int, a: Int, pos: Int, fa: Int, cur: Int):
-        gemv(cur, self.lw(i, 0), QF, H, fa + OQF * 4, False)
-        gemv(cur, self.lw(i, 1), KV, H, fa + OK * 4, False)
-        gemv(cur, self.lw(i, 2), KV, H, fa + OV * 4, False)
+        self.mv(cur, self.lw(i, 0), QF, H, fa + OQF * 4, False)
+        self.mv(cur, self.lw(i, 1), KV, H, fa + OK * 4, False)
+        self.mv(cur, self.lw(i, 2), KV, H, fa + OV * 4, False)
         for h in range(NQH):
             for d in range(HD):
                 self.f[OQ + h * HD + d] = self.f[OQF + h * 2 * HD + d]
@@ -211,13 +232,13 @@ struct Engine(Movable):
             attn_head(fp(fa + (OQ + h * HD) * 4), fp(kc + hb), fp(vc + hb), pos + 1, HD, self.tmax, Float32(0.0625), fp(fa + (OAO + h * HD) * 4))
         for j in range(ATT):
             bp(cur)[unsafe_offset=j] = (self.f[OAO + j] * (Float32(1) / (1 + exp(-self.f[OGATE + j])))).cast[DType.bfloat16]()
-        gemv(cur, self.lw(i, 5), H, ATT, fa + OX * 4, True)
+        self.mv(cur, self.lw(i, 5), H, ATT, fa + OX * 4, True)
 
     def ssm(mut self, i: Int, s: Int, fa: Int, cur: Int):
-        gemv(cur, self.lw(i, 0), CONV, H, fa + OQKV * 4, False)
-        gemv(cur, self.lw(i, 1), INNER, H, fa + OZ * 4, False)
-        gemv(cur, self.lw(i, 2), NH_V, H, fa + OGB * 4, False)
-        gemv(cur, self.lw(i, 3), NH_V, H, fa + (OGB + NH_V) * 4, False)
+        self.mv(cur, self.lw(i, 0), CONV, H, fa + OQKV * 4, False)
+        self.mv(cur, self.lw(i, 1), INNER, H, fa + OZ * 4, False)
+        self.mv(cur, self.lw(i, 2), NH_V, H, fa + OGB * 4, False)
+        self.mv(cur, self.lw(i, 3), NH_V, H, fa + (OGB + NH_V) * 4, False)
         for h in range(NH_V):
             var g = ssm_gates(self.f[OGB + h], self.f[OGB + NH_V + h], fp(self.lw(i, 5))[unsafe_offset=h], fp(self.lw(i, 6))[unsafe_offset=h])
             self.f[OGB + h] = g[0]
@@ -225,7 +246,7 @@ struct Engine(Movable):
         ssm_conv(fp(fa + OQKV * 4), fp(Int(self.cst.unsafe_ptr()) + s * 3 * CONV * 4), fp(self.lw(i, 4)), fp(fa + OCO * 4), CONV, NH_K, SS, EPS)
         ssm_delta(fp(Int(self.sst.unsafe_ptr()) + s * NH_V * SS * SS * 4), fp(fa + OCO * 4), fp(fa + OGB * 4), fp(fa + OSO * 4), NH_V, NH_K, SS)
         ssm_gated(fp(fa + OSO * 4), fp(fa + OZ * 4), fp(self.lw(i, 7)), bp(cur), INNER, SS, EPS)
-        gemv(cur, self.lw(i, 8), H, INNER, fa + OX * 4, True)
+        self.mv(cur, self.lw(i, 8), H, INNER, fa + OX * 4, True)
 
     def pick(self, temperature: Float64, top_k: Int, top_p: Float64, min_p: Float64, seed: UInt64, counter: Int) -> Int:
         if temperature <= 0:
@@ -248,8 +269,9 @@ def main() raises:
         raise Error("usage: engine_cpu PACKDIR")
     var dir = String(a[1])
     var tmax = Int(getenv("BARO_TMAX", "16384"))
-    var e = Engine(dir, tmax)
-    say("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"kv\":\"float32\",\"device\":\"cpu\",\"pack\":\"" + dir + "\"" + ready_words("off", 1) + rss() + "}\n")
+    var threads = Int(getenv("BARO_THREADS", String(max(1, external_call["sysconf", Int](Int32(84)) // 2))))
+    var e = Engine(dir, tmax, threads)
+    say("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"kv\":\"float32\",\"device\":\"cpu\",\"threads\":" + String(e.pool.n) + ",\"pack\":\"" + dir + "\"" + ready_words("off", 1) + rss() + "}\n")
     while True:
         var got = read_line(0)
         if not got:

@@ -203,3 +203,26 @@ first tokens equal; mutant (gate and up swapped) 0/3. Allocations (heaptide, sam
 allocations, 463 and 463 temporaries: four more decode tokens, zero more allocations (`3-heaptide-n2.txt`, `-n6.txt`).
 Memory at done: VmRSS 4.43 GB of which RssAnon 61 MB; the rest is the mapped pack (file pages). Speed, one thread: 0.9 s per
 token (smoke run, not a gate number).
+
+# Step 4, thread pool (frozen before the first pooled run, 2026-11-10)
+
+Host (7800X3D, DDR5): `bench/cpu-gemv.mojo roof` over 2.4 GB: 1 thread 44.2 GB/s, 8 threads 55.0, 16 threads 54.2 (load
+2.24). Bytes per token: 4.47 GB (trunk q4 + f32 norms + head, one bf16 embedding row; index.txt sum).
+Roof: 55.0 / 4.47 = 12.3 tok/s. One thread measured 0.9 s/token = 5.0 GB/s, so the one-thread engine is issue-bound
+(the q4 dot keeps the GPU's 32-lane sum order, 16-wide, no int8 path), not bandwidth-bound.
+Predictions (frozen):
+1. Ids: identical to step 3 at every thread count (rows are independent; confidence 95%).
+2. Speed at 16 threads: 4 to 8 tok/s decode (confidence 60%); scaling 1 -> 8 threads at least 5x.
+3. RssAnon at done: under 100 MB above step 3 (pool state and 16 stacks; confidence 80%).
+The plan wanted this prediction before the engine first ran; the one-thread smoke run came first (0.9 s/token), stated.
+
+## Result, step 4 (2026-11-10; written after the data, predictions above stay as frozen)
+
+`cpu/pool.mojo`: persistent pthread workers on a generation word, rows from one atomic counter; every q4 GEMV goes
+through it. p01, n = 8, same binary, load 3-5 (`exchange/receipts/cpu-parity/4/threads-*.txt`): threads 1 / 4 / 6 / 8 /
+12 / 16 = 1.29 / 4.39 / 5.51 / 7.27 / 7.20 / 3.71 tok/s, ids identical at every count. Default BARO_THREADS = online CPUs
+/ 2 (8 here). Gate `bench/check-cpu-engine.sh` QUICK=3 NTOK=8 PASS at 8 threads (control 100%, CPU 24/24, mutant 1/24).
+- P1 ids identical at every thread count: HOLDS.
+- P2 4 to 8 tok/s at 16 threads: MISS, 3.71 (workers spinning on SMT siblings); at 8 threads 7.27 tok/s, inside the
+  band; 1 -> 8 threads 5.6x: HOLDS. 7.27 tok/s = 32.5 GB/s, 59% of the 55 GB/s roof.
+- P3 RssAnon under +100 MB: HOLDS, 61.7 MB at one thread, 61.8 MB at eight.
