@@ -582,6 +582,7 @@ def case_engine_failures(mut t: Tally) raises:
     # dead before any request
     var r5 = Rig(M_DEAD_IDLE)
     t.eq(parse(call(r5.port, "GET", "/health", "").body).text("status"), "engine_dead", "idle death: health")
+    t.eqi(call(r5.port, "GET", "/health", "").status, 503, "idle death: /health is 503, so curl -sf and the router see it")
     t.eqi(call(r5.port, "POST", "/v1/chat/completions", chat_body()).status, 503, "idle death: 503")
     r5^.close()
 
