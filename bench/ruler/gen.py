@@ -70,7 +70,10 @@ CWE_PREFIX = " Answer: The top 10 words that appear most often in the list are:"
 
 @functools.lru_cache(1)
 def essay_sentences():
-    text = re.sub(r"\s+", " ", (DATA_DIR / "essays.txt").read_text()).strip()
+    f = DATA_DIR / "essays.txt"
+    if not f.exists():  # third-party essays, not in the repo: see bench/ruler-protocol.md "Essay haystack"
+        raise SystemExit(f"FAIL essays: {f} is missing; fetch it as bench/ruler-protocol.md says (sha256 b3a70ebc054f...)")
+    text = re.sub(r"\s+", " ", f.read_text()).strip()
     return SENT_SPLIT.split(text)
 
 

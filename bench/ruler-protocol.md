@@ -43,7 +43,9 @@ per the brief — not nemo/hf/openai as RULER's own harness uses.
   real benefit) — the task mechanic (numbered list, frequency skew,
   substring-match scoring) doesn't need real dictionary words, only
   distinct strings.
-- **Essay haystack**: vendored at `bench/ruler/data/essays.txt` (644 KB,
+- **Essay haystack**: local file `bench/ruler/data/essays.txt`, NOT in the repo since 2026-11-10
+  (Paul Graham's essays, third-party text with no open licence; sha256
+  `b3a70ebc054f2eab5057baf3c4b7e857711472be8086240a516fd29b648ad857`). Fetch (644 KB,
   ~112k words) — RULER's own `download_paulgraham_essay.py` HTML-scrapes
   paulgraham.com; instead pulled the 49 already-cleaned `.txt` files from
   `gkamradt/LLMTest_NeedleInAHaystack` (the same source RULER's script
