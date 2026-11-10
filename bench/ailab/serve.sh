@@ -9,7 +9,7 @@
 # Knobs (K=V after `up`, or the environment): ENGINE PACK SERVER N (20) KV_POOL (3) TMAX (24576; floor 16384, and at least MIN_HEADROOM + the warm body's max_tokens 16000)
 #   MAX_INFLIGHT (64) PORT (18433) VRAM_GB (20) TIMEOUT (14400 s job limit) QUEUE (gpu|cpu|none; none = no queue, CPU
 #   dry runs only) WARM_BODY (first P0 body, else bench/ailab/states/s01.json) EXTRA ("K=V K=V" more engine env)
-#   DIR (.work/ailab) QUEUE_WAIT (3600 s) HEALTH_WAIT (900 s) STUB_VRAM (set: use this idle VRAM instead of sysfs)
+#   DIR (.work/ailab) QUEUE_WAIT (3600 s) HEALTH_WAIT (900 s) PRIORITY (50) STUB_VRAM (set: use this idle VRAM instead of sysfs)
 #   MIN_CACHED (3500; 0 = skip): after the stand-in warm, two asks through the runner's own ask_openai (bench/ailab/step.py, states from the far end of
 #   the set) leave the shared system+tools checkpoint; ask 2 must restore >= MIN_CACHED tokens or `up` FAILs (a cold first burst of 20 prompts needs
 #   20 x 32 pages, overflows the pool and answers 429 'kv pool full'; seen in P5 quick and P4 FULL).
@@ -25,7 +25,7 @@ case $mode in up | down | status) ;; *) echo "FAIL usage: serve.sh up [K=V ...] 
 for kv in "$@"; do
   case $kv in
     ENGINE=* | PACK=* | SERVER=* | N=* | KV_POOL=* | TMAX=* | MAX_INFLIGHT=* | PORT=* | VRAM_GB=* | TIMEOUT=* | QUEUE=* | \
-      WARM_BODY=* | EXTRA=* | DIR=* | QUEUE_WAIT=* | HEALTH_WAIT=* | STUB_VRAM=* | MIN_HEADROOM=* | MIN_CACHED=*) export "${kv?}" ;;
+      WARM_BODY=* | EXTRA=* | DIR=* | QUEUE_WAIT=* | HEALTH_WAIT=* | PRIORITY=* | STUB_VRAM=* | MIN_HEADROOM=* | MIN_CACHED=*) export "${kv?}" ;;
     *) echo "FAIL args: unknown knob '$kv'"; exit 2 ;;
   esac
 done
@@ -35,6 +35,7 @@ server=${SERVER:-serve/target/release/baro-serve}
 n=${N:-20}; kvp=${KV_POOL:-3}; tmax=${TMAX:-24576}; mi=${MAX_INFLIGHT:-64}; port=${PORT:-18433}
 queue=${QUEUE:-gpu}; vramgb=${VRAM_GB:-20}; tlimit=${TIMEOUT:-14400}; extra=${EXTRA:-}
 qwait=${QUEUE_WAIT:-3600}; hwait=${HEALTH_WAIT:-900}
+priority=${PRIORITY:-50}
 
 vram() {  # used bytes, the fullest card (sysfs: gpu-wait is not on PATH inside a queued job)
   if [ -n "${STUB_VRAM:-}" ]; then echo "$STUB_VRAM"; return; fi
@@ -120,7 +121,7 @@ up)
   case $queue in
     none) setsid "$inner" > /dev/null 2>&1 < /dev/null & ;;
     *)
-      out=$("$GW" submit --json --room "$queue" --vram "$vramgb" --timeout "$tlimit" --label ailab-serve --cwd "$PWD" -- "$inner") \
+      out=$("$GW" submit --json --room "$queue" --priority "$priority" --vram "$vramgb" --timeout "$tlimit" --label ailab-serve --cwd "$PWD" -- "$inner") \
         || { echo "FAIL up: gpu-wait submit: $out"; exit 1; }
       job=$(jq -r '.job_id // empty' <<<"$out")
       [ -n "$job" ] || { echo "FAIL up: no job id in: $(cut -c1-200 <<<"$out")"; exit 1; }

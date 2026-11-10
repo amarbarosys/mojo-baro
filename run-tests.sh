@@ -45,6 +45,17 @@ fi
 t .work/test_graph_capture "kernels/test_graph_capture.mojo -I kernels" -- ./.work/test_graph_capture
 # q4x CPU expert path (Q4X_CPUMISS): VNNI Q2_0 FFN vs scalar reference, then us/expert
 t .work/test_q4x_cpu "serve/test_q4x_cpu.mojo -I serve" -- ./.work/test_q4x_cpu
+# Mojo HTTP front (serve/front/, CPU only): HTTP layer on a fake engine, engine client on a stub child,
+# text parity with the Rust front on its oracle (local receipt + pack; skipped loudly without them).
+t .work/test_http "serve/front/test_http.mojo -I . -I serve/front" -- ./.work/test_http
+t .work/stub_engine "serve/front/stub_engine.mojo -I ." -- :
+t .work/test_engine_client "serve/front/test_engine_client.mojo -I ." .work/stub_engine -- ./.work/test_engine_client .work/stub_engine
+t .work/baro-front "serve/front/main.mojo -I . -I serve -I serve/front" -- :
+if [ -f exchange/receipts/front/text-oracle.jsonl ] && [ -f .work/ailab/pack-kq/tokenizer.json ]; then
+  t .work/test_text "serve/front/test_text.mojo -I . -I serve" exchange/receipts/front/text-oracle.jsonl -- MINJA_NOW=1700000000 ./.work/test_text
+else
+  echo "SKIP test_text (needs exchange/receipts/front/text-oracle.jsonl and .work/ailab/pack-kq)"
+fi
 # cold-cache helper: bandwidth ruler units, read-sweep flush effect, copy flush is worse (kernels/icflush.mojo)
 t .work/test_icflush "kernels/test_icflush.mojo -I kernels" -- ./.work/test_icflush
 # Freivalds exact one-pass check of integer GEMMs (exchange/freivalds-prereg-2026-10-12.md)
@@ -91,6 +102,8 @@ t .work/test_latent "kernels/test_latent.mojo -I . -I kernels -I serve" -- ./.wo
 # JSON-enforcement lane item 1 prep: the request-line schema slice
 # (briefs/2026-09-16-json-enforcement-lane.md), pure string handling.
 t .work/test_serve_proto "serve/test_serve_proto.mojo -I . -I serve" -- ./.work/test_serve_proto
+# engine wire words on the CPU (serve/wire.mojo): err_line escaping, done-line fields, finish words, is_cancel_line, decide_path
+t .work/test_fsm_wire "serve/test_fsm_wire.mojo -I . -I serve -I kernels" -- ./.work/test_fsm_wire
 
 t .work/test_semantic_latent "serve/test_semantic_latent.mojo -I . -I serve" latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 -- ./.work/test_semantic_latent latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 3 2
 

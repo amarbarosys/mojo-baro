@@ -34,11 +34,12 @@ from prefix import _hex_to_bytes
 from latentos.ipc import connect_unix_socket
 from state import amar_kv4_unpack, amar_kv6_decode, KV4_TAIL, KV5_TAIL, KV4_PACKED, KV4_ROWS, KV6_TAB, KV6_STREAMS
 from serve_proto import (
-    read_line, cancel_pending, json_key, json_int, json_float, json_str,
+    read_line, cancel_pending, is_cancel_line, idle_cancel_note, json_key, json_int, json_float, json_str,
     SampleParams, default_sample_params, parse_request,
-    parse_schema_field, parse_reasoning_field,
+    parse_schema_field, parse_reasoning_field, parse_str_field,
 )
-from grammar_rt import GrammarRuntime, compile_schema_matcher
+from grammar_rt import GrammarRuntime, compile_schema_matcher, compile_tool_matcher, tool_open_observe
+from wire import reset_request_knobs, slens_base_ok, slens_base_error, tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
 
@@ -496,14 +497,7 @@ def load_state(
                 if not chain.items[i].valid:
                     idx = i
                     break
-            chain.gen += 1
-            chain.items[idx].pos = pos
-            chain.items[idx].hash = prefix_hash(chain.salt, tokens, pos)
-            chain.items[idx].gen = chain.gen
-            chain.items[idx].valid = True
-            chain.items[idx].pending = False
-            chain.items[idx].pinned = True
-            chain.items[idx].boundary = True
+            chain.install(idx, pos, prefix_hash(chain.salt, tokens, pos), True, True)
             var coff = 72 + 4 * pos
             if t16:
                 var h16 = data.unsafe_offset(coff).unsafe_bitcast[Float16]()
@@ -713,7 +707,7 @@ def slens_step(row: HostBuffer[f32], mut base: List[List[Float32]], mut acc: Lis
 
 
 def a3b_state() -> WindowState:
-    return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0)
+    return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
 
 
 def parse_a3b_request(line: String, tmax: Int, mut req_id: Int, mut prompt: List[Int], mut gen_n: Int, mut sample: SampleParams) raises -> String:
@@ -1087,9 +1081,7 @@ struct PairSeq(Copyable, Movable):
     var restore_s: Float64
     var t0: Int
     var t_prefill_end: Int
-    var prefill_done: Bool
-    var cancelled: Bool
-    var stopped: Bool
+    var tag: SeqTag  # phase + finish reason (wire.mojo, B-M7): one writer, SeqTag.end
     var pair_steps: Int
 
 
@@ -1222,7 +1214,7 @@ def pair_admit(
     st.pos = cached
     st.pos_prev = cached
     print("prompt tokens:", len(prompt), " n:", req_n, " spec: False  temperature:", sample.temperature, " slot:", slot, " cached:", cached, " replay rows:", len(prompt) - 1 - cached)
-    return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, prefill_done=False, cancelled=False, stopped=False, pair_steps=0)
+    return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, tag=SeqTag(), pair_steps=0)
 
 
 def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_before: Int, ckpt_cap: Int, toks_h: HostBuffer[DType.int32], tmax: Int, save_end: Bool = True) raises:
@@ -1246,10 +1238,10 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
             var hi = hint_index(q.ckpt_hints, q.st.pos)
             if hi >= 0:
                 chain.save(ctx, q.view.convstate_d, q.view.sstate_d, q.st.ring, q.st.pos, q.prompt, hi == 0 and chain.npages == 0, True, q.slot)
-    if not q.prefill_done and q.st.pos >= np:
+    if q.tag.phase == SEQ_PREFILL and q.st.pos >= np:
         ctx.synchronize()
         q.t_prefill_end = perf_counter_ns()
-        q.prefill_done = True
+        q.tag.decoding()
     if len(q.stop_seqs) > 0 and q.st.pos >= np:
         ctx.synchronize()
         ctx.enqueue_copy(dst_buf=toks_h, src_buf=DeviceBuffer[DType.int32](ctx, q.view.toks_d.unsafe_ptr(), tmax, owning=False))
@@ -1265,15 +1257,68 @@ def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_be
                     ok = False
                     break
             if ok:
-                q.stopped = True
+                q.tag.end(FIN_STOP)
                 break
 
 
-def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBufs) raises:
+def tool_arm(mut st: WindowState, mut grt: Optional[GrammarRuntime], packdir: String, line: String) raises -> String:
+    # Tool-name constraint (briefs/2026-11-07-ailab-tools-and-cast.md item 1). main.rs sends
+    # tool_re (the text after `<tool_call>` through the name) and, for tool_choice "required",
+    # tool_re0 (the name alone: the prompt already ends inside the opening). Returns an error
+    # line text, "" when armed or when the request carries no tools.
+    st.tool_re = parse_str_field(line, "tool_re")
+    st.tool_buf = List[UInt8]()
+    st.grammar_tool = False
+    var re0 = parse_str_field(line, "tool_re0")
+    if st.tool_re == "" and re0 == "":
+        return ""
+    if not grt:
+        grt = Optional(GrammarRuntime(packdir))
+    if grt.value().vocab_size != VOCAB:
+        return "tools: grammar vocab_size " + String(grt.value().vocab_size) + " != engine VOCAB " + String(VOCAB)
+    _ = compile_tool_matcher(grt.value(), st.tool_re if st.tool_re != "" else re0)  # a bad pattern fails here, not mid-decode
+    if re0 != "":
+        tool_install(st, grt.value(), re0)
+    return ""
+
+
+def tool_install(mut st: WindowState, rt: GrammarRuntime, pattern: String) raises:
+    st.grammar = Optional(compile_tool_matcher(rt, pattern))
+    st.grammar_tool = True
+    st.grammar_pending_think = False
+    st.grammar_stop = False
+    if len(st.grammar_mask.words) * 64 < VOCAB:
+        st.grammar_mask = Bitset(VOCAB)
+
+
+def tool_after_step(ctx: DeviceContext, mut st: WindowState, b: WindowBufs, one_h: HostBuffer[DType.int32], grt: Optional[GrammarRuntime]) raises:
+    # After every generated token of a request with tools: release a name matcher that
+    # terminated (window.mojo set grammar_stop on it), else scan the new token for the
+    # `<tool_call>` opening and arm the name matcher for the next draw.
+    if not grt or (st.tool_re == "" and not st.grammar_tool):
+        return
+    if st.grammar_tool:
+        if st.grammar_stop:
+            st.grammar = None
+            st.grammar_tool = False
+            st.grammar_stop = False
+            st.tool_buf = List[UInt8]()
+        return
+    if st.grammar:
+        return
+    ctx.enqueue_copy(dst_buf=one_h, src_buf=DeviceBuffer[DType.int32](ctx, b.toks_d.unsafe_ptr().unsafe_offset(st.pos), 1, owning=False))
+    ctx.synchronize()
+    var tok = Int(one_h[0])
+    if tok >= 0 and tok < VOCAB and tool_open_observe(st.tool_buf, grt.value().vocab[].token_bytes[tok]):
+        var pat = st.tool_re
+        tool_install(st, grt.value(), pat)
+
+
+def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBufs, path: Int) raises:
     ctx.synchronize()
     chain.commit()
     chain.lives[q.slot] = List[Int32]()
-    var tpe = q.t_prefill_end if q.prefill_done else perf_counter_ns()
+    var tpe = q.t_prefill_end if q.tag.phase != SEQ_PREFILL else perf_counter_ns()
     var dt = Float64(perf_counter_ns() - q.t0) / 1e9
     var prefill_s = Float64(tpe - q.t0) / 1e9
     var decode_s = dt - prefill_s
@@ -1293,19 +1338,19 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     ctx.synchronize()
     print("mega fail word:", flw[2], "" if flw[2] == 0 else " NOT-RESIDENT: a grid barrier timed out, tokens after it are invalid")
     print("mega barrier gen:", flw[1], " pair steps:", q.pair_steps, " id", q.id)
-    var finish = String("length")
-    if q.cancelled:
-        finish = String("cancelled")
-    elif q.stopped:
-        finish = String("stop")
+    var finish = finish_word(q.tag.reason)
     var done_line = String("{\"id\":") + String(q.id) + ",\"done\":true,\"n\":" + String(n_gen)
     done_line += ",\"prefill_s\":" + String(prefill_s) + ",\"decode_s\":" + String(decode_s)
     done_line += ",\"tok_s\":" + String(Float64(n_gen - 1) / decode_s if n_gen > 1 else 0.0)
     done_line += ",\"cached\":" + String(q.cached) + ",\"prefill_rows\":" + String(len(q.prompt) - 1 - q.cached) + ",\"pf_rows\":" + String(q.pf_rows) + ",\"restore_s\":" + String(q.restore_s) + ",\"checkpoints\":" + String(chain.count_valid())
     done_line += ",\"load_s\":0.0,\"load_read_s\":0.0,\"load_parse_s\":0.0,\"load_pin_s\":0.0,\"load_host_s\":0.0"
     done_line += ",\"pair_steps\":" + String(q.pair_steps) + ",\"slot\":" + String(q.slot)
-    done_line += ",\"finish\":\"" + finish + "\"}"
-    print(done_line)
+    done_line += ",\"finish\":\"" + finish + "\""
+    var dw = DoneWords()
+    dw.fail = Int(flw[2])
+    dw.path = path
+    dw.grammar = grammar_word(False, False, False)  # pair and seqs serve no response_format
+    print(done_line + dw.json() + "}")
 
 
 def serve_pair(
@@ -1334,12 +1379,12 @@ def serve_pair(
         var keep = List[String]()
         for li in range(len(pending)):
             var line = pending[li].copy()
-            var ck = json_key(line, "cancel")
-            var cid = 0
-            if ck >= 0 and json_int(line, ck, cid):
+            var cancel = is_cancel_line(line)
+            var cid = cancel[1]
+            if cancel[0]:
                 for ai in range(len(active)):
                     if active[ai].id == cid:
-                        active[ai].cancelled = True
+                        active[ai].tag.end(FIN_CANCELLED)
                 continue
             if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
                 print(err_line(0, "BARO_SEQS=2: control line not served in pair mode"))
@@ -1403,15 +1448,15 @@ def serve_pair(
             pair_after_step(ctx, active[0], chain, pos_before, ckpt_cap, toks_h, tmax)
         var ai = len(active) - 1
         while ai >= 0:
-            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
-                pair_finish(ctx, active[ai], chain, bufs)
+            if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+                pair_finish(ctx, active[ai], chain, bufs, PATH_PAIR)
                 _ = active.pop(ai)
             ai -= 1
 
 
 def serve_seqs(
     ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, mut pending: List[String], tmax: Int,
-    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int,
+    pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int, packdir: String,
 ) raises:
     # BARO_SEQS=N > 2 on a dense pack (docs/design/multi-session-serve.md): N requests in flight,
     # one slot each (own conv/SSM ring, own page list; prefix pages shared read-only through the
@@ -1439,6 +1484,8 @@ def serve_seqs(
     var active = List[PairSeq]()
     var n_deferred = 0
     var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
+    var one_h = ctx.enqueue_create_host_buffer[DType.int32](1)
+    var grt: Optional[GrammarRuntime] = None
     ctx.synchronize()
     var eof = False
     while not eof or len(active) > 0:
@@ -1454,12 +1501,12 @@ def serve_seqs(
         var blocked = False
         for li in range(len(pending)):
             var line = pending[li].copy()
-            var ck = json_key(line, "cancel")
-            var cid = 0
-            if ck >= 0 and json_int(line, ck, cid):
+            var cancel = is_cancel_line(line)
+            var cid = cancel[1]
+            if cancel[0]:
                 for ai in range(len(active)):
                     if active[ai].id == cid:
-                        active[ai].cancelled = True
+                        active[ai].tag.end(FIN_CANCELLED)
                 continue
             if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
                 print(err_line(0, "BARO_SEQS>2: control line not served in multi-sequence mode"))
@@ -1474,7 +1521,19 @@ def serve_seqs(
                 var deferred = False
                 var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, deferred, lazy=True, defer_full=len(active) > 0)
                 if adm:
-                    active.append(adm.take())
+                    var q = adm.take()
+                    var terr = String("")
+                    try:
+                        terr = tool_arm(q.st, grt, packdir, line)
+                    except e:
+                        terr = "tools: " + String(e)
+                    if terr != "":
+                        print(err_line(q.id, terr))
+                        ctx.synchronize()
+                        chain.commit()
+                        chain.lives[q.slot] = List[Int32]()
+                        continue
+                    active.append(q^)
                     print("seqs: admitted id", active[len(active) - 1].id, "slot", slot, "in flight", len(active))
                 elif deferred:
                     n_deferred += 1
@@ -1523,22 +1582,30 @@ def serve_seqs(
         for ai in range(len(active)):
             if ai == pf or active[ai].st.pos + 1 < active[ai].cfg.n_prompt:
                 continue
-            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+            if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
                 continue
             try:
                 chain.grow(ctx, active[ai].slot, min(bufs.tpages, ceildiv(active[ai].st.pos + 2, KVPAGE)), bufs.kvtab_h, bufs.kvtab_d, bufs.tpages)
             except e:
                 print(err_line(active[ai].id, "kv pool exhausted at pos " + String(active[ai].st.pos) + ": " + String(e)))
-                active[ai].cancelled = True
+                active[ai].tag.end(FIN_ERROR)
                 continue
             dec.append(ai)
-        if not rows_on:
-            for di in range(len(dec)):
-                var ai = dec[di]
-                var pos_before = active[ai].st.pos
-                step_window(ctx, active[ai].view, active[ai].cfg, active[ai].st)
-                active[ai].pair_steps += 1
-                pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+        # A slot drawing a tool name (grammar set) takes its own m = 1 step_window: the masked
+        # draw lives there, the rows step has none. A name is a few tokens per call.
+        var dec_rows = List[Int]()
+        for di in range(len(dec)):
+            var ai = dec[di]
+            if rows_on and not active[ai].st.grammar:
+                dec_rows.append(ai)
+                continue
+            var pos_before = active[ai].st.pos
+            step_window(ctx, active[ai].view, active[ai].cfg, active[ai].st)
+            active[ai].pair_steps += 1
+            pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+            tool_after_step(ctx, active[ai].st, active[ai].view, one_h, grt)
+        var n_step = len(dec)
+        dec = dec_rows^
         var g0 = 0
         while rows_on and g0 < len(dec):
             var g1 = min(len(dec), g0 + MROWS)
@@ -1562,14 +1629,15 @@ def serve_seqs(
                 active[ai].st.pos = pos_before + 1
                 active[ai].pair_steps += 1
                 pair_after_step(ctx, active[ai], chain, pos_before, ckpt_cap, toks_h, tmax, save_end)
+                tool_after_step(ctx, active[ai].st, active[ai].view, one_h, grt)
             g0 = g1
-        if timing and len(dec) > 0:
+        if timing and n_step > 0:
             ctx.synchronize()
             t_dec += Int(perf_counter_ns() - t_b)
             n_dec += 1
-            n_rows += len(dec)
-            hist_ms[len(dec)] += Int(perf_counter_ns() - t_b)
-            hist_n[len(dec)] += 1
+            n_rows += n_step
+            hist_ms[n_step] += Int(perf_counter_ns() - t_b)
+            hist_n[n_step] += 1
         loops += 1
         if timing and loops % 64 == 0:
             var hs = String("")
@@ -1581,8 +1649,8 @@ def serve_seqs(
             print("seqs time: loops", loops, " prefill steps", n_pf, " ms", Float64(t_pf) / 1e6, " decode steps", n_dec, " ms", Float64(t_dec) / 1e6, " rows", n_rows, " ms/step", Float64(t_dec) / 1e6 / Float64(max(1, n_dec)), " rows/step", Float64(n_rows) / Float64(max(1, n_dec)))
         var ai = len(active) - 1
         while ai >= 0:
-            if active[ai].cancelled or active[ai].stopped or active[ai].st.pos >= active[ai].cfg.n_total - 1:
-                pair_finish(ctx, active[ai], chain, bufs)
+            if active[ai].tag.ended() or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+                pair_finish(ctx, active[ai], chain, bufs, PATH_SEQS)
                 _ = active.pop(ai)
             ai -= 1
 
@@ -1860,7 +1928,7 @@ def main() raises:
         ctx.synchronize()
     var toks_d = bufs.toks_d
 
-    var wst = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0)
+    var wst = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
     var ckpt_cap = atol(getenv("BARO_CKPT", "8")) if serve else 0
     if ckpt_cap < 0:
         ckpt_cap = 0
@@ -1904,8 +1972,9 @@ def main() raises:
     # request (not at startup -- every existing run that never sets it pays
     # nothing, not even the trie build).
     var grt: Optional[GrammarRuntime] = None
+    var one_h = ctx.enqueue_create_host_buffer[DType.int32](1)
     if serve:
-        print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(0 if pack_kq else kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"}")
+        print("{\"ready\":true,\"tmax\":" + String(tmax) + ",\"mrows\":" + String(MROWS) + ",\"kmax\":" + String(KMAX) + ",\"spec_k\":" + String(0 if pack_kq else kcfg) + ",\"kv\":\"" + String(KVT) + "\",\"pack\":\"" + packdir + "\"" + ready_words(tier_word(bufs.tier.active, bufs.tier.cpu.on, bufs.tier.zc, bufs.tier.pinned, bufs.tier.hot_active, bufs.tier.store_mmap), max(1, atol(getenv("BARO_SEQS", "1")))) + "}")
 
     var seqs_mode = atol(getenv("BARO_SEQS", "1"))
     print("BARO_SEQS:", seqs_mode)
@@ -1920,7 +1989,7 @@ def main() raises:
             raise Error("BARO_SEQS=N>2 needs a dense pack, -D BARO_SEQ_CAP>=N and BARO_KV_SHARE>0 (pool: BARO_KV_POOL)")
         var proto_cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=False, spec_dbg=spec_dbg, expert_trace=False, serve=True, req_id=0, prof=False, pf2=False, pf3=False, pf4=False, dump=False, dump4=False, dump_layer=0, mega=False, att_split=att_split, mega_win=False, dot3=dot3, pf_chunk=pf_chunk, pf_rows=0, pf_tail=0, n_total=0, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=0, sample=default_sample_params(), dump_pen=False, mrope=False, inject=False)
         print("seqs: N", seqs_mode, " slots", SEQ_CAP, " kv pages", chain.npages, " mega False spec False")
-        serve_seqs(ctx, bufs, chain, pending, tmax, pf_on, pf_min, proto_cfg, force_env, ckpt_cap, seqs_mode)
+        serve_seqs(ctx, bufs, chain, pending, tmax, pf_on, pf_min, proto_cfg, force_env, ckpt_cap, seqs_mode, packdir)
         return
 
     # --- request loop: one prompt from the file (BARO_SERVE=0, then exit) or
@@ -1952,6 +2021,7 @@ def main() raises:
         var slens_tgt = -1  # request slens_tgt: token whose NLL change slens adds as "dnll"
         var restore_s = 0.0
         var load_s = 0.0
+        var load_tier = String("")  # where a state_load / ipc_ingest came from: hot (chain), file, ipc; "" = nothing loaded
         var load_split = List[Float64]()
         for _ in range(5):
             load_split.append(0.0)
@@ -1977,12 +2047,17 @@ def main() raises:
                 line_in = read_line(0)
             if not line_in:
                 break
-
+            reset_request_knobs(bufs.imp_on, bufs.gain_l, bufs.gain_n, bufs.gain_k, bufs.steer_on, wst.grammar, wst.grammar_pending_think, wst.grammar_think_buf, wst.grammar_stop, wst.grammar_masked_draws, wst.grammar_accepted, steer_boot, imp_loaded, bufs.imp_scale, bufs.imp_layer, bufs.imp_klim, bufs.imp_lo, bufs.spl_layer, bufs.spl_zero, bufs.spl_n)
+            var idle_cancel = is_cancel_line(line_in.value())
+            if idle_cancel[0]:
+                print(idle_cancel_note(idle_cancel[1]))
+                continue
             if json_key(line_in.value(), "latent_fork") >= 0:
+                if chain.count_valid() < 1:
+                    print(err_line(line_id(line_in.value()), latent_fork_error()))
+                    continue
                 var cid = "lat_" + String(perf_counter_ns())
                 var idx = chain.count_valid() - 1
-                if idx < 0:
-                    idx = 0
                 var active_ckpt_pos = chain.items[idx].pos
                 var minted = mint_checkpoint_latent(chain.items[idx])
                 latent_header_table[cid] = minted[0].copy()
@@ -1994,14 +2069,16 @@ def main() raises:
                 var resume_pos = json_key(line_in.value(), "latent_resume")
                 var cid = String("")
                 _ = json_str(line_in.value(), resume_pos, cid)
-                
+                if cid not in latent_fd_table or cid not in latent_header_table or cid not in latent_tokens_table:
+                    print(err_line(line_id(line_in.value()), latent_resume_error(cid)))
+                    continue
                 var fd = latent_fd_table[cid]
                 var header = latent_header_table[cid].copy()
                 var tokens = latent_tokens_table[cid]
                 
                 ingest_checkpoint_latent(header, fd, chain.items[0])
-                chain.items[0].valid = True
                 chain.items[0].pos = tokens
+                chain.mark_valid(0)
                 print("{\"latent_id\": \"" + cid + "\"}")
                 continue
             if json_key(line_in.value(), "ipc_export") >= 0 or json_key(line_in.value(), "ipc_release") >= 0 or json_key(line_in.value(), "ipc_sha") >= 0 or json_key(line_in.value(), "ipc_stats") >= 0:
@@ -2340,6 +2417,22 @@ def main() raises:
                 wst.grammar_pending_think = parse_reasoning_field(line_in.value())
                 wst.grammar_mask = Bitset(VOCAB)
                 print("response_format: schema compiled, reasoning wait:", wst.grammar_pending_think)
+            wst.tool_re = ""
+            wst.tool_buf = List[UInt8]()
+            wst.grammar_tool = False
+            if not wst.grammar:
+                # Tool names (response_format, when set, governs the whole reply instead).
+                var terr = String("")
+                try:
+                    terr = tool_arm(wst, grt, packdir, line_in.value())
+                except e:
+                    terr = "tools: " + String(e)
+                if terr != "":
+                    print(err_line(req_id, terr))
+                    continue
+                if wst.tool_re != "" or wst.grammar_tool:
+                    # spec windows draw m > 1 tokens unmasked; the name draw is m = 1 only
+                    spec = False
             if spec and len(prompt) < 2:
                 print("prompt has 1 token: speculation off for this request (the draft head needs prefill rows)")
                 spec = False
@@ -2389,6 +2482,7 @@ def main() raises:
                     pre.append(t)
                 prompt = pre^
                 load_s = Float64(perf_counter_ns() - t_ipc) / 1e9
+                load_tier = String("ipc")
                 print("ipc ingest: pos", ipc_pos, " bytes", ipc_payload_bytes(ipc_pos), " in", load_s, "s")
             if req_state_load != "":
                 # Checkpoint API: bring the named state file into the chain
@@ -2413,18 +2507,24 @@ def main() raises:
                 var hot_idx = state_hot(chain, req_state_load, prompt)
                 if hot_idx >= 0:
                     load_s = Float64(perf_counter_ns() - t_hot) / 1e9
+                    load_tier = String("hot")
                     print("state hot:", req_state_load, " pos", chain.items[hot_idx].pos, " chain hit, file skipped, in", load_s, "s")
                 else:
                     try:
                         var t_ld = perf_counter_ns()
                         var lpos = load_state(ctx, chain, bufs.kc_d, bufs.vc_d, bufs.kvtab_h, bufs.kvtab_d, bufs.tpages, req_state_load, tmax, load_split, load_stage)
                         load_s = Float64(perf_counter_ns() - t_ld) / 1e9
+                        load_tier = String("file")
                         print("state loaded:", req_state_load, " pos", lpos, " in", load_s, "s", " read", load_split[0], " parse", load_split[1], " pin", load_split[2], " host", load_split[3], " h2d", load_split[4])
                     except e:
                         load_err = String(e)
                 if load_err != "":
                     print(err_line(req_id, load_err))
                     continue
+            if window_exceeded(len(prompt), gen_n, tmax):
+                # state_prefix / ipc_ingest grew the prompt after the first window check: an error line, never exit(2) (B-M1)
+                print(err_line(req_id, window_error(len(prompt), gen_n, tmax)))
+                continue
             ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
             cached = chain.pos_of(ckpt_idx)
             chain.touch(ckpt_idx)
@@ -2500,15 +2600,7 @@ def main() raises:
         # --- decode loop ---------------------------------------------------------
 
 
-        var n_total = len(prompt) + gen_n
-        if n_total > tmax:
-            print(
-                "{\"error\":{\"code\":400,\"message\":\"the request exceeds the"
-                " available context size, try increasing it\",\"type\":"
-                "\"exceed_context_size_error\",\"n_prompt_tokens\":"
-                + String(len(prompt)) + ",\"n_ctx\":" + String(tmax) + "}}"
-            )
-            exit(2)
+        var n_total = len(prompt) + gen_n  # window already checked after prefix extension (B-M1)
         var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
         ctx.synchronize()
         for i in range(tmax):
@@ -2547,7 +2639,7 @@ def main() raises:
         # megakernel and speculation off for the rest of THIS request instead
         # of letting the parameter fall through unused.
         var want_extra = sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.hidden == 1 or sample.logits_topk > 0 or slens_c >= 0
-        var want_grammar = wst.grammar.__bool__()
+        var want_grammar = wst.grammar.__bool__() or wst.tool_re != ""
         if want_extra or want_grammar:
             spec = False
         comptime if IS_MOE:
@@ -2569,15 +2661,15 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var mega_req = mega and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0
-        if want_extra or want_grammar or has_img:
-            mega_req = False
+        var plan = decide_path(mega, mega_win, spec, cap_on, len(bufs.gain_l) != 0 or bufs.imp_on or bufs.spl_layer >= 0, want_extra, want_grammar, has_img, sample.temperature > 0)
+        var mega_req = plan.mega
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
         # cannot host the speculative sampling rule (which needs the target's
         # full probability rows, not its argmax). Sampling therefore stays on
         # the launch path for the window too, exactly as it already does for
         # the single-token megakernel above.
-        var mega_win_req = mega_win and not cap_on and len(bufs.gain_l) == 0 and not bufs.imp_on and bufs.spl_layer < 0 and sample.temperature <= 0 and not want_extra and not want_grammar
+        var mega_win_req = plan.mega_win
+        print("path:", path_word(plan.tag), "" if plan.why == "" else " (megakernel off: " + plan.why + ")")
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
         var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
@@ -2588,6 +2680,7 @@ def main() raises:
         var prefill_done = False
         var cancelled = False
         var stopped = False
+        var errored = False  # a request-level failure that ends the request with finish "error" (B-M15)
         var predicted = List[Int]()
         var force_tok_h = ctx.enqueue_create_host_buffer[DType.int32](1)
         var lg_h = ctx.enqueue_create_host_buffer[f32](VOCAB if margin else 1)
@@ -2709,6 +2802,10 @@ def main() raises:
                         el += ","
                     el += String(Float32(Float64(emb_h[ei]) * inv))
                 print(el + "]}")
+            if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt) and not slens_base_ok(slens_base, slens_c, slens_k):
+                print(err_line(req_id, slens_base_error(slens_c)))
+                errored = True
+                break
             if slens_c >= 0 and cfg.dump_pen and wst.pos == pos_before + 1 and pos_before + 1 == len(prompt):
                 ctx.synchronize()
                 slens_step(bufs.dump_row_h, slens_base, slens_acc, slens_cnt, slens_kl, slens_dnll, slens_dld, slens_nll, slens_c, slens_k, slens_flags, req_id, slens_tgt, slens_foil)
@@ -2775,6 +2872,8 @@ def main() raises:
             if serve and cancel_pending(0, req_id, pending):
                 cancelled = True
                 break
+            if wst.pos >= len(prompt):
+                tool_after_step(ctx, wst, bufs, one_h, grt)
             if wst.grammar_stop:
                 # JSON-enforcement item 1: the matcher reached an accepting
                 # state with no further legal byte -- same "stop" finish as
@@ -3109,7 +3208,9 @@ def main() raises:
             print("mtp: drafted", wst.n_drafted, " accepted", wst.n_accepted, " k", kcfg)
         if serve:
             var finish = String("length")
-            if cancelled:
+            if errored:
+                finish = String("error")
+            elif cancelled:
                 finish = String("cancelled")
             elif stopped:
                 finish = String("stop")
@@ -3119,6 +3220,18 @@ def main() raises:
             done_line += ",\"cached\":" + String(cached) + ",\"prefill_rows\":" + String(prefill_rows) + ",\"pf_rows\":" + String(pf_rows) + ",\"restore_s\":" + String(restore_s) + ",\"checkpoints\":" + String(chain.count_valid())
             done_line += ",\"load_s\":" + String(load_s) + ",\"load_read_s\":" + String(load_split[0]) + ",\"load_parse_s\":" + String(load_split[1]) + ",\"load_pin_s\":" + String(load_split[2]) + ",\"load_host_s\":" + String(load_split[3]) + ",\"load_h2d_s\":" + String(load_split[4]) + ",\"wall_s\":" + String(Float64(perf_counter_ns() - t_req) / 1e9)
             done_line += ",\"finish\":\"" + finish + "\""
+            var dw = DoneWords()
+            dw.fail = Int(flw[2])
+            dw.path = plan.tag
+            dw.load_tier = load_tier
+            if cap_on:
+                dw.captured = wst.pos  # capture appends every advanced position (replay_m is 1 under capture)
+            dw.grammar = grammar_word(wst.grammar.__bool__(), wst.grammar_pending_think, wst.grammar_stop)
+            if wst.grammar.__bool__():
+                dw.gdraws = wst.grammar_masked_draws
+                dw.gaccepted = wst.grammar_accepted
+                dw.grejected = wst.grammar.value().rejected
+            done_line += dw.json()
             if spec:
                 done_line += ",\"drafted\":" + String(wst.n_drafted) + ",\"accepted\":" + String(wst.n_accepted) + ",\"k\":" + String(kcfg)
                 comptime if IS_MOE:

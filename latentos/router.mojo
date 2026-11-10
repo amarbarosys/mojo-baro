@@ -102,7 +102,7 @@ def choose_route(input: RouteInput) -> RouteDecision:
         out.best_route = ROUTE_LOCAL
         out.margin = 1.0
         out.decisive = True
-        out.wrong = input.oracle_route != ROUTE_LOCAL
+        out.wrong = input.oracle_route != ROUTE_NONE and input.oracle_route != ROUTE_LOCAL
         if out.wrong:
             out.regret_s = input.terms.cost(ROUTE_LOCAL) - input.terms.cost(input.oracle_route)
         return out^
@@ -162,7 +162,7 @@ def choose_route(input: RouteInput) -> RouteDecision:
             out.route = ROUTE_TEXT
         else:
             out.route = best
-    out.wrong = out.decisive and out.route != input.oracle_route
+    out.wrong = out.decisive and input.oracle_route != ROUTE_NONE and out.route != input.oracle_route
     if out.wrong:
         out.regret_s = input.terms.cost(out.route) - input.terms.cost(input.oracle_route)
     return out^

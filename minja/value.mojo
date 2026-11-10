@@ -194,6 +194,10 @@ def _quote(s: String, py_repr: Bool) -> String:
             out += "\\r"
         elif cp == 9:
             out += "\\t"
+        elif cp == 8 and not py_repr:
+            out += "\\b"
+        elif cp == 12 and not py_repr:
+            out += "\\f"
         elif cp < 32:
             out += "\\u00" + _hex2(cp)
         else:

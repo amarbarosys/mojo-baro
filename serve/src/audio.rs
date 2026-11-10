@@ -54,6 +54,33 @@ pub struct AudioSidecar {
     tts_timeout_secs: u64,
     child: tokio::sync::Mutex<Option<Child>>,
     last_used: AtomicU64,
+    /// Held across a whole start (spawn plus the wait for the port): a concurrent caller waits here and then finds
+    /// the sidecar ready, instead of seeing a spawned child and connecting to a port that is not open yet.
+    startup: tokio::sync::Mutex<()>,
+    /// Calls in flight: the reaper never kills the sidecar under one (a call longer than `idle_secs` was killed).
+    busy: std::sync::atomic::AtomicUsize,
+    /// One reaper task at a time (each fresh spawn used to start another one).
+    reaper_on: std::sync::atomic::AtomicBool,
+}
+
+/// A call's hold on the sidecar: counts it busy, and re-stamps `last_used` when the call ends.
+pub struct Busy {
+    app: Shared,
+}
+
+impl Busy {
+    fn hold(app: &Shared) -> Busy {
+        app.audio.busy.fetch_add(1, Ordering::SeqCst);
+        app.audio.last_used.store(now(), Ordering::SeqCst);
+        Busy { app: app.clone() }
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.app.audio.busy.fetch_sub(1, Ordering::SeqCst);
+        self.app.audio.last_used.store(now(), Ordering::SeqCst);
+    }
 }
 
 impl AudioSidecar {
@@ -74,6 +101,9 @@ impl AudioSidecar {
             tts_timeout_secs: env_num("BARO_TTS_TIMEOUT_SECS", 120u64),
             child: tokio::sync::Mutex::new(None),
             last_used: AtomicU64::new(0),
+            startup: tokio::sync::Mutex::new(()),
+            busy: std::sync::atomic::AtomicUsize::new(0),
+            reaper_on: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -104,14 +134,14 @@ impl AudioSidecar {
 /// this process is itself running inside a job, so it spawns the sidecar
 /// bare instead of calling `gpu-wait run` again -- nesting would queue the
 /// sidecar behind the job admitting it.
-async fn ensure_running(app: &Shared) -> Result<(), String> {
+async fn ensure_running(app: &Shared) -> Result<Busy, String> {
     let a = &app.audio;
+    let _startup = a.startup.lock().await;
     {
         let mut guard = a.child.lock().await;
         if let Some(child) = guard.as_mut() {
             if matches!(child.try_wait(), Ok(None)) {
-                a.last_used.store(now(), Ordering::SeqCst);
-                return Ok(());
+                return Ok(Busy::hold(app));
             }
             *guard = None; // exited: fall through and respawn
         }
@@ -186,21 +216,26 @@ async fn ensure_running(app: &Shared) -> Result<(), String> {
             break;
         }
         if tokio::time::Instant::now() >= deadline {
+            // Not listening: do not leave a live child behind for the next caller to mistake for a ready sidecar.
+            if let Some(mut c) = a.child.lock().await.take() {
+                let _ = c.kill().await;
+            }
             return Err("whisper sidecar did not open its port in time".into());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
-    let app = app.clone();
-    tokio::spawn(reap_when_idle(app));
-    Ok(())
+    if a.reaper_on.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        tokio::spawn(reap_when_idle(app.clone()));
+    }
+    Ok(Busy::hold(app))
 }
 
 async fn reap_when_idle(app: Shared) {
     loop {
         tokio::time::sleep(Duration::from_secs(15)).await;
         let idle = now().saturating_sub(app.audio.last_used.load(Ordering::SeqCst));
-        if idle < app.audio.idle_secs {
+        if idle < app.audio.idle_secs || app.audio.busy.load(Ordering::SeqCst) > 0 {
             continue;
         }
         let mut guard = app.audio.child.lock().await;
@@ -208,6 +243,7 @@ async fn reap_when_idle(app: Shared) {
             let _ = child.kill().await;
             eprintln!("audio: whisper sidecar stopped after {idle}s idle");
         }
+        app.audio.reaper_on.store(false, Ordering::SeqCst);
         return;
     }
 }
@@ -301,7 +337,7 @@ pub async fn transcriptions(State(app): State<Shared>, mut multipart: Multipart)
     body.extend(multipart_file(&boundary, "file", &filename, &content_type, &data));
     body.extend(format!("--{boundary}--\r\n").into_bytes());
 
-    ensure_running(&app).await.map_err(|e| ApiError::Plain(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let _busy = ensure_running(&app).await.map_err(|e| ApiError::Plain(StatusCode::SERVICE_UNAVAILABLE, e))?;
     let (status, resp_content_type, resp_body) =
         forward(&app, &boundary, body).await.map_err(|e| ApiError::Plain(StatusCode::BAD_GATEWAY, e))?;
 
@@ -368,4 +404,56 @@ pub async fn speech(State(app): State<Shared>, Json(r): Json<SpeechReq>) -> Resu
         return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, "TTS runner returned an empty WAV".into()));
     }
     Ok((StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "audio/wav")], body).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    fn stub_app(port: u16) -> Shared {
+        let mut a = AudioSidecar::from_env();
+        a.bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_whisper.sh").display().to_string();
+        a.no_gpu = true;
+        a.port = port;
+        let mut app = Arc::try_unwrap(crate::sse_tests::test_app()).ok().expect("fresh app");
+        app.audio = a;
+        Arc::new(app)
+    }
+
+    /// A-M9: a second caller that arrived while the first was still waiting for the port found a spawned child, returned
+    /// "ready" at once and its call hit a closed port (a 502 on the first two audio calls).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_first_calls_both_find_the_port_open() {
+        let port = free_port();
+        let app = stub_app(port);
+        let probe = |app: Shared| async move {
+            let busy = ensure_running(&app).await?;
+            TcpStream::connect(("127.0.0.1", port)).await.map_err(|e| format!("port closed after ensure_running: {e}"))?;
+            Ok::<Busy, String>(busy)
+        };
+        let (r1, r2) = tokio::join!(probe(app.clone()), probe(app.clone()));
+        let (b1, b2) = (r1.expect("first call"), r2.expect("second call"));
+        assert_eq!(app.audio.busy.load(Ordering::SeqCst), 2, "both calls count as busy");
+        drop(b1);
+        drop(b2);
+        assert_eq!(app.audio.busy.load(Ordering::SeqCst), 0);
+        assert!(app.audio.reaper_on.load(Ordering::SeqCst), "one reaper runs");
+        app.audio.shutdown().await;
+    }
+
+    /// A-M9: the reaper never kills the sidecar under a call that is still running.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_busy_call_holds_the_idle_clock() {
+        let app = stub_app(free_port());
+        app.audio.last_used.store(1, Ordering::SeqCst);
+        let b = Busy::hold(&app);
+        assert!(app.audio.last_used.load(Ordering::SeqCst) > 1, "a call stamps last_used when it starts");
+        app.audio.last_used.store(1, Ordering::SeqCst);
+        drop(b);
+        assert!(app.audio.last_used.load(Ordering::SeqCst) > 1, "and when it ends, so a long call is not idle");
+    }
 }

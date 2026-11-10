@@ -1,0 +1,16 @@
+== front-engine gate 2026-11-09T22:24:37+01:00, tree HEAD 1176500 + uncommitted test edit (t_front_http_assumptions), posix/ = local copy of mojo-posix lane-spawn-pair 0d9f0ad (not committed here)
+== builds (Mojo Mojo 1.2.0 (2016d0cd)); each under: systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=0
+./.venv/bin/mojo build serve/front/stub_engine.mojo -I . -o .work/stub_engine   -> rc 0, 79568 bytes
+./.venv/bin/mojo build serve/front/test_engine_client.mojo -I . -o .work/test_engine_client   -> rc 0, 400272 bytes (this build compiles engine_client.mojo: it has no main)
+== own test: .work/test_engine_client .work/stub_engine   (11.80 s, 13164 KB peak RSS)
+poll(out, 2) on an idle engine, 100 calls: median 2059 us, max 6552 us
+1000 cycles in 9563 ms, slowest shutdown 11 ms
+hot path: classify of a token line 374 ns, Request.line 254 ns, check True
+PASS 141 / 141
+== mutants (one build at a time, committed test, mutated serve/front/engine_client.mojo; all must FAIL)
+no_stdin_eof: rc=124 FAIL shutdown on a healthy stub in 2005 ms FAIL STOPPING -> DEAD: stopped, killed after 2000 ms, killed by signal 9 
+no_stream_timeout: rc=1 FAIL the request gets one EV_DEAD FAIL named timeout:  FAIL timeout after 8046 ms FAIL 138 / 141 
+busy_not_set: rc=1 FAIL IDLE -> BUSY on submit FAIL two in flight FAIL transition count 4 FAIL transition 2: IDLE -> STOPPING (shutdown) FAIL transition 3: STOPPING -> DEAD (stopp
+slow_poll: rc=1 FAIL (2) median poll(out, 2) 32065 us FAIL (2) slowest poll(out, 2) 33806 us FAIL 139 / 141 
+== no bench/preflight.sh in this gate (boss runs it once on the merged tree). Earlier run before the reset, HEAD 1176500: PASS preflight 76bdaaa15111, cargo 107 passed (needed .work/ailab linked into the worktree).
+GATE own test rc=0 PASS 141/141; mutants failing 4/4

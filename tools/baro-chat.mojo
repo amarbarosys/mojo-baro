@@ -129,10 +129,16 @@ struct Conn(Movable):
 struct Reply(Movable):
     var text: String
     var stats: String
+    # The server's finish_reason of the last choice ("" until one arrives) and whether `[DONE]` was seen:
+    # a stream that closes without it is a cut reply, not a finished turn.
+    var finish: String
+    var done: Bool
 
     def __init__(out self):
         self.text = ""
         self.stats = ""
+        self.finish = ""
+        self.done = False
 
 
 def num(doc: JSONDoc, idx: Int) -> Float64:
@@ -142,6 +148,7 @@ def num(doc: JSONDoc, idx: Int) -> Float64:
 
 def on_event(data: String, mut rep: Reply) raises -> Bool:
     if data == "[DONE]":
+        rep.done = True
         return False
     var doc = parse_json_bytes(List[UInt8](data.as_bytes()))
     var r = doc.root
@@ -151,6 +158,9 @@ def on_event(data: String, mut rep: Reply) raises -> Bool:
         raise Error("server: " + (doc.get(m).s if m >= 0 else data))
     var ch = doc.get_field(r, "choices")
     if ch >= 0 and len(doc.get(ch).arr) > 0:
+        var fr = doc.get_field(doc.get(ch).arr[0], "finish_reason")
+        if fr >= 0 and doc.get(fr).is_string():
+            rep.finish = doc.get(fr).s
         var c = doc.get_field(doc.get_field(doc.get(ch).arr[0], "delta"), "content")
         if c >= 0 and doc.get(c).is_string():
             var t = doc.get(c).s
@@ -207,6 +217,8 @@ def ask(host: String, port: Int, body: String) raises -> Reply:
         var keep = List[UInt8](pending[start:])
         pending = keep^
     c.close()
+    if not rep.done:
+        raise Error("the stream ended without [DONE]: the reply is partial (" + String(rep.text.byte_length()) + " bytes received) and is not kept")
     return rep^
 
 
@@ -292,8 +304,13 @@ def main():
         try:
             var rep = ask(host, port, "{\"messages\":" + msgs + "],\"stream\":true,\"max_tokens\":" + String(max_tokens) + extra + "}")
             print("")
-            if rep.stats.byte_length() > 0:
-                print("\x1b[2m" + rep.stats + "\x1b[0m", file=stderr)
+            var info = rep.stats
+            if rep.finish.byte_length() > 0:
+                info += (" " if info.byte_length() > 0 else "") + "[finish " + rep.finish + ("; cut by max_tokens" if rep.finish == "length" else "") + "]"
+            if info.byte_length() > 0:
+                print("\x1b[2m" + info + "\x1b[0m", file=stderr)
+            if rep.text.byte_length() == 0:
+                raise Error("the reply is empty and is not kept")
             hist.append("{\"role\":\"assistant\",\"content\":" + json_str(rep.text) + "}")
         except e:
             _ = hist.pop()

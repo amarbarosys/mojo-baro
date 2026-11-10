@@ -305,6 +305,10 @@ struct Net:
 
 def main() raises:
     var a = argv()
+    # Two legal shapes: MODEL (self-check) or MODEL NB B DIR (batch run). Anything between is a forgotten argument that used
+    # to turn a batch run into a self-check ignoring both numbers; no argument at all indexed a[1] out of range.
+    if len(a) != 2 and len(a) != 5:
+        raise Error("FAIL usage: ncm MODEL [NB B DIR]")
     var model = String(a[1])
     var selfcheck = len(a) < 5
     var NB = 64 if selfcheck else Int(String(a[2]))

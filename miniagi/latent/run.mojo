@@ -23,6 +23,7 @@ Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen,
 HIT metric is latent stage 7 / text gen / nocot / pause answer accuracy on a validation stream (seed 10000+SEED);
 the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax readout at rows P0..P0+6 vs c[j].
 """
+from stagecheck import check_stage_args
 from std.sys import argv
 from std.os import getenv
 from std.math import log, sqrt, cos, ceildiv
@@ -423,6 +424,8 @@ def go[exact: Bool]() raises:
             tail = Float64(val)
         else:
             raise Error("FAIL arg: " + String(a[i]))
+    # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
+    check_stage_args(arm, steps, rule, every, fix, plan)
     if len(plan) > 0:
         steps = 0
         for x in plan:

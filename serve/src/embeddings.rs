@@ -105,6 +105,7 @@ pub async fn embeddings(State(app): State<Shared>, Json(r): Json<EmbeddingsReq>)
             ckpt: vec![],
             state: (None, None),
             state_prefix: false,
+            base_pos: 0,
             embeds: vec![],
             sample: protocol::SampleParams::default(),
             schema: None,
@@ -198,6 +199,7 @@ mod tests {
             load_h2d_s: None,
             wall_s: None,
             finish: None,
+            ..Default::default()
         })))
         .unwrap();
         drop(tx);
@@ -240,6 +242,7 @@ mod tests {
             load_h2d_s: None,
             wall_s: None,
             finish: None,
+            ..Default::default()
         })))
         .unwrap();
         drop(tx);

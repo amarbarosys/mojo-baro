@@ -24,6 +24,8 @@ pub struct Metrics {
     pub forks: AtomicU64,
     pub forks_hot: AtomicU64,
     pub forks_file: AtomicU64,
+    pub forks_unknown: AtomicU64,
+    pub forks_ipc: AtomicU64,
     pub turns: AtomicU64,
     pub imports: AtomicU64,
     pub file_pulls: AtomicU64,
@@ -33,16 +35,27 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    pub fn record_fork(&self, stats: &Value) -> &'static str {
+    /// `(tier, tier_source)`: the engine's own `load_tier` word when the done line has one ("engine"); else the
+    /// old guess from `load_s` under 2 ms ("inferred"); with neither, "unknown" -- a missing number is not "hot".
+    pub fn record_fork(&self, stats: &Value) -> (&'static str, &'static str) {
         self.forks.fetch_add(1, Ordering::Relaxed);
-        let load_s = stats.get("load_s").and_then(Value::as_f64).unwrap_or(0.0);
-        if load_s < 0.002 {
-            self.forks_hot.fetch_add(1, Ordering::Relaxed);
-            "hot"
-        } else {
-            self.forks_file.fetch_add(1, Ordering::Relaxed);
-            "file"
-        }
+        let (tier, source) = match stats.get("load_tier").and_then(Value::as_str) {
+            Some("hot") => ("hot", "engine"),
+            Some("file") => ("file", "engine"),
+            Some("ipc") => ("ipc", "engine"),
+            _ => match stats.get("load_s").and_then(Value::as_f64) {
+                Some(l) if l < 0.002 => ("hot", "inferred"),
+                Some(_) => ("file", "inferred"),
+                None => ("unknown", "inferred"),
+            },
+        };
+        match tier {
+            "hot" => self.forks_hot.fetch_add(1, Ordering::Relaxed),
+            "file" => self.forks_file.fetch_add(1, Ordering::Relaxed),
+            "ipc" => self.forks_ipc.fetch_add(1, Ordering::Relaxed),
+            _ => self.forks_unknown.fetch_add(1, Ordering::Relaxed),
+        };
+        (tier, source)
     }
 
     pub fn record_ttft(&self, ttft_s: f64) {
@@ -76,7 +89,8 @@ pub struct TurnReq {
 
 pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<Response, ApiError> {
     let t0 = Instant::now();
-    let c = app.ckpts.get(&r.checkpoint, now()).ok_or_else(|| checkpoints::not_found(&r.checkpoint))?;
+    // The lease keeps the sweep from deleting the state file before the engine has loaded it.
+    let (c, _lease) = app.ckpts.lease(&r.checkpoint, now()).ok_or_else(|| checkpoints::not_found(&r.checkpoint))?;
     if c.identity.pack != app.identity.pack {
         return Err(ApiError::Mismatch("pack".into()));
     }
@@ -88,10 +102,6 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
     prompt.extend(suffix.iter().copied());
     let n = r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let n_prompt = c.pos + prompt.len();
-    let tmax = app.engine.limits.tmax as u64;
-    if n_prompt as u64 + n as u64 > tmax {
-        return Err(ApiError::exceed_context(n_prompt as u64, tmax));
-    }
     let g = Gen {
         prompt,
         n,
@@ -101,6 +111,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         ckpt: vec![],
         state: (None, Some(c.path.to_string_lossy().into_owned())),
         state_prefix: true,
+        base_pos: c.pos,
         embeds: vec![],
         sample: r.sampler.to_sample_params(None),
         schema: None,
@@ -108,9 +119,9 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         embed: None,
     };
     let (req_id, rx) = check_and_submit(&app, &g)?;
-    let (acc, text_out, stats) = collect(&app, rx).await?;
+    let (acc, text_out, stats) = collect(&app, rx).await.map_err(|e| checkpoints::expired_if_gone(e, &c))?;
     let ttft_s = acc.first_tok_at.map(|t| (t - t0).as_secs_f64());
-    let tier = app.metrics.record_fork(&stats);
+    let (tier, tier_source) = app.metrics.record_fork(&stats);
     app.metrics.turns.fetch_add(1, Ordering::Relaxed);
     if let Some(t) = ttft_s {
         app.metrics.record_ttft(t);
@@ -121,7 +132,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         "object": "turn", "id": format!("turn-{req_id}"), "model": model, "checkpoint": c.id, "pos": c.pos,
         "text": text_out, "tokens": acc.tokens, "finish_reason": acc.finish_reason(stats.get("finish").and_then(Value::as_str)),
         "restored": cached >= c.pos, "cached_tokens": cached, "suffix_tokens": suffix.len(),
-        "tier": tier, "ttft_s": ttft_s, "wall_s": t0.elapsed().as_secs_f64(),
+        "tier": tier, "tier_source": tier_source, "state_source": checkpoints::StateSource::Explicit.word(), "ttft_s": ttft_s, "wall_s": t0.elapsed().as_secs_f64(),
         "usage": usage_json(n_prompt, acc.tokens.len(), &stats), "timings": stats,
     })).into_response())
 }
@@ -224,6 +235,8 @@ pub async fn metrics(State(app): State<Shared>) -> Response {
     s.push_str("# TYPE baro_checkpoint_forks_total counter\n");
     s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"hot\"}} {}\n", g(&m.forks_hot)));
     s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"file\"}} {}\n", g(&m.forks_file)));
+    s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"ipc\"}} {}\n", g(&m.forks_ipc)));
+    s.push_str(&format!("baro_checkpoint_forks_total{{tier=\"unknown\"}} {}\n", g(&m.forks_unknown)));
     s.push_str(&format!("# TYPE baro_turns_total counter\nbaro_turns_total {}\n", g(&m.turns)));
     s.push_str(&format!("# TYPE baro_checkpoint_imports_total counter\nbaro_checkpoint_imports_total {}\n", g(&m.imports)));
     s.push_str(&format!("# TYPE baro_checkpoint_file_pulls_total counter\nbaro_checkpoint_file_pulls_total {}\n", g(&m.file_pulls)));
@@ -237,4 +250,23 @@ pub async fn metrics(State(app): State<Shared>) -> Response {
     s.push_str(&format!("baro_turn_ttft_seconds_sum {}\n", g(&m.ttft_sum_ms) as f64 / 1000.0));
     s.push_str(&format!("baro_turn_ttft_seconds_count {}\n", g(&m.ttft_count)));
     ([(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")], s).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A-M15: a slow hot restore (over 2 ms) was reported as `file`, a fast file read as `hot`, and a missing
+    /// `load_s` counted as hot. The engine's `load_tier` word decides now; the old guess is labelled inferred.
+    #[test]
+    fn the_engine_load_tier_beats_the_load_s_guess() {
+        let m = Metrics::default();
+        let got = |v: Value| format!("{:?}", m.record_fork(&v));
+        assert!(got(json!({"load_tier": "file", "load_s": 0.0001})).contains("\"file\""), "engine file tier read as hot");
+        assert!(got(json!({"load_tier": "hot", "load_s": 0.5})).contains("\"hot\""), "engine hot tier read as file");
+        assert!(got(json!({"load_tier": "file"})).contains("\"engine\""));
+        assert!(got(json!({"load_tier": "ipc", "load_s": 0.5})).contains("\"ipc\""), "the engine's ipc tier is its own word");
+        assert!(got(json!({"load_s": 0.0001})).contains("\"inferred\""));
+        assert!(got(json!({})).contains("\"unknown\""), "a missing load_s must not count as hot");
+    }
 }

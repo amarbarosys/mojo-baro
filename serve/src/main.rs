@@ -13,6 +13,7 @@
 mod audio;
 mod checkpoints;
 mod embeddings;
+mod early;
 mod engine;
 mod fork_target;
 mod handoff;
@@ -24,6 +25,8 @@ mod state;
 mod text;
 mod vision;
 mod web;
+#[cfg(test)]
+mod text_oracle_test;
 #[cfg(test)]
 mod wire_test;
 
@@ -199,6 +202,19 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    // Bind first (A-M16): the port answers /health as "starting" while the tokenizer, the pack and the engine load.
+    // The early server serves a clone of the socket; the real server takes it over once the app exists.
+    let listener = match tokio::net::TcpListener::bind((opts.host.as_str(), opts.port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("baro-serve: bind {}:{}: {e}", opts.host, opts.port);
+            std::process::exit(1);
+        }
+    };
+    let std_listener = listener.into_std().expect("listener into std");
+    let early = early::Early::start(std_listener.try_clone().expect("clone the listener"));
+    let listener = tokio::net::TcpListener::from_std(std_listener).expect("listener back into tokio");
+    eprintln!("baro-serve: port bound ({}:{}); /health answers \"starting\" until the engine is ready", opts.host, opts.port);
     let tok_path = if opts.audio_only { PathBuf::new() } else { opts.tokenizer.clone().unwrap_or_else(|| opts.pack.join("tokenizer.json")) };
     let text = if opts.audio_only {
         eprintln!("audio-only: tokenizer not loaded, text endpoints disabled");
@@ -263,6 +279,7 @@ async fn main() {
     let audio = audio::AudioSidecar::from_env();
     let app = Arc::new(App { engine, text, model, ckpts, identity, audio, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
     if opts.warm {
+        early.set("warming");
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
             Some(Err(e)) => {
                 eprintln!("FAIL --warm-tools: {e}");
@@ -328,16 +345,11 @@ async fn main() {
         .layer(DefaultBodyLimit::max(4 << 30))
         .layer(middleware::from_fn(access_log));
 
-    let listener = match tokio::net::TcpListener::bind((opts.host.as_str(), opts.port)).await {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("baro-serve: bind {}:{}: {e}", opts.host, opts.port);
-            std::process::exit(1);
-        }
-    };
     let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
-    // The one line on stdout: scripts read the bound port from it.
+    early.stop().await;
+    // The one line on stdout: scripts read the bound port from it. It still comes only when the server can serve.
     println!("listening on http://{addr}");
+    println!("ready");
     let serve = axum::serve(listener, router).with_graceful_shutdown(async {
         // A gate script's cleanup trap sends SIGTERM, not Ctrl+C's SIGINT;
         // without a handler for it the kernel's default disposition kills
@@ -371,6 +383,10 @@ enum ApiError {
     /// contract's, not this repo's usual `{"error":{"message",...}}`
     /// envelope -- P0b's rank term and P4/P6 are written against it.
     StateIdentity { field: String, ours: String, theirs: String },
+    /// An engine failure with its own `type` word (`engine_invalid_tokens`): clients branch on it.
+    Typed(StatusCode, &'static str, String),
+    /// A multi-step operation (cross-node fork) failed in `phase`: the body names it.
+    Phase(StatusCode, &'static str, String),
 }
 
 impl ApiError {
@@ -386,6 +402,14 @@ impl IntoResponse for ApiError {
         match self {
             ApiError::Plain(code, msg) => {
                 let body = json!({"error": {"message": msg, "type": "invalid_request_error", "code": code.as_u16()}});
+                (code, Json(body)).into_response()
+            }
+            ApiError::Phase(code, phase, msg) => {
+                let body = json!({"error": {"message": msg, "type": "fork_failed", "phase": phase, "code": code.as_u16()}});
+                (code, Json(body)).into_response()
+            }
+            ApiError::Typed(code, kind, msg) => {
+                let body = json!({"error": {"message": msg, "type": kind, "code": code.as_u16()}});
                 (code, Json(body)).into_response()
             }
             ApiError::Mismatch(field) => {
@@ -441,12 +465,18 @@ async fn access_log(req: AxumRequest, next: Next) -> Response {
 
 async fn health(State(app): State<Shared>) -> Json<Value> {
     Json(json!({
-        "status": if app.engine.alive() { "ok" } else { "engine_dead" },
+        // `--audio-only` has no engine on purpose: that is healthy, not dead.
+        "status": if app.engine.alive() || app.engine.pool_size() == 0 { "ok" } else { "engine_dead" },
+        "engine_state": app.engine.state_word(),
+        "engines": app.engine.engine_states(),
         "queue": app.engine.queue_depth(),
         "pool": app.engine.queue_depths(),
         "tokenizer": app.text.is_some(),
         "limits": {"tmax": app.engine.limits.tmax, "mrows": app.engine.limits.mrows,
-                   "kmax": app.engine.limits.kmax, "spec_k": app.engine.limits.spec_k},
+                   "kmax": app.engine.limits.kmax, "spec_k": app.engine.limits.spec_k,
+                   "seqs": app.engine.limits.seqs, "tier": app.engine.limits.tier},
+        // Requests that decode at once across the pool: engines x the sequences each reports (1 on an older engine).
+        "capacity": app.engine.pool_size() as u32 * app.engine.limits.seqs.unwrap_or(1),
         "pack": app.engine.limits.pack,
     }))
 }
@@ -561,6 +591,9 @@ struct Gen {
     state: (Option<String>, Option<String>),
     /// P2b: prompt is the suffix only, the engine prepends the state file's tokens.
     state_prefix: bool,
+    /// Positions the engine restores from the state file before `prompt` (0 unless `state_prefix`): the
+    /// whole length is `base_pos + prompt.len()`, and `check_and_submit` guards that, once, for every route.
+    base_pos: usize,
     /// Vision: `.bemb` files for the prompt's image runs (`vision.rs`).
     embeds: Vec<String>,
     /// C3 control block (parsed here, not yet acted on by the engine).
@@ -618,15 +651,33 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     if g.prompt.is_empty() {
         return Err(bad("prompt is empty"));
     }
-    let n = fit_n(g.n, g.prompt.len(), tmax as u64);
+    // Field combinations that mean nothing (a route built the request wrong): a named 400, not a silent wrong wire line.
+    if g.state_prefix && g.state.1.is_none() {
+        return Err(bad("state_prefix needs a state_load file"));
+    }
+    if g.base_pos > 0 && !g.state_prefix {
+        return Err(bad("base_pos needs state_prefix"));
+    }
+    if g.state.0.is_some() && g.state.1.is_some() {
+        return Err(bad("state_save and state_load in one request"));
+    }
+    if g.embed.is_some() && (g.n != 1 || g.spec) {
+        return Err(bad("embed needs n = 1 and spec = false"));
+    }
+    if g.reasoning.is_some() && g.schema.is_none() {
+        return Err(bad("reasoning is only read with a schema"));
+    }
+    // The engine exits on an oversized request: the whole length (restored positions + this prompt + n) is guarded here, once.
+    let whole = g.base_pos + g.prompt.len();
+    let n = fit_n(g.n, whole, tmax as u64);
     if n == 0 && g.n == DEFAULT_MAX_TOKENS {
-        return Err(ApiError::exceed_context(g.prompt.len() as u64, tmax as u64));
+        return Err(ApiError::exceed_context(whole as u64, tmax as u64));
     }
     if n == 0 {
         return Err(bad("max_tokens must be >= 1"));
     }
-    if g.prompt.len() as u64 + n as u64 > tmax as u64 {
-        return Err(ApiError::exceed_context(g.prompt.len() as u64, tmax as u64));
+    if whole as u64 + n as u64 > tmax as u64 {
+        return Err(ApiError::exceed_context(whole as u64, tmax as u64));
     }
     // A checkpoint where this prompt stops matching the previous one: the next
     // request that shares the same prefix (same persona, a new task) restores
@@ -694,6 +745,7 @@ async fn warm(app: &Shared, tools: Option<&Value>, save: Option<String>) {
         ckpt,
         state: (save.clone(), None),
         state_prefix: false,
+        base_pos: 0,
         embeds: vec![],
         sample: protocol::SampleParams::default(),
         schema: None,
@@ -795,11 +847,32 @@ impl Acc {
 }
 
 fn stats_json(s: &protocol::DoneStats) -> Value {
-    json!({"prefill_s": s.prefill_s, "decode_s": s.decode_s, "tok_s_gen": s.tok_s,
+    let mut v = json!({"prefill_s": s.prefill_s, "decode_s": s.decode_s, "tok_s_gen": s.tok_s,
            "drafted": s.drafted, "accepted": s.accepted,
            "cached": s.cached, "prefill_rows": s.prefill_rows, "restore_s": s.restore_s,
            "load_s": s.load_s, "load_read_s": s.load_read_s, "load_parse_s": s.load_parse_s,
-           "load_pin_s": s.load_pin_s, "load_host_s": s.load_host_s, "load_h2d_s": s.load_h2d_s, "wall_s": s.wall_s, "finish": s.finish})
+           "load_pin_s": s.load_pin_s, "load_host_s": s.load_host_s, "load_h2d_s": s.load_h2d_s, "wall_s": s.wall_s, "finish": s.finish});
+    // Wire seam words: present only when the engine sent them, so an older engine's timings keep their old keys.
+    let extra = [
+        ("fail", s.fail.map(Value::from)),
+        ("path", s.path.clone().map(Value::from)),
+        ("grammar", s.grammar.clone()),
+        ("gdraws", s.gdraws.map(Value::from)),
+        ("gaccepted", s.gaccepted.map(Value::from)),
+        ("grejected", s.grejected.map(Value::from)),
+        ("captured", s.captured.map(Value::from)),
+        ("load_tier", s.load_tier.clone().map(Value::from)),
+    ];
+    for (k, x) in extra {
+        if let Some(x) = x {
+            v[k] = x;
+        }
+    }
+    // The grammar let a token through that the matcher rejects: say so next to the numbers.
+    if s.grejected.is_some_and(|n| n > 0) {
+        v["warnings"] = json!(["grammar_rejected_tokens"]);
+    }
+    v
 }
 
 /// OpenAI `usage` plus the engine's prefix-checkpoint receipt (M1a):
@@ -816,6 +889,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
     let mut acc = Acc::new();
     let mut text_out = String::new();
     let mut stats = Value::Null;
+    let mut terminal = false;
     while let Some(ev) = rx.recv().await {
         match ev {
             Event::Tok { tok, logprob, top_logprobs } => {
@@ -835,7 +909,12 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::Hidden(vector) => acc.hidden.push(vector),
             Event::LogitsTopK(values) => acc.logits_topk.push(values),
             Event::Done(s) => {
+                // The engine's grid-barrier fail word: the generated tokens are invalid, not a plain length cut.
+                if let Some(f) = s.fail.filter(|&f| f > 0) {
+                    return Err(ApiError::Typed(StatusCode::BAD_GATEWAY, "engine_invalid_tokens", invalid_tokens_msg(f)));
+                }
                 stats = stats_json(&s);
+                terminal = true;
                 break;
             }
             // serve/PROTOCOL.md: an {"id","error"} line means the request
@@ -851,7 +930,15 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::Latent { .. } | Event::Ipc(_) => {},
         }
     }
+    // A closed channel with no Done or Error (the worker task died) is not a finished answer.
+    if !terminal {
+        return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, "engine stream ended without a terminal event".into()));
+    }
     Ok((acc, text_out, stats))
+}
+
+fn invalid_tokens_msg(fail: u64) -> String {
+    format!("engine: the run produced invalid tokens (fail word {fail}); the output must not be used")
 }
 
 fn sse_stream(
@@ -860,10 +947,11 @@ fn sse_stream(
     mut chunk: impl FnMut(&App, ChunkKind) -> Value + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let mut acc = Acc::new();
-    let mut ended = false;
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (ended_in, ended_tail) = (ended.clone(), ended);
     let body = tokio_stream::wrappers::UnboundedReceiverStream::new(rx)
         .filter_map(move |ev| {
-            if ended {
+            if ended_in.load(std::sync::atomic::Ordering::SeqCst) {
                 return None;
             }
             let v = match ev {
@@ -875,13 +963,17 @@ fn sse_stream(
                 Event::Embed(_) => return None,
                 Event::Hidden(vector) => chunk(&app, ChunkKind::Hidden(vector)),
                 Event::LogitsTopK(values) => chunk(&app, ChunkKind::LogitsTopK(values)),
+                Event::Done(s) if s.fail.is_some_and(|f| f > 0) => {
+                    ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
+                    json!({"error": {"message": invalid_tokens_msg(s.fail.unwrap_or(0)), "type": "engine_invalid_tokens"}})
+                }
                 Event::Done(s) => {
-                    ended = true;
+                    ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     let reason = acc.finish_reason(s.finish.as_deref());
                     chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: std::mem::take(&mut acc.tokens) })
                 }
                 Event::Error(e) => {
-                    ended = true;
+                    ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     json!({"error": {"message": format!("engine: {e}"), "type": "engine_error"}})
                 }
                 // Latent fork/resume confirmation - ignore for streaming
@@ -889,6 +981,13 @@ fn sse_stream(
             };
             Some(Ok(SseEvent::default().data(v.to_string())))
         })
+        // The channel closed with no Done or Error: say so before `[DONE]` instead of ending as a success.
+        .chain(tokio_stream::once(()).filter_map(move |_| {
+            (!ended_tail.load(std::sync::atomic::Ordering::SeqCst)).then(|| {
+                let m = "engine: stream ended without a terminal event";
+                Ok(SseEvent::default().data(json!({"error": {"message": m, "type": "engine_error"}}).to_string()))
+            })
+        }))
         .chain(tokio_stream::once(Ok(SseEvent::default().data("[DONE]"))));
     Sse::new(body).keep_alive(KeepAlive::default())
 }
@@ -1128,6 +1227,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         ckpt: vec![],
         state: (None, None),
         state_prefix: false,
+        base_pos: 0,
         embeds: vec![],
         sample,
         schema: None,
@@ -1230,6 +1330,7 @@ async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<Resp
             ckpt: vec![],
             state: (None, None),
             state_prefix: false,
+            base_pos: 0,
         embeds: vec![],
             // logprobs not supported on /v1/fork branches yet (not in
             // serve/PROTOCOL.md's branch shape); item 4 scoped to the two
@@ -1483,6 +1584,27 @@ fn resolve_tool_choice(tools: Option<Value>, choice: Option<&Value>, xml: bool) 
     Ok((tools, force))
 }
 
+/// Item 1 (briefs/2026-11-07-ailab-tools-and-cast.md): with tools on, a drawn call may only name a tool of the
+/// request (llama-server's chat grammar does the same). The engine compiles these regexes into a masked draw
+/// (`serve/grammar_rt.mojo::compile_tool_matcher`): `tool_re` covers the text after each `<tool_call>` through the
+/// end of the name, `tool_re0` the name alone when the forced text ("required") already ends inside the opening.
+/// Plain text stays legal: nothing is constrained until the model draws `<tool_call>`. None when there are no
+/// tools or a name holds a control byte (the engine's line parser decodes only `\\` and `\"`).
+fn tool_name_regexes(tools: Option<&Value>, force: &str, xml: bool) -> (Option<String>, Option<String>) {
+    let names: Vec<&str> = tools
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect())
+        .unwrap_or_default();
+    if names.is_empty() || names.iter().any(|n| n.is_empty() || n.chars().any(char::is_control)) {
+        return (None, None);
+    }
+    let esc = |n: &str| n.chars().map(|c| if c.is_ascii_alphanumeric() || !c.is_ascii() { c.to_string() } else { format!("\\{c}") }).collect::<String>();
+    let alt = names.iter().map(|n| esc(n)).collect::<Vec<_>>().join("|");
+    let (head, end) = if xml { (r"\s*<function=", ">") } else { (r#"\s*\{\s*"name"\s*:\s*""#, "\"") };
+    let open = force.ends_with("<function=") || force.ends_with("{\"name\": \"");
+    (Some(format!("{head}({alt}){end}")), open.then(|| format!("({alt}){end}")))
+}
+
 fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
     let mut calls = Vec::new();
     let mut rest = text;
@@ -1536,31 +1658,47 @@ fn parse_one_tool_call(body: &str) -> Option<ToolCall> {
 }
 
 struct ToolDelta {
+    /// Which call of the message this fragment belongs to (0 for the first).
+    index: usize,
     name: Option<String>,
     arguments: String,
+}
+
+/// Where the streaming parser is in one tool call; written only by `ToolStream::next_tool_delta` and `push`.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum ToolPhase {
+    /// No `<tool_call>` seen: text passes through (holding back a possible marker prefix).
+    #[default]
+    Text,
+    /// `<tool_call>` seen, waiting for `<function=NAME>`.
+    Marker,
+    /// The name is sent; parameters stream as argument fragments until `</function>`.
+    Args,
+    Closed,
 }
 
 #[derive(Default)]
 struct ToolStream {
     raw: String,
     content_sent: usize,
-    marker: Option<usize>,
+    /// Position of `<tool_call>` (meaningful once the phase is past Text).
+    marker: usize,
     function_start: usize,
-    function_end: Option<usize>,
+    function_end: usize,
     scan: usize,
     params: usize,
-    name_sent: bool,
-    args_open: bool,
-    closed: bool,
+    /// Calls finished so far: the index of the call being parsed.
+    call: usize,
+    phase: ToolPhase,
 }
 
 impl ToolStream {
     fn has_tool(&self) -> bool {
-        self.marker.is_some()
+        self.phase != ToolPhase::Text
     }
 
     fn finish_content(&mut self) -> String {
-        if self.marker.is_some() {
+        if self.has_tool() {
             return String::new();
         }
         let content = self.raw[self.content_sent..].to_string();
@@ -1568,12 +1706,28 @@ impl ToolStream {
         content
     }
 
+    /// The fragments that became complete after the last `push` (a chunk can finish several at once).
+    fn drain(&mut self) -> Vec<ToolDelta> {
+        std::iter::from_fn(|| self.next_tool_delta()).collect()
+    }
+
+    /// The generation ended: a call still open (a `length` cut inside it) gets its closing brace, so the
+    /// arguments string is valid JSON.
+    fn finish_tool(&mut self) -> Option<ToolDelta> {
+        if self.phase != ToolPhase::Args {
+            return None;
+        }
+        self.phase = ToolPhase::Closed;
+        Some(ToolDelta { index: self.call, name: None, arguments: "}".into() })
+    }
+
     fn push(&mut self, text: &str) -> (String, Option<ToolDelta>) {
         self.raw.push_str(text);
         const OPEN: &str = "<tool_call>";
-        if self.marker.is_none() {
+        if self.phase == ToolPhase::Text {
             if let Some(i) = self.raw.find(OPEN) {
-                self.marker = Some(i);
+                self.marker = i;
+                self.phase = ToolPhase::Marker;
                 let content = self.raw[self.content_sent..i].to_string();
                 self.content_sent = i;
                 return (content, self.next_tool_delta());
@@ -1590,56 +1744,68 @@ impl ToolStream {
     }
 
     fn next_tool_delta(&mut self) -> Option<ToolDelta> {
-        if self.closed {
-            return None;
+        match self.phase {
+            ToolPhase::Text => None,
+            ToolPhase::Closed => {
+                // Another `<tool_call>` after the closed one is the next call of the same message (as parse_tool_calls does).
+                let after = self.raw[self.scan..].find("</function>").map_or(self.scan, |i| self.scan + i + "</function>".len());
+                let i = self.raw[after..].find("<tool_call>")? + after;
+                self.marker = i;
+                self.call += 1;
+                self.params = 0;
+                self.phase = ToolPhase::Marker;
+                self.next_tool_delta()
+            }
+            ToolPhase::Marker => {
+                let start = self.marker + "<tool_call>".len();
+                let i = self.raw[start..].find("<function=")? + start;
+                let end = self.raw[i..].find('>')? + i;
+                self.function_start = i + "<function=".len();
+                self.function_end = end + 1;
+                // The model may put whitespace between <tool_call> and <function=.
+                let name = self.raw[self.function_start..self.function_end - 1].trim().to_string();
+                self.scan = self.function_end;
+                self.phase = ToolPhase::Args;
+                Some(ToolDelta { index: self.call, name: Some(name), arguments: String::new() })
+            }
+            ToolPhase::Args => {
+                if let Some(i) = self.raw[self.scan..].find("<parameter=") {
+                    let i = self.scan + i;
+                    let name_end = self.raw[i..].find('>')? + i;
+                    let value_start = name_end + 1;
+                    let value_end = self.raw[value_start..].find("</parameter>")? + value_start;
+                    let name = &self.raw[i + "<parameter=".len()..name_end];
+                    let value = self.raw[value_start..value_end].trim();
+                    let parsed: Value = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_string()));
+                    self.scan = value_end + "</parameter>".len();
+                    let prefix = if self.params == 0 { "{" } else { "," };
+                    self.params += 1;
+                    let key = serde_json::to_string(name).unwrap_or_else(|_| "\"parameter\"".into());
+                    return Some(ToolDelta { index: self.call, name: None, arguments: format!("{prefix}{key}:{parsed}") });
+                }
+                if self.raw[self.scan..].contains("</function>") {
+                    self.phase = ToolPhase::Closed;
+                    return Some(ToolDelta { index: self.call, name: None, arguments: "}".into() });
+                }
+                None
+            }
         }
-        let start = self.marker? + "<tool_call>".len();
-        if self.function_end.is_none() {
-            let i = self.raw[start..].find("<function=")? + start;
-            let end = self.raw[i..].find('>')? + i;
-            self.function_start = i + "<function=".len();
-            self.function_end = Some(end + 1);
-        }
-        let function_end = self.function_end?;
-        if !self.name_sent {
-            // The model may put whitespace between <tool_call> and <function=.
-            let name = self.raw[self.function_start..function_end - 1].trim().to_string();
-            self.name_sent = true;
-            self.scan = function_end;
-            self.args_open = true;
-            return Some(ToolDelta { name: Some(name), arguments: String::new() });
-        }
-        if let Some(i) = self.raw[self.scan..].find("<parameter=") {
-            let i = self.scan + i;
-            let name_end = self.raw[i..].find('>')? + i;
-            let value_start = name_end + 1;
-            let value_end = self.raw[value_start..].find("</parameter>")? + value_start;
-            let name = &self.raw[i + "<parameter=".len()..name_end];
-            let value = self.raw[value_start..value_end].trim();
-            let parsed: Value = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_string()));
-            self.scan = value_end + "</parameter>".len();
-            let prefix = if self.params == 0 { "{" } else { "," };
-            self.params += 1;
-            let key = serde_json::to_string(name).unwrap_or_else(|_| "\"parameter\"".into());
-            return Some(ToolDelta { name: None, arguments: format!("{prefix}{key}:{parsed}") });
-        }
-        if self.raw[self.scan..].contains("</function>") {
-            self.closed = true;
-            return Some(ToolDelta { name: None, arguments: if self.args_open { "}".into() } else { String::new() } });
-        }
-        None
     }
 }
 
 fn tool_delta_json(delta: ToolDelta) -> Value {
+    Value::Array(vec![tool_delta_entry(delta)])
+}
+
+fn tool_delta_entry(delta: ToolDelta) -> Value {
     let function = json!({"arguments": delta.arguments});
-    let mut call = json!({"index": 0, "function": function});
+    let mut call = json!({"index": delta.index, "function": function});
     if let Some(name) = delta.name {
-        call["id"] = json!("call_0");
+        call["id"] = json!(format!("call_{}", delta.index));
         call["type"] = json!("function");
         call["function"]["name"] = json!(name);
     }
-    Value::Array(vec![call])
+    call
 }
 
 /// `tool_calls` in the OpenAI response shape: `arguments` is a JSON-encoded
@@ -1814,6 +1980,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         .apply_chat_template(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref())
         .map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     rendered.push_str(&force);
+    let tool_re = if schema.is_some() || !t.tool_wire_known() { (None, None) } else { tool_name_regexes(tools.as_ref(), &force, t.tool_wire_xml()) };
     // A5: the rendered prompt is otherwise invisible to a caller (no
     // endpoint returns it directly); a debug print is the brief's own
     // suggested check for chat_template_kwargs actually changing the
@@ -1832,11 +1999,16 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     // checkpoints::create_from_tokens, then this request is a hot fork).
     let mut state: (Option<String>, Option<String>) = (None, None);
     let mut state_prefix = false;
+    let mut base_pos = 0usize;
     let mut prompt = full_prompt.clone();
     let mut made_ckpt: Option<Value> = None;
     let mut from_ckpt: Option<checkpoints::Ckpt> = None;
+    let mut state_source = checkpoints::StateSource::None;
+    // Held to the end of the request: the sweep must not delete the state file the engine is about to load.
+    let mut _lease: Option<checkpoints::Lease> = None;
     if let Some(cid) = &r.checkpoint_id {
-        let c = app.ckpts.get(cid, now()).ok_or_else(|| checkpoints::not_found(cid))?;
+        let (c, l) = app.ckpts.lease(cid, now()).ok_or_else(|| checkpoints::not_found(cid))?;
+        _lease = Some(l);
         if c.identity.pack != app.identity.pack {
             return Err(ApiError::Mismatch("pack".into()));
         }
@@ -1846,6 +2018,8 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         prompt = full_prompt[c.pos..].to_vec();
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
+        base_pos = c.pos;
+        state_source = checkpoints::StateSource::Explicit;
         from_ckpt = Some(c);
     } else if r.checkpoint {
         if r.stream {
@@ -1853,14 +2027,22 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         }
         let c = checkpoints::create_from_tokens(&app, full_prompt.clone(), None, spec_default(&app, r.spec)).await?;
         made_ckpt = Some(c.json());
+        state_source = checkpoints::StateSource::Created;
+        if let Some((_, l)) = app.ckpts.lease(&c.id, now()) {
+            _lease = Some(l);
+        }
         prompt = full_prompt[c.pos..].to_vec();
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
-    } else if let Some(c) = app.ckpts.find_longest_prefix(&full_prompt, now()) {
+        base_pos = c.pos;
+    } else if let Some((c, l)) = app.ckpts.find_longest_prefix(&full_prompt, now()).and_then(|c| app.ckpts.lease(&c.id, now())) {
         if c.identity.pack == app.identity.pack && c.tokens.len() > 16 && full_prompt.len() > c.pos {
+            _lease = Some(l);
+            state_source = checkpoints::StateSource::Auto;
             prompt = full_prompt[c.pos..].to_vec();
             state = (None, Some(c.path.to_string_lossy().into_owned()));
             state_prefix = true;
+            base_pos = c.pos;
             from_ckpt = Some(c);
         }
     }
@@ -1875,19 +2057,14 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         ckpt: if from_ckpt.is_some() { vec![] } else { ckpt },
         state,
         state_prefix,
+        base_pos,
         embeds,
-        sample,
+        sample: protocol::SampleParams { tool_re: tool_re.0, tool_re0: tool_re.1, ..sample },
         schema,
         reasoning,
         embed: None,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
-    if from_ckpt.is_some() {
-        let tmax = app.engine.limits.tmax as u64;
-        if n_full as u64 + fit_n(g.n, n_full, tmax).max(1) as u64 > tmax {
-            return Err(ApiError::exceed_context(n_full as u64, tmax));
-        }
-    }
     let (req_id, rx) = check_and_submit(&app, &g)?;
     let id = format!("chatcmpl-{req_id}");
     let n_prompt = n_full;
@@ -1904,8 +2081,10 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
                     first = false;
                     delta["role"] = json!("assistant");
                 }
-                if let Some(tool) = tool {
-                    delta["tool_calls"] = tool_delta_json(tool);
+                // One chunk can finish several fragments, and a message can hold several calls.
+                let tools: Vec<Value> = tool.into_iter().chain(tool_stream.drain()).map(tool_delta_entry).collect();
+                if !tools.is_empty() {
+                    delta["tool_calls"] = Value::Array(tools);
                     if delta["content"] == "" {
                         delta.as_object_mut().unwrap().remove("content");
                     }
@@ -1922,17 +2101,24 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
                 "logits_topk": logits_topk_json(&values), "choices": []}),
             ChunkKind::Finish { reason, stats, tokens } => {
                 let tail = tool_stream.finish_content();
-                let delta = json!({"content": tail});
+                let mut delta = json!({"content": tail});
+                if let Some(close) = tool_stream.finish_tool() {
+                    delta["tool_calls"] = tool_delta_json(close);
+                }
                 json!({
                     "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
                     "choices": [{"index": 0, "delta": delta, "finish_reason": if tool_stream.has_tool() { "tool_calls" } else { &reason }}],
                     "usage": usage_json(n_prompt, tokens.len(), &stats),
+                    "state_source": state_source.word(),
                     "timings": stats})
             }
         });
         return Ok(sse.into_response());
     }
-    let (acc, text_out, stats) = collect(&app, rx).await?;
+    let (acc, text_out, stats) = collect(&app, rx).await.map_err(|e| match &from_ckpt {
+        Some(c) => checkpoints::expired_if_gone(e, c),
+        None => e,
+    })?;
     let reason = acc.finish_reason(stats.get("finish").and_then(Value::as_str));
     // A5: tool_calls parsed out of the generated text for the non-streaming
     // response. The streaming path emits the same calls incrementally.
@@ -1943,7 +2129,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         message["tool_calls"] = tool_calls_response_json(&calls);
     }
     let mut response = json!({
-        "checkpoint": made_ckpt, "checkpoint_from": from_ckpt.as_ref().map(|c| c.id.clone()),
+        "checkpoint": made_ckpt, "checkpoint_from": from_ckpt.as_ref().map(|c| c.id.clone()), "state_source": state_source.word(),
         "id": id, "object": "chat.completion", "created": now(), "model": model,
         "choices": [{"index": 0, "message": message, "tokens": acc.tokens, "finish_reason": reason, "logprobs": chat_logprobs_json(&acc.logprobs)}],
         "usage": usage_json(n_prompt, acc.tokens.len(), &stats),
@@ -1965,6 +2151,28 @@ async fn latent_resume(State(_app): State<Shared>, Json(_body): Json<serde_json:
 #[cfg(test)]
 mod a5_tests {
     use super::*;
+
+    #[test]
+    fn tool_names_become_the_engine_regexes() {
+        let tools = json!([{"type": "function", "function": {"name": "hold"}}, {"type": "function", "function": {"name": "turn_left.v2"}}]);
+        let (re, re0) = tool_name_regexes(Some(&tools), "", true);
+        assert_eq!(re.as_deref(), Some(r"\s*<function=(hold|turn\_left\.v2)>"));
+        assert_eq!(re0, None);
+        let (_, force) = resolve_tool_choice(Some(tools.clone()), Some(&json!("required")), true).ok().unwrap();
+        assert_eq!(tool_name_regexes(Some(&tools), &force, true).1.as_deref(), Some(r"(hold|turn\_left\.v2)>"));
+        let (_, force) = resolve_tool_choice(Some(tools.clone()), Some(&json!("required")), false).ok().unwrap();
+        let (re, re0) = tool_name_regexes(Some(&tools), &force, false);
+        assert_eq!(re.as_deref(), Some(r#"\s*\{\s*"name"\s*:\s*"(hold|turn\_left\.v2)""#));
+        assert_eq!(re0.as_deref(), Some(r#"(hold|turn\_left\.v2)""#));
+        let (_, force) = resolve_tool_choice(Some(tools.clone()), Some(&json!({"type": "function", "function": {"name": "hold"}})), true).ok().unwrap();
+        assert_eq!(tool_name_regexes(Some(&tools), &force, true).1, None, "a named choice forces the name itself");
+        assert_eq!(tool_name_regexes(None, "", true), (None, None));
+        let bad = json!([{"function": {"name": "a\nb"}}]);
+        assert_eq!(tool_name_regexes(Some(&bad), "", true), (None, None));
+        // the wire: only \\ and \" escapes, which serve_proto.mojo::json_str decodes
+        let line = protocol::Request { sample: protocol::SampleParams { tool_re: re, ..Default::default() }, ..Default::default() }.line();
+        assert!(line.contains(r#""tool_re":"\\s*\\{\\s*\"name\"\\s*:\\s*\"(hold|turn\\_left\\.v2)\"""#), "{line}");
+    }
 
     #[test]
     fn omitted_max_tokens_fills_the_window() {
@@ -2053,6 +2261,31 @@ mod a5_tests {
         assert!(stream.has_tool());
     }
 
+    /// A-M13: the streaming parser stopped after the first call (the non-stream path returns all of them), and a
+    /// `length` cut inside a call left the arguments without their closing brace.
+    #[test]
+    fn streams_several_calls_and_closes_a_cut_call() {
+        let mut stream = ToolStream::default();
+        let mut got: Vec<(usize, Option<String>, String)> = Vec::new();
+        let mut feed = |stream: &mut ToolStream, t: &str| {
+            let (_, first) = stream.push(t);
+            for d in first.into_iter().chain(stream.drain()) {
+                got.push((d.index, d.name, d.arguments));
+            }
+        };
+        feed(&mut stream, "<tool_call><function=a><parameter=x>1</parameter></function></tool_call>");
+        feed(&mut stream, "\n<tool_call><function=b><parameter=y>2</parameter></function></tool_call>");
+        assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), vec![0, 0, 0, 1, 1, 1]);
+        assert_eq!((got[3].1.as_deref(), got[4].2.as_str(), got[5].2.as_str()), (Some("b"), "{\"y\":2", "}"));
+        // A cut inside a call: finish_tool closes it, once.
+        let mut cut = ToolStream::default();
+        let _ = cut.push("<tool_call><function=a><parameter=x>1</parameter>");
+        let _ = cut.drain();
+        assert_eq!(cut.finish_tool().unwrap().arguments, "}");
+        assert!(cut.finish_tool().is_none());
+        assert_eq!(tool_delta_entry(ToolDelta { index: 1, name: Some("b".into()), arguments: String::new() })["id"], "call_1");
+    }
+
     #[test]
     fn streams_tool_name_after_newline() {
         let mut stream = ToolStream::default();
@@ -2131,7 +2364,7 @@ mod sse_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn test_app() -> Shared {
+    pub(crate) fn test_app() -> Shared {
         Arc::new(App {
             engine: EnginePool::empty(),
             text: None,
@@ -2159,6 +2392,7 @@ mod sse_tests {
                 n, prefill_s: 0.0, decode_s: 0.0, tok_s: 0.0, drafted: None, accepted: None, cached: None, prefill_rows: None,
                 restore_s: None, load_s: None, load_read_s: None, load_parse_s: None, load_pin_s: None, load_host_s: None,
                 load_h2d_s: None, wall_s: None, finish: None,
+                ..Default::default()
             };
             tx.send(Event::Done(Box::new(stats))).unwrap();
         });
@@ -2184,6 +2418,159 @@ mod sse_tests {
         assert_eq!(deltas.load(Ordering::SeqCst), n as usize);
         assert_eq!(with_top.load(Ordering::SeqCst), n as usize);
         assert_eq!(finish_len.load(Ordering::SeqCst), n as usize);
+    }
+
+    fn gen_for(prompt: usize, n: u32) -> Gen {
+        Gen { prompt: vec![1; prompt], n, spec: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
+              base_pos: 0, embeds: vec![], sample: Default::default(), schema: None, reasoning: None, embed: None }
+    }
+
+    async fn stub_app() -> Shared {
+        let stub = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_engine.sh");
+        let engine = EnginePool::spawn(&stub, std::path::Path::new("none"), 1, &[("STUB_MODE".into(), "ok".into())]).await.expect("stub pool");
+        let mut app = Arc::try_unwrap(test_app()).ok().expect("fresh app");
+        app.engine = engine;
+        app.max_inflight = 64;
+        Arc::new(app)
+    }
+
+    /// A-M4: the guard sees `base_pos + prompt + n`, once, for every route. The chat route's `checkpoint: true`
+    /// branch used to have none, and the engine exits on an oversized request. (The stub's window is 4096.)
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_whole_length_is_guarded_in_one_place() {
+        let app = stub_app().await;
+        let mut g = gen_for(10, 5);
+        g.state_prefix = true;
+        g.state = (None, Some("ckpt".into()));
+        g.base_pos = 4090;
+        assert!(matches!(check_and_submit(&app, &g), Err(ApiError::Exceed { n_prompt_tokens: 4100, n_ctx: 4096 })));
+        g.base_pos = 4000;
+        assert!(check_and_submit(&app, &g).is_ok(), "4000 + 10 + 5 fits the window");
+        // An omitted max_tokens fits to the window minus the whole length instead of failing every time.
+        g.n = DEFAULT_MAX_TOKENS;
+        g.base_pos = 4000;
+        assert!(check_and_submit(&app, &g).is_ok(), "an omitted max_tokens fits to the window");
+        app.engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_built_from_contradicting_fields_is_a_named_400() {
+        let app = stub_app().await;
+        let msg = |g: Gen| match check_and_submit(&app, &g) {
+            Err(ApiError::Plain(StatusCode::BAD_REQUEST, m)) => m,
+            _ => panic!("expected a 400"),
+        };
+        let mut g = gen_for(4, 4);
+        g.state_prefix = true;
+        assert!(msg(g).contains("state_prefix needs a state_load"));
+        let mut g = gen_for(4, 4);
+        g.state = (Some("a".into()), Some("b".into()));
+        assert!(msg(g).contains("state_save and state_load"));
+        let mut g = gen_for(4, 4);
+        g.embed = Some(true);
+        assert!(msg(g).contains("embed needs n = 1"));
+        let mut g = gen_for(4, 4);
+        g.reasoning = Some(true);
+        assert!(msg(g).contains("reasoning is only read with a schema"));
+        let mut g = gen_for(4, 4);
+        g.base_pos = 3;
+        assert!(msg(g).contains("base_pos needs state_prefix"));
+        app.engine.shutdown().await;
+    }
+
+    /// A-M1: `--audio-only` has no engine process on purpose; `/health` used to call that `engine_dead`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn health_of_an_audio_only_server_is_ok_with_no_engine() {
+        let Json(h) = health(State(test_app())).await;
+        assert_eq!(h["status"], "ok");
+        assert_eq!(h["engine_state"], "none");
+    }
+
+    /// B-M1 consumer: a run whose grid barrier timed out ends with fail != 0 on the done line; it used to read as a
+    /// normal `finish:"length"`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_done_line_with_a_fail_word_is_a_named_502() {
+        let failed = || Event::Done(Box::new(protocol::DoneStats { n: 1, fail: Some(2), finish: Some("length".into()), ..Default::default() }));
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        tx.send(failed()).unwrap();
+        match collect(&test_app(), rx).await {
+            Err(ApiError::Typed(code, kind, msg)) => assert_eq!((code, kind, msg.contains("fail word 2")), (StatusCode::BAD_GATEWAY, "engine_invalid_tokens", true)),
+            _ => panic!("collect did not refuse a run with a fail word"),
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(failed()).unwrap();
+        drop(tx);
+        let sse = sse_stream(test_app(), rx, |_, k| if matches!(k, ChunkKind::Finish { .. }) { json!({"finish": true}) } else { Value::Null });
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        let mut text = String::new();
+        while let Some(b) = body.next().await {
+            text.push_str(&String::from_utf8_lossy(&b.unwrap()));
+        }
+        assert!(text.contains("engine_invalid_tokens") && !text.contains("\"finish\""), "{text}");
+    }
+
+    /// Wire seam, every field has its consumer: the done line's words reach `timings`, and `finish:"error"` reaches the
+    /// client as `finish_reason:"error"` in both the non-stream and the SSE shape.
+    #[tokio::test(flavor = "current_thread")]
+    async fn every_seam_word_reaches_timings_and_finish_error_passes_through() {
+        let done = protocol::DoneStats {
+            n: 1, fail: Some(0), path: Some("pair".into()), grammar: Some(json!("json")), gdraws: Some(9), gaccepted: Some(7), grejected: Some(2),
+            captured: Some(5), load_tier: Some("ipc".into()), finish: Some("error".into()), ..Default::default()
+        };
+        let v = stats_json(&done);
+        for (k, want) in [("fail", json!(0)), ("path", json!("pair")), ("grammar", json!("json")), ("gdraws", json!(9)), ("gaccepted", json!(7)),
+                          ("grejected", json!(2)), ("captured", json!(5)), ("load_tier", json!("ipc")), ("finish", json!("error"))] {
+            assert_eq!(v[k], want, "timings.{k}");
+        }
+        assert_eq!(v["warnings"], json!(["grammar_rejected_tokens"]));
+        assert!(stats_json(&protocol::DoneStats::default()).get("path").is_none(), "absent words stay absent");
+        // non-stream: the stats Value carries finish "error" and Acc maps it verbatim
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        tx.send(Event::Done(Box::new(done.clone()))).unwrap();
+        let (acc, _, stats) = collect(&test_app(), rx).await.ok().expect("a finish:error run still answers");
+        assert_eq!(acc.finish_reason(stats.get("finish").and_then(Value::as_str)), "error");
+        // SSE: the finish chunk's reason is the engine's word
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Done(Box::new(done))).unwrap();
+        drop(tx);
+        let sse = sse_stream(test_app(), rx, |_, k| match k { ChunkKind::Finish { reason, .. } => json!({"reason": reason}), _ => Value::Null });
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        let mut text = String::new();
+        while let Some(b) = body.next().await {
+            text.push_str(&String::from_utf8_lossy(&b.unwrap()));
+        }
+        assert!(text.contains("\"reason\":\"error\""), "{text}");
+    }
+
+    /// A-M3: the engine worker died (senders dropped) after a token: the stream used to end with a bare
+    /// `[DONE]` and `collect` returned the partial answer as a success with null stats.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stream_with_no_terminal_event_is_an_error_not_a_partial_success() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        drop(tx);
+        match collect(&test_app(), rx).await {
+            Err(ApiError::Plain(code, msg)) => {
+                assert_eq!(code, StatusCode::BAD_GATEWAY);
+                assert!(msg.contains("without a terminal event"), "{msg}");
+            }
+            Ok(_) => panic!("collect returned a partial answer as success"),
+            Err(_) => panic!("wrong error shape"),
+        }
+
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(Event::Tok { tok: 1, logprob: None, top_logprobs: vec![] }).unwrap();
+        drop(tx);
+        let sse = sse_stream(test_app(), rx, |_, _| Value::Null);
+        let mut body = axum::response::IntoResponse::into_response(sse).into_body().into_data_stream();
+        let mut text = String::new();
+        while let Some(b) = body.next().await {
+            text.push_str(&String::from_utf8_lossy(&b.unwrap()));
+        }
+        let (err, done) = (text.find("engine_error"), text.find("[DONE]"));
+        assert!(err.is_some() && err < done, "an error chunk must come before [DONE]: {text}");
     }
 }
 
