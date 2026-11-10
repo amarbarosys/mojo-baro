@@ -54,14 +54,24 @@ for i in $(seq 1 "$QUICK"); do
 done
 gpu req-force; readback "$OUT/req-force.log"
 cpu() { cool; BARO_TMAX=$TMAX timeout 7200 "$OUT/$1" "$PACK" <"$OUT/req-force.jsonl" >"$OUT/$2.log" 2>&1 || true; }
-cpu engine_cpu cpu & p1=$!; cpu mut/engine_cpu cpu-mut & p2=$!; wait $p1 $p2
+cpu engine_cpu cpu
 grep -q "\"ready\":true,\"tmax\":$TMAX,\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"kv\":\"float32\",\"device\":\"cpu\"" "$OUT/cpu.log" || fail readback "cpu.log: no cpu ready line"
-: >"$OUT/agree.txt"; bad=0; mutbad=0
-for arm in req-force cpu cpu-mut; do
+# P28: the mutant arm answers one question (is it caught?), so it runs one prompt at a time and stops at the first miss.
+: >"$OUT/cpu-mut.log"; m=0
+while read -r req; do
+  m=$((m + 1)); cool
+  echo "$req" | BARO_TMAX=$TMAX timeout 7200 "$OUT/mut/engine_cpu" "$PACK" >"$OUT/cpu-mut.one" 2>&1 || true
+  cat "$OUT/cpu-mut.one" >>"$OUT/cpu-mut.log"
+  grep '^forced agreement:' "$OUT/cpu-mut.one" | awk -v min="$MIN_PCT" '{exit !(100 * $3 / $5 < min)}' && break
+done <"$OUT/req-force.jsonl"
+grep '^forced agreement:' "$OUT/cpu-mut.log" | awk -v m="$m" '{pct = 100 * $3 / $5; printf "cpu-mut prompt %d agree %d / %d %.2f%% %s\n", NR, $3, $5, pct, (pct >= '"$MIN_PCT"' ? "ok" : "UNDER")}' >"$OUT/mut.txt"
+: >"$OUT/agree.txt"
+for arm in req-force cpu; do
   got=$(grep -c '^forced agreement:' "$OUT/$arm.log" || true)
   [ "$got" -eq "$QUICK" ] || fail incomplete "$arm: $got of $QUICK forced agreement lines, see $OUT/$arm.log"
   grep '^forced agreement:' "$OUT/$arm.log" | awk -v arm="$arm" -v min="$([ "$arm" = req-force ] && echo 100 || echo "$MIN_PCT")" '{pct = 100 * $3 / $5; printf "%s prompt %d agree %d / %d %.2f%% %s\n", arm, NR, $3, $5, pct, (pct >= min ? "ok" : "UNDER")}' >>"$OUT/agree.txt"
 done
+cat "$OUT/mut.txt" >>"$OUT/agree.txt"
 cat "$OUT/agree.txt"
 grep -q '^req-force .* UNDER' "$OUT/agree.txt" && fail control "GPU forced on its own ids is under 100%: instrument void"
 grep -q '^cpu-mut .* UNDER' "$OUT/agree.txt" || fail mutant "mutant engine passed every prompt"
