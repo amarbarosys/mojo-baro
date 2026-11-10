@@ -12,8 +12,8 @@ cold from this file.
    unverified in it. The push is the owner's own `!` line.
 2. Round order: imkit face, then NVIDIA + Apple portable tier, then generic dense coverage, then
    CPU tier usability, "in parallel". My reading: that is the priority order and the rounds run as
-   parallel lanes inside the caps below. It is not confirmed that all four start at once: ask at
-   the first dispatch.
+   parallel lanes inside the caps below. Confirmed (second dialog, 2026-11-10): all four start at
+   once, so the cap is 4 building lanes, not 2. Step 0.6 is skipped for now: ask again before D.
 3. Second host for the CPU tier: the phones and the laptop. No ssh name was given: ask for it.
 4. `mojo-posix`: prepare v0.1.6 locally (release note, tag), the owner pushes.
 
@@ -59,7 +59,7 @@ cold from this file.
 
 ## Rounds, in the owner's priority order; each opens with its cheapest falsifier
 
-Caps for all of them: at most 2 building lanes at once, every build under
+Caps for all of them: at most 4 building lanes at once (owner, 2026-11-10), every build under
 `systemd-run --user --scope -p CPUQuota=150%`, `Tctl` read first (wait at 84 C or more), GPU only
 through `gpu-wait` and agreed with the pane that holds the 27B server. Briefs are files; each names
 model and effort, the skills with the sections to read, and the P-rules that bind it (P27 to P34).
