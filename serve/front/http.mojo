@@ -245,7 +245,8 @@ struct Front[T: TextLike, E: EngineLike](Handler):
             if m != "GET":
                 return self._not_allowed(resp, "GET")
             if p == "/health":
-                return self._json(resp, 200, self._health())
+                # 503 unless the engine can take work: `curl -sf /health` and the router's probe read the code
+                return self._json(resp, 200 if self._alive() else 503, self._health())
             if p == "/props":
                 return self._json(resp, 200, props_response(self.model, self._snap_tmax()))
             return self._json(resp, 200, models_response(self.model))
@@ -283,6 +284,13 @@ struct Front[T: TextLike, E: EngineLike](Handler):
 
     def _snap_tmax(self) -> Int:
         return self._snap_info().get("tmax").int()
+
+    def _alive(self) -> Bool:
+        var h = self._h()
+        h[].mu.lock()
+        var st = h[].snap_state
+        h[].mu.unlock()
+        return st == ENG_IDLE or st == ENG_BUSY
 
     def _health(self) -> String:
         var h = self._h()
