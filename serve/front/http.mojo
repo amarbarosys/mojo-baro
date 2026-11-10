@@ -214,6 +214,7 @@ struct Front[T: TextLike, E: EngineLike](Handler):
         hp[].stop = True
         hp[].mu.unlock()
         _ = external_call["pthread_join", Int32](self.tid, Int(0))
+        hp[].engine.shutdown(5000)  # stdin closed first: the engine ends its own way, a kill only after 5 s
         _ = hp.unsafe_take_pointee()
         hp.unsafe_free()
 
@@ -327,8 +328,7 @@ struct Front[T: TextLike, E: EngineLike](Handler):
                 b.timed_out = True
                 break
             _ = s[].cv.timedwait(h[].mu, Float64(left) / 1e9)
-        b.evs = s[].events.copy()
-        s[].events.clear()
+        swap(b.evs, s[].events)
         b.ended = s[].ended and len(b.evs) == 0
         h[].mu.unlock()
         return b^

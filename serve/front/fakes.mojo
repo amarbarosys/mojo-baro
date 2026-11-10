@@ -235,6 +235,9 @@ struct FakeEngine(EngineLike):
         self.sent = 0
         self.cancelled = False
 
+    def shutdown(mut self, grace_ms: Int):
+        self.st = ENG_DEAD
+
     def cancel(mut self, id: Int) -> Bool:
         if self.probe != 0:
             _probe_add(self.probe, P_CANCELS)

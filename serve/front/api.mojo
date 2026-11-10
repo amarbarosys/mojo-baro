@@ -120,6 +120,9 @@ trait EngineLike(Movable, Deinitable):
     def dead_reason(self) -> String:
         ...
 
+    def shutdown(mut self, grace_ms: Int):
+        ...
+
     def ready_info(self) -> Json:
         ...
 
