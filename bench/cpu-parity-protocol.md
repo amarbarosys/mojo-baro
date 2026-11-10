@@ -131,3 +131,60 @@ Gate `bench/check-certificate.sh`: PASS. Both gates were first run with a build 
 `matmul_skinny.mojo` (the test file's own directory wins over `-I`): the first certificate run read "caught on 0 of 7".
 Mutant and main-kernel builds now compile from a copied tree. The earlier layer-gate digest comparison was vacuous for
 the same reason and was re-run; it still PASSes with the same digest.
+
+# Step 1b, one SSM layer and the head argmax (lane cpu-tier, frozen before the first GPU run, 2026-11-10)
+
+Claim: every op of the dense m=1 SSM sub-block (`serve/window.mojo` `step_window`, `MEGA_ALLOWED` branch: `gemm_w` q4,
+`amar_skinny_reduce`, `amar_ssm_conv_l2g`, `amar_ssm_delta_step[1]`, `amar_ssm_gated_out_bf16`, out GEMV + residual)
+and the greedy pick (`amar_argmax_pos`) has a CPU form that is bitwise equal on the GPU's own input. Layer 0 of the
+Qwythos pack (`.work/engine-pack-q4`), real weights, `-D BARO_SHARED_EXP=1`, the same 8 tokens/positions as step 1;
+conv and delta state carried across the 8 steps in a 2-slot ring (each step reads the GPU's slot, writes the other).
+CPU forms: `cpu/ops.mojo` `ssm_conv` (explicit fma chain over the 4 taps, wave-model `dpp_sum` l2 norm, `frsq32`),
+`ssm_gates`, `ssm_delta` (t = s*eg, `fma(t, k, sk)`, `fma(k, d, t)`, `fma(s, q, o)`, kernel-parity rule 2),
+`ssm_gated` (reuses `head_rmsnorm`), `swiglu`; greedy pick = `serve/sample_ref.mojo` `sample_row_ref` at T = 0
+(reused, no new argmax). Argmax input: 3 synthetic vocab rows with planted ties (first index of the max must win).
+
+Stages: rms1, gemv_qkv, gemv_z, gemv_alpha, gemv_beta, conv (out + written state), gates (eg, beta), delta (o + written
+state), gated (bf16), out_add, argmax.
+
+Predictions (frozen):
+1. GEMV stages and rms1: 0 mismatches (step 0c / step 1; confidence 90%).
+2. conv: mismatches > 0 on the q/k channels with the kernel's std `rsqrt` against CPU `frsq32` (v channels and the
+   written state 0); 0 everywhere once `kernels/ssm.mojo` takes `rsqrt` from `bexp` (a kernel change: QUESTION to the
+   boss before it lands; confidence 70%).
+3. gated: same as 2 (std `rsqrt` in the kernel); bf16 output makes the count small (confidence 60% for > 0 unpatched).
+4. gates: eg mismatches > 0 from `log1p` (std on both sides, CPU libm vs GPU lowering; confidence 50%); beta 0.
+5. delta: 0 mismatches on o and state with the explicit fma form (confidence 75%).
+6. argmax: 3 of 3 rows equal (confidence 95%).
+Gate: `bench/check-cpu-layer.sh` extended: PASS only with 0 on every stage of both layers; the rope mutant still fails
+rope only; a second mutant (delta `d` scaled by 1.0000001 on the CPU side) must fail delta and no other stage (each
+stage reads the GPU's input, so nothing downstream inherits it).
+
+# Step 2, pack (frozen before the first GPU run of the `pack` stage, 2026-11-10)
+
+Claim: `cpu/pack.mojo` (index.txt parsed once, pack.bin `mmap` read-only) yields the same bytes per tensor as the GPU
+loader (`serve/harness.mojo` `load_pack`, device buffer `wbuf` at `off[i]`) for 5 named tensors: `token_embd.weight`
+(bf16, first), `blk.0.ssm_a` (f32, 32 elements), `blk.3.attn_q.weight` (q4), `output_norm.weight` (f32),
+`output.weight` (q4, 1 GB). Compared byte by byte (stronger than the plan's sha256; an FNV digest is printed per tensor).
+Prediction: 0 mismatching bytes on 5 of 5 (confidence 95%). Stage `pack` of `kernels/test_cpu_layer.mojo`.
+
+## Result, steps 1b and 2 (2026-11-10; written after the data, predictions above stay as frozen)
+
+Receipts `exchange/receipts/cpu-parity/1b-*`. Scan 1 (kernels unpatched, `1b-scan-unpatched.txt`): every stage 0 but conv
+(8932 of 65536). Fix 1, `kernels/ssm.mojo` takes `rsqrt` from `bexp` (commit cc52b85; default-flag engine ISA 288 of 288
+code objects byte-identical to main, `1b-ssm-import-isa-identical.txt`): conv 3209, all from step 3 on, the first step
+with four nonzero taps. Fix 2, the tap chain read from the kernel ISA (`1b-conv_l2g-default.s`: `t = w1 * cw1`,
+`fma(w0, cw0, t)`, then w2, w3) and pinned in `ssm_conv`: conv 0. Gate `bench/check-cpu-layer.sh` PASS
+(`1b-gate-run.txt`): 27 stages 0 mismatches, mutant fails rope_q 1430, rope_k 374, delta_o 21810, delta_s 2919427
+and nothing else, default-flag GPU digest equal to main's attn/elementwise/ssm (16977346893223634253).
+- P1 GEMV and rms1 0: HOLDS.
+- P2 conv: HOLDS on the rsqrt part (q/k only), MISS on "0 once rsqrt is shared": the 4-tap fma grouping was a second
+  cause, hidden until the conv state filled (kernel-parity rule 2: read the ISA first; it would have saved one run).
+- P3 gated > 0 unpatched: MISS. 0 with std `rsqrt` in the kernel; the bf16 output hid the scale difference, as for
+  rms1/rms2 in step 1 (weak evidence, now moot: the kernel uses the shared `rsq` under the flag).
+- P4 gates: eg MISS (0, `log1p` agrees CPU vs GPU on these 256 inputs), beta 0 HOLDS.
+- P5 delta 0: HOLDS (o and the full 32 x 128 x 128 state, 8 steps).
+- P6 argmax 3 of 3: HOLDS (planted ties: first index wins on both).
+- Step 2 pack: HOLDS, 5 of 5 tensors 0 mismatching bytes (2.6 GB compared).
+Limits: one SSM layer (layer 0), states from zero over 8 steps; the FFN of an SSM layer is the same code as the
+attention layer's (not re-run); `log1p` agreement is measured on 256 values only.

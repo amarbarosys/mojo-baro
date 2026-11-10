@@ -1,4 +1,4 @@
-from std.math import fma
+from std.math import fma, log1p, sqrt
 from bexp import exp, log, frsq32, fsincos32
 
 comptime f32 = DType.float32
@@ -146,3 +146,62 @@ def attn_head(q: List[Float32], qoff: Int, kc: List[Float32], vc: List[Float32],
     for d in range(hd):
         o[d] = o[d] * inv
     return o^
+
+
+def swiglu(g: Float32, u: Float32) -> BFloat16:
+    var a = Float32(0) + g
+    return ((a / (1 + exp(-a))) * (Float32(0) + u)).cast[DType.bfloat16]()
+
+
+def ssm_gates(araw: Float32, braw: Float32, sa: Float32, db: Float32) -> SIMD[f32, 2]:
+    var b = Float32(0) + braw
+    var sp = log1p(exp((Float32(0) + araw) + db))
+    return SIMD[f32, 2](exp(sp * sa), 1 / (1 + exp(-b)))
+
+
+def ssm_conv(qkv: Pointer[Float32, _], st: MutPointer[Float32, _], cw: Pointer[Float32, _], dst: MutPointer[Float32, _], nc: Int, nk: Int, s: Int, eps: Float32):
+    for c in range(nc):
+        var w = SIMD[f32, 4](st[unsafe_offset=c], st[unsafe_offset=nc + c], st[unsafe_offset=2 * nc + c], qkv[unsafe_offset=c])
+        var k = cw.unsafe_offset(4 * c).unsafe_load[width=4]()
+        var acc = fma(w[3], k[3], fma(w[2], k[2], fma(w[0], k[0], w[1] * k[1])))
+        dst[unsafe_offset=c] = acc / (1 + exp(-acc))
+        for t in range(3):
+            st[unsafe_offset=t * nc + c] = w[t + 1]
+    for h in range(2 * nk):
+        var p = dst.unsafe_offset(h * s)
+        var total = Float32(0)
+        for wv in range(s // 32):
+            total += dpp_sum(p.unsafe_offset(wv * 32).unsafe_load[width=32](), True)
+        var inv = frsq32(total + eps)
+        if h < nk:
+            inv = inv / sqrt(Float32(s))
+        for i in range(s):
+            p[unsafe_offset=i] = p[unsafe_offset=i] * inv
+
+
+def ssm_delta(st: MutPointer[Float32, _], conv: Pointer[Float32, _], gb: Pointer[Float32, _], o: MutPointer[Float32, _], nv: Int, nk: Int, s: Int):
+    for h in range(nv):
+        var q = conv.unsafe_offset((h % nk) * s)
+        var k = conv.unsafe_offset((nk + h % nk) * s)
+        var S = st.unsafe_offset(h * s * s)
+        for j in range(s):
+            var sk = Float32(0)
+            for i in range(s):
+                sk = fma(S[unsafe_offset=i * s + j] * gb[unsafe_offset=h], k[unsafe_offset=i], sk)
+            var d = (conv[unsafe_offset=(2 * nk + h) * s + j] - sk) * gb[unsafe_offset=nv + h]
+            var acc = Float32(0)
+            for i in range(s):
+                var v = fma(k[unsafe_offset=i], d, S[unsafe_offset=i * s + j] * gb[unsafe_offset=h])
+                S[unsafe_offset=i * s + j] = v
+                acc = fma(v, q[unsafe_offset=i], acc)
+            o[unsafe_offset=h * s + j] = acc
+
+
+def ssm_gated(o: List[Float32], z: List[Float32], nw: List[Float32], s: Int, eps: Float32) -> List[BFloat16]:
+    var x = o.copy()
+    var out = List[BFloat16](length=len(o), fill=0)
+    for h in range(len(o) // s):
+        head_rmsnorm(x, h, s, nw, eps)
+    for i in range(len(o)):
+        out[i] = (x[i] * (z[i] / (1 + exp(-z[i])))).cast[DType.bfloat16]()
+    return out^
