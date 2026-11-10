@@ -77,6 +77,38 @@ The engine keeps printing its usual diagnostics (`pack loaded in`,
 `id` is echoed from the request. The engine parses `id` first, so an error
 for an unparseable line carries `"id":0`.
 
+### State words (2026-11-10)
+
+Every terminal state has a word on the wire, so a client reads a field and never infers a state from
+a hang, a log line or a number. All fields are additive: a reader that ignores them sees the old line.
+
+| Line | Field | Values | Meaning |
+|---|---|---|---|
+| ready | `"tier"` | `off`, `page-cache`, `hot`, `pinned`, `pinned+zc`, `pinned+cpu`, each with an optional `+mmap` | expert-tier mode of this engine |
+| ready | `"seqs"` | N | sequences this engine decodes at once |
+| done | `"fail"` | N | megakernel fail word; non-zero = the tokens of this request are invalid (the front answers `502 engine_invalid_tokens`) |
+| done | `"finish"` | adds `"error"` | the request ended on an engine error (KV pool exhausted, lens base missing); an `error` line with the same `id` came first |
+| done | `"path"` | `mega`, `mega_win`, `spec`, `launch`, `pair`, `seqs` | decode path that ran |
+| done | `"grammar"` | `none`, `wait`, `match`, `done` | grammar matcher phase at the end; with a grammar also `"gdraws"`, `"gaccepted"`, `"grejected"` |
+| done | `"captured"` | N | positions written under `BARO_CAPTURE` |
+| done | `"load_tier"` | `hot`, `file`, `ipc` | where the restored state came from |
+| error | text | named reasons | unknown `latent_id`, fork on an empty chain, a prompt past the window after a prefix extension and a lens request without its base answer with an error line; the engine stays alive |
+
+`grejected > 0` means a masked draw produced a token the grammar refused: a host/device desync, reported
+by the front as the warning `grammar_rejected_tokens`. An idle or stale `{"cancel":ID}` is dropped with
+the log line `cancel: id N is not decoding, dropped`; one parser serves every engine.
+
+Not exercised by a run on the card: a live non-zero `fail` (no knob forces the barrier timeout), KV pool
+exhaustion, `captured`, and `grejected` on a served grammar. Their fields are tested on CPU with injected values.
+
+HTTP side (`baro-serve`): `/health` carries `engine_state` (`starting`, `idle`, `busy`, `dead`,
+`stopping`) and per engine `{state, depth, reason}`; the port answers `503` with phase `starting` or
+`warming` while the pack loads, so `curl -sf /health` succeeds only on a ready server. A dead engine in a
+pool is skipped. A client that drops its stream cancels its request. A stream that ends with no terminal
+event is `502` (SSE: an error chunk before `[DONE]`). Turn, fork and chat responses carry `state_source`
+(`none`, `explicit`, `created`, `auto`) and `tier_source`. The router's `/health` says `ok`, `degraded`,
+`starting` or `down`.
+
 ## Lines the server writes (stdin)
 
 ```

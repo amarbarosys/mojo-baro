@@ -623,6 +623,20 @@ stint (98.3%), was 108.32 before this round.
   code (export on the source, stream to the target's `/v1/state/import`, relay the answer) but its
   identity gate FAILS; see "Cross-node fork" below.
 - Serves a PWA client shell at `/` and `/web/{*path}` (embedded web server). See Clients below.
+- Names its states on the wire (2026-11-10, `docs/state-machines.md`, `serve/PROTOCOL.md` section
+  State words): `/health` carries `engine_state` and answers `503` while the pack loads; a dead engine
+  in a pool is skipped; a dropped client cancels its request; a stream with no terminal event is `502`.
+  WORKS in `cargo test` (135 + 23) and the state gates of `run-tests.sh`; the engine-side words are
+  checked on the card by `bench/fsm-wire-gate.sh`.
+
+### `baro-front` (`serve/front/`, the Mojo HTTP front, round 1)
+
+- Serves `/health`, `/v1/models`, `/props`, `/tokenize`, `/detokenize`, `/v1/cancel` and the completion
+  and chat routes (JSON and SSE) from one 1.14 MB Mojo binary, on the vendored `bento`, `aio`, `json`,
+  `posix` and `systemd` libraries. Text (tokenizer, chat template, detokenizer) equals the Rust front
+  on 3297 oracle rows. UNVERIFIED against the real engine: every test runs on a stub or a fake engine.
+- Does not serve checkpoints, `/v1/turn`, fork, audio, the Ollama routes or embeddings. `baro-serve`
+  stays the default front.
 
 ### `baro-router` (`serve/src/bin/router.rs`, a separate CPU-only binary, P0b)
 

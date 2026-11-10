@@ -1,0 +1,35 @@
+cost: 2 engines x 7 probes x (pack load ~25 s + 3 short requests) ~ 9 GPU min, one job
+commit=a647a14 dirty=''
+cand=.work/preflight/engine-dense sha=248aecf16500e8b8
+base=/home/mario/Projects/mojo/mojo-baro/.work/wt-eb35717/.work/engine sha=b827280f97b8dba3
+pack=/home/mario/Projects/mojo/mojo-baro/.work/engine-pack-q4 index_sha=d2c11dff21e06bfc
+env BARO_SERVE=1 BARO_TMAX=16384 BARO_SPEC=0 (steer probe adds BARO_STEER_SERVE=1)
+explore=0 dry=0
+ok   cand ready.ready_has_tier_seqs = True
+ok   base ready.ready_has_tier_seqs = False (symptom wants False)
+ok   cand plain.done_fail0 = True
+ok   cand plain.done_path = True
+ok   cand plain.done_grammar_none = True
+ok   cand plain.idle_cancel_silent = True
+ok   cand plain.idle_cancel_logged = True
+ok   base plain.done_fail0 = False (symptom wants False)
+ok   base plain.idle_cancel_logged = False (symptom wants False)
+ok   cand resume.resume_error_line = True
+ok   cand resume.resume_engine_alive = True
+ok   base resume.resume_engine_alive = False (symptom wants False)
+ok   cand fork.fork_error_line = True
+ok   cand fork.fork_engine_alive = True
+ok   base fork.fork_error_line = False (symptom wants False)
+ok   cand window.window_setup = True
+ok   cand window.window_error_with_id = True
+ok   cand window.window_engine_alive = True
+ok   base window.window_engine_alive = False (symptom wants False)
+ok   cand slens.slens_error_line = True
+ok   cand slens.slens_finish_error = True
+ok   cand slens.slens_engine_alive = True
+ok   base slens.slens_engine_alive = False (symptom wants False)
+ok   cand steer.steer_B2_equals_B1 = True
+ok   base steer.steer_B2_equals_B1 = True (identity arm, holds on both)
+NOT EXERCISED: B-M1 live NOT-RESIDENT (fail word injected on CPU only), B-M7 KV exhaustion, B-M13 captured, C6 grejected on a served grammar, B-M4, B-M10, spark B-M14
+PASS fsm-wire-gate: 25 checks, receipts in .work/fsm-wire-gate-out
+rc=0

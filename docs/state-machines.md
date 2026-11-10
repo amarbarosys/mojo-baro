@@ -10,6 +10,25 @@ of each area against the cited lines (9 of 9 match the source). **Nothing was ex
 "reachable" below is a reading of the code, not a reproduction. Full records with carriers and
 transitions are local, in `exchange/fsm-audit/report-{A,B,C}.md`.
 
+## Status 2026-11-10: 46 rows have code on main; 24 symptoms were reproduced first (16 front and tools, 1 engine on CPU, 7 on the card)
+
+Merged in b921f4d. The tables below are the audit as written; this section is what happened to it.
+
+| Area | Rows | State |
+|---|---|---|
+| Rust front | A-M1 to A-M16 | code + `cargo test` (107 + 20 -> 135 + 23). 8 of 16 failed on the base commit first. A-M13 is partial (text between tool calls is still dropped); A-M14 is the `state_source` field only, the single resolver is not built |
+| Engine | B-M1 to B-M7, B-M9, B-M10, B-M12 to B-M15, C6 | code + `serve/test_fsm_wire.mojo` (12 groups). `bench/fsm-wire-gate.sh` PASS, 25 checks: the pre-fix engine eb35717 showed the symptom and the merged engine did not, for B-M1 (window, done fields), B-M5 (resume, fork), B-M9, B-M12, B-M15 |
+| Engine | B-M8, B-M11 | NO CHANGE: no reachable failure found |
+| Tools, latentos | C1 to C5, C7 to C14, C16, C17, `strftime_now` | code + a test each (`tools/tests/`, `latentos/tests/`, `ncm/`, `miniagi/latent/`, `minja/tests/`) |
+| Shim | C15 | code; its check compiles and has NOT run on the card |
+| Not touched | C18, P5 | NO CHANGE by plan. P1 to P4 landed with `neuron2b` |
+
+NOT EXERCISED by any run, so UNVERIFIED past a CPU test with injected values: a live non-zero `fail`
+word (B-M1; no knob forces the barrier timeout), KV pool exhaustion (B-M7), `captured` (B-M13),
+`grejected` on a served grammar (C6), B-M4, B-M10, the spark half of B-M14, and B-M2 (its gate probe
+is an identity arm that holds on the pre-fix engine too, so it cannot fail). C8's boot actors compile
+and were not run. The wire words are listed in `serve/PROTOCOL.md`, section State words.
+
 ## The decision: one tag, one writer, one word on the wire
 
 The same defect repeats in all three areas. The state exists, but a client can only infer it.
