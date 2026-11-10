@@ -1,0 +1,2 @@
+PASS cpu-layer: 28 stages (attention + SSM layer x 8 steps, f32 rmsnorm, argmax, pack) cpu == gpu bitwise (BARO_SHARED_EXP=1), mutant caught on rope and delta only, default-flag GPU digest == main (gpu-digest 16977346893223634253)
+exit=0
