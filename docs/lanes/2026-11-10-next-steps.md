@@ -37,7 +37,8 @@ pack (`ee69934`, found and fixed `72a691a`: the Mojo front did not set the engin
 0.4 tagged `v0.1.6` in `mojo-posix` (`a50a79d`) and `mojo-posix-public` (`5580d4b`, CI PASS), push
 pushed by the owner; 0.5 public main `8acb942` (parent `7eeebc9`, pushed by the owner, `ls-remote`
 checked); 0.6 skipped; 0.7 nine worktrees and eight merged branches removed, cpu-tier receipts kept
-under `exchange/receipts/`. README rewritten `ddd8206`. STEP 0 DONE. Next: rounds A to D, all four at once.
+under `exchange/receipts/`. README rewritten `ddd8206`. STEP 0 DONE. Owner, later: no lanes, I run the rounds myself in order.
+B first check DONE `32408f3`: arch seam, `sm_89` engine builds, AMD ISA byte-identical (288 of 288); `apple-m1` stops at float64 `log` in `serve/sample.mojo`, and `xcrun metallib` needs macOS. C first check (local only): 49 GGUF in `~/Models`: qwen35 13, llama 8, qwen2 7, unread 5, clip 4, ncm 3, spark2_5 2, qwen35moe 2, qwen4exp 2, bert, granite, ltxv 1 each. Public download counts: not yet.
 
 0.1 **Merge `cpu-tier`.** In the lane worktree the report copy `exchange/lane-CPU-TIER-report.md`
     is untracked: add one line naming the receipt (`run-tests: .work/run-tests.log, rc=0`),
