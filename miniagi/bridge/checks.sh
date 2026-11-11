@@ -56,7 +56,8 @@ tiny-oracle)
   for cfg in ALL noxattn single identical A B C Ag D; do
     run $PY tools/bridge_oracle.py check $W/case-tiny-$cfg $TINY 1e-4 || fail+=("$cfg")
   done
-  [ ${#fail[@]} -eq 0 ] && log "tiny-oracle PASS 9/9" || { log "FAIL tiny-oracle ${#fail[@]}/9 ${fail[*]} (bf16 operand tie flips: see act bf16_flips lines)"; exit 1; }
+  run $PY tools/tests/bridge_oracle_mutants.py $W/case-tiny-A $TINY || fail+=(mutants)
+  [ ${#fail[@]} -eq 0 ] && log "tiny-oracle PASS 9/9 + mutants" || { log "FAIL tiny-oracle ${#fail[@]}/9 ${fail[*]}"; exit 1; }
   ;;
 synth-real)
   hdr

@@ -710,9 +710,10 @@ def main() raises:
         write_f32(check + "/grad.f32", download(ctx, g, np), "")
         var nzr = mb * c.nz * c.d
         var nad = b.na * c.d
-        var acts: List[String] = ["zn", "oa", "ua", "hp", "dhp", "dua", "doa", "dqa", "dka", "dva", "dzn", "dz"]
-        var aptr: List[F] = [act.zn, act.oa, act.ua, act.hp, act.dhp, act.dua, act.doa, act.dqa, act.dka, act.dva, act.dzn, act.dz]
-        var alen: List[Int] = [nzr, nad, nad, nad, nad, nad, nad, nad, nzr, nzr, nzr, nzr]
+        var nlm = act.lm * c.d
+        var acts: List[String] = ["zn", "oa", "ua", "hp", "dhp", "dua", "doa", "dqa", "dka", "dva", "dzn", "dz", "m", "kk", "vv", "dm", "dkk", "dvv"]
+        var aptr: List[F] = [act.zn, act.oa, act.ua, act.hp, act.dhp, act.dua, act.doa, act.dqa, act.dka, act.dva, act.dzn, act.dz, act.m, act.kk, act.vv, act.dm, act.dkk, act.dvv]
+        var alen: List[Int] = [nzr, nad, nad, nad, nad, nad, nad, nad, nzr, nzr, nzr, nzr, nlm, nlm, nlm, nlm, nlm, nlm]
         for k in range(len(acts)):
             write_f32(check + "/act-" + acts[k] + ".f32", download(ctx, aptr[k], alen[k]), "")
         var bt = String("")

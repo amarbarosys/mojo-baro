@@ -72,6 +72,56 @@ def mm(a, b):
     return MM.apply(a, b)
 
 
+SNAP = None  # check(): dumped act name -> [mojo forward or None, mojo grad or None, offset]
+TIE = 1e-5  # a near-tie: |oracle - mojo| <= TIE * max|oracle| on an element whose bf16 rounding differs
+
+
+def _tie(t, m):
+    take = ((t - m).abs() <= TIE * t.abs().max()) & (t.bfloat16() != m.bfloat16())
+    SNAP["_n"] += int(take.sum())
+    return torch.where(take, m, t)
+
+
+class Snap(torch.autograd.Function):
+    """Take mojo's side of each bf16 rounding tie, forward and backward, so one f32 order flip does not
+    propagate through later GEMMs. Real differences (above TIE) pass through untouched."""
+
+    @staticmethod
+    def forward(ctx, x, f, b):
+        ctx.b = b
+        return x.clone() if f is None else _tie(x, f)
+
+    @staticmethod
+    def backward(ctx, g):
+        return (g if ctx.b is None else _tie(g, ctx.b)), None, None
+
+
+def snap_mem(name, x, i):
+    """Memory rows of item i. The dump holds them in the trainer's row-map order (with padding), so the rows are
+    paired by content once, on m, and K, V and the grads reuse that pairing."""
+    if SNAP is None or SNAP.get(name) is None or SNAP[name][0] is None and SNAP[name][1] is None:
+        return x
+    d = x.shape[-1]
+    if name == "m":
+        mo = torch.from_numpy(SNAP["m"][0].reshape(-1, d))
+        dist = torch.cdist(x.detach(), mo)
+        SNAP["_idx"][i] = dist.argmin(1)
+        SNAP["_mem"] = max(SNAP["_mem"], float(dist.min(1).values.norm() / x.detach().norm()))
+    ix = SNAP["_idx"][i]
+    sl = lambda a: None if a is None else torch.from_numpy(a.reshape(-1, d))[ix].clone()
+    return Snap.apply(x, sl(SNAP[name][0]), sl(SNAP[name][1]))
+
+
+def snap(name, x):
+    if SNAP is None or name not in SNAP:
+        return x
+    e = SNAP[name]
+    o, n = e[2], x.numel()
+    e[2] += n
+    sl = lambda a: None if a is None else torch.from_numpy(a[o:o + n].reshape(x.shape).copy())
+    return Snap.apply(x, sl(e[0]), sl(e[1]))
+
+
 def rms(x, w):
     return x * torch.rsqrt((x * x).mean(-1, keepdim=True) + EPS) * w
 
@@ -160,10 +210,11 @@ def forward(c, P, items, head, wo47, flags):
                 srcs.append(mm(T(it["x1"]), P["wp1"]))
             if nsrc >= 3:
                 srcs.append(mm(T(it["x2"]), P["wp2"]))
-            m = torch.cat([rms(s + P["esrc"][j], P["gm"]) for j, s in enumerate(srcs)], 0)
+            m = snap_mem("m", torch.cat([rms(s + P["esrc"][j], P["gm"]) for j, s in enumerate(srcs)], 0), i)
             if single:
                 m = torch.zeros_like(m)
-            K, V = mm(m, P["wk"]), mm(m, P["wv"])
+            K = snap_mem("kk", mm(m, P["wk"]), i)
+            V = snap_mem("vv", mm(m, P["wv"]), i)
         for r in range(R):
             n1 = rms(z, P["g1"])
             q = mm(n1, P["wq"])
@@ -173,10 +224,10 @@ def forward(c, P, items, head, wo47, flags):
             n2 = rms(z, P["g2"])
             a, b = mm(n2, P["w1"]), mm(n2, P["w3"])
             z = z + mm(torch.nn.functional.silu(a) * b, P["w2"])
-        zs.append(rms(z, P["gz"]))
+        zs.append(rms(snap("z", z), P["gz"]))
     out = dict(ce=0.0, msea=0.0, mseb=0.0, msec=0.0, cosc=0.0)
     na = sum(it["la"] for it in items)
-    keep = dict(zn=torch.cat(zs))
+    keep = dict(zn=snap("zn", torch.cat(zs)))
     keep["zn"].retain_grad()
     zs = list(keep["zn"].split(nz))
     if ra:
@@ -184,10 +235,10 @@ def forward(c, P, items, head, wo47, flags):
         for it, zn in zip(items, zs):
             hA = T(it["hA"])
             hn = rms(hA, P["gan"])
-            qa, ka, va = mm(hn, P["wqa"]), mm(zn, P["wka"]), mm(zn, P["wva"])
-            o = attn(qa, ka, va, hd, hd, 1)
-            u = mm(o, P["woa"])
-            hp = hA + P["ga"] * u
+            qa, ka, va = snap("qa", mm(hn, P["wqa"])), snap("ka", mm(zn, P["wka"])), snap("va", mm(zn, P["wva"]))
+            o = snap("oa", attn(qa, ka, va, hd, hd, 1))
+            u = snap("ua", mm(o, P["woa"]))
+            hp = snap("hp", hA + P["ga"] * u)
             logits = mm(hp, head.T)
             ces.append(torch.nn.functional.cross_entropy(logits, T(it["tgt"]).long(), reduction="sum"))
             for t_ in (hp, o, u, qa, ka, va):
@@ -282,7 +333,7 @@ def gen(root, seed=1, real=False):
     print("written to", root)
 
 
-def check(case, data, tol=1e-4, spread=0.0):
+def check(case, data, tol=1e-4, spread=0.0, snap_ties=True):
     """spread > 0: also recompute with params * (1 + spread * N(0,1)) and print torch-vs-torch rel L2 (the bf16 tie floor)."""
     case, c = Path(case), cfg_load(data)
     flags = {}
@@ -314,8 +365,16 @@ def check(case, data, tol=1e-4, spread=0.0):
     items = [ds.item(pos[rows[int(i)][0]]) for i in flags["items"]]
     head = torch.from_numpy(f32(Path(data) / "weights/head.f32").reshape(c["vocab"], c["d"]))
     wo47 = torch.from_numpy(f32(Path(data) / "weights/wo47.f32").reshape(c["d"], c["nhb"] * c["hdb"]))
+    global SNAP
+    rd = lambda k: f32(case / f"act-{k}.f32") if (case / f"act-{k}.f32").exists() else None
+    SNAP = {k: [rd(k), rd("d" + k), 0] for k in ("z", "zn", "qa", "ka", "va", "oa", "ua", "hp", "m", "kk", "vv")} if snap_ties else None
+    if SNAP is not None:
+        SNAP.update(_n=0, _mem=0.0, _idx={})
     loss, parts = forward(c, P, items, head, wo47, flags)
     loss.backward()
+    if SNAP is not None:
+        print(f"bf16 ties taken from mojo: {SNAP['_n']}  memory rows rel_l2 vs mojo {SNAP['_mem']:.2e}")
+    SNAP = None
     keep = parts.pop("keep")
     cat = lambda k: torch.cat(keep[k]) if k in keep else None
     catg = lambda k: torch.cat([t.grad for t in keep[k]]) if k in keep else None
