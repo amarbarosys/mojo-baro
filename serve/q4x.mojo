@@ -63,7 +63,7 @@ from std.ffi import external_call, OwnedDLHandle
 from std.memory import bitcast, alloc
 from max.algorithm import parallelize
 from std.time import perf_counter_ns
-from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
+from max.gpu.host import DeviceContext, DeviceBuffer, DeviceEvent, HostBuffer
 from layout import TileTensor, TensorLayout, row_major, Idx
 from shard_index import ShardIndex, TensorRef, ggml_row_bytes
 from q4x_cpu import cpu_experts
@@ -182,6 +182,11 @@ struct Q4X:
     var ev: HostBuffer[u8]
     var ebase: Int
     var zc: Bool
+    var mpc: List[DeviceContext]
+    var mpe: List[DeviceEvent]
+    var mpu: List[Bool]
+    var mpn: Int
+    var devarg: Bool
     var ec: DeviceBuffer[u8]
     var ztab: DeviceBuffer[i64]
     var wtsb: DeviceBuffer[f32]
@@ -472,6 +477,12 @@ struct Q4X:
         ehi = (ehi + 4095) // 4096 * 4096
         self.ebase = elo
         self.zc = False
+        self.mpc = List[DeviceContext]()
+        self.mpe = List[DeviceEvent]()
+        self.mpu = List[Bool]()
+        self.mpn = 0
+        self.devarg = getenv("Q4X_DEVARG", "") != ""
+        print("q4x: devarg", 1 if self.devarg else 0)
         _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
         if getenv("Q4X_ZC", "1") != "0":
             var lib = OwnedDLHandle("/opt/rocm/lib/libamdhip64.so")
@@ -479,6 +490,12 @@ struct Q4X:
             self.zc = rc == 0
             if rc != 0:
                 print("q4x: hipHostRegister of the expert region rc", rc, ": misses go through the staging memcpy")
+        for _ in range(Int(getenv("Q4X_MISSPAR", "0")) if self.zc else 0):
+            _ = self.ctx.create_stream()
+            self.mpc.append(self.ctx.select_stream(self.ctx.num_streams() - 1))
+            self.mpe.append(self.ctx.create_event())
+            self.mpu.append(False)
+        print("q4x: misspar", len(self.mpc), "streams")
         if self.zc:
             self.ev = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=elo), ehi - elo, owning=False)
         else:
@@ -1242,9 +1259,20 @@ struct Q4X:
         if self.mtron and self.mverify:
             self.mtr.write("M " + String(self.mtround) + " " + String(il) + " " + String(id) + " " + String(gs + us + ds) + "\n")
         if self.zc:
-            self.ctx.enqueue_copy(dst_buf=self.ec.create_sub_buffer[u8](sl * slot, gs), src_buf=self.ev.create_sub_buffer[u8](rg.addr + id * gs - self.ebase, gs))
-            self.ctx.enqueue_copy(dst_buf=self.ec.create_sub_buffer[u8](sl * slot + gs, us), src_buf=self.ev.create_sub_buffer[u8](ru.addr + id * us - self.ebase, us))
-            self.ctx.enqueue_copy(dst_buf=self.ec.create_sub_buffer[u8](sl * slot + gs + us, ds), src_buf=self.ev.create_sub_buffer[u8](rd.addr + id * ds - self.ebase, ds))
+            var n = len(self.mpc)
+            for i in range(3):
+                var off = 0 if i == 0 else (gs if i == 1 else gs + us)
+                var len_ = gs if i == 0 else (us if i == 1 else ds)
+                var src = (rg.addr + id * gs) if i == 0 else ((ru.addr + id * us) if i == 1 else (rd.addr + id * ds))
+                var dst = self.ec.create_sub_buffer[u8](sl * slot + off, len_)
+                var sb = self.ev.create_sub_buffer[u8](src - self.ebase, len_)
+                if n == 0:
+                    self.ctx.enqueue_copy(dst_buf=dst, src_buf=sb)
+                else:
+                    var j = self.mpn % n
+                    self.mpn += 1
+                    self.mpc[j].enqueue_copy(dst_buf=dst, src_buf=sb)
+                    self.mpu[j] = True
         else:
             var st = Int(self.eh.unsafe_ptr()) + (self.misses % TOPK) * slot
             _ = external_call["memcpy", Int](st, rg.addr + id * gs, gs)
@@ -1376,6 +1404,11 @@ struct Q4X:
             tb[2 * gi[e]] = Int64(sl * self.slot)
             tb[2 * gi[e] + 1] = Int64(sl * self.slot + gs)
             tb[2 * NE + gi[e]] = Int64(sl * self.slot + gs + us)
+        for j in range(len(self.mpc)):
+            if self.mpu[j]:
+                self.mpc[j].stream().record_event(self.mpe[j])
+                self.ctx.stream().enqueue_wait_for(self.mpe[j])
+                self.mpu[j] = False
         var ec = Int(self.ec.unsafe_ptr())
         var used = STG_TAB + 8 * G + 16 * nt
         self.cnt("copy ffn_staging")
@@ -1590,6 +1623,22 @@ struct Q4X:
         self.dn += 1
         self.rc = (self.rc + 1) % self.rw
         return self.logits()
+
+    def step_id(mut self, tok: Int) raises -> Int:
+        var pos = len(self.toks)
+        if pos >= self.kvmax:
+            raise Error("q4x: position " + String(pos) + " exceeds Q4X_TMAX " + String(self.kvmax))
+        self.toks.append(tok)
+        self.kv0 = pos
+        var one = List[Int]()
+        one.append(tok)
+        self.forward(one, 1)
+        self.dn += 1
+        self.rc = (self.rc + 1) % self.rw
+        self.head(0, 1, Self.ia(self.vids), Self.da(self.vprob, 0))
+        self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, 1), src_buf=self.vids.create_sub_buffer[i32](0, 1))
+        self.ctx.synchronize()
+        return Int(self.vidh.unsafe_ptr()[0])
 
     def step_vec(mut self, tok: Int, v: Vec) raises -> Vec:
         if len(v) != H:
@@ -2074,10 +2123,10 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 var b = il * DOV_W
                 print("draftov-layer", il, "v", eng.dov_s[b], "vhit", eng.dov_s[b + 1], "vhit_c1", eng.dov_s[b + 2], "miss", eng.dov_s[b + 3], "misshit", eng.dov_s[b + 4], "misshit_c1", eng.dov_s[b + 5])
     else:
+        var nxt = argmax(lg) if len(lg) > 0 else 0
         for i in range(ngen):
             if len(lg) == 0:
                 break
-            var nxt = argmax(lg)
             out += " " + String(nxt)
             if rid >= 0:
                 print("{\"id\":" + String(rid) + ",\"tok\":" + String(nxt) + "}")
@@ -2089,7 +2138,12 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                     finish = "cancelled"
                     break
             if i + 1 < ngen:
-                lg = eng.step(force[i] if i < len(force) else nxt)
+                var fin = force[i] if i < len(force) else nxt
+                if eng.devarg:
+                    nxt = eng.step_id(fin)
+                else:
+                    lg = eng.step(fin)
+                    nxt = argmax(lg)
         dt = Float64(perf_counter_ns() - t1) / 1e9
         print("gen ms/token", dt * 1e3 / Float64(max(ngen - 1, 1)))
     print(out if tag == "" else "out " + tag + " " + out)
