@@ -1,0 +1,60 @@
+A genms 30.698691349206353
+A window 1934 ms, kernel busy 929 ms (48.0%)
+G	A	gemm	22932	489.9
+G	A	bcast	63	0.1
+G	A	attn	756	25.0
+G	A	ple	126	0.7
+G	A	qkprep	756	4.3
+G	A	router	3024	65.4
+G	A	copy	3402	24.2
+G	A	delta	2268	41.7
+G	A	ssm	2268	10.3
+G	A	ffn	63	0.2
+G	A	hcup	6111	65.7
+G	A	q3k	63	0.3
+G	A	fmv	5292	27.2
+G	A	hcdown	6048	75.2
+G	A	swiglu	3024	9.7
+G	A	gnorm	6300	89.2
+K2 genms 34.949914285714286
+K2 window 2202 ms, kernel busy 1011 ms (45.9%)
+G	K2	gemm	17110	734.3
+G	K2	bcast	32	0.1
+G	K2	ple	64	0.4
+G	K2	attn	448	19.1
+G	K2	router	1600	34.6
+G	K2	qkprep	448	1.6
+G	K2	hcmix	2326	6.1
+G	K2	copy	3090	18.8
+G	K2	delta	1152	32.0
+G	K2	ssm	1152	6.1
+G	K2	mtp	128	0.9
+G	K2	hcup	970	10.0
+G	K2	ffn	96	0.3
+G	K2	q3k	96	0.5
+G	K2	hcdown	960	13.0
+G	K2	argmax	192	1.9
+G	K2	fmv	4864	77.2
+G	K2	swiglu	1600	4.4
+G	K2	gnorm	3392	50.0
+K4 genms 45.402357190476195
+K4 window 2860 ms, kernel busy 971 ms (34.0%)
+G	K4	gemm	16335	726.9
+G	K4	bcast	28	0.1
+G	K4	ple	56	0.4
+G	K4	attn	446	12.5
+G	K4	router	1454	31.4
+G	K4	qkprep	446	1.6
+G	K4	hcmix	2367	7.0
+G	K4	copy	2940	15.7
+G	K4	delta	1008	32.6
+G	K4	ssm	1008	5.9
+G	K4	mtp	220	1.5
+G	K4	hcup	679	7.0
+G	K4	ffn	138	0.5
+G	K4	q3k	138	0.7
+G	K4	hcdown	672	8.9
+G	K4	argmax	276	1.1
+G	K4	fmv	4478	65.6
+G	K4	swiglu	1454	4.2
+G	K4	gnorm	3130	47.3

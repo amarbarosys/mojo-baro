@@ -1,0 +1,12 @@
+p14-history                  ours  96.88%  ctrl 100.00%  n=32
+p15-bash                     ours  96.88%  ctrl  96.88%  n=32
+p16-chat                     ours 100.00%  ctrl 100.00%  n=32
+p17-summarize                ours 100.00%  ctrl 100.00%  n=32
+p18-regex                    ours 100.00%  ctrl 100.00%  n=32
+p19-numbers                  ours 100.00%  ctrl 100.00%  n=32
+p20-dialog                   ours  96.88%  ctrl 100.00%  n=32
+MEAN ours 99.38%  ctrl 98.91%  bar ours >= ctrl - 2pp  -> PASS
+             ours 100.00%  ctrl 100.00%  n=32
+p19-numbers                  ours 100.00%  ctrl 100.00%  n=32
+p20-dialog                   ours  96.88%  ctrl 100.00%  n=32
+MEAN ours 99.38%  ctrl 98.91%  bar ours >= ctrl - 2pp  -> PASS

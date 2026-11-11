@@ -1,0 +1,4 @@
+caught mutant 1: FAIL hcdown inject
+caught mutant 2: FAIL hcup cur
+caught mutant 3: FAIL gnorm_ffn residual
+PASS fuse-mutants: shipped build passes, 3/3 planted fused-kernel bugs caught

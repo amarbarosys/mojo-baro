@@ -1,0 +1,500 @@
+F	A	gemm	30212	669587
+F	A	bcast	83	162
+F	A	attn	996	29174
+F	A	ple	166	946
+F	A	qkprep	996	5152
+F	A	router	3984	85526
+F	A	delta	2988	55252
+F	A	ssm	2988	13031
+F	A	ffn	83	248
+F	A	hcup	8051	86402
+F	A	q3k	83	409
+F	A	copy/fill	4537	33933
+F	A	fmv	6972	36047
+F	A	hcdown	7968	99433
+F	A	swiglu	3984	13035
+F	A	gnorm	8300	117584
+G	A	gemm gx80 ty1 dfbaf444	166	2425
+G	A	gemm gx192 ty1 1a3c0abd	249	2817
+G	A	gemm gx320 ty1 e73ada02	581	4093
+G	A	gemm gx640 ty1 b80364f5	415	17492
+G	A	gemm gx32 ty1 dfbaf444	332	2280
+G	A	gemm gx1024 ty1 116e762d	166	6771
+G	A	gemm gx320 ty1 1a3c0abd	83	1405
+G	A	gemm gx40 ty1 b80364f5	1826	27622
+G	A	gemm gx160 ty1 1f394363	498	13912
+G	A	gemm gx64 ty1 116e762d	166	1453
+G	A	gemm gx32 ty1 41000288	332	4664
+G	A	gemm gx80 ty1 f2ba50b5	249	5365
+G	A	gemm gx40 ty1 41000288	166	1603
+G	A	gemm gx384 ty1 116e762d	166	3078
+G	A	gemm gx1024 ty1 b80364f5	1079	59475
+G	A	gemm gx384 ty1 1a3c0abd	166	3063
+G	A	gemm gx31040 ty1 f2ba50b5	83	64181
+G	A	gemm gx640 ty1 dfbaf444	332	9236
+G	A	gemm gx512 ty1 1a3c0abd	83	1957
+G	A	gemm gx40 ty1 dfbaf444	664	13982
+G	A	gemm gx20 ty1 1a3c0abd	1826	19426
+G	A	gemm gx320 ty1 2f7dff53	166	1502
+G	A	gemm gx40 ty1 a96ce5fe	83	1098
+G	A	gemm gx800 ty1 116e762d	83	2717
+G	A	gemm gx32 ty1 116e762d	166	1036
+G	A	gemm gx128 ty1 f2ba50b5	83	1575
+G	A	gemm gx384 ty1 b80364f5	996	21564
+G	A	gemm gx40 ty1 116e762d	913	12559
+G	A	gemm gx320 ty1 aaaaa2f3	581	14601
+G	A	gemm gx768 ty1 116e762d	249	9112
+G	A	gemm gx160 ty1 091a8e17	249	6365
+G	A	gemm gx320 ty1 976073c0	1328	10170
+G	A	gemm gx160 ty1 0600625e	1245	26008
+G	A	gemm gx320 ty1 519b17d0	581	6273
+G	A	gemm gx80 ty1 b80364f5	498	7369
+G	A	gemm gx40 ty10 1a3c0abd	3984	107332
+G	A	gemm gx800 ty1 b80364f5	166	6625
+G	A	gemm gx32 ty1 b80364f5	166	1369
+G	A	gemm gx20 ty1 5411e1c9	1328	7418
+G	A	gemm gx320 ty1 1e903114	83	1609
+G	A	gemm gx20 ty10 5411e1c9	3984	68578
+G	A	gemm gx768 ty1 b80364f5	332	11836
+G	A	gemm gx160 ty1 1f64770f	1411	32940
+G	A	gemm gx40 ty1 1a3c0abd	498	7765
+G	A	gemm gx384 ty1 dfbaf444	249	6639
+G	A	gemm gx640 ty1 116e762d	913	27242
+G	A	gemm gx64 ty1 f2ba50b5	249	1986
+F	K2	gemm	24732	914370
+F	K2	bcast	52	104
+F	K2	attn	707	23602
+F	K2	ple	104	616
+F	K2	hcmix	2383	6271
+F	K2	qkprep	707	2567
+F	K2	router	2579	58526
+F	K2	mtp	166	1105
+F	K2	delta	1872	44956
+F	K2	ssm	1872	8849
+F	K2	ffn	135	453
+F	K2	hcup	2910	32649
+F	K2	q3k	135	665
+F	K2	copy/fill	4305	29301
+F	K2	argmax	192	1938
+F	K2	fmv	6563	85431
+F	K2	hcdown	2880	37401
+F	K2	swiglu	2579	6840
+F	K2	gnorm	5449	79030
+G	K2	gemm gx40 ty11 6bc0f638	2	132
+G	K2	gemm gx40 ty26 6bc0f638	32	6422
+G	K2	gemm gx320 ty1 6bc0f638	22	1154
+G	K2	gemm gx40 ty23 6bc0f638	51	8353
+G	K2	gemm gx320 ty1 330d7793	65	1685
+G	K2	gemm gx40 ty20 6bc0f638	102	11118
+G	K2	gemm gx640 ty1 b80364f5	150	4925
+G	K2	gemm gx384 ty1 737ea36a	66	2266
+G	K2	gemm gx20 ty10 5411e1c9	1440	22828
+G	K2	gemm gx40 ty1 1a3c0abd	180	2215
+G	K2	gemm gx384 ty1 116e762d	60	1238
+G	K2	gemm gx20 ty28 182fdc8c	18	1475
+G	K2	gemm gx512 ty1 6bc0f638	22	1600
+G	K2	gemm gx32 ty1 b80364f5	60	472
+G	K2	gemm gx1024 ty1 b80364f5	390	18507
+G	K2	gemm gx640 ty1 737ea36a	88	4814
+G	K2	gemm gx20 ty25 182fdc8c	36	2759
+G	K2	gemm gx1024 ty1 0849bcf4	44	4193
+G	K2	gemm gx768 ty1 116e762d	90	3292
+G	K2	gemm gx32 ty1 0849bcf4	44	614
+G	K2	gemm gx20 ty22 182fdc8c	78	5402
+G	K2	gemm gx160 ty1 af589d87	66	3440
+G	K2	gemm gx20 ty1 1a3c0abd	660	16299
+G	K2	gemm gx320 ty20 5c99b57a	7	748
+G	K2	gemm gx320 ty1 cf90bf7d	62	909
+G	K2	gemm gx40 ty10 1a3c0abd	1440	40021
+G	K2	gemm gx800 ty1 f46e938d	44	3616
+G	K2	gemm gx320 ty3 6f20e175	11	798
+G	K2	gemm gx1280 ty1 d8b80fad	54	1145
+G	K2	gemm gx40 ty18 6bc0f638	129	20931
+G	K2	gemm gx160 ty1 1f64770f	510	11494
+G	K2	gemm gx1 ty1 0cefb93d	36	388
+G	K2	gemm gx40 ty15 6bc0f638	61	4981
+G	K2	gemm gx64 ty1 e31685b9	130	670
+G	K2	gemm gx640 ty1 116e762d	330	9050
+G	K2	gemm gx320 ty1 ea702383	18	645
+G	K2	gemm gx40 ty12 6bc0f638	2	133
+G	K2	gemm gx40 ty1 d3171bef	195	2165
+G	K2	gemm gx160 ty20 d2d5af25	7	724
+G	K2	gemm gx40 ty1 3bd32466	2134	37294
+G	K2	gemm gx40 ty1 f46e938d	484	7195
+G	K2	gemm gx32 ty1 737ea36a	88	1317
+G	K2	gemm gx80 ty1 f46e938d	132	2391
+G	K2	gemm gx1536 ty1 d8b80fad	18	1120
+G	K2	gemm gx320 ty1 519b17d0	210	1720
+G	K2	gemm gx32 ty1 116e762d	60	374
+G	K2	gemm gx320 ty1 d626f5b6	154	2193
+G	K2	gemm gx384 ty1 1a3c0abd	60	1124
+G	K2	gemm gx1024 ty1 116e762d	60	2409
+G	K2	gemm gx320 ty1 aaaaa2f3	210	5376
+G	K2	gemm gx128 ty1 94cbad7f	22	363
+G	K2	gemm gx160 ty1 091a8e17	90	2315
+G	K2	gemm gx20 ty17 182fdc8c	106	7071
+G	K2	gemm gx320 ty1 5c99b57a	352	4710
+G	K2	gemm gx192 ty1 1a3c0abd	90	999
+G	K2	gemm gx20 ty29 182fdc8c	11	937
+G	K2	gemm gx20 ty14 182fdc8c	32	1497
+G	K2	gemm gx40 ty1 8db97ec2	44	777
+G	K2	gemm gx20 ty11 182fdc8c	2	90
+G	K2	gemm gx40 ty27 6bc0f638	31	10753
+G	K2	gemm gx80 ty1 e31685b9	130	666
+G	K2	gemm gx20 ty26 182fdc8c	32	2428
+G	K2	gemm gx40 ty1 dfbaf444	240	7188
+G	K2	gemm gx80 ty1 dfbaf444	60	5515
+G	K2	gemm gx320 ty1 e73ada02	210	1486
+G	K2	gemm gx20 ty23 182fdc8c	51	3533
+G	K2	gemm gx40 ty24 6bc0f638	62	10496
+G	K2	gemm gx160 ty10 72aef4af	65	1897
+G	K2	gemm gx320 ty1 2f7dff53	125	1064
+G	K2	gemm gx40 ty1 a96ce5fe	30	400
+G	K2	gemm gx40 ty21 6bc0f638	79	17757
+G	K2	gemm gx20 ty20 182fdc8c	102	6548
+G	K2	gemm gx320 ty1 976073c0	480	3124
+G	K2	gemm gx768 ty1 f46e938d	88	6824
+G	K2	gemm gx40 ty30 6bc0f638	9	3585
+G	K2	gemm gx64 ty1 0849bcf4	44	784
+G	K2	gemm gx320 ty1 d8e68250	154	6954
+G	K2	gemm gx40 ty1 41000288	60	586
+G	K2	gemm gx160 ty1 010c6a8a	374	16473
+G	K2	gemm gx20 ty1 182fdc8c	352	4386
+G	K2	gemm gx384 ty1 f46e938d	264	11054
+G	K2	gemm gx512 ty1 1a3c0abd	30	705
+G	K2	gemm gx128 ty1 f2ba50b5	30	416
+G	K2	gemm gx160 ty1 0600625e	450	9369
+G	K2	gemm gx160 ty1 5ce38197	330	13483
+G	K2	gemm gx320 ty1 1a3c0abd	30	518
+G	K2	gemm gx640 ty1 f46e938d	110	9850
+G	K2	gemm gx40 ty1 6bc0f638	132	1989
+G	K2	gemm gx320 ty30 5c99b57a	11	1703
+G	K2	gemm gx80 ty1 b80364f5	180	1462
+G	K2	gemm gx40 ty1 b80364f5	660	7616
+G	K2	gemm gx320 ty1 1e903114	30	595
+G	K2	gemm gx160 ty30 d2d5af25	11	1647
+G	K2	gemm gx800 ty1 b80364f5	60	2315
+G	K2	gemm gx20 ty18 182fdc8c	129	7412
+G	K2	gemm gx40 ty19 6bc0f638	116	22679
+G	K2	gemm gx1280 ty1 e31685b9	195	2460
+G	K2	gemm gx20 ty1 5411e1c9	480	2284
+G	K2	gemm gx40 ty1 0849bcf4	242	5736
+G	K2	gemm gx320 ty1 6f20e175	65	2014
+G	K2	gemm gx384 ty1 dfbaf444	90	1653
+G	K2	gemm gx160 ty1 66c29683	132	7784
+G	K2	gemm gx20 ty15 182fdc8c	61	3081
+G	K2	gemm gx800 ty1 0849bcf4	22	1580
+G	K2	gemm gx40 ty16 6bc0f638	75	15313
+G	K2	gemm gx20 ty1 6bc0f638	484	6436
+G	K2	gemm gx32 ty1 f46e938d	44	767
+G	K2	gemm gx20 ty12 182fdc8c	2	82
+G	K2	gemm gx40 ty13 6bc0f638	24	1761
+G	K2	gemm gx40 ty28 6bc0f638	18	7151
+G	K2	gemm gx20 ty27 182fdc8c	31	2485
+G	K2	gemm gx8192 ty1 f2ba50b5	64	15865
+G	K2	gemm gx64 ty1 116e762d	60	512
+G	K2	gemm gx64 ty1 94cbad7f	66	898
+G	K2	gemm gx1280 ty1 2d65debe	2134	44312
+G	K2	gemm gx20 ty24 182fdc8c	62	4547
+G	K2	gemm gx40 ty25 6bc0f638	36	9226
+G	K2	gemm gx40 ty22 6bc0f638	78	13825
+G	K2	gemm gx20 ty21 182fdc8c	79	5185
+G	K2	gemm gx40 ty1 0cefb93d	54	861
+G	K2	gemm gx1536 ty1 e31685b9	65	2681
+G	K2	gemm gx31040 ty1 94cbad7f	22	36933
+G	K2	gemm gx320 ty1 09b35845	154	1974
+G	K2	gemm gx192 ty1 6bc0f638	66	2087
+G	K2	gemm gx320 ty10 976073c0	65	1918
+G	K2	gemm gx1 ty1 d3171bef	130	2859
+G	K2	gemm gx64 ty1 f2ba50b5	90	724
+G	K2	gemm gx1024 ty1 f46e938d	286	34364
+G	K2	gemm gx40 ty1 737ea36a	176	2662
+G	K2	gemm gx64 ty1 d8b80fad	36	245
+G	K2	gemm gx80 ty1 737ea36a	44	2361
+G	K2	gemm gx640 ty1 dfbaf444	120	3327
+G	K2	gemm gx160 ty1 1f394363	180	6605
+G	K2	gemm gx80 ty1 94cbad7f	66	901
+G	K2	gemm gx384 ty1 6bc0f638	44	2568
+G	K2	gemm gx800 ty1 116e762d	30	978
+G	K2	gemm gx384 ty1 b80364f5	360	7400
+G	K2	gemm gx31040 ty1 f2ba50b5	30	25672
+G	K2	gemm gx32 ty1 8db97ec2	88	1485
+G	K2	gemm gx384 ty1 0849bcf4	44	1615
+G	K2	gemm gx32 ty1 dfbaf444	120	804
+G	K2	gemm gx20 ty30 182fdc8c	9	775
+G	K2	gemm gx768 ty1 b80364f5	120	4269
+G	K2	gemm gx32 ty1 41000288	120	1121
+G	K2	gemm gx20 ty19 182fdc8c	116	33544
+G	K2	gemm gx320 ty2 6f20e175	7	374
+G	K2	gemm gx640 ty1 0849bcf4	242	20428
+G	K2	gemm gx768 ty1 0849bcf4	66	4432
+G	K2	gemm gx40 ty17 6bc0f638	106	16211
+G	K2	gemm gx20 ty16 182fdc8c	75	3901
+G	K2	gemm gx80 ty1 f2ba50b5	90	1986
+G	K2	gemm gx40 ty29 6bc0f638	11	3732
+G	K2	gemm gx20 ty13 182fdc8c	24	1158
+G	K2	gemm gx40 ty1 116e762d	330	8341
+G	K2	gemm gx40 ty14 6bc0f638	32	7115
+G	K2	gemm gx80 ty1 d8b80fad	36	253
+G	K2	gemm gx320 ty1 2d65debe	22	587
+F	K4	gemm	23957	892842
+F	K4	bcast	48	98
+F	K4	attn	705	17067
+F	K4	ple	96	640
+F	K4	hcmix	2424	7189
+F	K4	qkprep	705	2588
+F	K4	router	2433	52098
+F	K4	mtp	258	1714
+F	K4	delta	1728	46364
+F	K4	ssm	1728	8710
+F	K4	ffn	177	587
+F	K4	hcup	2619	27903
+F	K4	q3k	177	896
+F	K4	copy/fill	4155	33124
+F	K4	argmax	276	1142
+F	K4	fmv	6177	73335
+F	K4	hcdown	2592	31508
+F	K4	swiglu	2433	7643
+F	K4	gnorm	5187	72277
+G	K4	gemm gx40 ty11 6bc0f638	2	134
+G	K4	gemm gx40 ty26 6bc0f638	47	8508
+G	K4	gemm gx160 ty2 5ce38197	60	4210
+G	K4	gemm gx320 ty1 6bc0f638	17	897
+G	K4	gemm gx40 ty23 6bc0f638	30	5798
+G	K4	gemm gx320 ty1 330d7793	112	2883
+G	K4	gemm gx40 ty20 6bc0f638	75	12279
+G	K4	gemm gx31040 ty2 94cbad7f	4	11774
+G	K4	gemm gx640 ty1 b80364f5	135	4330
+G	K4	gemm gx320 ty2 09b35845	28	501
+G	K4	gemm gx40 ty2 0849bcf4	44	753
+G	K4	gemm gx384 ty1 737ea36a	51	3953
+G	K4	gemm gx20 ty10 5411e1c9	1296	22444
+G	K4	gemm gx160 ty40 d2d5af25	4	793
+G	K4	gemm gx1024 ty2 f46e938d	52	10172
+G	K4	gemm gx40 ty1 1a3c0abd	162	1064
+G	K4	gemm gx32 ty2 f46e938d	8	190
+G	K4	gemm gx384 ty1 116e762d	54	990
+G	K4	gemm gx512 ty1 6bc0f638	17	1195
+G	K4	gemm gx20 ty28 182fdc8c	39	3185
+G	K4	gemm gx32 ty1 b80364f5	54	452
+G	K4	gemm gx64 ty2 d8b80fad	2	17
+G	K4	gemm gx80 ty2 737ea36a	8	139
+G	K4	gemm gx1024 ty1 b80364f5	351	16772
+G	K4	gemm gx640 ty1 737ea36a	68	3747
+G	K4	gemm gx20 ty25 182fdc8c	31	2297
+G	K4	gemm gx80 ty2 94cbad7f	12	185
+G	K4	gemm gx32 ty1 0849bcf4	34	489
+G	K4	gemm gx1024 ty1 0849bcf4	34	3260
+G	K4	gemm gx768 ty1 116e762d	81	2544
+G	K4	gemm gx40 ty38 6bc0f638	9	2208
+G	K4	gemm gx20 ty22 182fdc8c	49	3396
+G	K4	gemm gx20 ty37 182fdc8c	13	1424
+G	K4	gemm gx384 ty2 6bc0f638	8	1147
+G	K4	gemm gx160 ty1 af589d87	51	2618
+G	K4	gemm gx40 ty2 0cefb93d	3	62
+G	K4	gemm gx20 ty1 1a3c0abd	594	9196
+G	K4	gemm gx320 ty20 5c99b57a	7	749
+G	K4	gemm gx32 ty2 8db97ec2	16	277
+G	K4	gemm gx20 ty34 182fdc8c	16	1720
+G	K4	gemm gx40 ty35 6bc0f638	17	3014
+G	K4	gemm gx320 ty1 cf90bf7d	50	727
+G	K4	gemm gx384 ty2 0849bcf4	8	496
+G	K4	gemm gx40 ty10 1a3c0abd	1296	35213
+G	K4	gemm gx192 ty2 6bc0f638	12	695
+G	K4	gemm gx20 ty46 182fdc8c	1	125
+G	K4	gemm gx20 ty31 182fdc8c	23	2117
+G	K4	gemm gx40 ty47 6bc0f638	3	932
+G	K4	gemm gx40 ty32 6bc0f638	31	5446
+G	K4	gemm gx800 ty1 f46e938d	34	2839
+G	K4	gemm gx320 ty3 6f20e175	5	362
+G	K4	gemm gx1280 ty1 d8b80fad	48	1014
+G	K4	gemm gx768 ty2 0849bcf4	12	1385
+G	K4	gemm gx40 ty18 6bc0f638	71	8925
+G	K4	gemm gx20 ty40 182fdc8c	8	972
+G	K4	gemm gx40 ty41 6bc0f638	2	407
+G	K4	gemm gx40 ty2 737ea36a	32	513
+G	K4	gemm gx1 ty1 0cefb93d	32	344
+G	K4	gemm gx160 ty1 1f64770f	459	12076
+G	K4	gemm gx40 ty15 6bc0f638	54	6548
+G	K4	gemm gx64 ty1 e31685b9	224	1153
+G	K4	gemm gx320 ty1 ea702383	16	576
+G	K4	gemm gx640 ty1 116e762d	297	8079
+G	K4	gemm gx320 ty2 2d65debe	4	174
+G	K4	gemm gx40 ty12 6bc0f638	2	135
+G	K4	gemm gx40 ty1 d3171bef	336	3727
+G	K4	gemm gx160 ty20 d2d5af25	7	724
+G	K4	gemm gx40 ty1 3bd32466	1649	30673
+G	K4	gemm gx80 ty1 f46e938d	102	1891
+G	K4	gemm gx32 ty1 737ea36a	68	1175
+G	K4	gemm gx40 ty1 f46e938d	374	8131
+G	K4	gemm gx1536 ty1 d8b80fad	16	991
+G	K4	gemm gx320 ty1 d626f5b6	119	1706
+G	K4	gemm gx320 ty1 519b17d0	189	1542
+G	K4	gemm gx32 ty1 116e762d	54	365
+G	K4	gemm gx384 ty1 1a3c0abd	54	1013
+G	K4	gemm gx1024 ty1 116e762d	54	2246
+G	K4	gemm gx128 ty1 94cbad7f	17	277
+G	K4	gemm gx320 ty1 aaaaa2f3	189	4808
+G	K4	gemm gx160 ty1 091a8e17	81	2090
+G	K4	gemm gx640 ty2 0849bcf4	44	4529
+G	K4	gemm gx20 ty17 182fdc8c	70	3914
+G	K4	gemm gx384 ty2 737ea36a	12	690
+G	K4	gemm gx320 ty1 5c99b57a	272	3213
+G	K4	gemm gx192 ty1 1a3c0abd	81	919
+G	K4	gemm gx20 ty29 182fdc8c	37	3745
+G	K4	gemm gx20 ty14 182fdc8c	29	1342
+G	K4	gemm gx512 ty2 6bc0f638	4	599
+G	K4	gemm gx40 ty1 8db97ec2	34	598
+G	K4	gemm gx80 ty2 d8b80fad	2	23
+G	K4	gemm gx20 ty11 182fdc8c	2	83
+G	K4	gemm gx320 ty50 5c99b57a	1	273
+G	K4	gemm gx40 ty27 6bc0f638	45	10715
+G	K4	gemm gx80 ty1 e31685b9	224	1165
+G	K4	gemm gx20 ty26 182fdc8c	47	4021
+G	K4	gemm gx40 ty1 dfbaf444	216	3670
+G	K4	gemm gx80 ty1 dfbaf444	54	1330
+G	K4	gemm gx1024 ty2 0849bcf4	8	2079
+G	K4	gemm gx320 ty2 6bc0f638	4	604
+G	K4	gemm gx32 ty2 0849bcf4	8	116
+G	K4	gemm gx320 ty1 e73ada02	189	1769
+G	K4	gemm gx20 ty38 182fdc8c	9	1193
+G	K4	gemm gx40 ty39 6bc0f638	5	3238
+G	K4	gemm gx20 ty23 182fdc8c	30	2062
+G	K4	gemm gx40 ty24 6bc0f638	45	7738
+G	K4	gemm gx160 ty10 72aef4af	112	3254
+G	K4	gemm gx320 ty1 2f7dff53	166	1442
+G	K4	gemm gx40 ty1 a96ce5fe	27	362
+G	K4	gemm gx40 ty21 6bc0f638	52	8014
+G	K4	gemm gx20 ty20 182fdc8c	75	4766
+G	K4	gemm gx40 ty36 6bc0f638	12	2446
+G	K4	gemm gx20 ty35 182fdc8c	17	1667
+G	K4	gemm gx320 ty1 976073c0	432	2716
+G	K4	gemm gx320 ty2 cf90bf7d	9	182
+G	K4	gemm gx20 ty47 182fdc8c	3	497
+G	K4	gemm gx20 ty32 182fdc8c	31	3040
+G	K4	gemm gx40 ty33 6bc0f638	35	6125
+G	K4	gemm gx768 ty1 f46e938d	68	5289
+G	K4	gemm gx320 ty4 6f20e175	4	378
+G	K4	gemm gx64 ty1 0849bcf4	34	606
+G	K4	gemm gx40 ty30 6bc0f638	26	6299
+G	K4	gemm gx1280 ty2 d8b80fad	3	117
+G	K4	gemm gx640 ty2 737ea36a	16	1422
+G	K4	gemm gx1 ty2 0cefb93d	2	21
+G	K4	gemm gx320 ty1 d8e68250	119	5385
+G	K4	gemm gx160 ty50 d2d5af25	1	265
+G	K4	gemm gx320 ty2 ea702383	1	64
+G	K4	gemm gx40 ty1 41000288	54	532
+G	K4	gemm gx384 ty1 f46e938d	204	10514
+G	K4	gemm gx160 ty1 010c6a8a	289	12693
+G	K4	gemm gx20 ty1 182fdc8c	272	4639
+G	K4	gemm gx160 ty2 af589d87	12	1090
+G	K4	gemm gx512 ty1 1a3c0abd	27	636
+G	K4	gemm gx128 ty1 f2ba50b5	27	291
+G	K4	gemm gx160 ty1 0600625e	405	8457
+G	K4	gemm gx160 ty1 5ce38197	255	10401
+G	K4	gemm gx40 ty2 f46e938d	88	1547
+G	K4	gemm gx32 ty2 737ea36a	16	258
+G	K4	gemm gx80 ty2 f46e938d	24	535
+G	K4	gemm gx640 ty1 f46e938d	85	8001
+G	K4	gemm gx1536 ty2 d8b80fad	1	123
+G	K4	gemm gx320 ty1 1a3c0abd	27	469
+G	K4	gemm gx320 ty30 5c99b57a	5	773
+G	K4	gemm gx40 ty1 6bc0f638	102	1442
+G	K4	gemm gx800 ty2 f46e938d	8	1132
+G	K4	gemm gx320 ty2 d626f5b6	28	560
+G	K4	gemm gx80 ty1 b80364f5	162	1311
+G	K4	gemm gx40 ty1 b80364f5	594	7792
+G	K4	gemm gx128 ty2 94cbad7f	4	90
+G	K4	gemm gx160 ty30 d2d5af25	5	747
+G	K4	gemm gx320 ty1 1e903114	27	543
+G	K4	gemm gx40 ty19 6bc0f638	59	8109
+G	K4	gemm gx20 ty18 182fdc8c	71	5473
+G	K4	gemm gx800 ty1 b80364f5	54	2121
+G	K4	gemm gx1280 ty1 e31685b9	336	4075
+G	K4	gemm gx40 ty1 0849bcf4	187	4402
+G	K4	gemm gx20 ty1 5411e1c9	432	3903
+G	K4	gemm gx20 ty41 182fdc8c	2	224
+G	K4	gemm gx320 ty1 6f20e175	112	3486
+G	K4	gemm gx160 ty1 66c29683	102	4873
+G	K4	gemm gx384 ty1 dfbaf444	81	1502
+G	K4	gemm gx800 ty1 0849bcf4	17	1232
+G	K4	gemm gx40 ty16 6bc0f638	47	8493
+G	K4	gemm gx20 ty15 182fdc8c	54	4372
+G	K4	gemm gx32 ty1 f46e938d	34	628
+G	K4	gemm gx20 ty1 6bc0f638	374	11490
+G	K4	gemm gx20 ty12 182fdc8c	2	81
+G	K4	gemm gx40 ty13 6bc0f638	23	1653
+G	K4	gemm gx20 ty27 182fdc8c	45	3657
+G	K4	gemm gx8192 ty1 f2ba50b5	110	25671
+G	K4	gemm gx40 ty28 6bc0f638	39	9984
+G	K4	gemm gx64 ty1 94cbad7f	51	689
+G	K4	gemm gx64 ty1 116e762d	54	490
+G	K4	gemm gx1280 ty1 2d65debe	1649	30292
+G	K4	gemm gx20 ty39 182fdc8c	5	634
+G	K4	gemm gx20 ty24 182fdc8c	45	3204
+G	K4	gemm gx40 ty25 6bc0f638	31	6129
+G	K4	gemm gx40 ty2 3bd32466	388	6914
+G	K4	gemm gx20 ty21 182fdc8c	52	4597
+G	K4	gemm gx40 ty22 6bc0f638	49	12767
+G	K4	gemm gx40 ty37 6bc0f638	13	2578
+G	K4	gemm gx40 ty1 0cefb93d	48	761
+G	K4	gemm gx1536 ty1 e31685b9	112	4618
+G	K4	gemm gx40 ty34 6bc0f638	16	3101
+G	K4	gemm gx31040 ty1 94cbad7f	17	25274
+G	K4	gemm gx320 ty1 09b35845	119	1540
+G	K4	gemm gx192 ty1 6bc0f638	51	1585
+G	K4	gemm gx40 ty46 6bc0f638	1	228
+G	K4	gemm gx64 ty2 0849bcf4	8	155
+G	K4	gemm gx40 ty31 6bc0f638	23	8115
+G	K4	gemm gx320 ty2 5c99b57a	64	1141
+G	K4	gemm gx320 ty10 976073c0	112	3312
+G	K4	gemm gx40 ty2 8db97ec2	8	170
+G	K4	gemm gx1 ty1 d3171bef	224	2007
+G	K4	gemm gx1024 ty1 f46e938d	221	22916
+G	K4	gemm gx64 ty1 f2ba50b5	81	656
+G	K4	gemm gx320 ty2 d8e68250	28	1970
+G	K4	gemm gx64 ty1 d8b80fad	32	221
+G	K4	gemm gx80 ty1 737ea36a	34	547
+G	K4	gemm gx40 ty1 737ea36a	136	2110
+G	K4	gemm gx640 ty1 dfbaf444	108	2563
+G	K4	gemm gx160 ty1 1f394363	162	4572
+G	K4	gemm gx80 ty1 94cbad7f	51	711
+G	K4	gemm gx160 ty2 010c6a8a	68	5185
+G	K4	gemm gx20 ty2 182fdc8c	64	940
+G	K4	gemm gx384 ty2 f46e938d	48	3573
+G	K4	gemm gx384 ty1 6bc0f638	34	1916
+G	K4	gemm gx20 ty36 182fdc8c	12	1341
+G	K4	gemm gx800 ty1 116e762d	27	889
+G	K4	gemm gx384 ty1 b80364f5	324	6637
+G	K4	gemm gx31040 ty1 f2ba50b5	27	23240
+G	K4	gemm gx32 ty1 8db97ec2	68	1159
+G	K4	gemm gx20 ty33 182fdc8c	35	3365
+G	K4	gemm gx384 ty1 0849bcf4	34	1258
+G	K4	gemm gx768 ty2 f46e938d	16	2206
+G	K4	gemm gx640 ty2 f46e938d	20	2417
+G	K4	gemm gx40 ty2 6bc0f638	24	583
+G	K4	gemm gx32 ty1 dfbaf444	108	1441
+G	K4	gemm gx20 ty30 182fdc8c	26	2329
+G	K4	gemm gx320 ty5 6f20e175	1	122
+G	K4	gemm gx768 ty1 b80364f5	108	3892
+G	K4	gemm gx32 ty1 41000288	108	1026
+G	K4	gemm gx20 ty19 182fdc8c	59	3418
+G	K4	gemm gx320 ty2 6f20e175	7	375
+G	K4	gemm gx768 ty1 0849bcf4	51	3416
+G	K4	gemm gx640 ty1 0849bcf4	187	13215
+G	K4	gemm gx160 ty2 66c29683	24	1770
+G	K4	gemm gx320 ty40 5c99b57a	4	819
+G	K4	gemm gx20 ty16 182fdc8c	47	2436
+G	K4	gemm gx40 ty17 6bc0f638	70	8600
+G	K4	gemm gx800 ty2 0849bcf4	4	478
+G	K4	gemm gx40 ty40 6bc0f638	8	3934
+G	K4	gemm gx80 ty1 f2ba50b5	81	2840
+G	K4	gemm gx20 ty2 6bc0f638	88	1233
+G	K4	gemm gx40 ty29 6bc0f638	37	5899
+G	K4	gemm gx20 ty13 182fdc8c	23	1058
+G	K4	gemm gx40 ty14 6bc0f638	29	4398
+G	K4	gemm gx40 ty1 116e762d	297	5954
+G	K4	gemm gx80 ty1 d8b80fad	32	223
+G	K4	gemm gx64 ty2 94cbad7f	12	197
+G	K4	gemm gx320 ty1 2d65debe	17	427
+G	K4	gemm gx1280 ty2 2d65debe	388	13696

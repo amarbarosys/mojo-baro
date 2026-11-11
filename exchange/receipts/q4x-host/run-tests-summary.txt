@@ -1,0 +1,7 @@
+PASS: masked sampling matches the host reference on 1 rows
+PASS: spark attention parity at HD 64/128/256
+PASS: latent mint/ingest round trip, conv 589824 ssm 12582912 floats exact
+PASS
+SKIP state layer: needs .work/engine-pack-q4/pack.bin, an engine at .work/engine and serve/target/release/baro-serve
+INCOMPLETE: every pack-free test passed; SKIPPED  state-layer (needs .work/engine-pack-q4/pack.bin, .work/engine and serve/target/release/baro-serve).
+run-tests exit 3 (state layer skipped, no pack)
