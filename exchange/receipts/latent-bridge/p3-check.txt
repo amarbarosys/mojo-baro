@@ -1,0 +1,11 @@
+date 2026-11-11T16:11:47+01:00
+commit cc2d7d2f169bc005d1deb0687c9546faf79ad16f
+binary .work/lb/q4x sha256 0f0abe0378e7b1d3 base .work/lb/q4x-base sha256 92a9aee508b863a4
+gguf sha256 69820c02ec7d0b45; items /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/lb/items.tsv sha256 11f1cdad918bc889
+env Q4X_ZC=1 Q4X_PREFILL=1 Q4X_TMAX=512 Q4X_HIDDEN_F32=1; A=gt3 T=18, B=mh-train-0 T=16
+PASS argv-A (hidden bytes + ids, new == base)
+PASS argv-B (hidden bytes + ids, new == base)
+PASS stdin-reset (A after B byte-identical to fresh A, ids equal)
+PASS dump-att (index, 3 x (12 tail + 3 decode) rows of q 6144 + attn_out 2560 f32, finite)
+PASS stdin-vec (@rows of Q4X_SOFT_OUT replayed per request: ids equal the soft run)
+PASS 5/5

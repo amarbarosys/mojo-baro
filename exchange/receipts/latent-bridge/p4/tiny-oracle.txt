@@ -1,0 +1,407 @@
+# tiny-oracle · 2026-11-11T16:13:03+01:00 · HEAD cc2d7d2 · bin sha bf7f9677523e
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-ALL /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  5.357e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act oa   rel_l2  1.401e-07 |t| 1.1206e+00 maxabs 2.980e-08 bf16_flips 1/512
+act ua   rel_l2  1.453e-06 |t| 7.2129e-02 maxabs 3.050e-08 bf16_flips 0/512
+act hp   rel_l2  1.259e-09 |t| 4.8014e+01 maxabs 5.960e-08 bf16_flips 0/512
+act dhp  rel_l2  2.184e-06 |t| 1.6084e-01 maxabs 1.080e-07 bf16_flips 1/512
+act dua  rel_l2  2.185e-06 |t| 4.8251e-02 maxabs 3.236e-08 bf16_flips 0/512
+act doa  rel_l2  6.617e-08 |t| 2.9140e-03 maxabs 4.366e-11 bf16_flips 0/512
+act dqa  rel_l2  2.068e-07 |t| 2.7000e-05 maxabs 1.364e-12 bf16_flips 0/512
+act dka  rel_l2  2.024e-07 |t| 2.8260e-05 maxabs 9.095e-13 bf16_flips 0/2048
+act dva  rel_l2  9.555e-08 |t| 9.5826e-04 maxabs 1.091e-11 bf16_flips 0/2048
+act dzn  rel_l2  9.107e-08 |t| 1.8334e-01 maxabs 2.794e-09 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      1.616e-05  1.84371e-03  1.84371e-03
+wk      4.541e-06  1.83671e-03  1.83671e-03
+wv      1.155e-07  3.71502e-02  3.71502e-02
+wo      5.210e-07  9.69888e-02  9.69888e-02
+w1      1.836e-05  5.19302e-02  5.19302e-02
+w3      1.653e-07  5.26624e-02  5.26624e-02
+w2      8.626e-08  1.52068e-01  1.52068e-01
+wp1     7.242e-08  1.90309e-02  1.90309e-02
+wp2     7.992e-08  1.66916e-02  1.66916e-02
+wqa     2.755e-08  2.29025e-04  2.29025e-04
+wka     6.643e-08  2.40161e-04  2.40161e-04
+wva     5.110e-08  7.88164e-03  7.88164e-03
+woa     1.664e-06  1.77901e-02  1.77901e-02
+wkb     7.525e-08  5.24696e-03  5.24696e-03
+wvb     1.542e-06  3.86699e-02  3.86699e-02
+wc      4.997e-08  1.29384e+01  1.29384e+01
+z0      1.873e-07  2.46876e-01  2.46876e-01
+esrc    1.220e-07  9.31058e-03  9.31058e-03
+gm      3.615e-07  6.05029e-04  6.05029e-04
+g1      1.614e-05  3.42208e-05  3.42207e-05
+g2      1.214e-05  1.76437e-03  1.76437e-03
+gz      1.069e-07  7.65025e-01  7.65025e-01
+gan     1.171e-07  4.41999e-06  4.41999e-06
+ga      3.113e-06  4.43745e-04  4.43745e-04
+gb      1.751e-07  3.22278e-03  3.22278e-03
+loss_a  oracle 8.244246e+00 mojo 8.244247e+00 rel 2.94e-08
+loss_b  oracle 1.753735e+00 mojo 1.753736e+00 rel 5.24e-07
+loss_c  oracle 4.571606e+00 mojo 4.571604e+00 rel 2.75e-07
+ce      oracle 6.256329e+00 mojo 6.256328e+00 rel 7.62e-08
+msea    oracle 1.987918e+00 mojo 1.987919e+00 rel 3.62e-07
+mseb    oracle 1.753735e+00 mojo 1.753736e+00 rel 5.24e-07
+msec    oracle 3.572690e+00 mojo 3.572689e+00 rel 2.85e-07
+cosc    oracle 9.989157e-01 mojo 9.989157e-01 rel 0.00e+00
+worst rel_l2 1.836e-05 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-noxattn /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  3.803e-08 |t| 4.5255e+01 maxabs 2.384e-07 bf16_flips 0/2048
+act oa   rel_l2  1.327e-07 |t| 1.1178e+00 maxabs 2.980e-08 bf16_flips 0/512
+act ua   rel_l2  9.257e-08 |t| 7.1856e-02 maxabs 1.863e-09 bf16_flips 0/512
+act hp   rel_l2  2.483e-09 |t| 4.8014e+01 maxabs 1.192e-07 bf16_flips 0/512
+act dhp  rel_l2  6.413e-07 |t| 1.6084e-01 maxabs 2.608e-08 bf16_flips 0/512
+act dua  rel_l2  6.380e-07 |t| 4.8251e-02 maxabs 7.451e-09 bf16_flips 0/512
+act doa  rel_l2  6.740e-08 |t| 2.9141e-03 maxabs 4.366e-11 bf16_flips 0/512
+act dqa  rel_l2  1.951e-07 |t| 2.7049e-05 maxabs 1.137e-12 bf16_flips 0/512
+act dka  rel_l2  1.841e-07 |t| 2.8289e-05 maxabs 6.821e-13 bf16_flips 0/2048
+act dva  rel_l2  1.123e-07 |t| 9.5833e-04 maxabs 1.455e-11 bf16_flips 0/2048
+act dzn  rel_l2  6.929e-08 |t| 1.6220e-04 maxabs 1.819e-12 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      2.019e-05  2.88191e-06  2.88191e-06
+wk      1.479e-06  2.46169e-06  2.46169e-06
+wv      6.672e-08  2.63401e-04  2.63401e-04
+wo      4.970e-08  8.16350e-04  8.16350e-04
+w1      6.627e-06  3.52173e-05  3.52173e-05
+w3      8.662e-08  3.60431e-05  3.60431e-05
+w2      8.658e-08  8.97489e-05  8.97489e-05
+wp1     0.000e+00  0.00000e+00  0.00000e+00
+wp2     0.000e+00  0.00000e+00  0.00000e+00
+wqa     2.762e-08  2.29430e-04  2.29430e-04
+wka     6.366e-08  2.40482e-04  2.40482e-04
+wva     5.109e-08  7.86255e-03  7.86255e-03
+woa     3.125e-08  1.77495e-02  1.77495e-02
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      2.305e-07  1.55873e-04  1.55873e-04
+esrc    0.000e+00  0.00000e+00  0.00000e+00
+gm      0.000e+00  0.00000e+00  0.00000e+00
+g1      3.288e-07  3.98281e-06  3.98281e-06
+g2      5.132e-06  1.13444e-06  1.13444e-06
+gz      2.008e-07  1.56747e-04  1.56747e-04
+gan     1.400e-07  4.42914e-06  4.42914e-06
+ga      8.804e-07  4.43698e-04  4.43697e-04
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 8.244152e+00 mojo 8.244152e+00 rel 3.45e-08
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 6.256235e+00 mojo 6.256235e+00 rel 0.00e+00
+msea    oracle 1.987917e+00 mojo 1.987917e+00 rel 1.43e-07
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 2.019e-05 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-single /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  6.559e-08 |t| 4.5255e+01 maxabs 2.384e-07 bf16_flips 0/2048
+act oa   rel_l2  1.260e-07 |t| 1.1209e+00 maxabs 2.235e-08 bf16_flips 0/512
+act ua   rel_l2  7.609e-08 |t| 7.2188e-02 maxabs 1.164e-09 bf16_flips 0/512
+act hp   rel_l2  0.000e+00 |t| 4.8014e+01 maxabs 0.000e+00 bf16_flips 0/512
+act dhp  rel_l2  6.389e-07 |t| 1.6084e-01 maxabs 2.794e-08 bf16_flips 1/512
+act dua  rel_l2  6.413e-07 |t| 4.8251e-02 maxabs 8.382e-09 bf16_flips 0/512
+act doa  rel_l2  6.701e-08 |t| 2.9140e-03 maxabs 7.276e-11 bf16_flips 0/512
+act dqa  rel_l2  1.824e-07 |t| 2.7014e-05 maxabs 9.095e-13 bf16_flips 0/512
+act dka  rel_l2  1.752e-07 |t| 2.8270e-05 maxabs 6.253e-13 bf16_flips 1/2048
+act dva  rel_l2  1.027e-07 |t| 9.5826e-04 maxabs 1.455e-11 bf16_flips 0/2048
+act dzn  rel_l2  7.087e-08 |t| 1.6219e-04 maxabs 1.819e-12 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      0.000e+00  0.00000e+00  0.00000e+00
+wk      0.000e+00  0.00000e+00  0.00000e+00
+wv      0.000e+00  0.00000e+00  0.00000e+00
+wo      0.000e+00  0.00000e+00  0.00000e+00
+w1      9.092e-08  3.52638e-05  3.52638e-05
+w3      1.807e-06  3.60726e-05  3.60726e-05
+w2      8.718e-08  8.97772e-05  8.97772e-05
+wp1     0.000e+00  0.00000e+00  0.00000e+00
+wp2     0.000e+00  0.00000e+00  0.00000e+00
+wqa     2.899e-08  2.29135e-04  2.29135e-04
+wka     7.066e-08  2.40272e-04  2.40272e-04
+wva     5.226e-08  7.87253e-03  7.87253e-03
+woa     3.082e-08  1.78008e-02  1.78008e-02
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      1.907e-07  1.56173e-04  1.56173e-04
+esrc    0.000e+00  0.00000e+00  0.00000e+00
+gm      0.000e+00  0.00000e+00  0.00000e+00
+g1      0.000e+00  0.00000e+00  0.00000e+00
+g2      1.101e-06  1.14365e-06  1.14365e-06
+gz      1.588e-07  1.57427e-04  1.57427e-04
+gan     1.175e-07  4.42576e-06  4.42576e-06
+ga      7.965e-07  4.45671e-04  4.45671e-04
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 8.244226e+00 mojo 8.244227e+00 rel 9.07e-08
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 6.256310e+00 mojo 6.256310e+00 rel 0.00e+00
+msea    oracle 1.987917e+00 mojo 1.987918e+00 rel 5.56e-07
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 1.807e-06 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-identical /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  6.200e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act oa   rel_l2  1.276e-07 |t| 1.0516e+00 maxabs 4.470e-08 bf16_flips 0/512
+act ua   rel_l2  8.507e-08 |t| 5.5391e-02 maxabs 9.313e-10 bf16_flips 0/512
+act hp   rel_l2  1.241e-09 |t| 4.8014e+01 maxabs 5.960e-08 bf16_flips 0/512
+act dhp  rel_l2  6.471e-07 |t| 1.6084e-01 maxabs 2.980e-08 bf16_flips 1/512
+act dua  rel_l2  6.482e-07 |t| 4.8251e-02 maxabs 8.848e-09 bf16_flips 0/512
+act doa  rel_l2  7.569e-08 |t| 2.8586e-03 maxabs 5.821e-11 bf16_flips 0/512
+act dqa  rel_l2  1.975e-07 |t| 2.1814e-05 maxabs 9.095e-13 bf16_flips 0/512
+act dka  rel_l2  1.885e-07 |t| 2.2658e-05 maxabs 5.684e-13 bf16_flips 0/2048
+act dva  rel_l2  1.066e-07 |t| 9.1231e-04 maxabs 9.152e-12 bf16_flips 1/2048
+act dzn  rel_l2  5.360e-07 |t| 1.4149e-04 maxabs 2.683e-11 bf16_flips 1/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      6.706e-08  1.19162e-06  1.19162e-06
+wk      4.549e-07  1.20710e-06  1.20710e-06
+wv      2.347e-07  1.18685e-04  1.18685e-04
+wo      6.525e-08  3.03582e-04  3.03582e-04
+w1      1.535e-07  3.01074e-05  3.01074e-05
+w3      3.031e-05  3.07096e-05  3.07095e-05
+w2      1.799e-07  8.56280e-05  8.56280e-05
+wp1     7.873e-08  6.00381e-05  6.00381e-05
+wp2     8.277e-08  6.24246e-05  6.24246e-05
+wqa     3.243e-08  1.77303e-04  1.77303e-04
+wka     6.319e-08  1.87249e-04  1.87249e-04
+wva     5.595e-07  6.66981e-03  6.66981e-03
+woa     2.913e-08  1.66960e-02  1.66960e-02
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      6.237e-07  1.54509e-04  1.54509e-04
+esrc    1.599e-07  2.43590e-05  2.43590e-05
+gm      2.116e-07  2.20480e-06  2.20480e-06
+g1      8.752e-08  2.45442e-08  2.45442e-08
+g2      2.575e-05  8.71519e-07  8.71520e-07
+gz      6.355e-07  1.07202e-04  1.07202e-04
+gan     1.443e-07  2.94764e-06  2.94764e-06
+ga      6.382e-07  3.82067e-04  3.82066e-04
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 8.243896e+00 mojo 8.243897e+00 rel 2.63e-08
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 6.256055e+00 mojo 6.256056e+00 rel 7.62e-08
+msea    oracle 1.987841e+00 mojo 1.987841e+00 rel 1.09e-08
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 3.031e-05 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-A /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  8.436e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act oa   rel_l2  1.398e-07 |t| 1.1216e+00 maxabs 2.980e-08 bf16_flips 0/512
+act ua   rel_l2  7.530e-08 |t| 7.2251e-02 maxabs 1.397e-09 bf16_flips 0/512
+act hp   rel_l2  0.000e+00 |t| 4.8014e+01 maxabs 0.000e+00 bf16_flips 0/512
+act dhp  rel_l2  6.452e-07 |t| 1.6084e-01 maxabs 2.980e-08 bf16_flips 0/512
+act dua  rel_l2  6.481e-07 |t| 4.8251e-02 maxabs 8.848e-09 bf16_flips 1/512
+act doa  rel_l2  7.326e-05 |t| 2.9140e-03 maxabs 6.518e-08 bf16_flips 7/512
+act dqa  rel_l2  7.489e-05 |t| 2.6964e-05 maxabs 7.246e-10 bf16_flips 4/512
+act dka  rel_l2  5.844e-05 |t| 2.8244e-05 maxabs 3.330e-10 bf16_flips 38/2048
+act dva  rel_l2  7.877e-05 |t| 9.5826e-04 maxabs 8.531e-09 bf16_flips 34/2048
+act dzn  rel_l2  3.131e-04 |t| 1.6218e-04 maxabs 1.198e-08 bf16_flips 88/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      6.856e-04  1.70646e-06  1.70665e-06  <-- FAIL
+wk      8.576e-04  1.62388e-06  1.62387e-06  <-- FAIL
+wv      5.214e-04  2.09685e-04  2.09688e-04  <-- FAIL
+wo      1.224e-04  6.20058e-04  6.20064e-04  <-- FAIL
+w1      5.032e-04  3.52369e-05  3.52363e-05  <-- FAIL
+w3      4.759e-04  3.60848e-05  3.60866e-05  <-- FAIL
+w2      4.169e-04  8.98903e-05  8.98891e-05  <-- FAIL
+wp1     0.000e+00  0.00000e+00  0.00000e+00
+wp2     0.000e+00  0.00000e+00  0.00000e+00
+wqa     3.003e-04  2.28760e-04  2.28762e-04  <-- FAIL
+wka     2.644e-04  2.39886e-04  2.39880e-04  <-- FAIL
+wva     3.216e-04  7.89854e-03  7.89863e-03  <-- FAIL
+woa     8.498e-05  1.78118e-02  1.78119e-02
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      3.428e-04  1.56102e-04  1.56101e-04  <-- FAIL
+esrc    2.920e-04  5.95481e-06  5.95497e-06  <-- FAIL
+gm      5.742e-04  4.04559e-06  4.04555e-06  <-- FAIL
+g1      6.694e-04  3.57807e-08  3.57842e-08  <-- FAIL
+g2      5.540e-04  1.14231e-06  1.14234e-06  <-- FAIL
+gz      2.744e-04  1.58451e-04  1.58457e-04  <-- FAIL
+gan     3.353e-04  4.41516e-06  4.41533e-06  <-- FAIL
+ga      8.255e-07  4.45589e-04  4.45589e-04
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 8.244247e+00 mojo 8.244248e+00 rel 2.77e-08
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 6.256329e+00 mojo 6.256329e+00 rel 0.00e+00
+msea    oracle 1.987919e+00 mojo 1.987919e+00 rel 1.25e-07
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 8.576e-04 tol 0.0001 -> FAIL wq wk wv wo w1 w3 w2 wqa wka wva z0 esrc gm g1 g2 gz gan
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-B /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  8.436e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act dzn  rel_l2  7.429e-08 |t| 7.7783e-04 maxabs 1.455e-11 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      6.715e-08  1.00291e-05  1.00291e-05
+wk      6.250e-06  9.32135e-06  9.32135e-06
+wv      3.217e-05  9.26633e-04  9.26633e-04
+wo      6.594e-07  2.87873e-03  2.87873e-03
+w1      2.450e-07  1.90607e-04  1.90607e-04
+w3      1.213e-06  1.92289e-04  1.92289e-04
+w2      8.559e-08  4.73643e-04  4.73643e-04
+wp1     0.000e+00  0.00000e+00  0.00000e+00
+wp2     0.000e+00  0.00000e+00  0.00000e+00
+wqa     0.000e+00  0.00000e+00  0.00000e+00
+wka     0.000e+00  0.00000e+00  0.00000e+00
+wva     0.000e+00  0.00000e+00  0.00000e+00
+woa     0.000e+00  0.00000e+00  0.00000e+00
+wkb     7.115e-08  5.23620e-03  5.23620e-03
+wvb     7.389e-08  3.87232e-02  3.87232e-02
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      2.339e-07  8.21641e-04  8.21641e-04
+esrc    1.167e-05  2.52191e-05  2.52192e-05
+gm      4.961e-05  1.46798e-05  1.46800e-05
+g1      1.173e-07  2.09550e-07  2.09550e-07
+g2      1.112e-06  4.59047e-06  4.59047e-06
+gz      1.736e-07  6.63635e-04  6.63635e-04
+gan     0.000e+00  0.00000e+00  0.00000e+00
+ga      0.000e+00  0.00000e+00  0.00000e+00
+gb      2.464e-07  3.23040e-03  3.23040e-03
+loss_a  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_b  oracle 1.753743e+00 mojo 1.753743e+00 rel 3.34e-07
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+msea    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+mseb    oracle 1.753743e+00 mojo 1.753743e+00 rel 3.34e-07
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 4.961e-05 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-C /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  8.436e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act dzn  rel_l2  7.540e-08 |t| 1.8335e-01 maxabs 1.863e-09 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      2.421e-05  2.01103e-03  2.01103e-03
+wk      7.432e-05  2.00638e-03  2.00638e-03
+wv      7.233e-05  6.43904e-02  6.43903e-02
+wo      1.385e-05  1.86059e-01  1.86059e-01
+w1      6.819e-05  5.19018e-02  5.19017e-02
+w3      5.587e-05  5.27124e-02  5.27121e-02
+w2      3.524e-05  1.52130e-01  1.52130e-01
+wp1     0.000e+00  0.00000e+00  0.00000e+00
+wp2     0.000e+00  0.00000e+00  0.00000e+00
+wqa     0.000e+00  0.00000e+00  0.00000e+00
+wka     0.000e+00  0.00000e+00  0.00000e+00
+wva     0.000e+00  0.00000e+00  0.00000e+00
+woa     0.000e+00  0.00000e+00  0.00000e+00
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      5.104e-08  1.29376e+01  1.29376e+01
+z0      4.463e-07  2.46850e-01  2.46850e-01
+esrc    1.123e-05  3.87751e-03  3.87750e-03
+gm      8.464e-05  1.14228e-03  1.14228e-03
+g1      3.668e-05  2.85876e-05  2.85875e-05
+g2      5.240e-05  1.76708e-03  1.76705e-03
+gz      1.139e-07  7.65215e-01  7.65215e-01
+gan     0.000e+00  0.00000e+00  0.00000e+00
+ga      0.000e+00  0.00000e+00  0.00000e+00
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 4.570616e+00 mojo 4.570616e+00 rel 5.54e-08
+ce      oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+msea    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 3.571664e+00 mojo 3.571663e+00 rel 7.09e-08
+cosc    oracle 9.989527e-01 mojo 9.989526e-01 rel 5.97e-08
+worst rel_l2 8.464e-05 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-Ag /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  8.436e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act oa   rel_l2  1.398e-07 |t| 1.1216e+00 maxabs 2.980e-08 bf16_flips 0/512
+act ua   rel_l2  7.530e-08 |t| 7.2251e-02 maxabs 1.397e-09 bf16_flips 0/512
+act hp   rel_l2  6.210e-10 |t| 4.8015e+01 maxabs 2.980e-08 bf16_flips 0/512
+act dhp  rel_l2  6.640e-07 |t| 1.6084e-01 maxabs 2.608e-08 bf16_flips 0/512
+act dua  rel_l2  6.668e-07 |t| 1.2867e-01 maxabs 2.049e-08 bf16_flips 0/512
+act doa  rel_l2  7.113e-08 |t| 7.7705e-03 maxabs 1.455e-10 bf16_flips 0/512
+act dqa  rel_l2  2.217e-07 |t| 7.1900e-05 maxabs 3.183e-12 bf16_flips 1/512
+act dka  rel_l2  2.130e-07 |t| 7.5304e-05 maxabs 2.728e-12 bf16_flips 0/2048
+act dva  rel_l2  1.122e-07 |t| 2.5551e-03 maxabs 3.638e-11 bf16_flips 0/2048
+act dzn  rel_l2  7.556e-08 |t| 4.3248e-04 maxabs 7.276e-12 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      7.458e-08  4.55160e-06  4.55160e-06
+wk      2.280e-07  4.32955e-06  4.32955e-06
+wv      7.975e-08  5.59037e-04  5.59037e-04
+wo      9.898e-07  1.65339e-03  1.65339e-03
+w1      9.192e-08  9.39791e-05  9.39791e-05
+w3      1.214e-06  9.62386e-05  9.62386e-05
+w2      8.879e-08  2.39796e-04  2.39796e-04
+wp1     0.000e+00  0.00000e+00  0.00000e+00
+wp2     0.000e+00  0.00000e+00  0.00000e+00
+wqa     1.923e-07  6.09769e-04  6.09769e-04
+wka     6.599e-08  6.39468e-04  6.39468e-04
+wva     5.071e-08  2.10687e-02  2.10687e-02
+woa     3.293e-08  4.74781e-02  4.74781e-02
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      2.789e-07  4.16464e-04  4.16464e-04
+esrc    2.372e-07  1.58711e-05  1.58711e-05
+gm      1.466e-07  1.07948e-05  1.07948e-05
+g1      1.301e-07  9.52274e-08  9.52274e-08
+g2      6.759e-07  3.04671e-06  3.04671e-06
+gz      1.935e-07  4.22820e-04  4.22820e-04
+gan     2.213e-07  1.17685e-05  1.17685e-05
+ga      8.893e-07  4.45659e-04  4.45659e-04
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 8.244305e+00 mojo 8.244304e+00 rel 1.34e-07
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 6.256326e+00 mojo 6.256325e+00 rel 1.52e-07
+msea    oracle 1.987979e+00 mojo 1.987979e+00 rel 1.04e-07
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 1.214e-06 tol 0.0001 -> PASS
+$ /home/mario/Projects/ai-models/tts-local/.venv-f5/bin/python -P tools/bridge_oracle.py check .work/bridge/case-tiny-D /home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny 1e-4
+act zn   rel_l2  5.357e-08 |t| 4.5255e+01 maxabs 4.768e-07 bf16_flips 0/2048
+act oa   rel_l2  1.401e-07 |t| 1.1206e+00 maxabs 2.980e-08 bf16_flips 1/512
+act ua   rel_l2  1.453e-06 |t| 7.2129e-02 maxabs 3.050e-08 bf16_flips 0/512
+act hp   rel_l2  1.259e-09 |t| 4.8014e+01 maxabs 5.960e-08 bf16_flips 0/512
+act dhp  rel_l2  2.184e-06 |t| 1.6084e-01 maxabs 1.080e-07 bf16_flips 1/512
+act dua  rel_l2  2.185e-06 |t| 4.8251e-02 maxabs 3.236e-08 bf16_flips 0/512
+act doa  rel_l2  6.617e-08 |t| 2.9140e-03 maxabs 4.366e-11 bf16_flips 0/512
+act dqa  rel_l2  2.068e-07 |t| 2.7000e-05 maxabs 1.364e-12 bf16_flips 0/512
+act dka  rel_l2  2.024e-07 |t| 2.8260e-05 maxabs 9.095e-13 bf16_flips 0/2048
+act dva  rel_l2  9.555e-08 |t| 9.5826e-04 maxabs 1.091e-11 bf16_flips 0/2048
+act dzn  rel_l2  6.980e-08 |t| 1.6219e-04 maxabs 1.819e-12 bf16_flips 0/2048
+tensor     rel_l2     |oracle|       |mojo|
+wq      2.714e-06  1.38233e-06  1.38233e-06
+wk      4.653e-05  1.26856e-06  1.26856e-06
+wv      1.639e-05  1.13631e-04  1.13631e-04
+wo      5.377e-07  3.30467e-04  3.30467e-04
+w1      8.381e-07  3.52486e-05  3.52486e-05
+w3      2.283e-06  3.60715e-05  3.60715e-05
+w2      1.572e-07  8.98252e-05  8.98252e-05
+wp1     8.921e-08  6.67901e-05  6.67901e-05
+wp2     1.347e-04  6.19854e-05  6.19856e-05  <-- FAIL
+wqa     2.755e-08  2.29025e-04  2.29025e-04
+wka     6.643e-08  2.40161e-04  2.40161e-04
+wva     5.110e-08  7.88164e-03  7.88164e-03
+woa     1.664e-06  1.77901e-02  1.77901e-02
+wkb     0.000e+00  0.00000e+00  0.00000e+00
+wvb     0.000e+00  0.00000e+00  0.00000e+00
+wc      0.000e+00  0.00000e+00  0.00000e+00
+z0      2.484e-07  1.56157e-04  1.56157e-04
+esrc    9.829e-06  1.41224e-05  1.41224e-05
+gm      1.573e-05  2.12214e-06  2.12215e-06
+g1      2.854e-06  3.20011e-08  3.20011e-08
+g2      1.417e-06  1.14075e-06  1.14075e-06
+gz      1.462e-07  1.57739e-04  1.57739e-04
+gan     1.171e-07  4.41999e-06  4.41999e-06
+ga      3.113e-06  4.43745e-04  4.43745e-04
+gb      0.000e+00  0.00000e+00  0.00000e+00
+loss_a  oracle 8.244246e+00 mojo 8.244247e+00 rel 2.94e-08
+loss_b  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+loss_c  oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+ce      oracle 6.256329e+00 mojo 6.256328e+00 rel 7.62e-08
+msea    oracle 1.987918e+00 mojo 1.987919e+00 rel 3.62e-07
+mseb    oracle 0.000000e+00 mojo nan rel nan
+msec    oracle 0.000000e+00 mojo nan rel nan
+cosc    oracle 0.000000e+00 mojo 0.000000e+00 rel 0.00e+00
+worst rel_l2 1.347e-04 tol 0.0001 -> FAIL wp2
+FAIL tiny-oracle 2/9 A D (bf16 operand tie flips: see act bf16_flips lines)
