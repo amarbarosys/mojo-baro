@@ -1,0 +1,6 @@
+blk.0.ffn_gate_exps.weight shape [2560, 640, 512] Q2_0
+layers 48 first 0 last 47
+shard 1 experts bytes 33973862400 GB 33.97 tensors 144
+shard 1 other bytes 3638853120 GB 3.64 tensors 1079
+shard 2 per_layer_token_embd bytes 28800138240 GB 28.8 tensors 1
+file bytes {1: 37623740192, 2: 28800138432} sum 66423878624 GB 66.42 GiB 61.86
