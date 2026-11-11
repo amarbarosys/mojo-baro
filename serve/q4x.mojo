@@ -138,6 +138,8 @@ comptime STG_TAB = 3 * NE * 8
 comptime ATT_G_MIN = 8
 comptime AM_NB = 64
 comptime COUNT_DISPATCH = get_defined_int["Q4X_COUNT_DISPATCH", 0]() != 0
+comptime LOGDE = get_defined_int["Q4X_LOG_DRAFT_EXPERTS", 0]() != 0
+comptime DOV_W = 9
 
 comptime Vec = List[Float32]
 comptime FPtr = MutPointer[Scalar[f32], MutAnyOrigin]
@@ -198,6 +200,11 @@ struct Q4X:
     var warmed: Int
     var tr: FileHandle
     var tron: Bool
+    var dov_d: List[Int]
+    var dov_p: List[Int]
+    var dov_s: List[Int]
+    var dov_v: Bool
+    var dov_live: Bool
     var mtr: FileHandle
     var mtron: Bool
     var mtround: Int
@@ -493,6 +500,11 @@ struct Q4X:
         self.ebytes = 0
         self.warmed = 0
         self.tron = getenv("Q4X_EXPERTS", "") != ""
+        self.dov_d = List[Int](length=NE if LOGDE else 0, fill=0)
+        self.dov_p = List[Int](length=NE if LOGDE else 0, fill=0)
+        self.dov_s = List[Int](length=(NL * DOV_W + 4) if LOGDE else 0, fill=0)
+        self.dov_v = False
+        self.dov_live = False
         self.tr = open(getenv("Q4X_EXPERTS", "/dev/null"), "w")
         self.mtron = getenv("Q4X_MTP_TRACE", "") != ""
         self.mtr = open(getenv("Q4X_MTP_TRACE", "/dev/null"), "w")
@@ -1215,6 +1227,18 @@ struct Q4X:
         self.slot_of[il * NE + id] = sl
         self.misses += 1
         self.ebytes += gs + us + ds
+        comptime if LOGDE:
+            if self.dov_v:
+                var b = il * DOV_W
+                var by = gs + us + ds
+                self.dov_s[b + 3] += 1
+                self.dov_s[b + 6] += by
+                if self.dov_d[id] != 0:
+                    self.dov_s[b + 4] += 1
+                    self.dov_s[b + 7] += by
+                if self.dov_p[id] != 0:
+                    self.dov_s[b + 5] += 1
+                    self.dov_s[b + 8] += by
         if self.mtron and self.mverify:
             self.mtr.write("M " + String(self.mtround) + " " + String(il) + " " + String(id) + " " + String(gs + us + ds) + "\n")
         if self.zc:
@@ -1290,6 +1314,16 @@ struct Q4X:
                 gi[e] = nu
                 nu += 1
             cnt[e + 1] += cnt[e]
+        comptime if LOGDE:
+            if self.dov_v:
+                var b = il * DOV_W
+                for e in range(NE):
+                    if gi[e] >= 0:
+                        self.dov_s[b] += 1
+                        if self.dov_d[e] != 0:
+                            self.dov_s[b + 1] += 1
+                        if self.dov_p[e] != 0:
+                            self.dov_s[b + 2] += 1
         if nu + TOPK > len(self.slot_key):
             raise Error("q4x: layer " + String(il) + " routes to " + String(nu) + " experts, the cache has " + String(len(self.slot_key)) + " slots; raise Q4X_ECACHE_GB")
         var fillp = cnt.copy()
@@ -1656,6 +1690,12 @@ struct Q4X:
         self.misses = 0
         self.ebytes = 0
         self.cpun = 0
+        comptime if LOGDE:
+            for i in range(len(self.dov_s)):
+                self.dov_s[i] = 0
+            for e in range(NE):
+                self.dov_d[e] = 0
+                self.dov_p[e] = 0
         self.dc = Dict[String, Int]()
         self.dn = 0
         for i in range(len(self.prof)):
@@ -1689,7 +1729,17 @@ struct Q4X:
             self.toks.append(t)
         self.kv0 = pos
         self.mverify = self.mtron
+        comptime if LOGDE:
+            self.dov_v = self.dov_live
         self.forward(win, len(win))
+        comptime if LOGDE:
+            if self.dov_v:
+                self.dov_s[NL * DOV_W] += 1
+                for e in range(NE):
+                    self.dov_s[NL * DOV_W + 1] += self.dov_d[e]
+                    self.dov_s[NL * DOV_W + 2] += self.dov_p[e]
+            self.dov_v = False
+            self.dov_live = False
         self.mverify = False
         self.head(0, len(win), Self.ia(self.vids), Self.da(self.vprob, 0))
         self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, len(win)), src_buf=self.vids.create_sub_buffer[i32](0, len(win)))
@@ -1713,6 +1763,13 @@ struct Q4X:
         self.fmv(p + "ffn_gate_inp.weight", cur, H, Self.da(self.yb, 0), YW, p + "ffn_gate_inp_shexp.weight")
         self.seq += 1
         self.ctx.enqueue_function[amar_q4x_router](Self.da(self.yb, 0), Int32(YW), Self.ia(self.selb), Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, 0), Int32(0), grid_dim=T, block_dim=NE)
+        comptime if LOGDE:
+            self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, T * Q4X_SEL), src_buf=self.selb.create_sub_buffer[i32](0, T * Q4X_SEL))
+            self.ctx.synchronize()
+            var dsp = IPtr(unsafe_from_address=Int(self.selh.unsafe_ptr()))
+            for t in range(T):
+                for j in range(TOPK):
+                    self.dov_d[Int(dsp[unsafe_offset=t * Q4X_SEL + 1 + j])] = 1
         if self.mtron:
             self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, T * Q4X_SEL), src_buf=self.selb.create_sub_buffer[i32](0, T * Q4X_SEL))
             self.ctx.synchronize()
@@ -1763,6 +1820,10 @@ struct Q4X:
 
     def draft(mut self, ids: List[Int], pos0: Int, k: Int) raises -> Int:
         var n = len(ids)
+        comptime if LOGDE:
+            self.dov_p = self.dov_d.copy()
+            for e in range(NE):
+                self.dov_d[e] = 0
         if self.mtron:
             self.mtround += 1
             self.mstep = 0
@@ -1784,6 +1845,8 @@ struct Q4X:
         self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, k), src_buf=self.vids.create_sub_buffer[i32](self.mcap, k))
         self.ctx.enqueue_copy(dst_buf=self.vprh.create_sub_buffer[f32](0, k), src_buf=self.vprob.create_sub_buffer[f32](self.mcap, k))
         self.ctx.synchronize()
+        comptime if LOGDE:
+            self.dov_live = True
         return k
 
 
@@ -2001,6 +2064,15 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             pos += n
         var t2 = perf_counter_ns()
         print("spec rounds", rounds, "k", eng.spec, "pmin", pmin, "drafted", drafted, "accepted", accepted, "tokens/round", Float64(got - 1) / Float64(max(rounds, 1)), "draft ms/round", Float64(tdraft) / 1e6 / Float64(max(rounds, 1)), "verify ms/round", Float64(tver) / 1e6 / Float64(max(rounds, 1)), "verify misses/round", Float64(mver) / Float64(max(rounds, 1)), "gen ms/token", Float64(t2 - t1) / 1e6 / Float64(max(got - 1, 1)))
+        comptime if LOGDE:
+            var t = List[Int](length=DOV_W, fill=0)
+            for il in range(NL):
+                for c in range(DOV_W):
+                    t[c] += eng.dov_s[il * DOV_W + c]
+            print("draftov windows", eng.dov_s[NL * DOV_W], "dsum", eng.dov_s[NL * DOV_W + 1], "dsum_prev", eng.dov_s[NL * DOV_W + 2], "v", t[0], "vhit", t[1], "vhit_c1", t[2], "miss", t[3], "misshit", t[4], "misshit_c1", t[5], "missB", t[6], "savedB", t[7], "savedB_c1", t[8])
+            for il in range(NL):
+                var b = il * DOV_W
+                print("draftov-layer", il, "v", eng.dov_s[b], "vhit", eng.dov_s[b + 1], "vhit_c1", eng.dov_s[b + 2], "miss", eng.dov_s[b + 3], "misshit", eng.dov_s[b + 4], "misshit_c1", eng.dov_s[b + 5])
     else:
         for i in range(ngen):
             if len(lg) == 0:
