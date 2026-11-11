@@ -34,12 +34,18 @@ usage: q4x FIRST_SHARD N_GEN TOK...      env Q4X_DUMP=1 prints block sums
            fit; 1.5x slower at 8192 as 4 x 2048, each chunk refetches its experts); Q4X_SEQ=N splits the prompt into
            sequences of N tokens processed together in one forward (states per sequence, attention within a sequence)
        Q4X_ATTSPLIT=N decode attention (T = 1, dense) runs as three byte-exact kernels once the context has N tokens (default 512, 0 = the one-kernel path)
-       Q4X_STDIN=1 resident mode: one request per stdin line "TAG N_GEN TOK...", engine state reset between requests
-           (the expert cache stays warm); prints "out TAG ids id..." after each request's own report lines
+       Q4X_STDIN=1 resident mode: one request per stdin line "TAG N_GEN [@VEC] TOK...", engine state reset between requests
+           (the expert cache stays warm); prints "out TAG ids id..." after each request's own report lines and appends
+           "TAG hidden_rows att_rows" per request to Q4X_INDEX=path; @VEC = this request's Q4X_VEC file (ids from
+           Q4X_VEC_IDS, else VEC.ids, the Q4X_SOFT_OUT format); Q4X_SOFT_OUT is then a directory: each request writes
+           its soft rows to DIR/TAG (+ DIR/TAG.ids)
        BARO_SERVE=1 BARO_PACK=FIRST_SHARD serves the baro-serve line protocol (serve/PROTOCOL.md): ready line with tmax=Q4X_TMAX,
            per-token {"id","tok"} lines, a done line, stop sequences, greedy only (sampling fields answer an error line)
        Q4X_HIDDEN=path appends the final-norm hidden of every position as bf16 rows (2560 x 2 B), count in path.n;
-           Q4X_HIDDEN_F32=1 writes f32 rows instead
+           Q4X_HIDDEN_F32=1 writes f32 rows instead; Q4X_HIDDEN_TAIL=K writes only the last K positions of each forward
+       Q4X_DUMP_ATT=path appends, per forward, the last Q4X_DUMP_TAIL (default 12) positions of the last attention layer
+           (il 47): first their q rows after qk-norm and rope (NQ x HD f32), then their attn_output rows (H f32)
+       Q4X_STOP=id ends generation at that id once the forced ids are consumed (the id is still printed)
        Q4X_VEC=path Q4X_VEC_IDS=id,id,... after the prompt, one step per f32 row (2560 x 4 B) whose input is that
            vector in place of the token_embd row; the id is still appended for the per-layer n-gram embedding
        Q4X_SOFT=m after the prompt, m soft steps: input softmax(top-K logits) . token_embd rows (engine dequant),
@@ -279,6 +285,11 @@ struct Q4X:
     var hidf32: Bool
     var hidpath: String
     var hidn: Int
+    var hidtail: Int
+    var att: FileHandle
+    var atton: Bool
+    var atttail: Int
+    var attn: Int
     var rw: Int
     var rc: Int
     var spec: Int
@@ -533,6 +544,11 @@ struct Q4X:
         self.hidf32 = getenv("Q4X_HIDDEN_F32", "") != ""
         self.hid = open(self.hidpath if self.hidon else "/dev/null", "w")
         self.hidn = 0
+        self.hidtail = Int(getenv("Q4X_HIDDEN_TAIL", "0"))
+        self.atton = getenv("Q4X_DUMP_ATT", "") != ""
+        self.att = open(getenv("Q4X_DUMP_ATT", "/dev/null"), "w")
+        self.atttail = Int(getenv("Q4X_DUMP_TAIL", "12"))
+        self.attn = 0
         self.keepon = getenv("Q4X_KEEP", "") != ""
         self.kbias = self.ctx.enqueue_create_buffer[f32](NL * NE)
         self.kbias.enqueue_fill(0)
@@ -1227,8 +1243,22 @@ struct Q4X:
             else:
                 self.cnt("attn")
                 self.ctx.enqueue_function[amar_q4x_attn](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Self.da(self.scd, 0), Int32(self.kvmax), self.visd.unsafe_ptr(), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(masked), Int32(NQ), Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NQ, Q), block_dim=HD)
+            var a0 = max(self.T - self.atttail, q0)
+            if self.atton and il == NL - 1 and a0 < q0 + Q:
+                self.dump_rows(True, (a0 - q0) * NQ * HD, (q0 + Q - a0) * NQ * HD)
         _ = self.gemv(p + "attn_output.weight", TileTensor(self.xo, row_major(self.cap, Idx[OD])), cur, H)
         self.dd("attn_output", il, self.curb, 0, H, H)
+        if self.atton and il == NL - 1:
+            var r0 = max(self.T - self.atttail, 0)
+            self.dump_rows(False, r0 * H, (self.T - r0) * H)
+            self.attn += self.T - r0
+
+    def dump_rows(mut self, q: Bool, off: Int, n: Int) raises:
+        if n > self.cap * H:
+            raise Error("q4x: Q4X_DUMP_ATT rows of " + String(n) + " floats exceed the host buffer; raise Q4X_TMAX or lower Q4X_DUMP_TAIL")
+        self.ctx.enqueue_copy(dst_buf=self.hh.create_sub_buffer[f32](0, n), src_buf=(self.qb if q else self.curb).create_sub_buffer[f32](off, n))
+        self.ctx.synchronize()
+        self.att.write_bytes(Span[UInt8](unsafe_ptr=BPtr(unsafe_from_address=Int(self.hh.unsafe_ptr())), length=n * 4))
 
     def fetch(mut self, il: Int, id: Int) raises -> Int:
         var p = "blk." + String(il) + "."
@@ -1578,17 +1608,19 @@ struct Q4X:
         self.hc_mix("output_hc_", -1)
         self.dd("result_norm", -1, self.curb, 0, H, H)
         if self.hidon:
-            self.ctx.enqueue_copy(dst_buf=self.hh.create_sub_buffer[f32](0, T * H), src_buf=self.curb.create_sub_buffer[f32](0, T * H))
+            var r0 = T - self.hidtail if 0 < self.hidtail < T else 0
+            var n = T - r0
+            self.ctx.enqueue_copy(dst_buf=self.hh.create_sub_buffer[f32](0, n * H), src_buf=self.curb.create_sub_buffer[f32](r0 * H, n * H))
             self.ctx.synchronize()
             var src = self.hh.unsafe_ptr()
             if self.hidf32:
-                self.hid.write_bytes(Span[UInt8](unsafe_ptr=BPtr(unsafe_from_address=Int(src)), length=T * H * 4))
+                self.hid.write_bytes(Span[UInt8](unsafe_ptr=BPtr(unsafe_from_address=Int(src)), length=n * H * 4))
             else:
                 var xp = self.xh.unsafe_ptr()
-                for i in range(T * H):
+                for i in range(n * H):
                     xp[i] = src[i].cast[bf16]()
-                self.hid.write_bytes(Span[UInt8](unsafe_ptr=BPtr(unsafe_from_address=Int(xp)), length=T * H * 2))
-            self.hidn += T
+                self.hid.write_bytes(Span[UInt8](unsafe_ptr=BPtr(unsafe_from_address=Int(xp)), length=n * H * 2))
+            self.hidn += n
             with open(self.hidpath + ".n", "w") as f:
                 f.write(String(self.hidn) + "\n")
 
@@ -1663,15 +1695,15 @@ struct Q4X:
                 if lg[i] > cut:
                     cand.append(i)
             cut -= 30.0
+        var keys = List[Int]()
+        for i in cand:
+            var b = Int(bitcast[DType.uint32](lg[i]))
+            var ob = b ^ 0xFFFFFFFF if b >= 0x80000000 else b | 0x80000000
+            keys.append(((0xFFFFFFFF - ob) << 32) | i)
+        sort(keys)
         var top = List[Int]()
-        for _ in range(k):
-            var b = 0
-            for j in range(1, len(cand)):
-                if lg[cand[j]] > lg[cand[b]]:
-                    b = j
-            top.append(cand[b])
-            cand[b] = cand[len(cand) - 1]
-            _ = cand.pop()
+        for j in range(k):
+            top.append(keys[j] & 0xFFFFFFFF)
         var w = List[Float64]()
         var z = 0.0
         for j in range(k):
@@ -1970,18 +2002,32 @@ def main() raises:
         return
     if eng.spec > 0:
         raise Error("q4x: Q4X_STDIN runs without Q4X_SPEC")
+    var idx = open(getenv("Q4X_INDEX", "/dev/null"), "w")
+    var sdir = getenv("Q4X_SOFT_OUT", "")
+    var vdef = getenv("Q4X_VEC", "")
     while True:
         var line = read_line(0)
         if not line:
             break
         var f = line.value().split(" ")
         if len(f) < 3:
-            raise Error("q4x: stdin request needs TAG N_GEN TOK..., got: " + line.value())
+            raise Error("q4x: stdin request needs TAG N_GEN [@VEC] TOK..., got: " + line.value())
+        var i0 = 2
+        _ = setenv("Q4X_VEC", vdef)
+        if f[2].startswith("@"):
+            _ = setenv("Q4X_VEC", String(f[2][byte=1:]))
+            i0 = 3
         var prompt = List[Int]()
-        for i in range(2, len(f)):
+        for i in range(i0, len(f)):
             prompt.append(Int(f[i]))
+        if sdir != "":
+            _ = setenv("Q4X_SOFT_OUT", sdir + "/" + String(f[0]))
         eng.reset()
+        var h0 = eng.hidn
+        var a0 = eng.attn
         run(eng, prompt, Int(f[1]), force, String(f[0]), -1, nostop, nostr)
+        idx.write(String(f[0]), " ", eng.hidn - h0, " ", eng.attn - a0, "\n")
+    idx.close()
 
 
 def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
@@ -2038,7 +2084,11 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     if vpath != "":
         if eng.spec > 0:
             raise Error("q4x: Q4X_VEC steps run without Q4X_SPEC")
-        var vids = getenv("Q4X_VEC_IDS", "").split(",")
+        var vs = getenv("Q4X_VEC_IDS", "")
+        if vs == "":
+            with open(vpath + ".ids", "r") as f:
+                vs = String(f.read().strip())
+        var vids = vs.split(",")
         var raw: List[UInt8]
         with open(vpath, "r") as f:
             raw = f.read_bytes()
@@ -2124,10 +2174,13 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 print("draftov-layer", il, "v", eng.dov_s[b], "vhit", eng.dov_s[b + 1], "vhit_c1", eng.dov_s[b + 2], "miss", eng.dov_s[b + 3], "misshit", eng.dov_s[b + 4], "misshit_c1", eng.dov_s[b + 5])
     else:
         var nxt = argmax(lg) if len(lg) > 0 else 0
+        var stopid = Int(getenv("Q4X_STOP", "-1"))
         for i in range(ngen):
             if len(lg) == 0:
                 break
             out += " " + String(nxt)
+            if nxt == stopid and i >= len(force):
+                break
             if rid >= 0:
                 print("{\"id\":" + String(rid) + ",\"tok\":" + String(nxt) + "}")
                 gen.append(nxt)
