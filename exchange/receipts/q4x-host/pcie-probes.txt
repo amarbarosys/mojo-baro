@@ -1,0 +1,16 @@
+raw probes on the boot of 2026-10-19 06:11 (root port 00:01.1 at 2.5 GT/s x16):
+pinned H2D 460800 B x 200 queued: 147.67754000000002 us per copy, 3.1203119986966197 GB/s
+pinned H2D 460800 B x 200 sync each: 135.46432000000001 us per copy, 3.4016337290882204 GB/s
+pinned H2D 4194304 B x 20 queued: 1289.1163000000001 us per copy, 3.253627310429633 GB/s
+pinned H2D 4194304 B x 20 sync each: 1170.38315 us per copy, 3.5837016279668754 GB/s
+pinned H2D 67108864 B x 20 queued: 20158.47845 us per copy, 3.329063955221283 GB/s
+pinned H2D 67108864 B x 20 sync each: 19890.1004 us per copy, 3.373983170039705 GB/s
+hipHostMalloc H2D 460800 B x 200: 148.9 us/copy 3.09 GB/s
+hipHostMalloc H2D 4194304 B x 20: 1291.2 us/copy 3.25 GB/s
+hipHostMalloc H2D 67108864 B x 20: 20063.4 us/copy 3.34 GB/s
+registered H2D 460800 B x 200: 136.2 us/copy 3.38 GB/s
+registered H2D 4194304 B x 20: 1289.7 us/copy 3.25 GB/s
+registered H2D 67108864 B x 20: 21818.5 us/copy 3.08 GB/s
+D2H pinned H2D 460800 B x 200: 172.7 us/copy 2.67 GB/s
+D2H pinned H2D 4194304 B x 20: 1528.3 us/copy 2.74 GB/s
+D2H pinned H2D 67108864 B x 20: 23747.5 us/copy 2.83 GB/s

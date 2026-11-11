@@ -1,0 +1,2 @@
+engine sha256 cbde07be7b8f61ab prompt p03-story ng 33 tmax 16384
+A ids 2e8e0580 

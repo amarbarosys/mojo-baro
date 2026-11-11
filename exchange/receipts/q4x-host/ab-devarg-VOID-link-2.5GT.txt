@@ -1,0 +1,33 @@
+date 2026-10-21T03:06:22+02:00 commit 4ad5a01 dirty=0
+engineA=/home/mario/Projects/mojo/mojo-baro-lanes/q4x-host/.work/q4x-devarg sha256 536547e8cc1121c1
+engine=/home/mario/Projects/mojo/mojo-baro-lanes/q4x-host/.work/q4x-devarg sha256 536547e8cc1121c1 tmax=16384 ng=64 extra=''
+armA='Q4X_INERT=0' armB='Q4X_DEVARG=1' order A B B A
+pcie 00:01.1 2.5 GT/s PCIe x16
+prompt p01-water.prompt sha256 5ae72c09f6397fb2 ids 13
+prompt p02-python-fib.prompt sha256 c764fa6492aad220 ids 15
+prompt p03-story.prompt sha256 e38cf4766ecc68e4 ids 20
+prompt p04-list-planets.prompt sha256 1233927efd9c3b93 ids 16
+prompt p05-math.prompt sha256 d1074876c56bd97f ids 15
+prompt p06-translate.prompt sha256 74fcc6e103f1c7e0 ids 21
+prompt p07-json.prompt sha256 8d5ea08f3eca7460 ids 20
+prompt p08-sql.prompt sha256 2af5f9fa09124a70 ids 26
+prompt p09-explain-gpu.prompt sha256 c61fe1546abab2f5 ids 19
+prompt p10-recipe.prompt sha256 d78c74c8ed4460d2 ids 11
+prompt p11-email.prompt sha256 8020601a362af0bd ids 15
+prompt p12-rust.prompt sha256 29e72bfe7782acc6 ids 32
+prompt p13-haiku.prompt sha256 8f94067c8033a355 ids 9
+prompt p14-history.prompt sha256 be68b5a8e35f6c75 ids 7
+prompt p15-bash.prompt sha256 5714b1da823870b2 ids 18
+prompt p16-chat.prompt sha256 ace2e8b410345484 ids 16
+prompt p17-summarize.prompt sha256 9e0beb5990bc30d8 ids 59
+prompt p18-regex.prompt sha256 af284f91f35312ee ids 11
+prompt p19-numbers.prompt sha256 f9d32988fe869f1a ids 24
+prompt p20-dialog.prompt sha256 7cc6910c43591a07 ids 12
+read-back A1 'Q4X_INERT=0': q4x: attsplit 512 | expert cache 7456 slots of 1382400 bytes ( 9829 MB ); kv 16384 ; batch cap 16384 | gtt_gb 0.60
+read-back B1 'Q4X_DEVARG=1': q4x: attsplit 512 | expert cache 7454 slots of 1382400 bytes ( 9827 MB ); kv 16384 ; batch cap 16384 | gtt_gb 0.60
+read-back B2 'Q4X_DEVARG=1': q4x: attsplit 512 | expert cache 7456 slots of 1382400 bytes ( 9829 MB ); kv 16384 ; batch cap 16384 | gtt_gb 0.59
+read-back A2 'Q4X_INERT=0': q4x: attsplit 512 | expert cache 7481 slots of 1382400 bytes ( 9862 MB ); kv 16384 ; batch cap 16384 | gtt_gb 0.59
+IDENTITY PASS: 20 of 20 prompts equal across A1 B1 B2 A2
+A median 49.043 ms/token (min 27.704 max 422.479) | B median 46.004 (min 26.146 max 599.471) | B/A 0.9380 | paired median ratio 0.9743
+per-run spread %: A1 64.0 B1 150.1 B2 2377.8 A2 1567.4 | A1/A2 medians 46.835/48.879 B1/B2 44.019/47.133
+job PASS (PCIe LINK DEGRADED: miss-DMA timings void, rerun after a reboot with a full link)

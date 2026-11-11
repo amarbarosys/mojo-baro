@@ -1,0 +1,14 @@
+window 1234 ms (32 tokens), 31744 kernels, GPU idle 768 ms = 23.99 ms/token (62% of wall)
+after router>50us   gaps    604  total    360.8 ms   11.28 ms/token  mean  597.4 us
+after ffn           gaps     32  total    233.1 ms    7.28 ms/token  mean 7282.8 us
+after gemm          gaps  11647  total     79.8 ms    2.49 ms/token  mean    6.8 us
+after router<=50us  gaps    932  total     18.9 ms    0.59 ms/token  mean   20.3 us
+after gnorm         gaps   3200  total     14.1 ms    0.44 ms/token  mean    4.4 us
+after hcdown        gaps   3072  total     12.4 ms    0.39 ms/token  mean    4.0 us
+after hcup          gaps   3104  total     12.0 ms    0.37 ms/token  mean    3.9 us
+after fmv           gaps   2688  total     10.5 ms    0.33 ms/token  mean    3.9 us
+router>50us gaps with  0 SDMA copies inside:     5, mean gap   432.1 us
+router>50us gaps with  3 SDMA copies inside:   422, mean gap   443.6 us
+router>50us gaps with  6 SDMA copies inside:   141, mean gap   862.1 us
+router>50us gaps with  9 SDMA copies inside:    25, mean gap  1207.0 us
+router>50us gaps with 12 SDMA copies inside:    11, mean gap  1792.9 us

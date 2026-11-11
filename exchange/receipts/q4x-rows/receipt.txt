@@ -1,0 +1,4 @@
+engine sha256 8e7e0bd73ea79a0b prompt p03-story ng 64 tmax 16384
+A ids a05f7f5b 
+K2 ids a05f7f5b spec rounds 32 k 2 pmin 0.5 drafted 39 accepted 31 tokens/round 1.96875 draft ms/round 1.9772128125 verify ms/round 66.81693303125 verify misses/round
+K4 ids a05f7f5b spec rounds 28 k 4 pmin 0.5 drafted 52 accepted 35 tokens/round 2.25 draft ms/round 3.7211287499999997 verify ms/round 98.41387339285714 verify misses
