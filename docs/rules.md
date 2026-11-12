@@ -111,3 +111,7 @@
 - F4's loader required `default` and refused F3's real `docs/settings.toml` (49 of 182 entries leave it unset); the 5-entry fixture hid it -> a consumer built against a fixture loads the producer's real file in its unit test before merge.
 - Copying main's `.work/test-pass` markers into a lane worktree gave 0 CACHED hits (keys differ per tree) -> do not promise cached suite times for a worktree; quote the measured run (F4: 5.5 min).
 - A lane worktree without the pack links skips the state layer and run-tests exits 3 (INCOMPLETE) -> link `.work/engine-pack-q4`, `.work/engine`, `serve/target/release/baro-serve` before the suite.
+
+- Mojo rejected `temporary.as_c_string_slice()` when compiling the Apply module -> bind the command String to a mutable local before taking its C string pointer.
+- Mojo rejects direct String slices because strings are UTF-8 -> specify `[byte=...]` or `[codepoint=...]` at every String slice.
+- A stale `.rc` receipt made a running gate look failed -> remove the old receipt before starting a new background gate.
