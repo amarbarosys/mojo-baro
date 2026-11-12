@@ -86,11 +86,30 @@ clients work against the same port (`/api/chat`, `/api/generate`, `/api/tags`). 
 is a terminal client.
 
 `tools/baro gui [--model MODEL.gguf] [--port N] [--fps N]` opens the face (`face/app.mojo`, built on the vendored
-`imkit/`): chat on the left, the engine panel on the right, in one window. It uses the front already on the port, or
-starts `baro serve` for `--model`. Skeleton only for now: placeholder text and the front's `/health` line. It needs the
-system libraries `libSDL3.so.0` (Arch: `pacman -S sdl3`) and `libfreetype.so.6` (`pacman -S freetype2`); the face checks
-both at start and names the missing one. The frame cap defaults to 30 fps: at 60 a resident 9B engine lost about 13% on 6
-to 7 of 20 prompts, at 30 and 15 on 1 (`face/window-cost.sh`).
+`imkit/`): one window with a tab row across the top. It uses the front already on the port, or starts `baro serve`
+for `--model`. Tabs:
+
+- **Chat**: the chat pane streams over SSE from the front (Send, Stop, Copy), with the engine panel beside it
+  (engine state, queue depth, model card, last done line with its fail word, tok/s line, VRAM bar).
+- **Sampling, Engine, Front**: one control per setting, taken from [`docs/settings.toml`](docs/settings.toml)
+  (slider, on/off button, one button per enum choice, or a text field), a one-line summary under each row, and a
+  help panel on the right (help text, key, default, range, restart need, status). A Basic/Advanced switch
+  hides the expert settings. A change is only staged: it is marked "staged", or "staged, restart" when the engine
+  must restart.
+- **Presets**: eight presets in three groups (Fast, Balanced, Quality; Chat, Code, Reasoning; Low VRAM, Long
+  context). Choosing one stages its values; Balanced is staged when the face starts. You can save and delete your own
+  presets (`~/.config/mojo-baro/presets.toml`, override with `MOJO_BARO_PRESETS`). **Apply** shows a plan (which staged
+  settings need a restart, which are live, and a `pack-fit` verdict); Confirm is disabled when the verdict is NO. On
+  Confirm the face stops the `tools/baro serve` process it started, starts it again with the staged `BARO_*`
+  values, waits for `/health` and shows the fail word.
+- **Model**: a GGUF path field, a pack lookup in the cache (`tools/baro pack-path`, it never builds) and the
+  model, pack and limits card.
+
+The face checks these claims offscreen (`face/gate.sh`, `face/chat-gate.sh`, `face/settings_gate.sh`: rendered frames
+read back with OCR, no window opened). Not yet verified: an Apply restart on a real engine (the tests use a fake command) and
+`face/dash_gate.sh`, which needs a 9B engine. The face needs the system libraries `libSDL3.so.0` (Arch: `pacman -S sdl3`)
+and `libfreetype.so.6` (`pacman -S freetype2`); it checks both at start and names the missing one. The frame cap defaults
+to 30 fps: at 60 a resident 9B engine lost about 13% on 6 to 7 of 20 prompts, at 30 and 15 on 1 (`face/window-cost.sh`).
 
 ## How it works
 
@@ -403,6 +422,9 @@ path yet, and only the dense qwen35 shape runs. It has run on one host only.
 | `serve/front/test_*.mojo` | CPU | the Mojo front against fake engines |
 | `bench/check-cpu-engine.sh` | GPU + CPU | the CPU tier against the GPU engine, with a self-check and a mutant that must fail |
 | `bench/front-real-check.sh` | GPU | both fronts on one real engine |
+| `face/settings_gate.sh`, `face/chat-gate.sh`, `face/gate.sh` | small GPU job (`--vram 1`; chat-gate also a real engine) | the face offscreen: settings tabs, presets and the Apply plan, chat; frames read back with OCR |
+| `bench/rdna4-epi-gate.sh` | CPU build, GPU run | gfx12 accumulator rows emulated on gfx1100: ISA identity, parity tests, planted-mutant kills, engine agreement |
+| `tools/settings-check.mojo` (built by `tools/ci-checks.sh` to `.work/settings-check`) | CPU | `docs/settings.toml` against the code and the Configuration table |
 
 GPU jobs on the author's machine run under a local queue (`gpu-wait run`). On your machine,
 run the inner command directly.
@@ -467,11 +489,13 @@ kernels should build, but whether the tuning holds is unmeasured.
 **RDNA4 (gfx1200, gfx1201: RX 9060 XT, 9070, 9070 XT, Radeon AI PRO R9700): builds, never run on a card.** The
 engine and every AMD intrinsic it uses compile for both targets (`tools/rdna4-probe/rdna4-probe.sh`, receipt in
 `docs/rdna4/`), and `bench/preflight.sh` keeps it that way. RDNA4 halved the WMMA input fragments and moved the
-accumulator rows; both are handled. The new row order is checked on a gfx1100 card by an emulation build
-(`-D BARO_EMU_GFX12_ROWS=true`) that matches the default build bit for bit, including 20/20 prompts on the real
-engine; numbers on a real RDNA4 card are still unverified. The megakernel turns itself off on cards with
-fewer compute units than its 96-block grid. If you own one of these cards, `bench/report.sh --rdna4` (no weights
-needed) writes one local text file: card, intrinsic table, a WMMA numeric check, kernel log. Paste it into a
+accumulator rows; both are ported (every WMMA epilogue goes through `acc_row` in `kernels/arch.mojo`, and reductions
+over accumulator elements through `gfx11_rows`). The new row order is checked on a gfx1100 card by an emulation build
+(`-D BARO_EMU_GFX12_ROWS=true`, gate `bench/rdna4-epi-gate.sh`): it matches the default build bit for bit, the gfx11
+code objects are byte-equal to the pre-port tree, and 20 of 20 engine prompts agree (teacher-forced, see
+[`docs/rdna4/README.md`](docs/rdna4/README.md)). Numbers on a real RDNA4 card are UNVERIFIED. The megakernel turns itself
+off on cards with fewer compute units than its 96-block grid. If you own one of these cards, `bench/report.sh --rdna4`
+(no weights needed) writes one local text file: card, intrinsic table, a WMMA numeric check, kernel log. Paste it into a
 "hardware report" issue; a failing report is the most useful one.
 
 ## Contributing
