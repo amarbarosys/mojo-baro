@@ -115,3 +115,4 @@
 - Mojo rejected `temporary.as_c_string_slice()` when compiling the Apply module -> bind the command String to a mutable local before taking its C string pointer.
 - Mojo rejects direct String slices because strings are UTF-8 -> specify `[byte=...]` or `[codepoint=...]` at every String slice.
 - A stale `.rc` receipt made a running gate look failed -> remove the old receipt before starting a new background gate.
+- `lane-merge ... | tail -2 && git merge` merged a NOT READY lane (tail ate the exit code; aborted) -> capture the lane-merge exit code before merging, never through a pipe.
