@@ -52,6 +52,7 @@ def main() raises:
     var a_h = ctx.enqueue_create_host_buffer[DType.float16](16 * K)
     var b_h = ctx.enqueue_create_host_buffer[DType.float16](16 * K)
     var c_h = ctx.enqueue_create_host_buffer[DType.float32](256)
+    var want_h = ctx.enqueue_create_host_buffer[DType.float32](256)
     ctx.synchronize()
     for r in range(16):
         for k in range(K):
@@ -77,9 +78,37 @@ def main() raises:
                 mag += abs(pr)
             if r == 0 and c == 1:
                 want01 = want
+            want_h[r * 16 + c] = want
             if abs(c_h[r * 16 + c] - want) > mag * Float32(1.9073486328125e-06):
                 bad += 1
     print("C[0,1] gpu", c_h[1], "want", want01)
     if bad != 0:
+        var shown = 0
+        for r in range(16):
+            for c in range(16):
+                var got = c_h[r * 16 + c]
+                var want = want_h[r * 16 + c]
+                var mag = Float32(0)
+                for k in range(K):
+                    mag += abs(Float32(a_h[r * K + k]) * Float32(b_h[c * K + k]))
+                if abs(got - want) > mag * Float32(1.9073486328125e-06):
+                    if shown < 8:
+                        print("bad r=", r, " c=", c, " got=", got, " want=", want)
+                        var half = (r // 8) if R4 else (r % 2)
+                        var reg = (r % 8) if R4 else (r // 2)
+                        print("writer lane=", c + 16 * half, " register=", reg)
+                        var found = False
+                        for r2 in range(16):
+                            for c2 in range(16):
+                                var ref_want = want_h[r2 * 16 + c2]
+                                var ref_mag = Float32(0)
+                                for k in range(K):
+                                    ref_mag += abs(Float32(a_h[r2 * K + k]) * Float32(b_h[c2 * K + k]))
+                                if not found and abs(got - ref_want) <= ref_mag * Float32(1.9073486328125e-06):
+                                    print("matches want at r2=", r2, " c2=", c2)
+                                    found = True
+                        if not found:
+                            print("matches want: none")
+                    shown += 1
         raise Error("FAIL wmma-gfx: " + String(bad) + "/256 mismatch")
     print("PASS wmma-gfx: 256/256 within 2^-19 sum|ab|, K=64")
