@@ -55,4 +55,4 @@ Status: Steps 2 to 6 of the 2026-11-13 F5 brief are implemented. The offscreen g
 - UNVERIFIED: no real engine restart/read-back or GPU run-tests. The `claim-check` executable is not installed; the gate receipt records the checked claims.
 
 ## Suite (boss, 2026-11-13)
-settings_gate PASS (presets_test + 7 frames incl. Apply plan OCR), face gate PASS, chat gate PASS. dash_gate PASS on the live 9B engine (.work/engine-9b built from main, pack engine-pack-q4), skew falsifier rc=1 (`docs/receipts/face-F5/dash-gate.txt`). `./run-tests.sh` under gpu-wait: rc=0, FAIL 0 (`docs/receipts/face-F5/run-tests.txt`). Real engine restart from Apply: NOT RUN (GPU step 6).
+settings_gate PASS (presets_test + 7 frames incl. Apply plan OCR), face gate PASS, chat gate PASS. dash_gate PASS on the live 9B engine (.work/engine-9b built from main, pack engine-pack-q4), skew falsifier rc=1 (`docs/receipts/face-F5/dash-gate.txt`). `./run-tests.sh` under gpu-wait: rc=0, FAIL 0 (`docs/receipts/face-F5/run-tests.txt`). Real engine restart from Apply: PASS (face/apply_gate.sh, `docs/receipts/face-F5/apply-gate.txt`; needed the stop-engine fix and a rebaked 9B bake).
