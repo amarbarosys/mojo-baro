@@ -53,3 +53,6 @@ Status: Steps 2 to 6 of the 2026-11-13 F5 brief are implemented. The offscreen g
 - `tools/ci-checks.sh`: PASS, exit 0, `.work/F5-final-ci.log`. `bench/preflight.sh`: PASS, exit 0, `PASS preflight 96ed8367fabb`, `.work/F5-final-preflight.log`.
 - Commits: `c1fef35` Apply and pack lookup; `996ec1a` Presets and Model tabs; `b479478` offscreen gate and test wiring.
 - UNVERIFIED: no real engine restart/read-back or GPU run-tests. The `claim-check` executable is not installed; the gate receipt records the checked claims.
+
+## Suite (boss, 2026-11-13)
+settings_gate PASS (presets_test + 7 frames incl. Apply plan OCR), face gate PASS, chat gate PASS. dash_gate NOT RUN (no .work/engine-9b on this box). `./run-tests.sh` under gpu-wait: rc=0, FAIL 0 (`docs/receipts/face-F5/run-tests.txt`). Real engine restart from Apply: NOT RUN (GPU step 6).
