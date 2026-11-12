@@ -5,7 +5,7 @@ once a second) and draws it.
   model card                        /v1/models id + /health pack, limits (tmax, seqs, spec_k, tier)
   tok/s, spark line, path, fail     the `timings` object of a completion reply (the done line): tok_s_gen, path, fail.
                                     F1's chat feeds it with `Dash.on_done`; FACE_DASH_PROBE=N makes the first refresh send
-                                    N short completions itself (the F2 gate does; a window with no chat would show "no run yet").
+                                    N short completions itself (prompt from FACE_DASH_PROMPT, a JSON value) (the F2 gate does; a window with no chat would show "no run yet").
                                     A 502 engine_invalid_tokens reply carries the fail word in its message: shown too.
   VRAM bar                          /sys/class/drm/card*/device/mem_info_vram_{used,total}: the card with the most VRAM
                                     (the same counters rocm-smi prints)
@@ -130,8 +130,10 @@ struct Dash(Movable):
             print("dash reply unreadable: " + String(e), flush=True)
 
     def probe(mut self, host: String, port: Int, n: Int, tokens: Int):
+        # FACE_DASH_PROMPT: a JSON prompt (a string, or token ids when the front has no tokenizer)
+        var prompt = getenv("FACE_DASH_PROMPT", '"The capital of France is"')
         for _ in range(n):
-            var body = '{"model":"face","prompt":"The capital of France is","max_tokens":' + String(tokens) + ',"temperature":0}'
+            var body = '{"model":"face","prompt":' + prompt + ',"max_tokens":' + String(tokens) + ',"temperature":0}'
             self.on_reply(post_json(host, port, "/v1/completions", body, 60000))
 
     def refresh(mut self, host: String, port: Int) raises:
