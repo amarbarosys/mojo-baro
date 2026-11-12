@@ -68,3 +68,13 @@ engine log (CLAUDE.md P1 read-back).
 
 ## Merge order
 F3, then F4 (switch to the real TOML), then F5. `lane-merge --report docs/lanes/2026-11-12-face-ITEM-report.md`.
+
+## Owner decisions for the night (2026-11-12, question dialogs)
+- Boss merges F3, F4, F5 in order when each passes boss preflight + ci-checks + lane-merge READY. No GitHub push.
+- GPU: shared small jobs only (`gpu-wait run --shared --vram 1`); no exclusive or long runs.
+- Startup default preset: Balanced (spec/MTP k=2, f32 KV if it fits else int8, context 32K, temperature 0.7, top_p 0.9).
+- Reasoning preset: thinking ON, max_tokens >= 16000, chat shows the thinking block folded with a toggle.
+- Help text: user level, what it does, when to change, the cost, one measured number with its receipt when one exists.
+- Look: the amarbaro imkit theme as the chat, tabs across the top, help panel on the right of each tab.
+- A lane stuck after 3 repairs: boss takes over the step.
+- lane-rdna4-epi: left untouched.
