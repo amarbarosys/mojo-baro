@@ -78,3 +78,4 @@ F3, then F4 (switch to the real TOML), then F5. `lane-merge --report docs/lanes/
 - Look: the amarbaro imkit theme as the chat, tabs across the top, help panel on the right of each tab.
 - A lane stuck after 3 repairs: boss takes over the step.
 - lane-rdna4-epi: left untouched.
+- 2026-11-12 night: owner asleep, no images or windows opened on the desktop (overrides CLAUDE.md s14 xdg-open for tonight); PNG paths listed in the morning note instead.
