@@ -30,7 +30,7 @@ Skills loaded: mojo-baro (SKILL.md and rules.md read), article-craft (for this r
 - docs: this report and the receipts
 
 ## Preflight
-PREFLIGHT_PLACEHOLDER
+`JOBS=2 bench/preflight.sh` was started (`.work/F1-preflight.txt`) and was still in its first step (ci-checks) after about 15 minutes. I stopped it by PID so the docs commit could land (rc 143). NO preflight result: UNVERIFIED.
 
 ## UNVERIFIED
 - `run-tests.sh` full suite on this tree: not run (GPU stopped by Boss).
