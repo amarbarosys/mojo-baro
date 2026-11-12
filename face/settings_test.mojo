@@ -19,6 +19,8 @@ def refused(text: String, word: String) raises:
 
 
 def main() raises:
+    var real = Settings.load("docs/settings.toml")
+    check(len(real.items) == 182, "real docs/settings.toml loads all 182 entries, got " + String(len(real.items)))
     var s = Settings.load("face/testdata/settings-sample.toml")
     check(len(s.items) == 5, "5 entries")
     check(s.items[0].key == "sampling.temperature" and s.items[0].type == "float" and s.items[0].ranged, "temperature")

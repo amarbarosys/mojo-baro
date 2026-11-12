@@ -55,11 +55,11 @@ struct Setting(Copyable, Movable):
     var help: String
 
     def __init__(out self, t: Dict[String, TomlValue]) raises:
-        for need in ["key", "group", "label", "type", "default", "summary"]:
+        for need in ["key", "group", "label", "type", "summary"]:
             if String(need) not in t:
                 raise Error("FAIL settings: a [[setting]] has no '" + String(need) + "'")
         self.key, self.group, self.label, self.type = _s(t["key"]), _s(t["group"]), _s(t["label"]), _s(t["type"])
-        self.default = _s(t["default"])
+        self.default = _s(t["default"]) if "default" in t else ""  # absent = unset (engine default or no file)
         self.ranged = "min" in t and "max" in t
         self.lo = Float64(_s(t["min"])) if self.ranged else 0.0
         self.hi = Float64(_s(t["max"])) if self.ranged else 0.0
