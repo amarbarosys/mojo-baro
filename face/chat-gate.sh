@@ -18,7 +18,7 @@ if [ -z "${FACE_INNER:-}" ]; then
   cap $mojo build -I . -I face face/chat_test.mojo -o .work/chat_test > "$out/chat_test.build.log" 2>&1 || fail build "chat_test, see $out/chat_test.build.log"
   timeout 60 .work/chat_test > "$out/chat_test.log" 2>&1 || fail chat_test "see $out/chat_test.log"
   cap $mojo build --target-accelerator amdgpu:gfx1100 -I . -I face face/chat_gate.mojo -o .work/chat_gate > "$out/chat_gate.build.log" 2>&1 || fail build "chat_gate, see $out/chat_gate.build.log"
-  cap gpu-wait run --shared --vram 4 --timeout 900 -- env FACE_INNER=1 FACE_FALSIFY="${FACE_FALSIFY:-}" FACE_PACKDIR="${FACE_PACKDIR:-}" FACE_PORT="${FACE_PORT:-}" bash "$here/face/chat-gate.sh" "$out" > "$out/inner.log" 2>&1 \
+  cap gpu-wait run --shared --vram 4 --timeout 900 -- env FACE_INNER=1 PATH="$PATH" FACE_FALSIFY="${FACE_FALSIFY:-}" FACE_PACKDIR="${FACE_PACKDIR:-}" FACE_PORT="${FACE_PORT:-}" bash "$here/face/chat-gate.sh" "$out" > "$out/inner.log" 2>&1 \
     || { tail -5 "$out/inner.log"; fail inner "see $out/inner.log"; }
   tail -1 "$out/inner.log"
   exit 0
