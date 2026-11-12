@@ -81,3 +81,9 @@ lane's rows; gfx12 lanes hold rows i+8*half, so the f32 sum grouped differently 
 - `kernels/test_freivalds.mojo:106`, `miniagi/latent/lops.mojo:98` still decode `2*i + half` (outside the file list).
 - Baseline defect: `test_text` SIGILL (exit 132) on the unchanged tree 91c933f.
 - gfx12 numerics stay UNVERIFIED: no gfx12 card; only the emulation and the gfx1201 build are checked.
+
+## run-tests.sh
+`./run-tests.sh` under gpu-wait (STATE_ENGINE = def engine): `PASS run-tests: all tests, pack .work/engine-pack-q4`, `suite exit 0`,
+259 PASS lines, `FAIL: 0 (none)`. Receipt `.work/rdna4-epi-gate.txt`. Before (91c933f): 15 PASS, then test_text SIGILL, exit 132.
+The worktree needs `.work/front-text` linked from main, or text_oracle stops the suite at a missing pack tokenizer.
+Preflight: `PASS preflight 2382b469c3dd` (`.work/rdna4-epi/preflight-post.log`).
