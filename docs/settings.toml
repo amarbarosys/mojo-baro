@@ -196,6 +196,21 @@ summary = "baro-serve: min-p for requests that leave it out (llama-server's defa
 help = """baro-serve: min-p for requests that leave it out (llama-server's default: 40 / 0.95 / 0.05). Unset: untruncated."""
 
 [[setting]]
+key = "BARO_EMU_GFX12_ROWS"
+group = "engine"
+label = "BARO_EMU_GFX12_ROWS"
+type = "bool"
+kind = "build"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["kernels/arch.mojo"]
+summary = "Test build: on gfx1100, run every WMMA epilogue with gfx12 (RDNA4) accumulator row order, C/D permuted around each WMMA (-D BARO_EMU_GFX12_ROWS=true). Results must equal the default build; not for serving."
+help = """Test build: on gfx1100, run every WMMA epilogue with gfx12 (RDNA4) accumulator row order, C/D permuted around each WMMA (-D BARO_EMU_GFX12_ROWS=true). Results must equal the default build; not for serving."""
+
+[[setting]]
 key = "BARO_CPU"
 group = "engine"
 label = "BARO_CPU"

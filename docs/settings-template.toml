@@ -14,6 +14,14 @@
 
 # ---------------------------------------------------------------- build flags
 
+[settings.BARO_EMU_GFX12_ROWS]
+kind = "build"
+type = "bool"
+default = "0"
+doc = "Test build: on gfx1100, run every WMMA epilogue with gfx12 (RDNA4) accumulator row order, C/D permuted around each WMMA (-D BARO_EMU_GFX12_ROWS=true). Results must equal the default build; not for serving."
+models = ["all"]
+group = "build"
+
 [settings.BARO_CPU]
 kind = "build"
 type = "bool"
