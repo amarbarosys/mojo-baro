@@ -1,8 +1,9 @@
 # settings-check: gate and README generator for docs/settings.toml, the single source of every setting.
-# TOML via DataBooth/mojo-toml, vendored at repo root as toml/ (build with -I .).
+# TOML via DataBooth/mojo-toml, vendored at repo root as toml/.
+# build: mojo build tools/settings-check.mojo -I . -o .work/settings-check (tools/ci-checks.sh does this)
 #
-# usage: settings-check [--toml FILE]        check; exit 0 = PASS, 1 = FAIL (also checks the README table)
-#        settings-check --readme             rewrite the README "Configuration" table between its markers
+# usage: .work/settings-check [--toml FILE]        check; exit 0 = PASS, 1 = FAIL (also checks the README table)
+#        .work/settings-check --readme             rewrite the README "Configuration" table between its markers
 # Checks: every BARO_* the code reads (getenv and get_defined_* in .mojo under serve/ kernels/ tools/, env::var in
 # serve/src/*.rs, $BARO_* in tools/baro; kind external = read by MAX, not by us) has a [[setting]]; every env [[setting]] is still read; request fields
 # (SamplerFields in serve/src/main.rs, plus max_tokens) match the sampling.* request keys; schema, ranges, sources,
@@ -263,7 +264,7 @@ def run_main() raises:
             else:
                 check_value(item.value, by_key[item.key], "preset '" + pn + "' " + item.key, errs)
     if fresh != readme:
-        errs.append("README.md settings table is stale: run tools/settings-check --readme")
+        errs.append("README.md settings table is stale: run .work/settings-check --readme")
 
     if len(errs) > 0:
         print("FAIL settings-check: " + String(len(errs)) + " problem(s), " + String(len(by_key)) + " settings, " + String(len(code)) + " read by the code")
