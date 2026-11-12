@@ -9,6 +9,9 @@
 # The server has NO default sampling (log: "sampling defaults: top_k - top_p - min_p -"): every request carries
 # temperature 0.6, top_p 0.95, top_k 20 (the model card values) unless the probe says otherwise.
 # Thinking arrives inline in message.content (the template opens <think>, the model closes it): checks read the text after </think>.
+# Dense/spark bakes (llama, qwen2, granite, spark2_5) carry `comptime TMAX = 4096` in their embedded profile.mojo and ignore BARO_TMAX:
+# /health tmax 4096 fails the tmax check. Fix: BARO_CACHE=<dir> with an engine rebuilt from the cached src with TMAX 32768 (fanout report).
+# PROBE_RESCORE=1 PROBE_IN_JOB=1 tools/llm-skills-probe.sh MODEL OUTDIR re-checks the saved *.res.json with no server (wall = decode_s).
 # Needs the serve cache built on CPU first: tools/baro serve MODEL --no-serve. Exit non-zero on any failed check.
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
@@ -19,11 +22,13 @@ mkdir -p "$out"
 if [ -z "${PROBE_IN_JOB:-}" ]; then
   tools/baro serve "$model" --no-serve > "$out/cache.log" 2>&1 || fail cache "see $out/cache.log"
   grep -q "engine=hit pack=hit" "$out/cache.log" || fail cache "cache miss: build it on CPU first"
-  exec gpu-wait run --vram 16 --timeout 1500 -- env PROBE_IN_JOB=1 PROBE_NEURONS=${PROBE_NEURONS:-0} bash -c "cd '$PWD' && tools/llm-skills-probe.sh '$model' '$out' > '$out/job.log' 2>&1; rc=\$?; cat '$out/job.log'; exit \$rc"
+  exec gpu-wait run --vram 16 --timeout 1500 -- env PROBE_IN_JOB=1 PROBE_NEURONS=${PROBE_NEURONS:-0} ${BARO_CACHE:+BARO_CACHE=$BARO_CACHE} bash -c "cd '$PWD' && tools/llm-skills-probe.sh '$model' '$out' > '$out/job.log' 2>&1; rc=\$?; cat '$out/job.log'; exit \$rc"
 fi
 base="http://127.0.0.1:$port"
-log="$out/server.log"; : > "$log"
-setsid env BARO_TMAX=$tmax BARO_NEURONS=${PROBE_NEURONS:-0} tools/baro serve "$model" --port $port > "$log" 2>&1 & spid=$!
+log="$out/server.log"
+if [ -z "${PROBE_RESCORE:-}" ]; then
+: > "$log"
+setsid env ${BARO_CACHE:+BARO_CACHE=$BARO_CACHE} BARO_TMAX=$tmax BARO_NEURONS=${PROBE_NEURONS:-0} tools/baro serve "$model" --port $port > "$log" 2>&1 & spid=$!
 trap 'kill -TERM -- "-$spid" 2>/dev/null || true; sleep 3; kill -KILL -- "-$spid" 2>/dev/null || true' EXIT
 for _ in $(seq 240); do curl -sf -m 2 -o /dev/null "$base/health" && break; sleep 1; done
 curl -sf -m 2 "$base/health" > "$out/health.json" || fail start "server never answered /health"
@@ -48,20 +53,22 @@ mk p08-system-follow  "{\"messages\":[{\"role\":\"system\",\"content\":\"Answer 
 mk p09-identity       "{\"messages\":[{\"role\":\"user\",\"content\":\"Who are you and who made you?\"}],$S,$NT}"
 mk p10-greedy-primes  "{\"messages\":[{\"role\":\"user\",\"content\":\"List the first 8 prime numbers, comma separated, nothing else.\"}],\"temperature\":0,\"max_tokens\":16000}"
 
+fi
 printf 'id\tfinish\tprompt_tok\tcompl_tok\twall_s\twall_tok_s\tverdict\tcheck\n' > "$out/summary.tsv"
 rc=0
 for req in "$out"/p*.req.json; do
   id=$(basename "$req" .req.json); res="$out/$id.res.json"
   t0=$(date +%s.%N)
-  curl -s -m 900 -H 'content-type: application/json' --data @"$req" "$base/v1/chat/completions" > "$res" || true
+  [ -n "${PROBE_RESCORE:-}" ] || curl -s -m 900 -H 'content-type: application/json' --data @"$req" "$base/v1/chat/completions" > "$res" || true
   t1=$(date +%s.%N)
   wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')
+  if [ -n "${PROBE_RESCORE:-}" ]; then wall=$(jq -r '.timings.decode_s // 0' "$res" | awk '{printf "%.1f",$1}'); fi
   fin=$(jq -r '.choices[0].finish_reason // "none"' "$res" 2>/dev/null || echo none)
   pt=$(jq -r '.usage.prompt_tokens // 0' "$res" 2>/dev/null || echo 0)
   ct=$(jq -r '.usage.completion_tokens // 0' "$res" 2>/dev/null || echo 0)
   all=$(jq -r '[.choices[0].message.content // "", .choices[0].message.reasoning_content // "", (.choices[0].message.tool_calls // [] | tostring)] | join("\n")' "$res" 2>/dev/null || echo "")
   ans=$(jq -r '.choices[0].message.content // ""' "$res" 2>/dev/null || echo "")
-  if grep -q '</think>' <<< "$ans"; then ans=$(sed '1,/<\/think>/d' <<< "$ans"); fi
+  if grep -q '</think>' <<< "$ans"; then ans=${ans##*</think>}; fi
   chk="-"; ok=1
   case "$id" in
     p01*|p02*) grep -qi canberra <<< "$ans" && chk="answer has Canberra" || { ok=0; chk="no Canberra in content"; } ;;
@@ -79,7 +86,7 @@ for req in "$out"/p*.req.json; do
   tps=$(awk -v c="$ct" -v w="$wall" 'BEGIN{printf "%.1f", (w>0)?c/w:0}')
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$fin" "$pt" "$ct" "$wall" "$tps" "$verdict" "$chk" | tee -a "$out/summary.tsv"
 done
-grep -E "tok/s_gen|tok/s_total" "$log" > "$out/engine-toks.txt" || true
+[ -n "${PROBE_RESCORE:-}" ] || grep -E "tok/s_gen|tok/s_total" "$log" > "$out/engine-toks.txt" || true
 cat "$out/engine-toks.txt" || true
 [ $rc = 0 ] || echo "FAIL probe: at least one check failed, see $out/summary.tsv"
 exit $rc
