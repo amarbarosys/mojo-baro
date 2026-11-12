@@ -6,6 +6,7 @@
 
 No drawing here (face/widgets.mojo draws). Values are Strings in the TOML's own spelling: "16384", "0.7", "true", "f32".
 """
+from std.os.path import exists
 from toml import parse, TomlValue
 
 def tab_name(i: Int) -> String:
@@ -99,6 +100,11 @@ struct Settings(Movable):
         except e:
             raise Error("FAIL settings: cannot read " + path + ": " + String(e))
         return Self.from_text(text)
+
+    @staticmethod
+    def load_default() raises -> Self:
+        """docs/settings.toml (F3's file) when it exists, else the contract fixture. A file that exists but is broken raises."""
+        return Self.load("docs/settings.toml" if exists("docs/settings.toml") else "face/testdata/settings-sample.toml")
 
     @staticmethod
     def from_text(text: String) raises -> Self:

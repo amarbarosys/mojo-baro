@@ -24,8 +24,11 @@ from chat import Chat
 from json import parse
 from net import http_get
 from dash import Dash, dash_pane
+from settings import Settings
+from widgets import settings_bar, settings_pane
 
 comptime SPLIT = Float32(840)  # the chat pane ends here; the engine panel starts 20 px later
+comptime PANE_Y = Float32(52)  # the panes start under the tab row (F4)
 comptime BG = UInt32(0xFF1A140E)  # opaque ABGR: the amarbaro backdrop under the translucent panels
 
 
@@ -52,11 +55,15 @@ def health_line(host: String, port: Int) -> String:
         return "front: bad reply (" + String(e) + ")"
 
 
-def draw(mut ui: Ui, inp: Input, status: String, frame: Int, mut chat: Chat, mut dash: Dash, host: String, port: Int):
+def draw(mut ui: Ui, inp: Input, status: String, frame: Int, mut chat: Chat, mut dash: Dash, host: String, port: Int, mut st: Settings):
     ui.begin(inp)
     var t = ui.theme.copy()
-    chat.draw(ui, inp, 20, 16, SPLIT, Float32(UH - 56))  # F1
-    dash_pane(ui, dash, host, port, SPLIT + 20, 16, Float32(UW - 20), Float32(UH - 56))
+    if st.tab == 0:
+        chat.draw(ui, inp, 20, PANE_Y, SPLIT, Float32(UH - 56))  # F1
+        dash_pane(ui, dash, host, port, SPLIT + 20, PANE_Y, Float32(UW - 20), Float32(UH - 56))
+    else:
+        settings_pane(ui, st, 20, PANE_Y, Float32(UW - 20), Float32(UH - 56))  # F4
+    settings_bar(ui, st, 20, 12)  # tabs across the top
     _ = ui.text(24, Float32(UH - 40), status, 1, t.text)
     _ = ui.text(Float32(UW - 200), Float32(UH - 40), "frame " + String(frame), 1, t.muted)
     ui.finish()
@@ -118,10 +125,11 @@ def main() raises:
     var keys = SIMD[DType.uint64, 2](0)
     var chat = Chat(host, port)  # dropped at exit: an answer still streaming is cancelled at the front
     var dash = Dash()
+    var st = Settings.load_default()
     if shots:
         var status = health_line(host, port)
         for f in range(1, 4):
-            draw(ui, Input(0, 0, 0, 0, 0, 0, 0, 0, keys, False), status, f, chat, dash, host, port)
+            draw(ui, Input(0, 0, 0, 0, 0, 0, 0, 0, keys, False), status, f, chat, dash, host, port, st)
             layer.render(ui)
             if ui.d.dropped:
                 raise Error("FAIL face: " + String(ui.d.dropped) + " draw commands dropped")
@@ -146,7 +154,7 @@ def main() raises:
         frame += 1
         if stats and frame % 120 == 0:  # measured frame rate, read back by face/window-cost.sh
             print("fps", Float64(frame) * 1e9 / Float64(Int(perf_counter_ns()) - t0), "frames", frame, flush=True)
-        draw(ui, inp, status, frame, chat, dash, host, port)
+        draw(ui, inp, status, frame, chat, dash, host, port, st)
         if ui.field_focused != typing:  # SDL text events only while a field has focus
             typing = ui.field_focused
             win.text_input(typing)
