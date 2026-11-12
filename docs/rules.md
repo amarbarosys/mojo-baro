@@ -118,3 +118,4 @@
 - `lane-merge ... | tail -2 && git merge` merged a NOT READY lane (tail ate the exit code; aborted) -> capture the lane-merge exit code before merging, never through a pipe.
 - A row helper written as `acc_row(i, half)` and added to the site's base changed the add order and moved gfx11 epilogue bytes (13 of 32 code objects) -> a helper that must not move ISA takes the whole expression's base as an argument and keeps the original association; byte-compare the code objects before any GPU run.
 - A gate was planned on tests whose fixtures were not on the box (no q8 pack, kq pack at another path) and found out inside the GPU job -> before the first queue, run every gate binary's input paths through `ls`; a missing fixture is a SKIP line, never a pass and never found on the GPU.
+- 2026-11-12 attn prefill: per-lane f32 sum over accumulator rows depends on the row layout -> any reduction over acc elements goes through gfx11_rows() so gfx12 rows stay bit-equal to gfx11.
