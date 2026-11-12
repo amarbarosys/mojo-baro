@@ -16,8 +16,12 @@ def wmma(a: F16x, b: F16x, c: Acc) -> Acc:
 
 @always_inline
 def load_frag(p: UnsafePointer[Float16, MutAnyOrigin], lane: Int, k: Int, ld: Int) -> F16x:
-    var k0 = k + (8 * (lane // 16) if R4 else 0)
-    return p.load[width=KF]((lane % 16) * ld + k0)
+    var base = (lane % 16) * ld + k
+    comptime if R4:
+        var h = 4 * (lane // 16)
+        return rebind[F16x](p.load[width=4](base + h).join(p.load[width=4](base + 8 + h)))
+    else:
+        return rebind[F16x](p.load[width=16](base))
 
 
 @always_inline
