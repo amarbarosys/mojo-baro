@@ -173,3 +173,15 @@ def delete_user_preset(path: String, name: String) raises -> Bool:
         return False
     write_presets(path, out)
     return True
+
+
+comptime DEFAULT_PRESET = "Balanced"  # owner decision 2026-11-12: spec k=2, KV f32 if it fits else int8, 32K, temp 0.7, top_p 0.9
+
+
+def startup_staged(ps: List[Preset], mut staged: Dict[String, String]) raises -> Bool:
+    """Stage the default preset at face start; False when the preset list has no Balanced (F3 not merged yet)."""
+    for p in ps:
+        if p.name == DEFAULT_PRESET:
+            _ = apply_preset(p, staged)
+            return True
+    return False

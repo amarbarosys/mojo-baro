@@ -3,7 +3,7 @@
 usage: mojo build -I . -I face face/presets_test.mojo"""
 from std.collections import Dict
 from std.pathlib import Path
-from presets import Preset, load_presets, presets_from_text, apply_preset, save_user_preset, delete_user_preset, to_text
+from presets import startup_staged, Preset, load_presets, presets_from_text, apply_preset, save_user_preset, delete_user_preset, to_text
 from apply import restart_keys, plan, verdict_of, restart_cmd, fit_cmd
 
 
@@ -20,6 +20,13 @@ def main() raises:
     check(ps[1].vals["BARO_MEGA"] == "true" and ps[1].vals["BARO_TMAX"] == "65536", "value text")
     var rk = restart_keys(fx)
     check(len(rk) == 2 and rk[0] == "BARO_TMAX" and rk[1] == "BARO_MEGA", "restart keys")
+    var st0 = Dict[String, String]()
+    check(not startup_staged(ps, st0) and len(st0) == 0, "no Balanced in the fixture: nothing staged")
+    var bal = Preset("Balanced", "speed", "")
+    bal.put("BARO_TMAX", "32768")
+    var withbal = List[Preset]()
+    withbal.append(bal^)
+    check(startup_staged(withbal, st0) and st0["BARO_TMAX"] == "32768", "Balanced staged at start")
     # apply to staged
     var staged = Dict[String, String]()
     staged["BARO_TMAX"] = "16384"
