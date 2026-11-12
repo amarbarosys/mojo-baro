@@ -106,3 +106,4 @@
 - Three sources (two web models + Modular stdlib) agreed on a gfx12 WMMA f16 layout the AMD ISA guide and AMD calculator both contradict -> lane layouts come from the vendor ISA table or the AMD matrix calculator only; web-model and library claims are leads, never sources.
 - Claimed an upstream stdlib WMMA bug from a lane-order mismatch; A and B shared the same k permutation, so the product was right -> before calling a layout mismatch a bug, check whether the operation is invariant to it (a sum over k is invariant to any permutation applied to both operands).
 - 04b54c6 message says the contiguous gfx12 f16 split is wrong: void, it is equivalent when A and B both use it (Brain 2026-11-12-rdna4-wmma-layout).
+- Added a test file without regenerating docs/KERNELS.md; ci-checks went red and blocked a lane (F0) -> any new file under kernels/ or tools/ runs tools/ci-checks.sh before its commit.
