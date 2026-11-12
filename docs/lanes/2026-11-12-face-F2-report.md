@@ -36,7 +36,7 @@ Item states no floor. Full suite (`run-tests.sh`) not run (GPU stop), so no befo
 ## Remaining steps (cold session)
 1. `git rebase main` once F1 has merged; resolve `face/app.mojo` (`draw` signature and the two call sites: keep F1's chat args and `dash, host, port`).
 2. CPU: `JOBS=2 bench/preflight.sh` in the lane again after the rebase (passed once at daa6398862ea before it).
-3. GPU (needs Boss's go): `gpu-wait run --timeout 1500 --vram 22 -- env STATE_ENGINE=$PWD/.work/preflight/engine-dense bash -c 'cd $PWD && ./run-tests.sh > .work/F2-gate.txt 2>&1'`; record PASS count against the pre-change count; worktree needs `.work/ailab` and `.work/front-text` symlinked to main's (F0 report).
+3. GPU (needs Boss's go): `gpu-wait run --timeout 1500 --vram 22 -- env STATE_ENGINE=$PWD/.work/preflight/engine-dense bash -c 'cd $PWD && ./run-tests.sh > F2-gate.txt 2>&1 (under .work)'`; record PASS count against the pre-change count; worktree needs `.work/ailab` and `.work/front-text` symlinked to main's (F0 report).
 4. Re-run `face/dash_gate.sh` after the rebase (engine at `.work/engine-9b`: `./.venv/bin/mojo build serve/engine.mojo -I . -I kernels -o .work/engine-9b`, symlink `.work/engine-pack-q4` to main's).
 5. Decide caveat 1 (last-run endpoint), then wire `on_done` from F1's stream.
 6. Mario looks at the real window (`tools/baro gui`), then `lane-status .` and `lane-merge lane-F2 --report` (merge order: F1 then F2).
