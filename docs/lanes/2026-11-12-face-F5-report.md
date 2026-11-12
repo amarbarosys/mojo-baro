@@ -1,6 +1,6 @@
-# Lane F5 report: presets + apply plan (PARTIAL, blocked on F4)
+# Lane F5 report: presets + apply plan (PARTIAL)
 
-Status: the CPU-testable core is built. UI, Model tab, mount and gates are NOT BUILT: F4's mount and F3's `docs/settings.toml` do not exist (lane-F3, lane-F4 had 0 commits at start). Boss agreed (2026-11-12) to standalone modules against the plan contract.
+Status: CPU-testable core is built. Follow-up on 2026-11-13 confirmed F3's settings file and F4's widgets are now present. Presets UI, Apply execution, Model picker, and extended frames remain unbuilt.
 
 ## Built (commits on lane-F5)
 - c941cc5 `face/presets.mojo`, `face/apply.mojo`, `face/presets_test.mojo`, `face/testdata/settings-sample.toml`
@@ -30,3 +30,14 @@ Status: the CPU-testable core is built. UI, Model tab, mount and gates are NOT B
 - `pack-fit` has no `--used-gb` flag in its usage line (the skill table lists one); only `--tmax` is passed.
 - QUESTION for the imkit owner: tabs, slider, dropdown, text field widgets are not in imkit; F4 builds them in `face/`, F5 UI will reuse them.
 - Skills: mojo-baro read; mojo-dev and lanes not loaded.
+
+## Follow-up execution (2026-11-13)
+
+- Step 1 PASS: all eight required names exist in `docs/settings.toml`: Fast, Balanced, Quality, Chat, Code, Reasoning, Low VRAM, Long context.
+- `tools/ci-checks.sh`: PASS, exit 0, `.work/F5-codex-ci.log`.
+- `bench/preflight.sh`: PASS, exit 0, `PASS preflight 03243106f1de`, `.work/F5-codex-preflight.log`.
+- Existing `.work/presets_test` binary: PASS, exit 0, `.work/F5-codex-presets-test.log`; output includes restart/live plan and FITS verdict. No rebuild was needed because `face/presets.mojo` and its test source were unchanged.
+- Skills read: `mojo-baro`, `mojo-dev`, `lanes` from `~/Brain/Skills/own/`.
+- Steps 2 to 5 and 7 NOT RUN. `face/widgets.mojo` still renders a placeholder for Presets; no preset selection, save/delete actions, confirmation, or disabled state. `face/app.mojo` has no restart process owner or polling state. Model controls are generic settings fields; there is no GGUF picker or pack lookup. `face/settings_gate.sh` does not produce the requested Presets/Model frames or OCR the Apply plan. The report's step 6 remains the boss's work as assigned.
+- No engine started, GPU used, window opened, or image produced. The two full CPU checks passed before this report edit; no feature UI behavior is verified.
+- Skills required by this lane are now read. The imkit widget question remains: tabs, sliders, fields, and buttons are built locally in `face/widgets.mojo` because imkit exposes primitives only.
