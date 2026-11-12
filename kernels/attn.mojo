@@ -7,7 +7,7 @@ from std.sys import get_defined_string
 from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
-from arch import mma, acc_row
+from arch import mma, acc_row, gfx11_rows
 from dattn import dkv_sc, dkv_sc_off, dkv_dq, dkv_q
 from model import HD, NQH, NKVH, NROT, YARN_LOW, YARN_HIGH, FREQ_BASE, FREQ_SCALE, MSCALE, IS_MOE
 from std.utils import StaticTuple
@@ -753,7 +753,7 @@ def amar_attn_prefill_wmma[
             comptime for i in range(8):
                 if valid and acc_row(t0, i, half) <= lim:
                     pv[i] = exp(sc[i] - m_new)
-            var ps = pv.reduce_add()
+            var ps = gfx11_rows(pv).reduce_add()
             ps += warp.shuffle_xor(ps, UInt32(16))
             l_run = l_run * alpha + ps
             m_run = m_new

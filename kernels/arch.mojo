@@ -50,6 +50,14 @@ def _relayout[T: DType, //, TO12: Bool](x: SIMD[T, 8]) -> SIMD[T, 8]:
 
 
 @always_inline
+def gfx11_rows[T: DType, //](x: SIMD[T, 8]) -> SIMD[T, 8]:
+    comptime if GFX12_ROWS:
+        return _relayout[False](x)
+    else:
+        return x
+
+
+@always_inline
 def mma[T: DType, //](mut d: SIMD[T, 8], a: SIMD, b: SIMD, c: SIMD[T, 8]):
     comptime if is_amd_gpu():
         comptime if EMU_GFX12_ROWS:
