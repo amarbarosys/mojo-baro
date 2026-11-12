@@ -11,7 +11,7 @@ rules #1 to #8 (gpu-wait carries nothing) and model-bringup rules #17 to #20 (se
 sources are in the gguf), `gguf-meta.json`, `docs/` (base model card and GGUF repo card, fetched with `hf download --include README.md`),
 `runs/` (30 small files, 0.2 MB). Builder: `tools/llm-skills-index.mojo` (Mojo; writes index.md, pipes SQL to the sqlite3 CLI).
 Probe driver: `tools/llm-skills-probe.sh` (one gpu-wait job, self-re-exec like `face/apply_gate.sh`).
-`llms.db` verified by query: 1 model row, 40 file rows (kinds baro, card, chat_template, doc, gguf_meta, run, skill, system_prompt).
+`llms.db` verified by query: 1 model row, 38 file rows (kinds baro, card, chat_template, doc, gguf_meta, run, skill, system_prompt).
 Two Brain files were not asked for: `card.kv` (the builder's input row; Mojo has no cheap JSON parse) and `extract.sh`.
 
 ## Probe results (bake eeb082e, `tools/baro serve`, BARO_NEURONS=0, BARO_TMAX=32768, about 3 GPU minutes per run, 2 clean-ish runs)
