@@ -2,6 +2,8 @@
 It asks the front's /health once a second and shows the answer in the status line. Nothing else yet.
 
   app [--front HOST:PORT]               window (default front 127.0.0.1:8080); close it or press Escape to exit
+      [--fps N] [--frames M] [--stats]  cap the loop at N frames a second (0: only the window's vsync); stop after M frames
+                                        (SDL_VIDEODRIVER=offscreen runs it with no window on the desktop; face/window-cost.sh does)
   app --shots DIR [--front HOST:PORT]   headless: 3 frames to DIR/face-<n>.ppm (no window, no display), then exit
 
 build: mojo build --target-accelerator amdgpu:gfx1100 -I . -I face face/app.mojo -o .work/face   (tools/baro gui does it)
@@ -10,7 +12,7 @@ System libraries, checked at start with a named error: libSDL3.so.0 (window mode
 from std.ffi import OwnedDLHandle
 from std.os import getenv
 from std.sys import argv
-from std.time import perf_counter_ns
+from std.time import perf_counter_ns, sleep
 from max.gpu.host import DeviceContext
 from imkit.draw import UH, UW
 from imkit.font import Font
@@ -81,6 +83,9 @@ def main() raises:
     var host = String("127.0.0.1")
     var port = 8080
     var shots = String("")
+    var fps = 0
+    var max_frames = 0
+    var stats = False
     var a = argv()
     var i = 1
     while i < len(a):
@@ -91,11 +96,20 @@ def main() raises:
             if len(hp) > 1:
                 port = Int(hp[1])
             i += 2
+        elif k == "--fps" and i + 1 < len(a):
+            fps = Int(String(a[i + 1]))
+            i += 2
+        elif k == "--frames" and i + 1 < len(a):
+            max_frames = Int(String(a[i + 1]))
+            i += 2
+        elif k == "--stats":
+            stats = True
+            i += 1
         elif k == "--shots" and i + 1 < len(a):
             shots = String(a[i + 1])
             i += 2
         else:
-            raise Error("FAIL usage: app [--front HOST:PORT] [--shots DIR]")
+            raise Error("FAIL usage: app [--front HOST:PORT] [--shots DIR] [--fps N] [--frames M] [--stats]")
     need_lib("libfreetype.so.6", "freetype2")
     if not shots:
         need_lib("libSDL3.so.0", "sdl3")
@@ -116,17 +130,32 @@ def main() raises:
         return
     var win = Window("baro", UW, UH, UW, UH)
     var status = health_line(host, port)
-    var last = perf_counter_ns()
+    var last = Int(perf_counter_ns())
     var frame = 0
+    var period = 1_000_000_000 // fps if fps > 0 else 0
+    var next = Int(perf_counter_ns())
+    var t0 = next
     while True:
         var inp = win.poll()
         if inp.quit or (inp.keys[0] >> 41) & 1 == 1:  # scancode 41: Escape
             break
-        if perf_counter_ns() - last > 1_000_000_000:
+        if Int(perf_counter_ns()) - last > 1_000_000_000:
             status = health_line(host, port)
-            last = perf_counter_ns()
+            last = Int(perf_counter_ns())
         frame += 1
+        if stats and frame % 120 == 0:  # measured frame rate, read back by face/window-cost.sh
+            print("fps", Float64(frame) * 1e9 / Float64(Int(perf_counter_ns()) - t0), "frames", frame, flush=True)
         draw(ui, inp, status, frame)
         layer.render(ui)
         win.present(Int(bg.unsafe_ptr()), Int(layer.pixels.unsafe_ptr()))
+        if max_frames > 0 and frame >= max_frames:
+            break
+        if period > 0:
+            next += period
+            var now = Int(perf_counter_ns())
+            if next > now:
+                sleep(Float64(next - now) / 1e9)
+            else:
+                next = now  # behind: do not burst to catch up
     win.close()
+    print("frames", frame)
