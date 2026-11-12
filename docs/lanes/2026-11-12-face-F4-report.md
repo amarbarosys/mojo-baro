@@ -26,3 +26,6 @@ GPU: one shared job per frame run (`gpu-wait run --shared --vram 1`), card idle 
 3. Owner decisions (Balanced default, Reasoning preset, folded thinking block) belong to F3/F5 and chat; nothing for F4.
 4. After F3 merges: nothing to change, `load_default()` picks `docs/settings.toml`. Re-run `face/settings_gate.sh` then; the gate pins the fixture, so it still passes. Text fields use the imkit field (ASCII only, 360 px).
 5. Tab keyboard navigation and ctrl-click are not built.
+
+## Suite (boss, 2026-11-13, after rebase on F3)
+Loader fix: absent default = unset (49 of 182 real entries). settings_gate PASS. `./run-tests.sh` under gpu-wait: rc=0, FAIL 0 (tail `docs/receipts/face-F4/run-tests.txt`).
