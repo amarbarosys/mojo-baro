@@ -101,3 +101,5 @@
 - Two fixes that were each right broke the router together: A-M16 opened the port before the pack loads, and the router's health probe was an open TCP port, so a loading or dead node stayed in rotation; `/health` also said HTTP 200 with `engine_dead` in the body -> a liveness answer is a status code, never a body word under a 200; when a fix changes WHEN a port, file or line appears, grep every reader of that signal (`TcpStream::connect`, `curl -sf`, log greps) in the same commit.
 - Cherry-picked a lane port to main before its own checker ran; the checker then failed -> run the lane's check in its worktree first, merge only on PASS, and undo with `git revert`, never `reset --hard` (main carries other sessions' uncommitted work).
 - `realpath` on a venv's `bin/python` resolved to the base interpreter and the oracle lost numpy -> pass venv interpreters by their venv path, realpath only the directory.
+
+- WMMA check with exact equality on integer inputs failed 212/256 on a correct gfx1100 kernel (errors ~1e-6) -> WMMA numeric checks use the 2^-19 sum|ab| floor, never ==, and ship a layout mutant that must fail.
