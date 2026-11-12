@@ -467,8 +467,9 @@ kernels should build, but whether the tuning holds is unmeasured.
 **RDNA4 (gfx1200, gfx1201: RX 9060 XT, 9070, 9070 XT, Radeon AI PRO R9700): builds, never run on a card.** The
 engine and every AMD intrinsic it uses compile for both targets (`tools/rdna4-probe/rdna4-probe.sh`, receipt in
 `docs/rdna4/`), and `bench/preflight.sh` keeps it that way. RDNA4 halved the WMMA input fragments and moved the
-accumulator rows; the fragments are handled, the accumulator rows of the prefill kernels are not ported yet, so
-prefill output on RDNA4 is expected to be wrong until that lands. The megakernel turns itself off on cards with
+accumulator rows; both are handled. The new row order is checked on a gfx1100 card by an emulation build
+(`-D BARO_EMU_GFX12_ROWS=true`) that matches the default build bit for bit, including 20/20 prompts on the real
+engine; numbers on a real RDNA4 card are still unverified. The megakernel turns itself off on cards with
 fewer compute units than its 96-block grid. If you own one of these cards, `bench/report.sh --rdna4` (no weights
 needed) writes one local text file: card, intrinsic table, a WMMA numeric check, kernel log. Paste it into a
 "hardware report" issue; a failing report is the most useful one.
