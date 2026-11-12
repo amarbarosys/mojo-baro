@@ -16,3 +16,6 @@ Built: `docs/settings.toml` (182 settings: 172 read by code, 9 request fields, 8
 - Not done, out of the item's file list: `tools/profile.mojo` and `tools/profile.py` still read `docs/settings-template.toml`, so the template and `tools/settings-check.py` stay; the new check cross-checks the key sets. Follow-up: point profile at settings.toml, delete both.
 - `cpu/engine_cpu.mojo` reads `BARO_THREADS`; neither check scans `cpu/`. Scope gap, left as is.
 - Thinking fold toggle is front state (F4), not a setting.
+
+## Suite (boss, 2026-11-13)
+`./run-tests.sh` under gpu-wait: rc=0, FAIL 0, all tests with pack `.work/engine-pack-q4` (tail in `docs/receipts/face-F3/run-tests.txt`).
