@@ -108,3 +108,6 @@
 - 04b54c6 message says the contiguous gfx12 f16 split is wrong: void, it is equivalent when A and B both use it (Brain 2026-11-12-rdna4-wmma-layout).
 - Added a test file without regenerating docs/KERNELS.md; ci-checks went red and blocked a lane (F0) -> any new file under kernels/ or tools/ runs tools/ci-checks.sh before its commit.
 - A fresh lane worktree failed 4 cargo tests (no `.work/ailab/pack-kq`, untracked in the main checkout) -> symlink `.work/ailab` from the main checkout before the first preflight.
+- F4's loader required `default` and refused F3's real `docs/settings.toml` (49 of 182 entries leave it unset); the 5-entry fixture hid it -> a consumer built against a fixture loads the producer's real file in its unit test before merge.
+- Copying main's `.work/test-pass` markers into a lane worktree gave 0 CACHED hits (keys differ per tree) -> do not promise cached suite times for a worktree; quote the measured run (F4: 5.5 min).
+- A lane worktree without the pack links skips the state layer and run-tests exits 3 (INCOMPLETE) -> link `.work/engine-pack-q4`, `.work/engine`, `serve/target/release/baro-serve` before the suite.
