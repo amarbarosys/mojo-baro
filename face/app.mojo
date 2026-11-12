@@ -2,7 +2,7 @@
 It asks the front's /health once a second and shows the answer in the status line. Nothing else yet.
 
   app [--front HOST:PORT]               window (default front 127.0.0.1:8080); close it or press Escape to exit
-      [--fps N] [--frames M] [--stats]  cap the loop at N frames a second (0: only the window's vsync); stop after M frames
+      [--fps N] [--frames M] [--stats]  cap the loop at N frames a second (default 30; 0: only the window's vsync); stop after M frames
                                         (SDL_VIDEODRIVER=offscreen runs it with no window on the desktop; face/window-cost.sh does)
   app --shots DIR [--front HOST:PORT]   headless: 3 frames to DIR/face-<n>.ppm (no window, no display), then exit
 
@@ -83,7 +83,7 @@ def main() raises:
     var host = String("127.0.0.1")
     var port = 8080
     var shots = String("")
-    var fps = 0
+    var fps = 30  # chosen by number, face/window-cost.sh: 60 fps cost 6 to 7 of 20 prompts about 13%, 30 and 15 cost 1
     var max_frames = 0
     var stats = False
     var a = argv()
