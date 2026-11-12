@@ -12,9 +12,13 @@ out=${1:-.work/settings-gate}; mkdir -p "$out" .work
 fail() { echo "FAIL $1: $2"; exit 1; }
 mojo=./.venv/bin/mojo
 cap() { systemd-run --user --scope -q -p MemoryMax=8G "$@"; }
-cap $mojo build -I . -I face face/settings_test.mojo -o .work/settings_test > "$out/test.build.log" 2>&1 || fail build "settings_test, see $out/test.build.log"
+gpu_cap() { local label=$1; shift; cap gpu-wait run --timeout 300 --vram 1 --label "$label" -- "$@"; }
+gpu_cap F5-settings-test "$mojo" build -I . -I face face/settings_test.mojo -o .work/settings_test > "$out/test.build.log" 2>&1 || fail build "settings_test, see $out/test.build.log"
 timeout 30 .work/settings_test > "$out/settings_test.log" 2>&1 || fail settings_test "see $out/settings_test.log"
-cap $mojo build --target-accelerator amdgpu:gfx1100 -I . -I face face/settings_gate.mojo -o .work/settings_gate > "$out/gate.build.log" 2>&1 || fail build "settings_gate, see $out/gate.build.log"
+gpu_cap F5-presets-test "$mojo" build -I . -I face face/presets_test.mojo -o .work/presets_test > "$out/presets.build.log" 2>&1 || fail build "presets_test, see $out/presets.build.log"
+timeout 30 .work/presets_test > "$out/presets_test.log" 2>&1 || fail presets_test "see $out/presets_test.log"
+gpu_cap F5-face-app "$mojo" build --target-accelerator amdgpu:gfx1100 -I . -I face face/app.mojo -o .work/face > "$out/app.build.log" 2>&1 || fail build "face/app, see $out/app.build.log"
+gpu_cap F5-settings-gate "$mojo" build --target-accelerator amdgpu:gfx1100 -I . -I face face/settings_gate.mojo -o .work/settings_gate > "$out/gate.build.log" 2>&1 || fail build "settings_gate, see $out/gate.build.log"
 rm -f "$out"/tab-*.ppm "$out"/tab-*.png "$out"/*.ocr.txt
 cap gpu-wait run --shared --vram 1 --timeout 300 -- env SDL_VIDEODRIVER=offscreen .work/settings_gate "$out" > "$out/render.log" 2>&1 || fail render "see $out/render.log"
 tabs=("Chat" "Sampling" "Engine" "Model" "Front" "Presets")
@@ -34,9 +38,9 @@ need() { grep -qiF "$2" "$out/tab-$1.ocr.txt" || fail ocr "tab-$1: '$2' not read
 absent() { ! grep -qiF "$2" "$out/tab-$1.ocr.txt" || fail ocr "tab-$1: '$2' read but must be hidden"; }
 need 1b "Temperature"; need 1b "How random the next word"; need 1b "0 staged"; absent 1b "Stream tokens"
 need 2a "Context window"; need 2a "KV cache type"; need 2a "staged, restart"; need 2a "Needs an engine restart"; need 2a "Default"; need 2a "16384"; need 2a "Status"
-need 3 "Pack directory"; need 3 "Folder of the baked weights"
+need 3 "GGUF path"; need 3 "Find pack"; need 3 "Model card"; need 3 "tmax 32768"
 need 4 "No settings in this view"
-need 5 "Presets"
+need 5 "Presets"; need 5 "Engine restarts"; need 5 "BARO_TMAX"; need 5 "FITS: gate fixture"
 need 2 "Context window"; absent 2 "KV cache type"
 need 1b "${SETTINGS_GATE_FALSIFY:+NO SUCH LABEL }Temperature"
-echo "PASS settings gate: settings_test + 7 headless frames (6 tabs, Engine advanced with a staged value and its help) read back by OCR ($out)"
+echo "PASS settings gate: settings_test + presets_test + 7 headless frames (including Apply plan OCR) ($out)"
