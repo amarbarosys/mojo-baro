@@ -160,6 +160,16 @@ step "docs/settings-template.toml matches source settings (tools/settings-check.
 if s_out=$(python3 tools/settings-check.py 2>&1); then ok "$s_out"
 else bad "$s_out"; fi
 
+step "docs/settings.toml matches the code, presets valid, README table current (tools/settings-check.mojo)"
+if "$MOJO" build tools/settings-check.mojo -I . -o .work/settings-check > .work/ci-settings-build.log 2>&1; then
+  if s_out=$(.work/settings-check 2>&1); then ok "$s_out"; else bad "$s_out"; fi
+  # falsifiers: a deleted entry and an invented entry must each fail the check
+  awk '/^\[\[setting\]\]/{buf=$0; getline; if($0 ~ /key = "BARO_TMAX"/){skip=1} else {skip=0; print buf}} /^\[\[preset\]\]/{skip=0} !skip{print}' docs/settings.toml > .work/ci-settings-deleted.toml
+  sed 's/^key = "BARO_POOL"/key = "BARO_ZZ_NOT_IN_CODE"/' docs/settings.toml > .work/ci-settings-invented.toml
+  if .work/settings-check --toml .work/ci-settings-deleted.toml 2>&1 | grep -q 'missing from docs/settings.toml: BARO_TMAX'; then ok "falsifier: a deleted entry fails"; else bad "settings-check passed a docs/settings.toml with BARO_TMAX deleted"; fi
+  if .work/settings-check --toml .work/ci-settings-invented.toml 2>&1 | grep -q 'not read by the code: BARO_ZZ_NOT_IN_CODE'; then ok "falsifier: an invented entry fails"; else bad "settings-check passed a docs/settings.toml with an entry the code does not read"; fi
+else bad "tools/settings-check.mojo failed to build, see .work/ci-settings-build.log"; fi
+
 step "referenced protocol and doc files exist"
 if python3 - <<'PY'
 import pathlib, re, sys
