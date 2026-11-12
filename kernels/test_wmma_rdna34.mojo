@@ -2,6 +2,7 @@ from std.sys import llvm_intrinsic
 from std.sys.info import _is_amd_rdna3, _is_amd_rdna4
 from max.gpu import lane_id
 from max.gpu.host import DeviceContext
+from arch import acc_row, mma, EMU_GFX12_ROWS
 
 comptime R4 = _is_amd_rdna4()
 comptime KF = 8 if R4 else 16
@@ -11,7 +12,12 @@ comptime Acc = SIMD[DType.float32, 8]
 
 @always_inline
 def wmma(a: F16x, b: F16x, c: Acc) -> Acc:
-    return llvm_intrinsic["llvm.amdgcn.wmma.f32.16x16x16.f16", Acc](a, b, c)
+    comptime if EMU_GFX12_ROWS:
+        var d = Acc(0)
+        mma(d, a, b, c)
+        return d
+    else:
+        return llvm_intrinsic["llvm.amdgcn.wmma.f32.16x16x16.f16", Acc](a, b, c)
 
 
 @always_inline
@@ -28,8 +34,7 @@ def load_frag(p: UnsafePointer[Float16, MutAnyOrigin], lane: Int, k: Int, ld: In
 def store_acc(p: UnsafePointer[Float32, MutAnyOrigin], acc: Acc, lane: Int, ld: Int):
     var h = lane // 16
     comptime for i in range(8):
-        var row = (i + 8 * h) if R4 else (2 * i + h)
-        p.store(row * ld + lane % 16, acc[i])
+        p.store(acc_row(0, i, h) * ld + lane % 16, acc[i])
 
 
 def wmma_gemm_16x16(
