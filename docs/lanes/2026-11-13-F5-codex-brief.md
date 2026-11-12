@@ -2,7 +2,7 @@
 
 Worktree: `~/Projects/mojo/mojo-baro-lanes/F5`, branch `lane-F5`, rebased on main (F3 + F4 merged). `cd` there first.
 Read: `docs/lanes/2026-11-12-face-settings-plan.md` (F5 section, owner decisions), `docs/lanes/2026-11-12-face-F5-report.md`
-("NOT RUN / remaining" 1 to 5 and 7 are yours; 6 is the boss's), skills `.claude/skills/mojo-baro`, `mojo-dev`, `lanes`.
+("NOT RUN / remaining" 1 to 5 and 7 are yours; 6 is the boss's), skills (read each SKILL.md, list them in the report): `.claude/skills/mojo-baro/SKILL.md`, `.claude/skills/mojo-dev/SKILL.md`, `.claude/skills/lanes/SKILL.md`.
 
 ## Do
 1. Check the preset names in the real `docs/settings.toml` (Balanced/Fast/Quality and the rest) against `face/presets.mojo`.
