@@ -5,7 +5,7 @@ Branch `lane-F0`, worktree `/home/mario/Projects/mojo/mojo-baro-lanes/F0`, rebas
 ## Gate
 - Command: `JOBS=2 bench/preflight.sh` (no step excused) then `gpu-wait run --timeout 1500 --vram 22 -- env STATE_ENGINE=$PWD/.work/preflight/engine-dense bash -c './run-tests.sh > .work/F0-gate.txt 2>&1'` (rule #2).
 - Exit codes: preflight 0 (`PASS preflight 747c9bf5401b`, `.work/F0-preflight3.txt`), run-tests 0 (`PASS run-tests: all tests`), evidence `.work/F0-gate.txt` in the worktree.
-- Test count: after = 123 PASS lines, 0 FAIL, 1 SKIP (`test_kq_prefill_gemm`: no kq pack at `.work/ornith-stint/pack-kq`, environmental). Before: not run separately; F0 edits no `t` entry in run-tests.sh, so the suite is unchanged. The item states no floor.
+- Test count: after = 123 PASS lines, 0 FAIL, 1 SKIP (`test_kq_prefill_gemm`: no kq pack in this worktree (ornith-stint pack-kq absent), environmental). Before: not run separately; F0 edits no `t` entry in run-tests.sh, so the suite is unchanged. The item states no floor.
 - F0's own gate: `face/gate.sh` PASS (net test, 3 headless frames, OCR). Falsifier: `FACE_EXPECT_EXTRA="no such words"` exits non-zero.
 - First attempt hit a pre-existing red (KERNELS.md row), fixed on main by Mario. Second hit worktree env gaps (`.work/ailab`, `.work/front-text` not linked; I symlinked them to main's). A failing `text_oracle` truncated the tracked `exchange/receipts/front/text-oracle.jsonl`; restored with git checkout.
 
