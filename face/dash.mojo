@@ -174,7 +174,6 @@ struct Dash(Movable):
             if n:
                 self.probe(host, port, Int(n), Int(getenv("FACE_DASH_TOKENS", "64")))
                 self.refresh_vram()
-        print("dash vram used=" + String(self.vram_used) + " total=" + String(self.vram_total) + " state=" + self.state + " queue=" + String(self.queue), flush=True)
 
     def refresh_vram(mut self):
         var v = vram_card()
