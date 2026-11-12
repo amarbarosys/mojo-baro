@@ -43,7 +43,7 @@ Skills loaded: mojo-baro (SKILL.md and rules.md read), article-craft (for this r
 
 ## Remaining steps (cold session)
 1. In the worktree, check `.work/F1-preflight.txt`; if it is not a PASS for the current tree, run `JOBS=2 bench/preflight.sh`.
-2. `gpu-wait run --timeout 1500 --vram 22 -- env STATE_ENGINE=$PWD/.work/preflight/engine-dense bash -c './run-tests.sh > .work/F1-gate.txt 2>&1'` (rule #2); record the PASS, FAIL and SKIP counts here.
+2. `gpu-wait run --timeout 1500 --vram 22 -- env STATE_ENGINE=$PWD/.work/preflight/engine-dense bash -c './run-tests.sh > F1-gate.txt 2>&1 (under .work)'` (rule #2); record the PASS, FAIL and SKIP counts here.
 3. In `face/gate.sh`, replace "Chat placeholder" in `need=(...)` with "Type a message below"; run it (GPU `--shared --vram 1`).
 4. Copy check: add a `--window` arm to `face/chat_gate.mojo` (Window under `SDL_VIDEODRIVER=offscreen`), click `chat.copy_at`, read back `SDL_GetClipboardText`.
 5. `lane-status .`, then `lane-merge lane-F1 --report exchange/lane-F1-report.md` (copy this report there), then `git merge --no-ff lane-F1`. F2 rebases on main after.
