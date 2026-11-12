@@ -103,3 +103,4 @@
 - `realpath` on a venv's `bin/python` resolved to the base interpreter and the oracle lost numpy -> pass venv interpreters by their venv path, realpath only the directory.
 
 - WMMA check with exact equality on integer inputs failed 212/256 on a correct gfx1100 kernel (errors ~1e-6) -> WMMA numeric checks use the 2^-19 sum|ab| floor, never ==, and ship a layout mutant that must fail.
+- Three sources (two web models + Modular stdlib) agreed on a gfx12 WMMA f16 layout the AMD ISA guide and AMD calculator both contradict -> lane layouts come from the vendor ISA table or the AMD matrix calculator only; web-model and library claims are leads, never sources.
