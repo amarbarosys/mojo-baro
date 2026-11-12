@@ -4,7 +4,7 @@ usage: mojo build -I . -I face face/presets_test.mojo"""
 from std.collections import Dict
 from std.pathlib import Path
 from presets import startup_staged, Preset, load_presets, presets_from_text, apply_preset, save_user_preset, delete_user_preset, to_text
-from apply import restart_keys, plan, verdict_of, restart_cmd, fit_cmd
+from apply import restart_keys, plan, verdict_of, restart_cmd, fit_cmd, apply_action
 
 
 def check(ok: Bool, what: String) raises:
@@ -81,4 +81,7 @@ def main() raises:
     check(verdict_of("FAIL pack: no pack.bin under x\n").startswith("no verdict"), "verdict fail")
     check(restart_cmd("m.gguf", 8080, staged, rk) == "env BARO_TMAX='65536' BARO_MEGA='true' tools/baro serve 'm.gguf' --port 8080", "restart cmd")
     check(fit_cmd("p", 4, "o") == "pack-fit 'p' --tmax 4 > 'o' 2>&1", "fit cmd")
+    var fake_health = apply_action("true", "printf fake > .work/fake-restart-command", "127.0.0.1", 1, 1, 0)
+    check(Path(".work/fake-restart-command").read_text() == "fake", "fake restart command ran")
+    check(fake_health.startswith("FAIL /health timeout"), "fake restart waits for health without an engine")
     print("PASS presets_test: fixture, apply, user round trip, plan text, verdict")

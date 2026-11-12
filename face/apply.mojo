@@ -6,7 +6,10 @@ line's fail word comes from the next run (dash.mojo), shown by the caller.
 from std.collections import Dict
 from std.ffi import external_call
 from std.pathlib import Path
+from std.time import sleep
 from toml import parse
+from json import parse as parse_json
+from net import http_get
 
 
 def restart_keys(settings_text: String) raises -> List[String]:
@@ -41,7 +44,8 @@ def fit_cmd(pack: String, tmax: Int, out_path: String) -> String:
 def run_fit(pack: String, tmax: Int, out_path: String) -> String:
     """Run pack-fit (CPU, reads the pack header and the card) and return its verdict line."""
     try:
-        _ = external_call["system", Int32](fit_cmd(pack, tmax, out_path).as_c_string_slice().unsafe_ptr())
+        var cmd = fit_cmd(pack, tmax, out_path)
+        _ = external_call["system", Int32](cmd.as_c_string_slice().unsafe_ptr())
         return verdict_of(Path(out_path).read_text())
     except e:
         return "no verdict (" + String(e) + ")"
@@ -130,4 +134,39 @@ def restart_cmd(model: String, port: Int, staged: Dict[String, String], restart:
     for k in restart:
         if k in staged and k.startswith("BARO_"):
             env += k + "='" + staged[k] + "' "
-    return "env " + env + "tools/baro serve '" + model + "' --port " + String(port)
+    var quoted = String("'")
+    for c in model.codepoints():
+        if c == Codepoint.ord('\''):
+            quoted += "'\\''"
+        else:
+            quoted += String(c)
+    quoted += "'"
+    return "env " + env + "tools/baro serve " + quoted + " --port " + String(port)
+
+
+def apply_action(stop_command: String, start_command: String, host: String, port: Int, attempts: Int, fail_word: Int) -> String:
+    """Stop the owned engine, start its replacement, and poll the front's /health endpoint."""
+    var stop = stop_command.copy()
+    var rc = external_call["system", Int32](stop.as_c_string_slice().unsafe_ptr())
+    if rc != 0:
+        return "FAIL stop command " + String(rc) + "; fail " + String(fail_word)
+    var start = start_command.copy()
+    rc = external_call["system", Int32](start.as_c_string_slice().unsafe_ptr())
+    if rc != 0:
+        return "FAIL restart command " + String(rc) + "; fail " + String(fail_word)
+    for _ in range(attempts):
+        try:
+            var r = http_get(host, port, "/health", 500)
+            if r.status == 200:
+                var state = String("?")
+                try:
+                    var j = parse_json(r.body)
+                    if j.has("engine_state"):
+                        state = j.get("engine_state").str()
+                except:
+                    pass
+                return "front: ok, engine " + state + "; fail " + String(fail_word)
+        except:
+            pass
+        sleep(1.0)
+    return "FAIL /health timeout; fail " + String(fail_word)
