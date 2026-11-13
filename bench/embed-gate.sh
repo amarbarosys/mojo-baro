@@ -7,7 +7,7 @@
 #   each, dims 384, unit norm. Falsifier: a build whose pooling is the mean over tokens instead of CLS must fail the
 #   same bar. Arm identity is read back from /proc (model dir, norm table, token cap, binary sha) before any number.
 #   Exit 0 PASS; 1 FAIL; 3 UNVERIFIED (EXPLORE=1 with an input missing). Receipt: $W/receipt.txt, copied to
-#   exchange/receipts/bge-embed/embed-gate.txt.
+#   docs/receipts/bge-embed/embed-gate.txt.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
 ROOT=$PWD
@@ -110,7 +110,7 @@ read -r n min mean < <($G cmp "$W/mut.f32" "$W/onnx.f32" all)
 echo "falsifier, mean pooling instead of CLS vs ONNX: $n texts, min cosine $min, mean $mean (must be < $BAR)"
 python3 -c "import sys; sys.exit(0 if $min < $BAR else 1)" || fail falsifier "the mean-pooling mutant passed the bar: the gate cannot tell pooling apart"
 
-mkdir -p exchange/receipts/bge-embed
-if [ -n "$UNVER" ]; then echo "UNVERIFIED: $UNVER"; sleep 0.2; cp "$W/receipt.txt" exchange/receipts/bge-embed/embed-gate.txt; exit 3; fi
+mkdir -p docs/receipts/bge-embed
+if [ -n "$UNVER" ]; then echo "UNVERIFIED: $UNVER"; sleep 0.2; cp "$W/receipt.txt" docs/receipts/bge-embed/embed-gate.txt; exit 3; fi
 echo "PASS embed-gate: 30 texts, dims 384, unit norm, ONNX and brain-ask cosine >= $BAR, mean-pooling mutant rejected"
-sleep 0.2; cp "$W/receipt.txt" exchange/receipts/bge-embed/embed-gate.txt
+sleep 0.2; cp "$W/receipt.txt" docs/receipts/bge-embed/embed-gate.txt
