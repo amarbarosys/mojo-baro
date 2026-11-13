@@ -16,7 +16,7 @@ Validates the full Messages event machine:
 Build: ./.venv/bin/mojo build serve/front/test_anthropic.mojo -I . -I serve/front -o .work/test_anthropic
 """
 from anthropic import (
-    parse_messages, count_tokens_response, message_response, MessageStream, messages_error_body,
+    parse_messages, _messages, count_tokens_response, message_response, MessageStream, messages_error_body,
     messages_stream_start, messages_stream_chunk, messages_stream_error
 )
 from api import (
@@ -240,6 +240,13 @@ def _parse_messages[T: TextLike](text: T, j: Json, spec_k: Int) raises -> Call:
         raise Error(e.body)
 
 
+def _msgs(j: Json) raises -> Json:
+    try:
+        return _messages(j)
+    except e:
+        raise Error(e.body)
+
+
 def _count_tokens_response[T: TextLike](text: T, j: Json, spec_k: Int) raises -> String:
     try:
         return count_tokens_response(text, j, spec_k)
@@ -321,6 +328,14 @@ def test_parse_messages(mut t: Tally) raises:
         img_refused = True
         t.eqi(e.status, 400, "parse_messages: image refusal status is 400")
     t.check(img_refused, "parse_messages: image block refused cleanly")
+
+    # 8b. golden: mid-conversation system (Claude Code hook output) becomes a user reminder in place
+    var jsr = parse('{"system":"S","messages":[{"role":"user","content":"hi"},{"role":"system","content":[{"type":"text","text":"hook"}]}]}')
+    t.eq(_msgs(jsr).dumps(),
+        '[{"role":"system","content":"S"},{"role":"user","content":"hi"},{"role":"user","content":"<system-reminder>\\nhook\\n</system-reminder>"}]',
+        "messages: mid system -> user reminder (golden)")
+    var csr = _parse_messages(text, jsr, 0)
+    t.check(len(csr.gen.prompt) > len(c2.gen.prompt), "parse_messages: mid system renders")
 
     # 9. refusal: empty messages
     var j_empty = parse('{"messages":[]}')

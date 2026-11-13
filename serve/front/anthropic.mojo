@@ -90,6 +90,14 @@ def _messages(j: Json) raises ApiError -> Json:
         if m.kind() != OBJ or role.kind() != STR:
             raise bad("each message needs a string `role`")
         var content = m.get("content")
+        if role.str() == "system":
+            # Claude Code puts hook output mid-conversation as role "system"; chat templates
+            # accept system only first. Keep the position (KV prefix stays cached) as a user turn.
+            var sr = Json.object()
+            sr.set("role", Json.of("user"))
+            sr.set("content", Json.of("<system-reminder>\n" + _anthropic_text(content) + "\n</system-reminder>"))
+            out.push(sr)
+            continue
         var plain = String()
         var calls = Json.array()
         var results = Json.array()
