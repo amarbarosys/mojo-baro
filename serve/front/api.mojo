@@ -324,13 +324,16 @@ def reject_unserved(j: Json) raises ApiError:
         raise bad("`top_logprobs` is not served by the Mojo front yet")
 
 
-def check_gen(mut g: GenRequest, tmax: Int, inflight: Int, max_inflight: Int, requested_n: Int) raises ApiError:
+def check_gen(mut g: GenRequest, tmax: Int, inflight: Int, max_inflight: Int, requested_n: Int, anthropic: Bool = False) raises ApiError:
     """The ONE length and admission check, run at submit (Rust repeated it by hand in 4 places, report-A M4)."""
     if inflight >= max_inflight:
         raise plain(429, String(max_inflight) + " requests in flight (--max-inflight)")
     if len(g.prompt) == 0:
         raise bad("prompt is empty")
-    var n = fit_n(requested_n, len(g.prompt), tmax)
+    var req_n = requested_n
+    if anthropic and req_n > tmax - len(g.prompt):
+        req_n = max(tmax - len(g.prompt), 0)
+    var n = fit_n(req_n, len(g.prompt), tmax)
     if n == 0 and requested_n == DEFAULT_MAX_TOKENS:
         raise exceed_context(len(g.prompt), tmax)
     if n == 0:
@@ -358,6 +361,8 @@ struct Call(Copyable, Movable):
     var model: String  # "" = the server's
     var stream: Bool
     var chat: Bool
+    var anthropic: Bool
+    var stop_sequences: Json
     var force: String  # text forced after the generation prompt (tool_choice)
     var n_prompt: Int
 
@@ -367,6 +372,8 @@ struct Call(Copyable, Movable):
         self.model = ""
         self.stream = False
         self.chat = False
+        self.anthropic = False
+        self.stop_sequences = Json()
         self.force = ""
         self.n_prompt = 0
 
@@ -525,7 +532,7 @@ def resolve_tool_choice(tools: Json, choice: Json, xml: Bool) raises ApiError ->
     return (tools.copy(), force^)
 
 
-def parse_chat[T: TextLike](text: T, j: Json, spec_k: Int) raises ApiError -> Call:
+def parse_chat[T: TextLike](text: T, j: Json, spec_k: Int, anthropic: Bool = False) raises ApiError -> Call:
     var msgs_in = j.get("messages")
     if msgs_in.kind() != ARR:
         raise bad("missing field `messages`")
@@ -553,6 +560,13 @@ def parse_chat[T: TextLike](text: T, j: Json, spec_k: Int) raises ApiError -> Ca
         var o = Json.object()
         o.set("role", role)
         o.set("content", Json.of(content_text(m.get("content"))))
+        if anthropic:
+            var tool_call_id = m.get("tool_call_id")
+            if not tool_call_id.is_null():
+                o.set("tool_call_id", tool_call_id)
+            var name = m.get("name")
+            if not name.is_null():
+                o.set("name", name)
         var tc = m.get("tool_calls")
         if not tc.is_null():
             o.set("tool_calls", tool_calls_for_template(tc))

@@ -256,6 +256,8 @@ makes): about 0.5% of tok/s_gen on the 5-token receipt prompt.
 | `POST /v1/cancel` | `{"id": "cmpl-7"}` / `{"id": "chatcmpl-7"}` (the response `id`, or the SSE `id` field of its first chunk -- read while the request is still streaming) | `{"cancelled": bool}`; `true` only if that request was the one actively decoding. A queued-but-not-started or already-finished id returns `false`. |
 | `POST /tokenize` | `{"content": "...", "add_special": false}` | `{"tokens": [...]}` |
 | `POST /detokenize` | `{"tokens": [...]}` | `{"content": "..."}` |
+| `POST /v1/messages` | `messages`, `model`, `max_tokens`, `system`, `stream`, `stop_sequences`, `tools`, `tool_choice`, `temperature`, `top_p`, `thinking` | Anthropic Messages API. Translates request directly to the model chat template without an intermediate proxy. Returns an Anthropic message object or SSE event sequence. Auth accepts `x-api-key` and `Authorization: Bearer`. |
+| `POST /v1/messages/count_tokens` | `messages`, `system`, `tools`, `tool_choice`, `thinking` | Returns token count of the rendered chat template: `{"input_tokens": N}`. |
 
 ### Ollama compatibility surface (P0a)
 
@@ -297,6 +299,53 @@ flag, and malformed-flag refusal.
 Errors are `{"error": {"message", "type", "code"}}` with the HTTP status:
 `400` bad request (empty prompt, over-length, bad JSON), `503` no
 tokenizer / queue full / engine gone, `502` engine error mid-request.
+
+### Anthropic Messages compatibility surface
+
+`baro-serve` implements the Anthropic Messages API natively on loopback to support Claude Code
+and Anthropic SDK clients without an intermediate proxy.
+
+#### Authentication and headers
+Requests accept either `x-api-key: <key>` or `Authorization: Bearer <key>`. Anthropic version
+headers (`anthropic-version`, `anthropic-beta`) are accepted and ignored.
+
+#### Endpoints
+- `POST /v1/messages`: Execute a completion or streaming turn.
+- `POST /v1/messages/count_tokens`: Count input tokens for a prompt.
+
+#### Wire translation
+The adapter converts Anthropic format to the internal ChatML / Jinja chat template input:
+- System prompt: `system` (string or array of text content blocks) maps to `role: system`.
+- Messages: `messages` array of `{role, content}` objects.
+- Content blocks:
+  - `text`: Plain text payload.
+  - `tool_use`: Translated to function call with `id`, `name`, and serialized JSON arguments.
+  - `tool_result`: Translated to tool response with `tool_call_id` and string content.
+  - `thinking`: Converted to `<think>...</think>` tags for reasoning models.
+  - `image`: Refused immediately with HTTP 400 (`invalid_request_error`).
+- Tool definitions: `tools` array with `name`, `description`, and JSON schema `input_schema`.
+- Tool choice: `auto`, `any` (forced call), `tool` (named function), or `none`.
+- Sampler fields: `max_tokens`, `temperature`, `top_p`, `stop_sequences`.
+
+#### Non-streaming response
+Returns `{"id": "msg_<id>", "type": "message", "role": "assistant", "model": "...", "content": [...], "stop_reason": "...", "stop_sequence": null, "usage": {"input_tokens": N, "output_tokens": N}}`.
+- `stop_reason` values: `end_turn`, `max_tokens`, `tool_use`, `stop_sequence`.
+- Content blocks contain `text`, `thinking` (with `signature: ""`), or `tool_use` objects.
+
+#### Streaming SSE sequence
+When `stream: true`, the server emits Anthropic SSE events:
+1. `event: message_start` with initial message metadata and `input_tokens`.
+2. `event: content_block_start` with block `index` and type (`text`, `thinking`, or `tool_use`).
+3. `event: content_block_delta` with deltas: `text_delta`, `thinking_delta`, `signature_delta`, or `input_json_delta`.
+4. `event: content_block_stop` with block `index`.
+5. `event: message_delta` with final `stop_reason`, `stop_sequence`, and `output_tokens`.
+6. `event: message_stop` with empty object `{}`.
+7. Keepalive: `event: ping\ndata: {"type":"ping"}`.
+8. Streaming error: `event: error\ndata: {"type":"error","error":{"type":"api_error","message":"..."}}`.
+
+#### Token counting
+`POST /v1/messages/count_tokens` applies the loaded tokenizer and chat template to the
+rendered system prompt and message sequence, returning `{"input_tokens": N}`.
 
 ## P3a speech input
 
