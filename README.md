@@ -314,7 +314,7 @@ serve/target/release/baro-serve --engine ENGINE --pack PACKDIR --tokenizer PACKD
 | `GET /health` | 200 only when an engine can take work; 503 while loading or after the engine died |
 | `GET /props` | engine limits: window, speculation depth, KV type |
 | `/api/chat`, `/api/generate`, `/api/tags`, `/api/ps`, `/api/show`, `/api/version` | Ollama-compatible |
-| `POST /api/embeddings` | embeddings |
+| `POST /v1/embeddings`, `/api/embeddings` | embeddings: bge-small-en-v1.5 by default ([below](#embeddings)) |
 
 `/health` answers with a status code, not only a body: a load balancer or script can poll it.
 The port opens before the weights finish loading, so "port open" does not mean "ready".
@@ -337,6 +337,26 @@ The port opens before the weights finish loading, so "port open" does not mean "
   pack with `--parallel N`: N sessions share one weight copy and the shared prompt prefix and
   decode together in batched steps. Past the KV pool the server answers HTTP 429.
   [`docs/design/multi-session-serve.md`](docs/design/multi-session-serve.md).
+
+### Embeddings
+
+`/v1/embeddings` and `/api/embeddings` answer with **bge-small-en-v1.5** (384 dimensions, CLS pooling, L2-normalised,
+512 tokens) when `model` is absent or names it. It runs in a Mojo child process (`embed/serve_embed.mojo`) on the CPU,
+so it needs no GPU and no chat engine: `baro-serve --embed-only --port 8081` serves it alone. `input` is a string or an
+array of strings; `encoding_format` is `float` or `base64`; the response is the OpenAI shape. The server embeds the
+text it is given: a retrieval client adds bge's query prefix itself. A name that is neither bge-small nor the loaded
+chat model is a 404. Naming the loaded chat model keeps the old path (the chat model's last hidden state, needs an
+engine).
+
+```bash
+embed/build.sh                      # serve_embed + norm.tsv into ~/.cache/baro/embed
+baro-serve --embed-only --port 8081 # needs ~/Models/bge-small-en-v1.5
+curl -s localhost:8081/v1/embeddings -d '{"input":["hello","world"]}' -H 'content-type: application/json'
+```
+
+Knobs (`docs/settings.toml`): `BARO_EMBED_BIN`, `BARO_EMBED_MODEL`, `BARO_EMBED_NORM`, `BARO_EMBED_MAX_TOKENS`.
+`bench/embed-gate.sh` checks 30 fixed texts against the ONNX model and brain-ask's embedder (cosine >= 0.9999) and
+rejects a mean-pooling build.
 
 ### Several engines: `baro-router`
 
@@ -465,6 +485,7 @@ the private development history this repo was squashed from.
 |---|---|
 | `kernels/` | Mojo GPU kernels and their parity tests ([`docs/KERNELS.md`](docs/KERNELS.md), generated) |
 | `serve/` | the engines, tokenizer, prefix cache; `serve/src/` the Rust front and router, `serve/front/` the Mojo front |
+| `embed/` | the standard embedder: bge-small-en-v1.5 in Mojo (CPU), the process `baro-serve` starts for `/v1/embeddings` |
 | `cpu/` | the CPU tier: ops, weight unpacking, thread pool, `engine_cpu.mojo` |
 | `profiles/` | named settings sets for `tools/baro serve --profile` |
 | `face/`, `imkit/` | the window (`tools/baro gui`) and the vendored immediate-mode GUI under it (mojo-imkit v0.9.0) |

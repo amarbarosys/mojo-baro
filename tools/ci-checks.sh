@@ -144,6 +144,25 @@ for pkg_up in "uregex:$M/mojo-uregex/src/uregex" "toml:$HOME/Projects/imports/da
   else bad "$pkg: drifted from $up:$drift"; fi
 done
 
+step "embed/ (bge-small embedder) matches newera tools/, norm.tsv matches its oracle"
+# embed/bge.mojo, wordpiece.mojo and oracle/bge_*.py are vendored from newera tools/ (one header line added).
+# wordpiece.mojo carries one patch, encode(max_len=256 default), so the server can cut at 512; the sed below is that patch.
+NE=$HOME/Projects/newera/tools
+if [ ! -d "$NE" ]; then ok "upstream not on this machine, nothing to compare"
+else
+  drift=""
+  diff -q <(tail -n +2 embed/bge.mojo) "$NE/bge.mojo" >/dev/null || drift="$drift bge.mojo"
+  diff -q <(tail -n +2 embed/wordpiece.mojo) <(sed -e 's/def encode(self, text: String) raises/def encode(self, text: String, max_len: Int = 256) raises/' \
+    -e 's/truncated to 256 like tokenizer.enable_truncation(256)/truncated to max_len like tokenizer.enable_truncation(max_len)/' \
+    -e 's/if len(ids) > 255:/if len(ids) > max_len - 1:/' -e 's/ids.resize(255, 0)/ids.resize(max_len - 1, 0)/' "$NE/wordpiece.mojo") >/dev/null || drift="$drift wordpiece.mojo"
+  for f in bge_onnx_oracle.py bge_tokenizer_oracle.py bge_cosine_oracle.py bge_norm_oracle.py; do
+    diff -q <(tail -n +2 "embed/oracle/$f") "$NE/$f" >/dev/null || drift="$drift oracle/$f"
+  done
+  if [ -z "$drift" ]; then ok "vendored copy is in sync with $NE"; else bad "embed/ drifted from $NE:$drift"; fi
+fi
+if python3 -I embed/oracle/bge_norm_oracle.py | cmp -s - embed/norm.tsv; then ok "embed/norm.tsv equals bge_norm_oracle.py output"
+else bad "embed/norm.tsv differs from embed/oracle/bge_norm_oracle.py output"; fi
+
 step "latentos/ is the one copy (plan 12 M1): AMDHQ src/latentos points here"
 # serve/latent.mojo and serve/engine.mojo import latentos, whose package and
 # boot actors live here. AMDHQ keeps design, receipts, labiso/ and its

@@ -2733,6 +2733,66 @@ help = """Test-only: scale of the serve/src/main.rs stream accumulator test for 
 # Every KEY must be a [[setting]] key (tools/settings-check checks it). Effects: only BARO_SPEC has a measured number
 # (1.104x, README); the rest are conventions, marked "unmeasured" in each summary.
 
+[[setting]]
+key = "BARO_EMBED_MAX_TOKENS"
+group = "front"
+label = "BARO_EMBED_MAX_TOKENS"
+type = "int"
+kind = "server-env"
+default = 512
+restart = true
+level = "advanced"
+status = "stable"
+models = ["all"]
+sources = ["serve/src/embed.rs"]
+summary = "Token cap per text for the standard embedder (/v1/embeddings, bge-small-en-v1.5), 3 to 512."
+help = """baro-serve: token cap per embedded text, CLS and SEP included; longer texts are cut. 512 is the model's own limit (brain-ask cuts at 256, so texts over 255 tokens differ from its vectors). Read back from the embedder child's command line in bench/embed-gate.sh."""
+
+[[setting]]
+key = "BARO_EMBED_BIN"
+group = "front"
+label = "BARO_EMBED_BIN"
+type = "path"
+kind = "server-env"
+default = "~/.cache/baro/embed/serve_embed"
+restart = true
+level = "advanced"
+status = "stable"
+models = ["all"]
+sources = ["serve/src/embed.rs"]
+summary = "Embedder child that baro-serve starts for /v1/embeddings."
+help = """baro-serve: the standard embedder process (embed/serve_embed.mojo), built by embed/build.sh. Started on the first embeddings request, at boot under --embed-only."""
+
+[[setting]]
+key = "BARO_EMBED_MODEL"
+group = "front"
+label = "BARO_EMBED_MODEL"
+type = "path"
+kind = "server-env"
+default = "~/Models/bge-small-en-v1.5"
+restart = true
+level = "advanced"
+status = "stable"
+models = ["all"]
+sources = ["serve/src/embed.rs"]
+summary = "bge-small-en-v1.5 model directory (safetensors, vocab.txt)."
+help = """baro-serve: directory the embedder child reads model.safetensors and vocab.txt from."""
+
+[[setting]]
+key = "BARO_EMBED_NORM"
+group = "front"
+label = "BARO_EMBED_NORM"
+type = "path"
+kind = "server-env"
+default = "~/.cache/baro/embed/norm.tsv"
+restart = true
+level = "advanced"
+status = "stable"
+models = ["all"]
+sources = ["serve/src/embed.rs"]
+summary = "WordPiece normaliser table beside the embedder binary."
+help = """baro-serve: the Unicode normaliser table (embed/norm.tsv, written by embed/build.sh next to the binary)."""
+
 [[preset]]
 name = "Fast"
 group = "speed"
