@@ -85,11 +85,12 @@ if [ -n "$pack_tool" ]; then
   env_args+=("BARO_PACK_TOOL=$pt")
 fi
 
-# Spark needs BARO_PROFILE. Regenerate it with the CURRENT tools/gen-profile.mojo (keeping the old TMAX): the old
+# Spark needs BARO_PROFILE. Regenerate it with the CURRENT tools/gen-profile.mojo (old TMAX, floor 16384): the old
 # file's copy predates newer constants (ROPE_FREQS, 2026-11) and the current spark.mojo fails to import it.
 profile_str=$(jget baro.kernel.src.profile.mojo)
 if [ -n "$profile_str" ]; then
   old_tmax=$(sed -n 's/^comptime TMAX = \([0-9]*\).*/\1/p' <<< "$profile_str")
+  [ "${old_tmax:-0}" -ge 16384 ] || old_tmax=16384
   gp=.work/gen-profile
   if [ ! -x "$gp" ] || [ tools/gen-profile.mojo -nt "$gp" ]; then
     ./.venv/bin/mojo build tools/gen-profile.mojo -I . -o "$gp" > "$tmp/gen-profile-build.log" 2>&1 \
