@@ -446,3 +446,9 @@ Packs of superseded bake shas (llama 919b9b.. and 6e62e4..) free 3.70 GB and are
 - `qwen35-eec459..` pack (17.2 GB, Turbo-FCF) is the newest pack in the cache (2026-11-10) yet no script reads it; its bake `c71dbdc` is older than `a4eb549` by date. Decide which Turbo bake is current before any delete there.
 - RealVisXL_V5.0_fp16 (6.6 GB, used by texgen and vidcode, 680 PNGs) lives only in `ComfyUI-v0.43.0/models/checkpoints`, not in `~/Models`. It has no twin and no backup path.
 - `docs/ARTIFACTS.md` says the RegesCore resident pack was rebuilt from `RegesCore-..-BARO-3c6c25c.gguf` and equals the pack of the old e340ee1 bake. The newer `cf78732` bake is the current one; dropping 3c6c25c frees only 0.01 GB, so there is no reason to.
+
+## Cleanup done 2026-11-13 (owner ran each line; free space 22 GB -> 97 GB)
+- 7 embedding models deleted after bge-small became the standard embedder (baro-embed.service, :8081, merge 278726d). Kept: bge-small-en-v1.5, ms-marco-MiniLM-L-6-v2 (brain-ask).
+- image.video: 13 UNUSED paths (kandinsky-6.0, gemma4-12b bf16 encoder, plain LTX VAE, partial HF downloads, mop*, snofs/klein LoRAs, 4 NSFW LoRAs, idol-test) and the 2 ComfyUI links to them; list `docs/receipts/models-cleanup/image-video-delete.txt`.
+- 29 old/unused models (`docs/receipts/models-cleanup/models-old-delete.txt`): phi-4-mini, Ternary-Bonsai, deepseek-ocr-2, xlam-2, qwythos q4_k_m, bitnet, siglip, MiniCPM-V, styledem, trm-arc2, IFM, lgm, TriLM, RVC voice archives, qwen2.5-0.5b imports, 3c6c25c bakes except RegesCore.
+- Superseded spark bakes (cf78732, 1d6e2dc) deleted; current bakes 38e5113 (Llama-1B, granite, Spark-X2.5, qwen2.5-7B, Ornith-9B), eeb082e (Qwythos-9B v2). RegesCore-35B has only its 3c6c25c bake (no buildable bake yet).
