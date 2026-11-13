@@ -16,7 +16,7 @@ Validates the full Messages event machine:
 Build: ./.venv/bin/mojo build serve/front/test_anthropic.mojo -I . -I serve/front -o .work/test_anthropic
 """
 from anthropic import (
-    parse_messages, count_tokens_response, message_response, MessageStream,
+    parse_messages, count_tokens_response, message_response, MessageStream, messages_error_body,
     messages_stream_start, messages_stream_chunk, messages_stream_error
 )
 from api import (
@@ -341,6 +341,28 @@ def test_count_tokens(mut t: Tally) raises:
     t.check(res.get("input_tokens").int() > 0, "count_tokens: input_tokens > 0")
 
 
+def test_prompt_overflow(mut t: Tally) raises:
+    var fits = GenRequest()
+    fits.prompt = List[Int32](length=15360, fill=1)
+    try:
+        check_gen(fits, 16384, 0, 64, DEFAULT_MAX_TOKENS, True)
+        t.eqi(fits.n, 1024, "Anthropic keeps 1024 generation tokens at the prompt limit")
+    except:
+        t.check(False, "Anthropic accepts a prompt with 1024 tokens remaining")
+
+    var full = GenRequest()
+    full.prompt = List[Int32](length=15361, fill=1)
+    try:
+        check_gen(full, 16384, 0, 64, DEFAULT_MAX_TOKENS, True)
+        t.check(False, "Anthropic rejects a prompt below the remaining-window floor")
+    except e:
+        t.eqi(e.status, 400, "Anthropic prompt overflow status")
+        var body = parse(messages_error_body(e.body))
+        t.eq(body.get("type").str(), "error", "Anthropic prompt overflow top-level type")
+        t.eq(body.get("error").text("type"), "invalid_request_error", "Anthropic prompt overflow error type")
+        t.eq(body.get("error").text("message"), "prompt is too long: 15361 tokens > 15360 maximum", "Anthropic prompt overflow message")
+
+
 def test_message_response(mut t: Tally) raises:
     # 1. text response translation
     var chat_json = '{"id":"test1","object":"chat.completion","created":1794256501,"model":"test-pack","choices":[{"index":0,"message":{"role":"assistant","content":"hello there"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":4}}'
@@ -399,7 +421,25 @@ def test_streaming(mut t: Tally) raises:
     t.check(sse_fin.find('"end_turn"') >= 0, "stream_chunk: stop_reason end_turn")
     t.check(sse_fin.find("message_stop") >= 0, "stream_chunk: emits message_stop")
 
-    # 3. stream error
+    # 3. tool_calls streaming
+    var st_tool = MessageStream()
+    var chunk_tool = '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_01","type":"function","function":{"name":"Read","arguments":"{\\"file_path\\":\\".work/anthropic-pilot-scratch.txt\\"}"}}]},"finish_reason":null}]}'
+    var sse_tool = _messages_stream_chunk(st_tool, chunk_tool)
+    t.check(sse_tool.find("content_block_start") >= 0, "stream_chunk: tool emits content_block_start")
+    t.check(sse_tool.find('"type":"tool_use"') >= 0, "stream_chunk: tool block type is tool_use")
+    t.check(sse_tool.find('"name":"Read"') >= 0, "stream_chunk: tool name is Read")
+    t.check(sse_tool.find("content_block_delta") >= 0, "stream_chunk: tool emits content_block_delta")
+    t.check(sse_tool.find('"type":"input_json_delta"') >= 0, "stream_chunk: tool delta is input_json_delta")
+    t.check(sse_tool.find('"partial_json"') >= 0, "stream_chunk: tool has partial_json")
+
+    var chunk_tool_fin = '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+    var sse_tool_fin = _messages_stream_chunk(st_tool, chunk_tool_fin)
+    t.check(sse_tool_fin.find("content_block_stop") >= 0, "stream_chunk: tool emits content_block_stop")
+    t.check(sse_tool_fin.find("message_delta") >= 0, "stream_chunk: tool emits message_delta")
+    t.check(sse_tool_fin.find('"tool_use"') >= 0, "stream_chunk: tool stop_reason is tool_use")
+    t.check(sse_tool_fin.find("message_stop") >= 0, "stream_chunk: tool emits message_stop")
+
+    # 4. stream error
     var err_ev = messages_stream_error("upstream failed")
     t.check(err_ev.find("event: error\n") >= 0, "stream_error: event name")
     t.check(err_ev.find('"message":"upstream failed"') >= 0, "stream_error: error message")
@@ -535,6 +575,7 @@ def main() raises:
     print("=== Testing Anthropic Messages Front ===")
     test_parse_messages(t)
     test_count_tokens(t)
+    test_prompt_overflow(t)
     test_message_response(t)
     test_streaming(t)
     test_socket_nonstream(t)

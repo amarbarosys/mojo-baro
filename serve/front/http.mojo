@@ -19,9 +19,10 @@ from anthropic import parse_messages, count_tokens_response, message_response, m
 from bento.http import Request, Response
 from bento.server import Handler
 from bento.sync import Mutex, Cond
-from json import Json
+from json import Json, parse
 from std.ffi import external_call
 from std.memory import alloc, Layout
+from std.os import getenv
 from std.time import perf_counter_ns
 
 
@@ -270,7 +271,13 @@ struct Front[T: TextLike, E: EngineLike](Handler):
             return self._json(resp, 200, cancel_response(self._cancel(cancel_id(j))))
         var spec_k = self._snap_info().get("spec_k").int()
         if p == "/v1/messages/count_tokens":
-            return self._json(resp, 200, count_tokens_response(self.text, j, spec_k))
+            var body = count_tokens_response(self.text, j, spec_k)
+            if getenv("BARO_LOG_PROMPTS") == "1":
+                try:
+                    print("anthropic count_tokens input_tokens=", parse(body).get("input_tokens").int())
+                except:
+                    pass
+            return self._json(resp, 200, body)
         if p == "/v1/messages":
             self._generate(parse_messages(self.text, j, spec_k), resp)
             return
@@ -354,6 +361,8 @@ struct Front[T: TextLike, E: EngineLike](Handler):
     # ---- generation -----------------------------------------------------------
 
     def _generate(self, var call: Call, mut resp: Response) raises ApiError:
+        if call.anthropic and getenv("BARO_LOG_PROMPTS") == "1":
+            print("anthropic request input_tokens=", call.n_prompt, "requested_max_tokens=", call.requested_n, "stream=", call.stream)
         var h = self._h()
         var slot = Slot()
         var sp = Int(Pointer(to=slot))

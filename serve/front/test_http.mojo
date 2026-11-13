@@ -6,7 +6,7 @@ This proves the module against fakes, not the front against a real engine.
 Build: ./.venv/bin/mojo build serve/front/test_http.mojo -I . -I serve/front -o .work/test_http
 """
 from api import (
-    GenRequest, Ev, ApiError, ENG_IDLE, cancel_id, check_gen, fit_n, resolve_tool_choice, DEFAULT_MAX_TOKENS
+    GenRequest, Ev, ApiError, ENG_IDLE, JsonToolStream, ToolDelta, cancel_id, check_gen, fit_n, resolve_tool_choice, DEFAULT_MAX_TOKENS
 )
 from fakes import (
     FakeText, FakeEngine, Probe, FAKE_EOS, M_NORMAL, M_ERR_BEFORE, M_ERR_AFTER, M_NO_TERMINAL, M_SLOW, M_DEAD_MID,
@@ -897,9 +897,30 @@ def case_units(mut t: Tally) raises:
     t.check(check_sse(junk) != "", "MUTANT: a chunk that is not JSON: the checker fails")
 
 
+def case_json_tool_stream(mut t: Tally) raises:
+    var ts = JsonToolStream()
+    var delta = Optional[ToolDelta]()
+    var prefix = ts.push("prefix <tool_ca", delta)
+    prefix += ts.push('ll> {"name":"Read","arguments":{"file_path":".work/scratch.txt"}}', delta)
+    t.check(not delta, "JSON tool stream waits for closing wrapper")
+    prefix += ts.push("</tool_call>", delta)
+    t.eq(prefix, "prefix ", "JSON tool stream preserves preceding text")
+    t.check(ts.has_tool(), "JSON tool stream recognizes complete tool")
+    var has_delta = False
+    if delta:
+        has_delta = True
+        var d = delta.value().copy()
+        t.eq(d.name.value(), "Read", "JSON tool stream tool name")
+        var args = parse(d.arguments)
+        t.eq(args.text("file_path"), ".work/scratch.txt", "JSON tool stream arguments")
+    t.check(has_delta, "JSON tool stream emits one delta")
+    t.eq(ts.finish_content(), "", "JSON tool stream suppresses wrapper tail")
+
+
 def main() raises:
     var t = Tally()
     case_units(t)
+    case_json_tool_stream(t)
     case_get_routes(t)
     case_tokenize(t)
     case_completions(t)

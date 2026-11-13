@@ -21,6 +21,7 @@ comptime EV_DEAD = 4
 comptime EV_OTHER = 5
 
 comptime DEFAULT_MAX_TOKENS = 1048576  # GEN_N in serve/registry.mojo; "up to the window"
+comptime ANTHROPIC_MIN_REMAINING_TOKENS = 1024
 comptime MAX_ID = 2147483647  # token ids are Int32 here
 
 
@@ -331,6 +332,9 @@ def check_gen(mut g: GenRequest, tmax: Int, inflight: Int, max_inflight: Int, re
     if len(g.prompt) == 0:
         raise bad("prompt is empty")
     var req_n = requested_n
+    if anthropic and tmax - len(g.prompt) < ANTHROPIC_MIN_REMAINING_TOKENS:
+        var max_prompt = max(tmax - ANTHROPIC_MIN_REMAINING_TOKENS, 0)
+        raise bad("prompt is too long: " + String(len(g.prompt)) + " tokens > " + String(max_prompt) + " maximum")
     if anthropic and req_n > tmax - len(g.prompt):
         req_n = max(tmax - len(g.prompt), 0)
     var n = fit_n(req_n, len(g.prompt), tmax)
@@ -1064,6 +1068,86 @@ struct ToolStream(Movable):
             self.closed = True
             return ToolDelta(None, "}" if self.args_open else String())
         return None
+
+
+struct JsonToolStream(Movable):
+    """Buffers a `<tool_call>{...}</tool_call>` wrapper into one validated tool delta."""
+
+    var raw: String
+    var content_sent: Int
+    var marker: Int
+    var closed: Bool
+    var valid: Bool
+    var name: String
+    var arguments: String
+    var sent: Bool
+
+    def __init__(out self):
+        self.raw = String()
+        self.content_sent = 0
+        self.marker = -1
+        self.closed = False
+        self.valid = False
+        self.name = String()
+        self.arguments = String()
+        self.sent = False
+
+    def has_tool(self) -> Bool:
+        return self.valid
+
+    def finish_content(mut self) -> String:
+        if self.valid:
+            return String()
+        var tail = sub(self.raw, self.content_sent, self.raw.byte_length())
+        self.content_sent = self.raw.byte_length()
+        return tail^
+
+    def push(mut self, text: String, mut delta: Optional[ToolDelta]) -> String:
+        self.raw += text
+        if self.marker < 0:
+            var i = _find(self.raw, "<tool_call>")
+            if i >= 0:
+                self.marker = i
+                var prefix = sub(self.raw, self.content_sent, i)
+                self.content_sent = i
+                self._parse_tool()
+                if self.valid and not self.sent:
+                    delta = ToolDelta(Optional[String](self.name), self.arguments)
+                    self.sent = True
+                return prefix^
+            var safe = max(self.raw.byte_length() - 10, 0)
+            var b = self.raw.as_bytes()
+            while safe > self.content_sent and safe < len(b) and (b[safe] & 0xC0) == 0x80:
+                safe -= 1
+            var prefix = sub(self.raw, self.content_sent, safe) if safe > self.content_sent else String()
+            self.content_sent = max(safe, self.content_sent)
+            return prefix^
+        self._parse_tool()
+        if self.valid and not self.sent:
+            delta = ToolDelta(Optional[String](self.name), self.arguments)
+            self.sent = True
+        return String()
+
+    def _parse_tool(mut self):
+        if self.closed:
+            return
+        var end = _find(self.raw, "</tool_call>", self.marker + 11)
+        if end < 0:
+            return
+        self.closed = True
+        try:
+            var body = parse(sub(self.raw, self.marker + 11, end))
+            var n = body.get("name")
+            if n.kind() != STR:
+                return
+            var args = body.get("arguments")
+            if args.kind() == NULL:
+                args = Json.object()
+            self.name = n.str()
+            self.arguments = args.dumps()
+            self.valid = True
+        except:
+            return
 
 
 # ---- chat responses -----------------------------------------------------------
