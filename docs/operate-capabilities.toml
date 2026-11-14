@@ -150,7 +150,7 @@ enable = "BARO_KVQ=int8 (dense and MoE; build and engine restart)"
 default = "f32"
 best = "Use int8 when f32 KV does not fit: 33,280 bytes per token instead of 131,072, a dense 27B loads to 163,840 tokens, RULER niah_single 100.0 at 64k and 128k, agreement with f32 99.1% mean and 96.9% worst over 20 prompts. The state handoff needs f32 KV."
 status = "OFF"
-gui = "Engine tab (BARO_KVQ basic); presets Low VRAM, Long context"
+gui = "Engine tab (BARO_KVQ basic); presets Low VRAM, Long context. CAUTION: BARO_KVQ is a build flag (-D); the Apply path passes it as an env variable and tools/baro turns only a profile [build] section into -D flags (tools/baro:153-181, static read, not run): read GET /props after Apply before believing it took effect"
 check = "GET /props (KV type); `pack-fit PACK --tmax N`"
 source = "docs/CAPABILITIES.md int8 KV row; README Configuration table; CLAUDE.md (16K rule)"
 settings = ["BARO_KVQ"]
