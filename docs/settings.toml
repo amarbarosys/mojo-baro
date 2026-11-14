@@ -2629,14 +2629,44 @@ group = "front"
 label = "BARO_NEURONS"
 type = "bool"
 kind = "server-env"
-default = false
+default = true
 restart = true
 level = "advanced"
 status = "stable"
 models = ["all"]
 sources = ["serve/src/main.rs", "tools/baro"]
-summary = "1 = a non-streaming chat request without tools of its own gets a brain_ask retrieval loop"
-help = """1 = a non-streaming chat request without tools of its own gets a brain_ask retrieval loop; the request field neurons:false turns it off per request."""
+summary = "1 (the default of tools/baro serve and run) = a non-streaming chat request without tools of its own gets a brain_ask retrieval loop"
+help = """1 = a non-streaming chat request without tools of its own gets a brain_ask retrieval loop; the request field neurons:false turns it off per request. tools/baro exports 1 unless the variable is set; the bare baro-serve binary treats an unset variable as off. Set BARO_NEURONS=0 for plain chat."""
+
+[[setting]]
+key = "BARO_MCP_URL"
+group = "tools"
+label = "BARO_MCP_URL"
+type = "string"
+kind = "env"
+default = "http://127.0.0.1:8080"
+restart = false
+level = "advanced"
+status = "stable"
+models = ["all"]
+sources = ["tools/mcp/baro_mcp.mojo"]
+summary = "Front that baro-mcp talks to"
+help = """Base URL of the running baro-serve front that the baro-mcp server reads and controls. Set it in the MCP client's server environment."""
+
+[[setting]]
+key = "BARO_MCP_REPO"
+group = "tools"
+label = "BARO_MCP_REPO"
+type = "string"
+kind = "env"
+default = ""
+restart = false
+level = "advanced"
+status = "stable"
+models = ["all"]
+sources = ["tools/mcp/baro_mcp.mojo"]
+summary = "Checkout baro-mcp reads docs from and restarts the engine in"
+help = """Checkout that baro-mcp reads docs/settings.toml and docs/operate-capabilities.toml from, and where it keeps .work/gui-front.pid and .work/gui-front.log. Default: two levels above the binary."""
 
 [[setting]]
 key = "BARO_NEURONS_INBOX"

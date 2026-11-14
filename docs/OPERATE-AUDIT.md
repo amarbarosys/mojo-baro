@@ -36,7 +36,7 @@ measured the row says so.
 | **The GUI (face)** | `tools/baro gui [--model M.gguf] [--port N] [--fps 30]`; needs libSDL3 and libfreetype | frame cap 30 fps | Keep 30 fps: at 60 a resident 9B engine lost about 13% on some prompts (face/window-cost.sh). An Apply restart on a real engine is stated as not verified in the public README. [README.md:88-112; face/apply.mojo] | WORKS | is the GUI | face/gate.sh, face/chat-gate.sh, face/settings_gate.sh read rendered frames back with OCR |
 | **Profiles** | `tools/baro serve MODEL --profile NAME` (profiles/*.toml) | none | profiles/turbo27b-coder.toml: 27B as a 131k-context coding server (int8 KV, window 131072). [README.md:385-387; docs/CAPABILITIES.md:147; profiles/] | WORKS | MISSING (the face has presets, not profiles) | GET /props shows window and KV type |
 | **CPU engine** | build cpu/engine_cpu.mojo; BARO_THREADS=N ./engine_cpu PACK < requests.jsonl | off | Only without a GPU: dense qwen35 only, 6 to 7 tok/s on 8 threads, correct (1280/1280 ids equal the GPU build) and slow. [README.md:418-433] | PARTIAL | MISSING | `bench/check-cpu-engine.sh` |
-| **Checked-answer retrieval (BARO_NEURONS)** | BARO_NEURONS=1; POST /v1/neurons appends a checked answer | off | Internal: needs the brain-ask tool on this machine. Skip for an outside operator. [docs/settings.toml BARO_NEURONS] | OFF | Front tab, Advanced (BARO_NEURONS*) | retrieval line in the server log |
+| **Checked-answer retrieval (BARO_NEURONS)** | On by default through tools/baro serve and run; BARO_NEURONS=0 turns it off, the request field neurons:false per request; POST /v1/neurons appends a checked answer | on through tools/baro (the bare baro-serve binary: off) | Internal: needs the brain-ask tool on this machine. Outside operators set BARO_NEURONS=0, or a plain chat costs about 480 prompt tokens and may answer with a brain_ask tool call. [docs/settings.toml BARO_NEURONS] | WORKS | Front tab, Advanced (BARO_NEURONS*) | retrieval line in the server log |
 | **RDNA4 (gfx1200, gfx1201)** | `bench/rdna4-selftest.sh` on the card; BARO_TARGET_ACCELERATOR for tools/baro builds | gfx1100 | Compiles for gfx1200 and gfx1201; the gfx12 accumulator order is emulated on gfx1100 (BARO_EMU_GFX12_ROWS). It has never run on a gfx12 card: speed and fp16 correctness there are UNVERIFIED. [docs/rdna4/README.md; README.md:517] | PARTIAL | MISSING | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
 | **Health, props, models** | GET /health (200 only when an engine can take work, 503 while loading or dead; body: status, engine_state, engines, queue, pool, tokenizer, limits {tmax, mrows, kmax, spec_k, seqs, tier}, capacity, pack), GET /props (n_ctx, model, chat template capabilities), GET /metrics (serve/src/turn.rs:228), GET /v1/models | always on | Poll /health, not the port: the port opens before the weights finish loading. [README.md:310-315; serve/src/main.rs:484-529] | WORKS | Engine panel (state, queue, limits) | the endpoints themselves |
 | **Cancel a request** | POST /v1/cancel with a request id, or drop the client connection | always on | Drop the connection for a streamed request; use /v1/cancel for a request you hold the id of. [README.md:309; face/chat.mojo:8] | WORKS | Chat tab Stop (drops the connection) | engine log line: client dropped request N; cancelling |
@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-187 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+189 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -228,7 +228,9 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_STATE_HMAC_KEY` | server-env | unset | yes | stable | Checkpoints, fork and state files: see section 1 | Front tab, Advanced toggle | export then import then compare the answer to a full re-prefill |
 | `BARO_CKPT_DISK_BYTES` | server-env | `0` | yes | stable | Checkpoints, fork and state files: see section 1 | Front tab, Advanced toggle | export then import then compare the answer to a full re-prefill |
 | `BARO_BRAIN_ASK` | server-env | `$HOME/iTools/bin/brain-ask` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
-| `BARO_NEURONS` | server-env | `false` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
+| `BARO_NEURONS` | server-env | `true` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
+| `BARO_MCP_URL` | env | `http://127.0.0.1:8080` | no | stable | none recorded | MISSING | - |
+| `BARO_MCP_REPO` | env | empty | no | stable | none recorded | MISSING | - |
 | `BARO_NEURONS_INBOX` | server-env | `$HOME/Brain/mojo/mojo-baro/checked-answers.md` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
 | `BARO_NEURONS_NET` | server-env | `text` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
 | `BARO_WIRE_PACK` | server-env | `.work/ailab/pack-kq` | yes | stable | none recorded | Front tab, Advanced toggle | - |
