@@ -14,13 +14,13 @@
 [[capability]]
 id = "chat"
 name = "Chat completions (OpenAI shape)"
-enable = "POST /v1/chat/completions, `stream: true` for SSE; any OpenAI client with base_url http://127.0.0.1:8080/v1"
+enable = "POST /v1/chat/completions, `stream: true` for SSE; any OpenAI client with base_url http://127.0.0.1:8080/v1; the Responses API adapter POST /v1/responses (serve/src/main.rs:531)"
 default = "always on; greedy (temperature 0) when the field is omitted"
 best = "Leave max_tokens at 16000 or more: the repo's floor for every run is a 16384 window and 16000 tokens, because lower caps cut the reasoning and void the result."
 status = "WORKS"
 gui = "Chat tab (send, stop, copy); stop drops the connection and the front cancels the run"
 check = "response `timings` (tok/s, decode path, fail word); GET /health"
-source = "README.md:304-340; CLAUDE.md (no run under 16K)"
+source = "README.md:304-340; bench/min16k.sh"
 settings = ["sampling.max_tokens"]
 
 [[capability]]
@@ -127,7 +127,7 @@ default = "on for dense packs, K=2; unconditionally off on MoE"
 best = "Keep on with K=2 for dense packs that carry an MTP head: Qwythos-9B 148.89 tok/s spec off vs 150.96 at k=2 (README). The 27B models gain most: 46.03 vs 69 to 70 (OrcaSAQ-2-27B), 39.3 vs 63.6 (Qwen3.8-27B). A K=4 verify window on the MoE q4x engine FAILS (B/A 1.095)."
 status = "WORKS"
 gui = "Engine tab (BARO_SPEC basic; BARO_SPEC_K advanced); presets Fast, Balanced"
-check = "`timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median"
+check = "GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median"
 source = "README.md:246-250; docs/CAPABILITIES.md:28, 404"
 settings = ["BARO_SPEC", "BARO_SPEC_K"]
 
@@ -140,7 +140,7 @@ best = "Leave the default. On Mojo 1.2 the K-quant megakernel is slower than the
 status = "WORKS"
 gui = "Engine tab (basic toggle); presets Fast, Balanced"
 check = "tok/s of the same prompt with BARO_MEGA=0 and 1; `timings.path`"
-source = "docs/CAPABILITIES.md:418; docs/releases/v0.6.0.md (known limits)"
+source = "docs/CAPABILITIES.md:418; docs/BASELINE.md; docs/releases/v0.6.0.md (known limits)"
 settings = ["BARO_MEGA", "BARO_MEGA_WIN"]
 
 [[capability]]
@@ -151,8 +151,8 @@ default = "f32"
 best = "Use int8 when f32 KV does not fit: 33,280 bytes per token instead of 131,072, a dense 27B loads to 163,840 tokens, RULER niah_single 100.0 at 64k and 128k, agreement with f32 99.1% mean and 96.9% worst over 20 prompts. The state handoff needs f32 KV."
 status = "OFF"
 gui = "Engine tab (BARO_KVQ basic); presets Low VRAM, Long context. CAUTION: BARO_KVQ is a build flag (-D); the Apply path passes it as an env variable and tools/baro turns only a profile [build] section into -D flags (tools/baro:153-181, static read, not run): read GET /props after Apply before believing it took effect"
-check = "GET /props (KV type); `pack-fit PACK --tmax N`"
-source = "docs/CAPABILITIES.md int8 KV row; README Configuration table; CLAUDE.md (16K rule)"
+check = "no endpoint shows the KV type (README.md:315 says /props does; serve/src/main.rs:506-519 returns only n_ctx and model): compare `pack-fit PACK --tmax N` and the memory used"
+source = "docs/CAPABILITIES.md int8 KV row; docs/models/orcasaq-2-27b.md; bench/min16k.sh"
 settings = ["BARO_KVQ"]
 
 [[capability]]
@@ -163,8 +163,8 @@ default = "16384 in the face and tools/baro; baro-serve 32768; the bare engine 1
 best = "Never below 16384. Size it against FREE VRAM, measured (`rocm-smi --showmeminfo vram`, then `pack-fit PACK --tmax N --used-gb X`); the desktop and other GPU programs count."
 status = "WORKS"
 gui = "Engine tab (BARO_TMAX basic); Apply shows the pack-fit verdict and blocks on NO"
-check = "GET /props (window); `pack-fit`"
-source = "README.md:405-408; face/apply.mojo; CLAUDE.md (16K, VRAM)"
+check = "GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit`"
+source = "README.md:405-408; face/apply.mojo; bench/min16k.sh"
 settings = ["BARO_TMAX", "BARO_PACK"]
 
 [[capability]]
@@ -187,8 +187,8 @@ default = "off: one request decodes at a time and the rest queue"
 best = "Use for many short independent sessions on a dense K-quant pack: at 32 sessions 112.5 tok/s in total against 65.9 for the serial server and 42.5 for llama-server --parallel 32. One session alone is slower than llama-server (61.3 vs 70.6 tok/s). Past the KV pool the server answers HTTP 429, not a failure."
 status = "WORKS"
 gui = "MISSING (flags only; the Apply path cannot set them)"
-check = "burst of N concurrent requests: 200s and 429s, no 5xx; GET /props"
-source = "docs/design/multi-session-serve.md; docs/releases/v0.6.0.md; README.md:337-340"
+check = "burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity`"
+source = "docs/design/multi-session-serve.md; docs/plan-ailab-server.md; docs/releases/v0.6.0.md; README.md:337-340"
 settings = ["BARO_SEQ_CAP", "BARO_SLOTS", "BARO_KV_POOL", "BARO_SEQS", "BARO_POOL"]
 
 [[capability]]
@@ -199,8 +199,8 @@ default = "off"
 best = "Only when a MoE pack does not fit: 64 cached experts per layer = 5.2 GB. Zero-copy tier is default-off and needs pinning. The resident qwen35moe pack (21 GB) fits next to a ~1 GB desktop (129.8 tok/s); check with `pack-fit` first."
 status = "PARTIAL"
 gui = "Engine tab (BARO_TIER basic)"
-check = "`pack-fit PACK --tmax N --tier CAP --used-gb X`; tok/s"
-source = "docs/CAPABILITIES.md:109, 442; CLAUDE.md (VRAM budget)"
+check = "`pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s"
+source = "docs/CAPABILITIES.md:109, 442; docs/BASELINE.md"
 settings = ["BARO_TIER", "BARO_TIER_PINNED", "BARO_TIER_ZC", "BARO_PF_OVERLAP", "BARO_PF_MIN_TIER"]
 
 [[capability]]
@@ -208,7 +208,7 @@ id = "cert"
 name = "Per-token Freivalds certificate"
 enable = "BARO_CERT=SEED (launch path, layer 3)"
 default = "off"
-best = "Turn on to prove the GPU matrix products right (336/336 honest checks pass, 7/7 planted bugs caught, planted GEMV bug fails 64/64 tokens). It costs 0.23 ms per token (2.3% slower), so it is off by default."
+best = "Turn on to prove the GPU matrix products right (336/336 honest checks pass, 7/7 planted bugs caught, planted GEMV bug fails 64/64 tokens). It costs 0.23 ms per token (decode ratio 1.023), so it is off by default."
 status = "OFF"
 gui = "Engine tab, Advanced (BARO_CERT)"
 check = "cert lines on the engine's stderr; `bench/check-certificate.sh`"
@@ -230,7 +230,7 @@ settings = ["BARO_EMBED_BIN", "BARO_EMBED_MODEL", "BARO_EMBED_NORM", "BARO_EMBED
 [[capability]]
 id = "checkpoints"
 name = "Checkpoints, fork and state files"
-enable = "POST /v1/fork, the export/import state API; BARO_CKPT_API, BARO_CKPT_DIR, BARO_STATE_HMAC_KEY, BARO_CKPT_DISK_BYTES"
+enable = "POST and GET /v1/checkpoints, GET and DELETE /v1/checkpoints/{id}, POST /v1/checkpoints/{id}/fork, POST /v1/checkpoints/import, POST /v1/fork, GET /v1/state, POST /v1/state/export, POST /v1/state/import (serve/src/checkpoints.rs, serve/src/state.rs); BARO_CKPT_API, BARO_CKPT_DIR, BARO_STATE_HMAC_KEY, BARO_CKPT_DISK_BYTES"
 default = "on; 8 checkpoints kept on disk in .work/checkpoints"
 best = "Set BARO_STATE_HMAC_KEY when state files cross a trust boundary (LAT1 state HMAC works). Needs f32 KV. HTTP .baro state files work on one node; cross-host transport is untested."
 status = "WORKS"
@@ -274,6 +274,18 @@ gui = "MISSING"
 check = "none recorded"
 source = "serve/src/vision.rs:25-37"
 settings = ["BARO_MTMD_EMBED", "BARO_MMPROJ", "BARO_TEXT_GGUF", "BARO_IMAGE_MAX_TOKENS", "BARO_VISION_DIR"]
+
+[[capability]]
+id = "pwa"
+name = "Browser page"
+enable = "open http://127.0.0.1:8080/ in a browser (routes / and /web/*, serve/src/web.rs:47-51)"
+default = "on"
+best = "Browser voice into /v1/audio/transcriptions is recorded as WORKS (docs/CAPABILITIES.md:123); the page itself has no README entry, so treat its other functions as undocumented."
+status = "PARTIAL"
+gui = "MISSING (it is a separate web client)"
+check = "`curl -s http://127.0.0.1:8080/ | head`; `bench/p6-pwa-gate.sh`"
+source = "serve/src/web.rs:47-51; docs/CAPABILITIES.md:123"
+settings = []
 
 [[capability]]
 id = "ollama"
@@ -350,13 +362,13 @@ settings = ["BARO_TARGET_ACCELERATOR", "BARO_EMU_GFX12_ROWS"]
 [[capability]]
 id = "health"
 name = "Health, props, models"
-enable = "GET /health (200 only when an engine can take work, 503 while loading or dead), /props (window, speculation depth, KV type), /v1/models"
+enable = "GET /health (200 only when an engine can take work, 503 while loading or dead; body: status, engine_state, engines, queue, pool, tokenizer, limits {tmax, mrows, kmax, spec_k, seqs, tier}, capacity, pack), GET /props (n_ctx, model, chat template capabilities), GET /metrics (serve/src/turn.rs:228), GET /v1/models"
 default = "always on"
 best = "Poll /health, not the port: the port opens before the weights finish loading."
 status = "WORKS"
 gui = "Engine panel (state, queue, limits)"
 check = "the endpoints themselves"
-source = "README.md:310-315"
+source = "README.md:310-315; serve/src/main.rs:484-529"
 settings = []
 
 [[capability]]
