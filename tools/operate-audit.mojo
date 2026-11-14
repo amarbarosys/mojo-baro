@@ -88,7 +88,7 @@ def gui_of(group: String, level: String) -> String:
 def scan_reads(r: String) raises -> Dict[String, String]:
     """BARO_ name -> first file:line that reads it."""
     var found = Dict[String, String]()
-    var cmd = "cd '" + r + "' && grep -rnoE --include='*.mojo' --include='*.rs' --include='*.sh' --include=baro --include=baro-multi-serve --exclude-dir=target --exclude-dir=tests --exclude-dir=testdata "
+    var cmd = "cd '" + r + "' && grep -rnoE --include='*.mojo' --include='*.rs' --include='*.sh' --include=baro --include=baro-multi-serve --exclude-dir=target --exclude-dir=tests --exclude-dir=testdata --exclude-dir=mcp "
     cmd += "'(\\(\"|get_defined_[a-z]+\\[\"|\\$\\{?|-D ?)BARO_[A-Z0-9_]+' serve kernels tools face embed cpu tools/baro tools/baro-multi-serve 2>/dev/null"
     for ln in sh(cmd):
         var parts = ln.split(":")
