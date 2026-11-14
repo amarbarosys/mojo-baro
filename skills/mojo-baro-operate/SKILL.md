@@ -112,7 +112,12 @@ Read-back endpoints and their field names are listed with file:line in serve/src
 
 ## The MCP server
 
-The MCP server (planned, not yet in the tree: `tools/mcp/baro_mcp.mojo`) is to be built from the same settings and capability tables. It reads `docs/settings.toml` and `docs/operate-capabilities.toml` on each call and proxies `/health`, `/props` and `/v1/models`. Its tools are `status`, `models`, `settings`, `capabilities` and `explain_setting`, per the tool specs in the brief. Use it to ask which setting a key controls or whether a capability is on. Its tests are planned as `tools/mcp/test_mcp.sh`.
+`baro-mcp` (`tools/mcp/baro_mcp.mojo`) is a stdio MCP server over the running front. Build: `mojo build tools/mcp/baro_mcp.mojo -I . -I face -I tools/mcp -o .work/baro-mcp`. Add it: `claude mcp add -e BARO_MCP_URL=http://127.0.0.1:8080 -e BARO_MCP_REPO=$PWD baro-mcp -- $PWD/.work/baro-mcp`. It reads `docs/settings.toml` and `docs/operate-capabilities.toml` on each call.
+
+- Read: `status`, `models`, `settings`, `capabilities`, `explain_setting`.
+- Control: `chat`, `embed`, `checkpoint_list`, `checkpoint_fork`, `set_and_restart`, `preset`. `checkpoint_export` and `checkpoint_import` return "binary download/upload not supported".
+- `set_and_restart` takes env and server-env settings only, validates each value, restarts the engine as the GUI Apply does, and reports `took_effect` per key from the new process's environment. Build flags (`BARO_KVQ`) and request settings are refused.
+- Failed calls return `isError`, never a protocol error. Test: `tools/mcp/test_mcp.sh`.
 
 ## See also
 
