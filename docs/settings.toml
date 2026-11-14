@@ -433,10 +433,10 @@ max = 262144
 restart = true
 level = "basic"
 status = "stable"
-models = ["qwen35", "qwen35moe"]
-sources = ["cpu/engine_cpu.mojo", "serve/engine.mojo", "serve/front/main.mojo", "serve/front/stub_engine.mojo", "serve/src/main.rs", "serve/src/state.rs"]
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["tools/baro", "serve/spark.mojo", "cpu/engine_cpu.mojo", "serve/engine.mojo", "serve/front/main.mojo", "serve/front/stub_engine.mojo", "serve/src/main.rs", "serve/src/state.rs"]
 summary = "Context window the KV pool is sized for, in tokens (engine default 1088, baro-serve 32768, face default 16384)."
-help = """Longest prompt plus answer the engine keeps, in tokens: the KV pool is sized for it at start, so a change needs an engine restart. Engine default is 1088 and baro-serve passes 32768; the face default is the 16K floor (CLAUDE.md, bench/min16k.sh refuses less). Cost: VRAM per token per sequence (MoE f32 KV 40,960 bytes). Size it against FREE VRAM, desktop included: read rocm-smi, then run `pack-fit PACK --tmax N --used-gb <measured>`; BARO_KVQ=int8 halves the KV part. The 262144 ceiling is the plan's contract value; the real limit is VRAM. A pack that no longer fits spills to GTT and decode drops about 10x with no log line (README Troubleshooting). Context length the KV pool is sized for, in tokens (MoE f32 KV costs 40,960 bytes per token per sequence)."""
+help = """Longest prompt plus answer the engine keeps, in tokens: the KV pool is sized for it at start, so a change needs an engine restart. Engine default is 1088 and baro-serve passes 32768; the face default is the 16K floor (CLAUDE.md, bench/min16k.sh refuses less). Cost: VRAM per token per sequence (MoE f32 KV 40,960 bytes). Size it against FREE VRAM, desktop included: read rocm-smi, then run `pack-fit PACK --tmax N --used-gb <measured>`; BARO_KVQ=int8 halves the KV part. The 262144 ceiling is the plan's contract value; the real limit is VRAM. A pack that no longer fits spills to GTT and decode drops about 10x with no log line (README Troubleshooting). Context length the KV pool is sized for, in tokens (MoE f32 KV costs 40,960 bytes per token per sequence). Dense models (llama, qwen2, granite; harness spark.mojo) compile TMAX into the engine: tools/baro serve rebuilds the engine once with the requested value (own cache slot engine-k<commit>-t<N>, about 35 s) and warns above the model's trained context; the bare spark engine ignores the variable. Prefill grows with the square of the prompt: Qwen2.5-7B q4_K_M on the 7900 XTX took 39 s for 14.8k tokens and 617 s for 61k tokens."""
 
 [[setting]]
 key = "BARO_TUNE"

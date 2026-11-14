@@ -286,8 +286,8 @@ group = "serving"
 kind = "env"
 type = "int"
 default = "1088"
-doc = "Context length the KV pool is sized for, in tokens (MoE f32 KV costs 40,960 bytes per token per sequence)."
-models = ["qwen35", "qwen35moe"]
+doc = "Context length the KV pool is sized for, in tokens (MoE f32 KV costs 40,960 bytes per token per sequence). Dense spark models: tools/baro serve rebuilds the engine with the value (cache slot -t<N>); the bare spark engine ignores it."
+models = ["qwen35", "qwen35moe", "spark"]
 group = "memory"
 
 [settings.BARO_TUNE]
