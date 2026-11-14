@@ -206,5 +206,24 @@ else
 fi
 kill "$(cat "$REPO/$BAD/.work/gui-front.pid")" 2>/dev/null || true
 
+# Cold start: no engine is up and none is owned; set_and_restart with a model must start one (found by the real-engine run).
+COLD=.work/mcp-part-c-cold
+CPORT=$((SRPORT + 2))
+make_repo "$REPO/$COLD"
+printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_and_restart\",\"arguments\":{\"settings\":{\"BARO_TMAX\":20000},\"model\":\"$REPO/$COLD/models/fake.gguf\",\"port\":$CPORT}}}" \
+  | BARO_MCP_URL="http://127.0.0.1:$CPORT" BARO_MCP_REPO="$REPO/$COLD" timeout 600 "$B" > .work/mcp-part-c-cold.jsonl
+check "cold start: set_and_restart with a model starts an engine and BARO_TMAX is in running_env" \
+  bash -c 'jq -e "select(.id==1) | .result.isError == false and (.result.content[0].text | fromjson | .restarted == true and .took_effect.BARO_TMAX == true)" "$1" >/dev/null' _ .work/mcp-part-c-cold.jsonl
+kill "$(cat "$REPO/$COLD/.work/gui-front.pid")" 2>/dev/null || true
+
+# Dead engine: tools/baro exits at once; set_and_restart must say so with the log tail, not wait 180 s for /health.
+DEAD=.work/mcp-part-c-dead
+make_repo "$REPO/$DEAD"
+printf '#!/usr/bin/env bash\necho "baro: boom" >&2\nexit 1\n' > "$REPO/$DEAD/tools/baro"
+printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_and_restart\",\"arguments\":{\"settings\":{\"BARO_TMAX\":20000},\"model\":\"$REPO/$DEAD/models/fake.gguf\",\"port\":$((SRPORT + 3))}}}" \
+  | BARO_MCP_URL="http://127.0.0.1:$((SRPORT + 3))" BARO_MCP_REPO="$REPO/$DEAD" timeout 60 "$B" > .work/mcp-part-c-dead.jsonl
+check "dead engine: set_and_restart is isError within 60 s and quotes the engine log" \
+  bash -c 'jq -e "select(.id==1) | .result.isError == true and (.result.content[0].text | contains(\"engine exited\") and contains(\"boom\"))" "$1" >/dev/null' _ .work/mcp-part-c-dead.jsonl
+
 if [ "$fails" -ne 0 ]; then echo "FAIL test_mcp: $fails assertion(s)"; exit 1; fi
 echo "PASS test_mcp"

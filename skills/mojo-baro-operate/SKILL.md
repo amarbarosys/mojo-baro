@@ -79,6 +79,8 @@ Rows from README.md:454-461.
 
 | symptom | cause | fix |
 |---|---|---|
+| a plain "hello" costs about 480 prompt tokens and the reply is a `brain_ask` tool call | `tools/baro serve` exports `BARO_NEURONS=1` (`tools/baro:299`), so a chat request without tools gets the retrieval loop; `docs/settings.toml` lists the default as false | send `"neurons": false` per request, or start with `BARO_NEURONS=0` (the `chat` tool of baro-mcp sends `neurons:false` unless told otherwise) |
+| `baro: not a BARO file: no baro.kernel.commit` | the model is a plain GGUF | serve a BARO-stamped file (`*-BARO-<commit>.gguf`) |
 | `pack/profile mismatch: profile H 4096 ... implies H 5120` | the engine was compiled for another model shape | use `tools/baro serve`, or build with the shape flags from `tools/model-id.py MODEL.gguf --json` |
 | `no tokenizer.json loaded` (HTTP 503 on chat) | the pack has no `tokenizer.json` | pass `--tokenizer`, or rebuild the pack with `tools/baro serve` |
 | decode is 10x slower than the tables, no error | weights spilled from VRAM to GTT because something else holds VRAM | read `gtt_used` in `/sys/class/drm/card*/device/`; free VRAM or lower `BARO_TMAX` |

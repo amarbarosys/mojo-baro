@@ -34,8 +34,8 @@ def tools() raises -> Json:
         S_CAP, ""))
     a.push(tool("explain_setting", "Full row of one setting from docs/settings.toml, plus the capability ids whose settings list names it (for example BARO_TMAX lists tmax). An unknown key is isError with similar keys.",
         S_NAME, '"name"'))
-    a.push(tool("chat", "One chat completion from the running front (POST /v1/chat/completions, stream false). Give exactly one of prompt or messages. Sends sampling.max_tokens (default 16000), sampling.temperature, sampling.top_p, sampling.top_k and seed when given. Returns content, finish_reason, usage, timings and health before and after. A non-200 answer (for example HTTP 502 engine_invalid_tokens) is isError.",
-        '"prompt":{"type":"string"},"messages":{"type":"array"},"max_tokens":{"type":"integer"},"temperature":{"type":"number"},"top_p":{"type":"number"},"top_k":{"type":"integer"},"seed":{"type":"integer"}', ""))
+    a.push(tool("chat", "One chat completion from the running front (POST /v1/chat/completions, stream false). Give exactly one of prompt or messages. Sends neurons false unless given (the front may default BARO_NEURONS=1, which adds a brain_ask loop). Sends sampling.max_tokens (default 16000), sampling.temperature, sampling.top_p, sampling.top_k and seed when given. Returns content, finish_reason, usage, timings and health before and after. A non-200 answer (for example HTTP 502 engine_invalid_tokens) is isError.",
+        '"prompt":{"type":"string"},"messages":{"type":"array"},"max_tokens":{"type":"integer"},"temperature":{"type":"number"},"top_p":{"type":"number"},"top_k":{"type":"integer"},"seed":{"type":"integer"},"neurons":{"type":"boolean"}', ""))
     a.push(tool("embed", "Embeddings from POST /v1/embeddings (embedding model, see the models tool). input is a string or an array of strings. Returns count, dims, first4 per input and health before and after; full true returns the whole vectors. An unknown model name (HTTP 404) is isError.",
         '"input":{"type":"string"},"full":{"type":"boolean"}', '"input"'))
     a.push(tool("checkpoint_list", "The checkpoints of the front (GET /v1/checkpoints) with health before and after.", "", ""))
@@ -338,6 +338,7 @@ def chat_tool(args: Json) raises -> Json:
     var body = Json.object()
     body.set("messages", msgs^)
     body.set("stream", Json.of(False))
+    body.set("neurons", args.get("neurons") if args.has("neurons") else Json.of(False))  # tools/baro serve defaults BARO_NEURONS=1: no brain_ask loop unless asked
     body.set("max_tokens", args.get("max_tokens") if args.has("max_tokens") else Json.of(16000))
     for k in ["temperature", "top_p", "top_k", "seed"]:
         if args.has(k):
@@ -598,7 +599,10 @@ def restart_with(pairs: List[Tuple[String, String]], model_arg: String, port_arg
     var ep = endpoint()
     var port = port_arg if port_arg > 0 else ep[1]
     var before = Json.object()
-    before.set("health", health_state())
+    try:
+        before.set("health", health_state())
+    except:
+        before.set("health", Json.of(String("no engine answering")))  # a cold start has nothing to snapshot
     before.set("running_env", running_env())
     if pid != "":
         var stop = run("cd '" + repo + "' && bash face/stop-engine.sh; echo rc=$?")
@@ -611,11 +615,16 @@ def restart_with(pairs: List[Tuple[String, String]], model_arg: String, port_arg
     _ = run("cd '" + repo + "' && (setsid sh -c 'echo $$ > .work/gui-front.pid; exec env " + env + "tools/baro serve '\\''"
             + model + "'\\'' --port " + String(port) + "' > .work/gui-front.log 2>&1 < /dev/null &)")
     var up = False
-    for _ in range(180):
+    for tick in range(180):
         var r = http_get(ep[0], ep[1], "/health", 800)
         if r.status == 200:
             up = True
             break
+        var live = owned_pid()
+        # the shell writes the pid file a moment after launch: no pid yet is a death only after 5 ticks
+        if (live == "" and tick >= 5) or (live != "" and not exists("/proc/" + live)):
+            var tail = run("tail -n 3 '" + repo + "/.work/gui-front.log' 2>&1")
+            raise Error("engine exited before /health: " + String(tail).strip())
         _ = run("sleep 1")
     if not up:
         raise Error("engine did not answer /health within 180 s")
