@@ -43,7 +43,7 @@ TOK=http://127.0.0.1:$TOKP
 chunks=$([ "$QUICK" -gt 0 ] && echo 2 || echo 8)
 if [ "$engine" = spark ]; then
   mkdir -p "$OUT/prof"; .work/gen-profile "$baro_gguf" "$OUT/prof/profile.mojo" > "$OUT/build.log" 2>&1 || die build "$OUT/build.log"
-  "$MOJO" build "${ACCEL[@]}" serve/spark.mojo -I . -I kernels -I serve -I tools -I "$OUT/prof" -o "$OUT/engine-head" >> "$OUT/build.log" 2>&1 || die build "$OUT/build.log"
+  "$MOJO" build "${ACCEL[@]}" serve/spark.mojo -I "$OUT/prof" -I . -I kernels -I serve -I tools -o "$OUT/engine-head" >> "$OUT/build.log" 2>&1 || die build "$OUT/build.log"
 else
   dflag=(); [ "$engine" = moe ] && dflag=(-D BARO_MODEL=qwen35moe)
   "$MOJO" build "${ACCEL[@]}" serve/engine.mojo -I . -I kernels "${dflag[@]}" -o "$OUT/engine-head" > "$OUT/build.log" 2>&1 || die build "$OUT/build.log"
