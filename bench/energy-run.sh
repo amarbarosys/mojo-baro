@@ -40,7 +40,9 @@ d=[json.loads(l) for l in open(log) if l.startswith('{') and '"done":true' in l]
 n=d['n']; tok=d['tok_s']; secs=(int(t1)-int(t0))/1e9
 s=[int(l.split()[1]) for l in open(pw) if l.strip() and int(t0)<=int(l.split()[0])<=int(t1)]
 gw=sum(s)/len(s)/1e6 if s else float('nan')
-cj=(int(e1)-int(e0))/1e6
+de=int(e1)-int(e0)
+if de < 0: de += int(open("/sys/class/powercap/intel-rapl:0/max_energy_range_uj").read())
+cj=de/1e6
 if d.get('fail',0): print('FAIL fail word',d['fail']); sys.exit(1)
 print(f"{lab} tok_s {tok:.2f} n {n} wall_s {secs:.2f} gpu_W {gw:.1f} gpu_J/tok {gw*secs/n:.3f} cpu_W {cj/secs:.1f} cpu_J/tok {cj/n:.3f} idle_W {int(idle)/1e6:.1f} samples {len(s)} cpu_idle_W {int(cidle)/1e6:.1f} cpu_extra_J/tok {(cj-int(cidle)/1e6*secs)/n:.3f}")
 E
