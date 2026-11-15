@@ -2959,3 +2959,18 @@ models = ["qwen35"]
 sources = ["serve/engine.mojo"]
 summary = "Debug: print the megakernel's per-phase device stamps (MEGAPROF layer + 16 realtime ticks) after each request."
 help = """Debug: 1 prints MEGAPROF lines: layer then the 16 stamp slots of the last megakernel step (100 MHz realtime, block 0). One copy after the request, no per-step sync."""
+
+[[setting]]
+key = "BARO_PACK_Q4_AUTO"
+group = "model"
+label = "BARO_PACK_Q4_AUTO"
+type = "bool"
+kind = "shell"
+default = true
+restart = true
+level = "advanced"
+status = "stable"
+models = ["qwen35"]
+sources = ["tools/baro"]
+summary = "tools/baro packs an all-Q4_0 bake with --q4 (byte-exact, packs/<sha>-q4) instead of the bake's q8 flags."
+help = """1 (default): a bake whose 2D weights are all Q4_0 is packed --q4; the Q4_0 re-encode is lossless, q8 only adds bytes (1.38x slower decode). 0 keeps the bake's own pack flags."""
