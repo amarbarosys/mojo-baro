@@ -40,10 +40,22 @@ DONE (the premise is stale; evidence below). Commit 7e08caf, receipts `exchange/
 
 ## Job 3: `tools/q4x-gtt-trace.py` to Mojo
 
-BLOCK (asked the boss, `ASK job3`): the work gate refuses `tools/q4x-gtt-trace.mojo` without `mojo-port verify`, and `mojo-port` only
-handles `~/iTools` folders; this is a repo tool. Done so far, in the tree and committed with job 4's lane: the Python oracle got a
-deterministic test mode (`GTT_TRACE_ROOT`, `GTT_TRACE_FAKE_CLOCK`, `GTT_TRACE_TICKS`, `GTT_TRACE_ENGINE_PID`; sorted pid and fd order; the
-live path is unchanged), the fixture generator `tools/tests/q4x-gtt-trace/mkfix.sh` and a fake engine; the Mojo port is written but not saved.
+BLOCK. Boss answer (2026-11-15): neither escape; gates stay on, no iTools move. Gate text, verbatim, from the Write of `tools/q4x-gtt-trace.mojo`:
+
+    BLOCKED (work_gates): q4x-gtt-trace.mojo is code in .../away-sonnet; do these first:
+      - mojo-port: q4x-gtt-trace.mojo ports .../tools/q4x-gtt-trace.py. Port through the harness: mojo-port verify q4x-gtt-trace
+        (cases in tests/cases.txt, Python as oracle) or mojo-port auto q4x-gtt-trace.
+    Escape for one repo: touch .../.claude/gates-off and say why in the commit.
+
+Why it cannot pass as the tree stands: every `mojo-port` verb takes an iTool name and works in `~/iTools/<cat>/<name>/` (tool.toml, `tests/cases.txt`);
+`tools/q4x-gtt-trace.py` is a repo tool with no iTools folder, so `verify` has nothing to build. The two ways through are the escape (all work gates
+off in the worktree) or an iTools folder; both were declined.
+
+Done and committed (d3f4e90): the Python oracle has a deterministic test mode (`GTT_TRACE_ROOT` path prefix, `GTT_TRACE_FAKE_CLOCK`,
+`GTT_TRACE_TICKS` = engine to the end then N samples, `GTT_TRACE_ENGINE_PID`; pid and fd lists sorted; live path unchanged, smoke-run on a fake
+engine and the no-card FAIL line), plus `tools/tests/q4x-gtt-trace/mkfix.sh` (fake /sys + /proc tree, fake engine). The Mojo port was written
+(single thread, `posix.spawn_pair` + `PollSet`, `jsondump.dumps_str`) but not saved and never compiled: the write was refused. To finish once the
+harness path exists: save the port, run both on the fixture with identical env, `cmp` the JSONL and the exit codes, add the gate script.
 
 ## Job 4: step 0c byte test
 
