@@ -177,3 +177,4 @@
 - The `mojo-neuron` rlens ridge bar (5e-3 vs numpy f64) was set at hidden 896; at Llama hidden 2048 the same f32 Gram reads 9.2e-2 -> a numeric bar carries the dimension it was measured at; on a new model a miss is parked and investigated, the bar is never raised to pass (2026-11-15).
 - `lane-merge` READY run inside the lane worktree did not satisfy the pre-merge-commit hook on main -> run `lane-merge <branch>` from the primary checkout right before `git merge`.
 - I measured a disk trim with `df /` and saw no change; /home is its own partition (nvme0n1p7) -> measure free space with `df` on the path being deleted, not on /.
+- `herd dispatch` crashed (AttributeError: args.raw) on every brief: dispatch passed a Namespace without `raw` to `tell` -> fixed in iTools `f3f66c0`; after a dispatch, peek the pane for a working status before trusting "sent".
