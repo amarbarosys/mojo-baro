@@ -39,6 +39,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_swiglu` | `elementwise.mojo` | `GLayout: TensorLayout, ULayout: TensorLayout, OLayout: TensorLayout` |  | kernels/test_elementwise.mojo, kernels/test_q8_gemm.mojo |
 | `amar_tok_copy` | `elementwise.mojo` | `SLayout: TensorLayout, DLayout: TensorLayout` | tokcp_k, tokcp_b | serve/registry.mojo, serve/spark.mojo, bench/mspec_gaps.mojo |
 | `amar_tok_remap` | `elementwise.mojo` | `MLayout: TensorLayout, DLayout: TensorLayout` | remap_d | serve/registry.mojo |
+| `amar_fewrow_wmma` | `fewrow.mojo` | `N: Int, K: Int, D: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
 | `amar_gemv_kq` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo, serve/window.mojo, bench/gemv-kq-att.mojo, bench/gemv-kq-rows.mojo, kernels/test_gemv_kq.mojo, kernels/test_gemv_kq_rows.mojo, kernels/test_kq_prefill_gemm.mojo |
 | `amar_gemv_kq_gateup` | `gemv_kq.mojo` | `GT: Int, GELU: Bool, ALayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo |
 | `amar_gemv_kq_rows` | `gemv_kq.mojo` | `GT: Int, R: Int, ALayout: TensorLayout, CLayout: TensorLayout, ADT: DType = bf16` |  | kernels/test_gemv_kq_rows.mojo |

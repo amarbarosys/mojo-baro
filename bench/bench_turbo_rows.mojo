@@ -20,11 +20,12 @@ from layout import TileTensor, TensorLayout, row_major
 from matmul_skinny import amar_matmul_skinny_q4rowb, bf16x16_to_f32, ROW_WAVES, ROW_THREADS
 from matmul import dtype
 from turbo_rows import amar_turbo_rows
+from fewrow import amar_fewrow_wmma, FW_THREADS
 
 comptime NT = 8
 comptime H_D = get_defined_int["BARO_H", 5120]()
 comptime FFN_D = get_defined_int["BARO_FFN", 17408]()
-comptime MMAX = 4
+comptime MMAX = 8
 comptime ROUNDS = 11
 comptime bf16 = DType.bfloat16
 comptime f16 = DType.float16
@@ -157,7 +158,10 @@ def launch[
     var Q = TileTensor(qb, Sh.q_layout)
     var S = TileTensor(sb, Sh.s_layout)
     var P = TileTensor(p_d, Sh.p_layout)
-    comptime if ABL >= 10:
+    comptime if ABL == 20:
+        ctx.enqueue_function[amar_fewrow_wmma[N, K, UNROLL, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
+            A, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
+    elif ABL >= 10:
         ctx.enqueue_function[amar_turbo_rows[N, K, MR, UNROLL, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
             A, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif ABL == 0:
@@ -191,9 +195,9 @@ def arm[
     return m
 
 
-def host_check[N: Int, K: Int](ctx: DeviceContext, w_h: HostBuffer[u8], a_h: HostBuffer[bf16], a_d: DeviceBuffer[bf16], w_d: DeviceBuffer[u8], p_d: DeviceBuffer[f32]) raises:
+def host_check[N: Int, K: Int, U: Int = 2, ABL: Int = 0](ctx: DeviceContext, w_h: HostBuffer[u8], a_h: HostBuffer[bf16], a_d: DeviceBuffer[bf16], w_d: DeviceBuffer[u8], p_d: DeviceBuffer[f32]) raises:
     comptime Sh = Shape[N, K]
-    launch[N, K, 2, 3, 0](ctx, a_d, w_d, 0, p_d)
+    launch[N, K, U, 3, ABL](ctx, a_d, w_d, 0, p_d)
     ctx.synchronize()
     var p_h = ctx.enqueue_create_host_buffer[f32](MMAX * N)
     ctx.enqueue_copy(dst_buf=p_h, src_buf=p_d)
@@ -264,6 +268,8 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     ctx.synchronize()
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
     host_check[N, K](ctx, w_h, a_h, a_d, w_d, p_d)
+    comptime if (K // 32) % (8 * 8) == 0:
+        host_check[N, K, 2, 20](ctx, w_h, a_h, a_d, w_d, p_d)
     var base = arm[N, K, 2, 1, 0](ctx, tensor + " FULL", a_d, w_d, p_d, 0)
     _ = arm[N, K, 2, 2, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
     _ = arm[N, K, 2, 3, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
@@ -283,6 +289,28 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     _ = arm[N, K, 4, 2, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
     _ = arm[N, K, 4, 3, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
     _ = arm[N, K, 4, 4, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    comptime if (K // 32) % (8 * 8) == 0:
+        _ = arm[N, K, 1, 1, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 1, 2, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 1, 3, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 1, 4, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 1, 5, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 1, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, 1, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, 2, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, 3, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, 4, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, 5, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 4, 1, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 4, 2, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 4, 3, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 4, 4, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 4, 5, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 4, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 8, 1, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 8, 3, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+        _ = arm[N, K, 8, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
 
 
 def main() raises:
