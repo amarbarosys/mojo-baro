@@ -395,6 +395,7 @@ Decode sits at the 290 W cap on the default LACT profile (Ultimate-AI, core 2960
   package 28.1 -> 25.0 W at the same tok/s (138.97 vs 139.22). `ROC_ACTIVE_WAIT_TIMEOUT=0` alone: no change.
 - `-D BARO_DOT_UNROLL` 1/2/3/4: 139.3 / 132.0 / 71.1 / 63.2 tok/s, ids equal: the default 1 is the optimum.
 - `--parallel 32` (Ornith kq, 32 sessions): 121.6 tok/s aggregate at ~272 W, ~2.2 J/tok (one merged power window, approximate).
+- Two rows per wave for the q4 megakernel FFN gate+up (lane mega2row, not merged): ids equal, 128.9 vs 130.2/132.6 tok/s spec off (-2%). Rejected.
 - Wavewait, megakernel: 60.5% of cycles wait on vmcnt, 11.2% at grid barriers (already `s_sleep 1`).
 
 ## Turbo rows on by default (2026-11-15)
