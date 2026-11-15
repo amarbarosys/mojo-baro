@@ -604,11 +604,14 @@ engine and pack `tools/baro serve` caches.
 | Qwen2.5-Coder-7B-Instruct-Q4_K_M | spark | pending (spark logprobs landed after this sweep) | 21/120 / 20/120 | +0.8 pp | task PASS |
 | Qwythos-9B-Claude-Mythos-5-1M-MTP-BF16 | dense | 9.301 / 8.410 (1.106) | 70/120 / 80/120 | -8.3 pp | PASS |
 | RegesCore-1.0-35B-UD-Q4_K_S | moe | 6.233 / 6.242 (0.999) | 11/120 / 12/120 | -0.8 pp | PASS |
+| Ornith-1.5-9B-Q4_K_M (BARO-38e5113, 2026-11-15) | dense | 9.617 / 9.537 (1.008) | 71/120 / 70/120 | +0.8 pp | PASS |
+| granite-4.2-3b-BF16 (BARO-38e5113, 2026-11-15) | spark | 17.453 / 17.328 (1.007) | 37/120 / 37/120 | +0.0 pp | PASS |
+| Spark-X2.5-4B-Q4_K_M (BARO-38e5113, 2026-11-15) | spark | 46.783 / 48.893 (0.957) | 32/120 / 36/120 | -3.3 pp | PASS-informational |
 
 - The Qwythos row compares our q4 pack (`baro.run.pack.flags = --q4`, what the 136 tok/s champion runs)
   against llama.cpp on the BF16 file: the 1.106 PPL ratio and -8.3 pp are mostly 4-bit quantization, not
   engine parity (the q4-both-sides rows land at 0.999 and within 2 pp).
-- Not run this round: Ornith-1.5-9B, Qwythos-9B-v2, Spark-X2.5-4B (cut for time), Granite-4.2-3B (harness
+- 2026-11-15 rows: `bench/quality-sweep.sh` after four harness fixes (paths, `~`, spark include order, llama-perplexity built); Spark-X2.5 is now the Q4_K_M bake (Q8_0 file gone). Qwythos-9B-v2 (now the Q4_0 bake eeb082e) VOID: engine+pack reproduce 49/64 of its `baro.run.ref.tokens`. Round 1 left out: Ornith-1.5-9B, Qwythos-9B-v2, Spark-X2.5-4B (cut for time), Granite-4.2-3B (harness
   script edited mid-run, row void). Spark-family perplexity waits on a rerun now that `serve/spark.mojo`
   has logprobs.
 
