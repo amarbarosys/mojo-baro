@@ -2045,6 +2045,20 @@ summary = "Comma list of layers BARO_CAPTURE records (0-based), for example 16,2
 help = """Comma list of layers BARO_CAPTURE records (0-based), for example 16,20."""
 
 [[setting]]
+key = "BARO_TEST_FAILWORD"
+group = "engine"
+label = "BARO_TEST_FAILWORD"
+type = "bool"
+kind = "env"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/engine.mojo"]
+summary = "Test only: presets the megakernel fail word to 1 for every request, so the run ends with fail 1 (HTTP 502 engine_invalid_tokens)."
+help = """Test only. Writes a non-zero fail word into the megakernel counters after the per-request reset, so the real barrier path ends with fail:1 on the done line and the front answers 502 engine_invalid_tokens. Off by default; never set it for serving (bench/fsm-http-502-gate.sh)."""
+
+[[setting]]
 key = "BARO_CAPTURE_FIELDS"
 group = "engine"
 label = "BARO_CAPTURE_FIELDS"
