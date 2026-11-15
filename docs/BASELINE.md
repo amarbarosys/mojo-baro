@@ -377,6 +377,25 @@ hipBLASLt is 0.65 R at 2.9 GHz. The gap is 13% clock (energy per FLOP)
 and 19% issue. Five levers were raced in Round 7 and none kept; details
 and receipts in `bench/wmma-fp16-protocol.md`.
 
+## Energy per token (2026-11-15, `bench/energy-run.sh`)
+
+Qwythos-9B q4 pack, p01, 1024 tokens, one resident engine; GPU = board `power1_average` (100 ms samples), CPU = RAPL package.
+Decode sits at the 290 W cap on the default LACT profile (Ultimate-AI, core 2960 MHz).
+
+| LACT profile | spec off tok/s | J/tok | spec k=2 tok/s | GPU W | J/tok |
+|---|---|---|---|---|---|
+| Ultimate-AI 2960 | 139.48 | 2.096 | 193.44 | 288.8 | 1.527 |
+| AI-2700 | 137.01 | 1.995 | 190.21 | 268.6 | 1.434 (-6.1%, speed -1.7%) |
+| AI-2500 | 132.66 | 1.831 | 181.65 | 228.0 | 1.274 (-16.6%, speed -6.1%) |
+| Eco-2200 | 124.41 | 1.775 | 169.18 | 203.7 | 1.230 (-19.4%, speed -12.5%) |
+
+- Speculation is the cheapest saving: k=2 cuts J/tok 27% at the same watts.
+- CPU: the host thread spins one core in the HIP wait; `HSA_ENABLE_MWAITX=1` (now exported by `tools/baro serve`) takes the
+  package 28.1 -> 25.0 W at the same tok/s (138.97 vs 139.22). `ROC_ACTIVE_WAIT_TIMEOUT=0` alone: no change.
+- `-D BARO_DOT_UNROLL` 1/2/3/4: 139.3 / 132.0 / 71.1 / 63.2 tok/s, ids equal: the default 1 is the optimum.
+- `--parallel 32` (Ornith kq, 32 sessions): 121.6 tok/s aggregate at ~272 W, ~2.2 J/tok (one merged power window, approximate).
+- Wavewait, megakernel: 60.5% of cycles wait on vmcnt, 11.2% at grid barriers (already `s_sleep 1`).
+
 ## Turbo rows on by default (2026-11-15)
 
 `-D BARO_TURBO` now defaults to 1: the window path's Q4_0 GEMVs (m <= 4) run `amar_turbo_rows`. Qwythos-9B q4 pack, launch path

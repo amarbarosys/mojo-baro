@@ -297,6 +297,7 @@ verify)
 
 serve)
   export BARO_NEURONS=${BARO_NEURONS:-1}
+  export HSA_ENABLE_MWAITX=${HSA_ENABLE_MWAITX:-1}
   t0=$(date +%s)
   idjson=$("$py" "$here/tools/model-id.py" "$model" --json 2>"$work/model-id.err") || die "$(cat "$work/model-id.err")"
   echo "$idjson" > "$work/model-id.json"
