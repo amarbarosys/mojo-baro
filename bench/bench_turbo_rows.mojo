@@ -10,6 +10,7 @@ from std.math import ceildiv, fma
 from std.memory import bitcast
 from std.sys import has_accelerator
 from std.os import getenv
+from std.sys import get_defined_int
 from std.time import perf_counter_ns
 from std.utils import StaticTuple
 from max.gpu import WARP_SIZE, block_idx, lane_id, thread_idx
@@ -21,6 +22,8 @@ from matmul import dtype
 from turbo_rows import amar_turbo_rows
 
 comptime NT = 8
+comptime H_D = get_defined_int["BARO_H", 5120]()
+comptime FFN_D = get_defined_int["BARO_FFN", 17408]()
 comptime MMAX = 4
 comptime ROUNDS = 11
 comptime bf16 = DType.bfloat16
@@ -276,6 +279,10 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     _ = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
     _ = arm[N, K, 2, 2, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
     _ = arm[N, K, 2, 4, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 2, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 3, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    _ = arm[N, K, 4, 4, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
 
 
 def main() raises:
@@ -285,6 +292,6 @@ def main() raises:
         raise Error("FAIL args: BARO_PACK=<q4 pack dir>")
     var ctx = DeviceContext()
     print("bench_turbo_rows pack", pack)
-    shape_round[17408, 5120](ctx, pack, "ffn_gate")
-    shape_round[5120, 17408](ctx, pack, "ffn_down")
+    shape_round[FFN_D, H_D](ctx, pack, "ffn_gate")
+    shape_round[H_D, FFN_D](ctx, pack, "ffn_down")
     print("PASS bench_turbo_rows")
