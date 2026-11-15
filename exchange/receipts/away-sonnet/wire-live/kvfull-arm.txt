@@ -1,0 +1,6 @@
+commit=a4e0f2c dirty=' M bench/fsm-wire-gate.sh '
+cand=.work/away/engine-dense sha=ca124bfa6e4b5ae0
+base=.work/away/engine-base sha=2cfd62923c642820
+pack=.work/engine-pack-q4 index_sha=d2c11dff21e06bfc
+env BARO_SERVE=1 BARO_TMAX=16384 BARO_SPEC=0 (steer probe adds BARO_STEER_SERVE=1)
+explore=1 dry=0

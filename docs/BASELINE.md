@@ -623,13 +623,21 @@ printed PASS on 0/64. Teacher-forced agreement, 20 prompts, min / mean.
 | model | ours q4 vs llama q4 | notes |
 |---|---|---|
 | Qwen2.5-7B-Instruct | 96.9 / 99.4 PASS | bake `qwen2.5-7b-instruct-q4_K_M-BARO-b4271cd.gguf` verifies 64/64 from the file |
-| Qwen2.5-0.5B-Instruct | 68.8 / 85.0 UNVERIFIED | was 0 before the q8 GEMV tail fix `2d1ebbe` (H=896 is not a multiple of the 512-lane tail step) |
+| Qwen2.5-0.5B-Instruct | 92.2 / 97.9 PASS (2026-11-15, q4_K_M, f32 activations) | was 68.8 / 85.0 UNVERIFIED with bf16 activations, and 0 before the q8 GEMV tail fix `2d1ebbe` (H=896 is not a multiple of the 512-lane tail step); `exchange/receipts/away-sonnet/qwen05b/` |
 
 The 0.5B gap is not the quant: llama.cpp's own q4_K_M against its bf16 reads 82.8 / 91.4 on the same
 prompts (the class bar), and our pack built from the bf16 GGUF against llama.cpp bf16 reads 75.0 / 86.4.
 The remaining 5 to 6 points are our numerics (bf16 activations; the 1B floor was 95.3, the 7B 96.9) or a
 shape-specific defect on NQH 14 / NKVH 2 / H 896. Next step if wanted: the per-layer oracle comparison
 (`tools/llama-oracle.py`) on one prompt. No 0.5B bake until then. Receipts: `~/Models/qwen2.5-0.5b-instruct-import{,2,3}/gate/`.
+
+Update 2026-11-15 (lane away-sonnet): at head the 0.5B passes the 90% bar on all 20 prompts, min 92.2 / mean 97.9 (receipt
+`exchange/receipts/away-sonnet/qwen05b/`; llama.cpp CPU f32-KV reference, `bench/dense-run.sh`, TMAX 16384, the pack read back
+`act: float32`). The old 68.8 / 85.0 was measured with bf16 activations, which the paragraph above already named as the likely
+cause; the f32-activation spark lane (2026-10-19) landed after it. Not bisected: which commit moved the number is UNVERIFIED.
+The per-layer comparison on one prompt (`tools/layer-compare-oracle.py`, p01-water, 13 tokens, 24 layers, six columns of the last
+token per layer) finds no layer where our residual leaves llama.cpp's own q4_K_M noise band: so there is no shape-specific defect
+at NQH 14 / NKVH 2 / H 896 to localise. Limits: six of 896 columns per layer, one prompt. A 0.5B bake is now allowed by the gate.
 
 ## Spark engine: native K-quant weights, f32 activations (2026-10-19, lanes sparkq4k + sparkf32, `bench/sparkq4k-protocol.md`)
 

@@ -1,0 +1,6 @@
+commit=c8320d0 dirty=' M bench/fsm-wire-gate.sh  M exchange/receipts/front/text-oracle.jsonl  M serve/engine.mojo '
+cand=.work/away/engine-dense sha=ca124bfa6e4b5ae0
+base=.work/away/engine-base sha=2cfd62923c642820
+pack=.work/away/pack-tok index_sha=d2c11dff21e06bfc
+env BARO_SERVE=1 BARO_TMAX=16384 BARO_SPEC=0 (steer probe adds BARO_STEER_SERVE=1)
+explore=1 dry=0

@@ -1,0 +1,9 @@
+commit=36b5d8e head-engine built from serve/spark.mojo with profile from gen-profile --tmax 16384
+gguf=qwen2.5-0.5b-instruct-q4_k_m.gguf sha=74a4da8c9fdbcd15 (HF Qwen/Qwen2.5-0.5B-Instruct-GGUF)
+fp16 reference gguf sha=8e0ae26000627ed6
+pack flags --dense (model-import steps 5-6), tmax 16384
+reference: llama.cpp CPU, f32 KV, -fa off (bench/dense-run.sh); layer reference llama-eval-callback CPU, 13-token prompt p01-water
+pack loaded 1030843904 bytes in 0.080552402 s  matrices: q8 97 kquant 24  act: float32
+spark knobs: QKV_S 4 O_S 1 DOWN_S 1 HEAD_S 1
+prompt tokens: 13 ( sem: 0 text: 13 ) gen: 16
+PASS agreement: min 92.2% mean 97.9% over 20 prompts, bar 0%; below bar: 0 ; NOT EXERCISED (ref < 16): 0 

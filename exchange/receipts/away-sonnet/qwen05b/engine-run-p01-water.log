@@ -1,0 +1,8 @@
+MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT: 2
+GGUF dynamic parse status: using comptime profile defaults (gguf: bad magic)
+pack loaded 1030843904 bytes in 0.080552402 s  matrices: q8 97 kquant 24  act: float32
+spark knobs: QKV_S 4 O_S 1 DOWN_S 1 HEAD_S 1
+prompt tokens: 13 ( sem: 0 text: 13 ) gen: 16
+prefill_s: 0.01038571  prefill rows: 12  chunk: 0
+generated: 279 9315 315 279 3720 518 9396 2188 374 220 16 15 15 12348 61347 13 
+tok/s_gen: 604.9792286053539 ( 16 steps, 0.026447189 s )

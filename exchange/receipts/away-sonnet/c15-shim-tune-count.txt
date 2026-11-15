@@ -1,0 +1,7 @@
+# C15 shim tune_count check, 2026-11-15, gfx1100, commit c8320d0
+# build: g++ ... shim/tools/shim-tune-count-check.c shim/src/amarbaro_shim.cpp; run: gpu-wait run --timeout 300 --vram 4 -- shim-tune-check
+64x64x1024 tune_count=1 (want 1)
+64x64x1024 tune_count=1 (want 1)
+128x128x512 tune_count=2 (want 2)
+64x64x1024 tune_count=3 (want 3)
+PASS

@@ -1401,6 +1401,14 @@ doc = "Comma list of layers BARO_CAPTURE records (0-based), for example 16,20."
 models = ["qwen35"]
 group = "research"
 
+[settings.BARO_TEST_FAILWORD]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Test only: presets the megakernel fail word to 1 for every request, so the run ends with fail 1 (HTTP 502 engine_invalid_tokens)."
+models = ["qwen35"]
+group = "research"
+
 [settings.BARO_CAPTURE_FIELDS]
 kind = "env"
 type = "string"

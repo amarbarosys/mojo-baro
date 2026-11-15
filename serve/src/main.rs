@@ -1631,23 +1631,22 @@ fn tool_name_regexes(tools: Option<&Value>, force: &str, xml: bool) -> (Option<S
 fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
     let mut calls = Vec::new();
     let mut rest = text;
-    let mut first_start: Option<usize> = None;
+    let mut pieces: Vec<&str> = Vec::new();
     while let Some(start) = rest.find("<tool_call>") {
-        if first_start.is_none() {
-            first_start = Some(text.len() - rest.len() + start);
-        }
+        pieces.push(&rest[..start]);
         let after_open = &rest[start + "<tool_call>".len()..];
-        let Some(end) = after_open.find("</tool_call>") else { break };
+        let Some(end) = after_open.find("</tool_call>") else {
+            rest = "";
+            break;
+        };
         let body = &after_open[..end];
         if let Some(call) = parse_one_tool_call(body) {
             calls.push(call);
         }
         rest = &after_open[end + "</tool_call>".len()..];
     }
-    let content = match first_start {
-        Some(i) => text[..i].trim().to_string(),
-        None => text.trim().to_string(),
-    };
+    pieces.push(rest);
+    let content = pieces.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
     (content, calls)
 }
 
@@ -1713,6 +1712,8 @@ struct ToolStream {
     /// Calls finished so far: the index of the call being parsed.
     call: usize,
     phase: ToolPhase,
+    /// Text found between two calls (A-M13); `take_gap` hands it to the chunk being built.
+    gap: String,
 }
 
 impl ToolStream {
@@ -1720,9 +1721,21 @@ impl ToolStream {
         self.phase != ToolPhase::Text
     }
 
+    fn take_gap(&mut self) -> String {
+        std::mem::take(&mut self.gap)
+    }
+
     fn finish_content(&mut self) -> String {
+        if self.phase == ToolPhase::Closed {
+            // Text after the last `</tool_call>` is message content too (A-M13).
+            let after = self.raw[self.scan..].find("</function>").map_or(self.scan, |i| self.scan + i + "</function>".len());
+            let tail = self.raw[after..].split_once("</tool_call>").map_or("", |(_, t)| t.trim()).to_string();
+            let mut out = self.take_gap();
+            out.push_str(&tail);
+            return out;
+        }
         if self.has_tool() {
-            return String::new();
+            return self.take_gap();
         }
         let content = self.raw[self.content_sent..].to_string();
         self.content_sent = self.raw.len();
@@ -1773,6 +1786,11 @@ impl ToolStream {
                 // Another `<tool_call>` after the closed one is the next call of the same message (as parse_tool_calls does).
                 let after = self.raw[self.scan..].find("</function>").map_or(self.scan, |i| self.scan + i + "</function>".len());
                 let i = self.raw[after..].find("<tool_call>")? + after;
+                let between = self.raw[after..i].replacen("</tool_call>", "", 1);
+                if !between.trim().is_empty() {
+                    self.gap.push_str(between.trim());
+                    self.gap.push('\n');
+                }
                 self.marker = i;
                 self.call += 1;
                 self.params = 0;
@@ -2098,14 +2116,15 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         let sse = sse_stream(app.clone(), rx, move |_, kind| match kind {
             ChunkKind::Delta { text, token, logprob } => {
                 let text = if first { format!("{force}{text}") } else { text };
-                let (content, tool) = tool_stream.push(&text);
+                let (mut content, tool) = tool_stream.push(&text);
+                // One chunk can finish several fragments, and a message can hold several calls.
+                let tools: Vec<Value> = tool.into_iter().chain(tool_stream.drain()).map(tool_delta_entry).collect();
+                content.push_str(&tool_stream.take_gap());
                 let mut delta = json!({"content": content});
                 if first {
                     first = false;
                     delta["role"] = json!("assistant");
                 }
-                // One chunk can finish several fragments, and a message can hold several calls.
-                let tools: Vec<Value> = tool.into_iter().chain(tool_stream.drain()).map(tool_delta_entry).collect();
                 if !tools.is_empty() {
                     delta["tool_calls"] = Value::Array(tools);
                     if delta["content"] == "" {
@@ -2307,6 +2326,30 @@ mod a5_tests {
         assert_eq!(cut.finish_tool().unwrap().arguments, "}");
         assert!(cut.finish_tool().is_none());
         assert_eq!(tool_delta_entry(ToolDelta { index: 1, name: Some("b".into()), arguments: String::new() })["id"], "call_1");
+    }
+
+    /// A-M13: text between two calls and after the last one is message content in both paths (it was dropped).
+    #[test]
+    fn text_between_and_after_calls_is_kept() {
+        let raw = "before\n<tool_call><function=a></function></tool_call>\nmiddle\n<tool_call><function=b></function></tool_call>\nafter";
+        let (content, calls) = parse_tool_calls(raw);
+        assert_eq!((content.as_str(), calls.len()), ("before\nmiddle\nafter", 2));
+        let (content, calls) = parse_tool_calls("x <tool_call><function=a></function></tool_call> y <tool_call><function=b>");
+        assert_eq!((content.as_str(), calls.len()), ("x\ny", 1));
+        let mut stream = ToolStream::default();
+        let mut streamed = String::new();
+        let mut names = Vec::new();
+        for chunk in raw.as_bytes().chunks(7) {
+            let (c, first) = stream.push(std::str::from_utf8(chunk).unwrap());
+            streamed.push_str(&c);
+            for d in first.into_iter().chain(stream.drain()) {
+                names.extend(d.name);
+            }
+            streamed.push_str(&stream.take_gap());
+        }
+        streamed.push_str(&stream.finish_content());
+        assert_eq!(names, vec!["a", "b"]);
+        assert_eq!(streamed.split_whitespace().collect::<Vec<_>>(), vec!["before", "middle", "after"]);
     }
 
     #[test]

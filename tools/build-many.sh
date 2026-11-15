@@ -51,13 +51,13 @@ one() {  # $1 index
   key=$( { printf '%s\n' "$tree" "$(sed -E 's#(^| )-o +[^ ]+##' <<< "$cmd")"; closure "$cmd" | tr '\n' '\0' | xargs -0 sha256sum --; } | sha256sum | cut -c1-32)
   echo "$key" > "$dir/$i.key"
   if [ "${BUILD_CACHE:-1}" = 1 ] && [ -f "$cache/bin/$key" ]; then
-    [ -z "$o" ] || { mkdir -p "$(dirname "$o")"; cp --reflink=auto "$cache/bin/$key" "$o"; }
+    [ -z "$o" ] || { mkdir -p "$(dirname "$o")"; cp --reflink=auto --remove-destination "$cache/bin/$key" "$o"; }
     touch "$cache/bin/$key"; echo cached > "$dir/$i.st"; return 0
   fi
   cmd=$(printf '%s --num-threads %s' "$cmd" "$threads" | sed -E "s#(^| )-o [^ ]+#\1-o $dir/bin-$i#")
   if bash -c "$cmd" > "$dir/$i.log" 2>&1; then
     echo ok > "$dir/$i.st"; cp --reflink=auto "$dir/bin-$i" "$cache/bin/$key"
-    [ -z "$o" ] || { mkdir -p "$(dirname "$o")"; cp --reflink=auto "$dir/bin-$i" "$o"; }
+    [ -z "$o" ] || { mkdir -p "$(dirname "$o")"; cp --reflink=auto --remove-destination "$dir/bin-$i" "$o"; }
   else echo fail > "$dir/$i.st"; fi
 }
 export -f one closure; export dir tree cache threads

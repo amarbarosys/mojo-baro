@@ -1,0 +1,4 @@
+16395:{"id":1,"error":"kv pool exhausted at pos 8191: BARO_KV_SHARE: 128 KV pages cannot hold 65 for this request"}
+16399:{"id":1,"done":true,"n":8179,"prefill_s":0.105169676,"decode_s":93.570805862,"tok_s":87.39905491528062,"cached":0,"prefill_rows":12,"pf_rows":0,"restore_s":0.000823224,"checkpoints":2,"load_s":0
+16403:{"id":2,"done":true,"n":8180,"prefill_s":0.106821674,"decode_s":93.569093424,"tok_s":87.41134172303659,"cached":0,"prefill_rows":12,"pf_rows":0,"restore_s":0.045441103,"checkpoints":2,"load_s":0
+16416:{"id":3,"done":true,"n":8,"prefill_s":0.011644428,"decode_s":0.067852581,"tok_s":103.16483023689254,"cached":12,"prefill_rows":0,"pf_rows":0,"restore_s":0.00190827,"checkpoints":2,"load_s":0.0,"
