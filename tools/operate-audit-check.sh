@@ -30,7 +30,7 @@ plant() { # name, sed expr, file, expected text
   grep -q "$4" <<<"$out" || { echo "FAIL falsifier $1: not caught (got: $out)"; exit 1; }
   echo "ok falsifier: $1"
 }
-plant "unknown setting in a capability" '0,/"BARO_SPEC_K"\]/s//"BARO_SPEC_K", "BARO_ZZ_NOPE"]/' docs/operate-capabilities.toml 'names BARO_ZZ_NOPE'
+plant "unknown setting in a capability" '0,/"BARO_FR"\]/s//"BARO_FR", "BARO_ZZ_NOPE"]/' docs/operate-capabilities.toml 'names BARO_ZZ_NOPE'
 plant "unknown status word" '0,/status = "WORKS"/s//status = "GREAT"/' docs/operate-capabilities.toml 'status GREAT'
 plant "flag names a missing setting" '0,/setting = "BARO_PACK"/s//setting = "BARO_ZZ_NOPE"/' docs/operate-capabilities.toml 'names setting BARO_ZZ_NOPE'
 plant "stale audit file" '$a extra line' docs/OPERATE-AUDIT.md 'FAIL stale'
