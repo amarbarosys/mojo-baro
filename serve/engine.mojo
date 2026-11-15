@@ -1314,6 +1314,21 @@ def tool_after_step(ctx: DeviceContext, mut st: WindowState, b: WindowBufs, one_
         tool_install(st, grt.value(), pat)
 
 
+def mega_prof(ctx: DeviceContext, bufs: WindowBufs) raises:
+    """BARO_MEGA_PROF=1: print the megakernel's per-phase stamps (16 slots per layer, last step)."""
+    if getenv("BARO_MEGA_PROF", "0") != "1":
+        return
+    var np = len(bufs.prof_d)
+    var ph = ctx.enqueue_create_host_buffer[DType.int64](np)
+    ctx.enqueue_copy(dst_buf=ph, src_buf=bufs.prof_d)
+    ctx.synchronize()
+    for l in range(np // 16):
+        var line = String("MEGAPROF ") + String(l)
+        for k in range(16):
+            line += " " + String(ph[16 * l + k])
+        print(line)
+
+
 def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBufs, path: Int) raises:
     ctx.synchronize()
     chain.commit()
@@ -1338,16 +1353,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     ctx.synchronize()
     print("mega fail word:", flw[2], "" if flw[2] == 0 else " NOT-RESIDENT: a grid barrier timed out, tokens after it are invalid")
     print("mega barrier gen:", flw[1], " pair steps:", q.pair_steps, " id", q.id)
-    if getenv("BARO_MEGA_PROF", "0") == "1":
-        var np = len(bufs.prof_d)
-        var ph = ctx.enqueue_create_host_buffer[DType.int64](np)
-        ctx.enqueue_copy(dst_buf=ph, src_buf=bufs.prof_d)
-        ctx.synchronize()
-        for l in range(np // 16):
-            var line = String("MEGAPROF ") + String(l)
-            for k in range(16):
-                line += " " + String(ph[16 * l + k])
-            print(line)
+    mega_prof(ctx, bufs)
     var finish = finish_word(q.tag.reason)
     var done_line = String("{\"id\":") + String(q.id) + ",\"done\":true,\"n\":" + String(n_gen)
     done_line += ",\"prefill_s\":" + String(prefill_s) + ",\"decode_s\":" + String(decode_s)
@@ -2960,6 +2966,7 @@ def main() raises:
         ctx.enqueue_copy(dst_buf=flw, src_buf=bufs.ctr_d)
         ctx.synchronize()
         print("mega fail word:", flw[2], "" if flw[2] == 0 else " NOT-RESIDENT: a grid barrier timed out, tokens after it are invalid")
+        mega_prof(ctx, bufs)
         if wst.grammar.__bool__():
             # Gate 4 (bench/grammar-protocol.md): masked_draws must equal
             # accepted every time -- read on every grammar-constrained run,
