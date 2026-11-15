@@ -1480,3 +1480,19 @@ default = ""
 doc = "Debug: fill attention scratch at allocation with nan or a float value."
 models = ["qwen35"]
 group = "debug"
+
+[settings.BARO_PG_FROM]
+kind = "env"
+type = "int"
+default = "0"
+doc = "Debug: first position of the split-partials probe under BARO_SUMPROBE."
+models = ["qwen35"]
+group = "debug"
+
+[settings.BARO_PG_TO]
+kind = "env"
+type = "int"
+default = "1000000"
+doc = "Debug: last position of the split-partials probe."
+models = ["qwen35"]
+group = "debug"

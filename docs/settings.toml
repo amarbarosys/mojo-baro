@@ -2914,3 +2914,33 @@ models = ["qwen35"]
 sources = ["serve/harness.mojo"]
 summary = "Debug: fill attention scratch at allocation with nan or a float value."
 help = """Debug: "nan" or a float fills 15 f32 attention/scratch buffers after allocation and prints BARO_POISON: <v>. Empty = off."""
+
+[[setting]]
+key = "BARO_PG_FROM"
+group = "engine"
+label = "BARO_PG_FROM"
+type = "int"
+kind = "env"
+default = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/window.mojo"]
+summary = "Debug: first position of the split-partials probe (PGNS + pg rows) under BARO_SUMPROBE."
+help = """Debug: with BARO_SUMPROBE=1, hash the attention split partials (pg rows) and print PGNS layer pos m ns from this position on. Its host syncs perturb timing."""
+
+[[setting]]
+key = "BARO_PG_TO"
+group = "engine"
+label = "BARO_PG_TO"
+type = "int"
+kind = "env"
+default = 1000000
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/window.mojo"]
+summary = "Debug: last position of the split-partials probe."
+help = """Debug: last position (inclusive) of the BARO_PG_FROM probe window."""
