@@ -8,8 +8,9 @@
 # means the probe is inert (it would pass without the fix): VOID, exit 1.
 #   probes: ready (B-M9) | plain: done fields B-M1 B-M3 B-M6, idle cancel B-M12 | resume (B-M5) | fork (B-M5)
 #           | window (B-M1 post-extension) | slens (B-M15) | steer: request A with a gain, plain B equals B alone (B-M2 no-regress)
-# NOT EXERCISED here (no knob forces them): B-M1 live NOT-RESIDENT, B-M7 KV exhaustion, B-M13 captured, C6 grejected on a
-# served grammar, B-M4/B-M10 (CPU tests only), spark B-M14. The verdict line lists them.
+# live probes added 2026-11-15: failword (B-M1, knob BARO_TEST_FAILWORD, cand arm only), capture (B-M13), grammar (C6 wire
+# word), kvfull (B-M7 mid-decode exhaustion); the first three also run a control arm (cand binary, feature off).
+# NOT EXERCISED here: a non-zero grejected, admission 429 `kv pool full`, B-M4/B-M10 (CPU tests only), spark B-M14.
 # serve-drive (iTools/harness) was surveyed: it cannot send raw control lines nor expect an error line or EOF, so this
 # gate keeps a small driver of its own (candidate: extend serve-drive with --line).
 # CPU dry run of this script: bench/fsm-wire-stub.sh --make DIR (a stub engine; proves this script, not the engine).
@@ -152,6 +153,19 @@ def probe_grammar(e):
     d = e.ask(1, req(1, n=64) if e.ctl else req(1, n=64, schema=SCHEMA, reasoning=False))
     return {"grammar_done_grejected": bool(d) and "grejected" in d and d.get("gdraws", 0) > 0}
 
+def probe_kvfull(e):
+    # BARO_SEQS=3 over a pool of ONE sequence of TMAX: two requests of n=16000 each outgrow it near pos 8k (B-M7).
+    e.send(req(1, n=16000)); e.send(req(2, n=16000))
+    err = e.read_until(lambda l: "error" in l and "kv pool exhausted" in str(l.get("error")), 600)
+    res = {"kvfull_error_line": err is not None, "kvfull_pool_read_back": any("BARO_KV_SHARE: pages 128" in l for l in e.logs())}
+    eid = err.get("id") if err else 1
+    d = e.read_until(lambda l: l.get("done") is True and l.get("id") == eid, 60) if err else None
+    res["kvfull_finish_error"] = bool(d) and d.get("finish") == "error"
+    e.send({"cancel": 2 if eid == 1 else 1})
+    e.read_until(lambda l: l.get("done") is True and l.get("id") == (2 if eid == 1 else 1), 120)
+    res["kvfull_engine_alive"] = (not e.dead) and plain_ok(e, 3)
+    return res
+
 # name, fn, extra env, CAND checks that must be True, BASE symptoms {check: value on BASE} (empty = identity arm, must hold on BASE too)
 PROBES = [
     ("ready", probe_ready, {}, ["ready_has_tier_seqs"], {"ready_has_tier_seqs": False}),
@@ -162,6 +176,8 @@ PROBES = [
     ("window", probe_window, {}, ["window_setup", "window_error_with_id", "window_engine_alive"], {"window_engine_alive": False}),
     ("slens", probe_slens, {}, ["slens_error_line", "slens_finish_error", "slens_engine_alive"], {"slens_engine_alive": False}),
     ("steer", probe_steer, {"BARO_STEER_SERVE": "1"}, ["steer_B2_equals_B1"], {}),
+    ("kvfull", probe_kvfull, {"BARO_SEQS": "3", "BARO_KV_POOL": "1", "BARO_KV_SHARE": "1"},
+        ["kvfull_error_line", "kvfull_pool_read_back", "kvfull_finish_error", "kvfull_engine_alive"], {"kvfull_finish_error": False}),
     # live probes (2026-11-15): BARO_TEST_* env reaches the cand arm only; the ctl arm is the cand binary without it or
     # without the request field, and must NOT show the feature (a probe whose control passes is inert)
     ("failword", probe_failword, {"BARO_TEST_FAILWORD": "1"}, ["failword_done_fail1", "failword_knob_logged"], {"failword_done_fail1": False}),
@@ -201,7 +217,7 @@ for name, fn, env, want, symptom in PROBES:
         k = want[0]; same = res["base"].get(k) is True
         verdict.append(f"{'ok  ' if same else 'FAIL'} base {name}.{k} = {res['base'].get(k)} (identity arm, holds on both)")
         bad += 0 if same else 1
-not_ex = "NOT EXERCISED: B-M1 live NOT-RESIDENT (fail word injected on CPU only), B-M7 KV exhaustion, B-M13 captured, C6 grejected on a served grammar, B-M4, B-M10, spark B-M14"
+not_ex = "NOT EXERCISED: a non-zero grejected, admission 429 kv pool full, B-M4 (no observable symptom), B-M10, spark B-M14"
 open(f"{out}/verdict.txt", "w").write("\n".join(verdict) + "\n" + not_ex + "\n")
 print("\n".join(verdict)); print(not_ex)
 if bad: print(f"FAIL fsm-wire-gate: {bad} candidate check(s) failed, see {out}"); sys.exit(1)
