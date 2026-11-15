@@ -23,6 +23,7 @@ t .work/test_gemm "kernels/test_gemm.mojo -I kernels -Xlinker -L$S -Xlinker -lam
 t .work/test_moe_rows "kernels/test_moe_rows.mojo -I kernels" -- ./.work/test_moe_rows
 t .work/test_moe_wmma "kernels/test_moe_wmma.mojo -I kernels" -- ./.work/test_moe_wmma
 t .work/test_ssm_rows "kernels/test_ssm_rows.mojo -I kernels" -- ./.work/test_ssm_rows
+t .work/test_warp_sum_order "kernels/test_warp_sum_order.mojo -I kernels" -- ./.work/test_warp_sum_order
 # GQA-batched prefill attention byte-equal to the per-head decode kernel (MoE int8 KV, dense f32 KV)
 t .work/test_attn_gqa_moe "kernels/test_attn_gqa.mojo -I kernels -I serve -D BARO_MODEL=qwen35moe" -- ./.work/test_attn_gqa_moe
 t .work/test_attn_gqa "kernels/test_attn_gqa.mojo -I kernels -I serve" -- ./.work/test_attn_gqa
