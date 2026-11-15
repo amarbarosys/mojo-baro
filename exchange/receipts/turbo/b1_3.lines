@@ -1,0 +1,2 @@
+mega fail word: 0 
+{"id":1,"done":true,"n":1024,"prefill_s":0.277375852,"decode_s":22.936627275000003,"tok_s":44.601152023559656,"cached":0,"prefill_rows":12,"pf_rows":0,"restore_s":0.009425306,"checkpoints":1,"load_s":0.0,"load_read_s":0.0,"load_parse_s":0.0,"load_pin_s":0.0,"load_host_s":0.0,"load_h2d_s":0.0,"wall_s":23.223706381,"finish":"length","fail":0,"path":"spec","grammar":"none","drafted":764,"accepted":641,"k":2}
