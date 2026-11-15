@@ -435,6 +435,17 @@ PYEOF
     pbuild_s=$(( $(date +%s) - pbuild0 ))
     echo "pack: built in ${pbuild_s}s -> $packdir ($(wc -l < "$packdir/index.txt") tensors)"
   fi
+  # FR-Spec (BARO_FR, on by default): a qwen35 pack gets a 62080-row draft head once (tools/fr-draft.mojo: reflink copy of
+  # pack.bin + two tensors; a q8 head's rows are requantized to q4). Output is unchanged, the verify step decides every token.
+  frids=$here/bench/fr/qwen35-ids-62080.txt
+  if [ -z "$tierdir" ] && [ "$(jq -r .arch "$work/model-id.json" 2>/dev/null)" = qwen35 ] && [ -s "$frids" ] && grep -qE '^output\.weight q[48] ' "$packdir/index.txt" \
+     && ! grep -q '^frdraft.ids ' "$packdir/index.txt"; then
+    echo "adding the FR-Spec draft head ..."
+    rm -rf "$packdir.fr"
+    (cd "$here" && "$here/.venv/bin/mojo" run -I . -I serve tools/fr-draft.mojo "$packdir" "$packdir.fr" "$frids") > "$cache/fr.log" 2>&1 \
+      || { tail -5 "$cache/fr.log"; die "FR draft head FAILED, see $cache/fr.log"; }
+    rm -rf "$packdir.old"; mv "$packdir" "$packdir.old"; mv "$packdir.fr" "$packdir"; rm -rf "$packdir.old"
+  fi
   echo "pack: $([ $pbuilt = 1 ] && echo miss || echo hit) $packdir ($(wc -l < "$packdir/index.txt") tensors)"
 
   # Prefill tile table (bench/tile-tune-protocol.md): the file's baro.tune.pf KV

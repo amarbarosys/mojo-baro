@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-194 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+195 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -103,7 +103,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_SPEC` | env | `true` | yes | stable | Speculative decoding (MTP draft head): see section 1 | Engine tab | GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
 | `BARO_SPEC_K` | env | `2` | yes | stable | Speculative decoding (MTP draft head): see section 1 | Engine tab, Advanced toggle | GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
 | `BARO_SPEC_DBG` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
-| `BARO_FR` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_FR` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_NGRAM` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_NGRAM_MIN` | env | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_TIER` | env | unset | yes | stable | Expert tier (MoE in host RAM): see section 1 | Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
@@ -246,6 +246,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_POISON` | env | empty | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_PG_FROM` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_PG_TO` | env | `1000000` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_MEGA_PROF` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 
 ## 3. Command-line flags
 
