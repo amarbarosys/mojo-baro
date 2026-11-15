@@ -1496,3 +1496,11 @@ default = "1000000"
 doc = "Debug: last position of the split-partials probe."
 models = ["qwen35"]
 group = "debug"
+
+[settings.BARO_MEGA_PROF]
+kind = "env"
+type = "int"
+default = "0"
+doc = "Debug: print the megakernel per-phase device stamps after each request."
+models = ["qwen35"]
+group = "debug"
