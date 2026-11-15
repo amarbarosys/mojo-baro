@@ -1,0 +1,5 @@
+BARO_FR: True k 62080
+pack q4 trunk: True
+mega fail word: 0 
+mtp: drafted 764  accepted 641  k 2
+{"id":1,"done":true,"n":1024,"prefill_s":0.076643246,"decode_s":5.723431365000001,"tok_s":178.73893033047665,"cached":0,"prefill_rows":12,"pf_rows":0,"restore_s":0.009749264,"checkpoints":1,"load_s":0.0,"load_read_s":0.0,"load_parse_s":0.0,"load_pin_s":0.0,"load_host_s":0.0,"load_h2d_s":0.0,"wall_s":5.810098325,"finish":"length","fail":0,"path":"spec","grammar":"none","drafted":764,"accepted":641,"k":2}

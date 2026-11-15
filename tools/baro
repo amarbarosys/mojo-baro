@@ -401,6 +401,14 @@ PYEOF
   # just id), cached by (path, size, mtime) so a warm `baro serve` never
   # re-hashes a multi-GB file it already hashed this box.
   gsha=$(model_sha "$model")
+  # A bake whose 2D weights are all Q4_0 packs --q4: ggml's Q4_0 re-encode is lossless on such files (287M blocks of
+  # Qwythos-9B, 0 changed), so the q4 pack is byte-exact to the weights while q8 only adds bytes (1.53x slower decode).
+  # Its own dir (<sha>-q4) so a cached q8 pack is never served under the new flags. BARO_PACK_Q4_AUTO=0 keeps the bake's flags.
+  q4auto=0
+  if [ -z "$pack" ] && [ "${BARO_PACK_Q4_AUTO:-1}" = 1 ] && ! grep -qE -- '--(q4|kq|q2b3|tq1|tq2)' <<< "$(kvget baro.run.pack.flags)" \
+     && "$py" -c 'import sys; from gguf import GGUFReader as R; t={x.tensor_type.name for x in R(sys.argv[1]).tensors if len(x.shape) == 2} - {"F32"}; sys.exit(0 if t == {"Q4_0"} else 1)' "$model" 2>/dev/null; then
+    q4auto=1; gsha=$gsha-q4
+  fi
   packdir=${pack:-$cache/packs/$gsha}
   pbuilt=0
   # A bake whose run env sets BARO_TIER serves the expert tier: the pack is split into trunk pack.bin + experts.bin
@@ -415,6 +423,7 @@ PYEOF
     pbuild0=$(date +%s)
     if [ "$rebuild" = 1 ] || [ ! -s "$packdir/index.txt" ]; then
       packflags=$(kvget baro.run.pack.flags)
+      [ "$q4auto" = 1 ] && packflags="$(sed -E 's/(^| )--q8( |$)/ /g' <<< "$packflags") --q4"
       packer=$(fetch_pack_tool "$cache/pack-src")
       rm -rf "$packdir.new"; mkdir -p "$packdir.new"
       echo "building pack ($(basename "$packer") ${packflags:-<no flags>}) ..."

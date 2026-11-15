@@ -429,6 +429,15 @@ the bake carries it in `baro.run.build.flags`. Known on this shape: p03/p08-clas
 repeat `.work/turbokernel/det-q4-mega/`), so identity is read on the stable prompts and the kernel-level byte test is the strict check;
 the megakernel's barrier share is 11.2% (5120 / 8 = 640 row groups over 96 blocks, the delta scan on 48 of 96 blocks), the next m = 1 lever.
 
+## Q4_0 bakes serve a q4 pack (2026-11-16)
+
+`tools/baro` packs a bake whose 2D weights are all Q4_0 (F32 side tensors aside) with `--q4` into `packs/<sha>-q4`, over
+the bake's own q8 pack flags (`BARO_PACK_Q4_AUTO=0` keeps them). ggml's Q4_0 re-encode is lossless on such files: Qwythos-9B
+287,375,360 blocks, 0 changed, so the q4 pack holds the file's weights exactly; q8 rounded them and read 1.89x the bytes.
+Bake engine `engine-keeb082e`, spec k=2, FR on, 1024 tokens x2 mirrored: q8 130.3/131.0 -> q4 180.3/178.7 tok/s (1.38x),
+GPU J/tok 1.711/1.677 -> 1.229/1.245 (-27%); q4 vs q8 ids part at token 64 (q8 is the rounded one), q4 repeats equal.
+Receipts `exchange/receipts/q4serve/`; the q8 serving pack is deleted.
+
 ## FR-Spec draft head on by default (2026-11-16)
 
 The MTP draft head runs over 62080 frequency-ranked ids (`bench/fr/qwen35-ids-62080.txt`, `tools/fr-vocab.mojo` on an
