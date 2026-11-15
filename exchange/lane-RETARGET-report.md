@@ -45,13 +45,13 @@ All GPU runs went through `gpu-wait run`, profile TMAX 16384, LACT profile untou
 | mojo-neuron `scripts/fingerprint-check.sh` | needs three models to separate |
 | mojo-neuron rlens (in `check.sh`) | f32 ridge map differs from numpy f64 by 9.2e-2 at layer 4 vs the 5e-3 bar set at hidden 896. A numerics question, bar not raised |
 | mojo-neuron causal identity-scale assertion | Q6_K column changes by 1.8e-4 (under the 7.4e-4 requant bound) instead of exactly 0; whether the bar may be requant-bounded is a design call |
-| `bench/orca27b-serve.sh`, `orca27b-chat.sh`, `naked.sh` | run the OrcaSAQ bake pack (`.work/bake27/verify3/pack`); no Turbo bake pack/engine arm |
+| `bench/orca27b-serve.sh`, `orca27b-chat.sh`, `naked.sh` | run the OrcaSAQ bake pack (the OrcaSAQ bake pack under .work bake27 (deleted)); no Turbo bake pack/engine arm |
 | mojo-neuron `gates.sh` 27B steer arm | Orca pack and engine gone |
 
 ## UNVERIFIED (edited, not run)
 
 - `bench/p1-bridge-gate.sh llama1b`: blocked before any model matters; `tools/llama-slot-kv-oracle.py` reads slot files v3, llama.cpp writes v4. Also needs `.work/fork` tools (built: state-to-llama-slot, llama-slot-to-state, baro-tokenize).
-- q4x / latent-bridge scripts on IQ1_M: the engines (`.work/flash-slim/q4x`, `.work/q4x-serve/q4x`) and the `.warm` lists do not exist, and the scripts were written for Q2_0 expert bytes. A pack built from GSQ is not valid for IQ1_M; rebuild with `tools/baro` before any number.
+- q4x / latent-bridge scripts on IQ1_M: the engines (the flash-slim q4x engine (not built), the q4x-serve engine (not built)) and the `.warm` lists do not exist, and the scripts were written for Q2_0 expert bytes. A pack built from GSQ is not valid for IQ1_M; rebuild with `tools/baro` before any number.
 - mojo-neuron `dial`, `live`, `app` (build-app.sh fails), `steer-check`, `slens-check`, `slens-mutants`, `sweep-check`, `sweep-complete-check`, `reverse-check`, `wiki-steer-check`, `tcceil-check` (capture dir), `b4`: paths retargeted, but they need an engine and pack built for Llama in lane `ablate` (`steer-matrix.sh` builds the engine).
 
 ## Coverage lost
@@ -69,3 +69,6 @@ Five entries in `docs/rules.md` (lane branch) and one SINDEX entry (`~/Brain/SIN
 ## Next action
 
 Mario: commit or stash main's `docs/rules.md`, then `lane-merge lane-retarget` again (ci failures need their own fix first).
+
+## run-tests
+`./run-tests.sh` under gpu-wait on the rebased lane: PASS run-tests: all tests, FAIL: 0, exit 0.
