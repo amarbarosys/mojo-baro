@@ -1,0 +1,6 @@
+site	seeds	rank_real	rank_control	candidates
+kernels.mega.attn_phases	435	3	144	4337
+kernels.elementwise.amar_rmsnorm_cast2	432	365	2299	4339
+kernels.ssm.amar_ssm_delta_rows	432	1198	2426	4339
+kernels.turbo_rows.amar_turbo_rows	434	349	1106	4338
+serve.engine.save_state	436	236	368	4336
