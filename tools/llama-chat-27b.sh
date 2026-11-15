@@ -7,7 +7,7 @@
 # usage: tools/llama-chat-27b.sh [port]   (default 8084)
 set -euo pipefail
 port="${1:-8084}"
-model="${LLAMA_CHAT_GGUF:-$HOME/Models/qwen3.8-27b-obliterated-q4_K_M/Qwen3.8-27B-OBLITERATED.Q4_K_M.gguf}"
+model="${LLAMA_CHAT_GGUF:-$HOME/Models/qwen3.8-27b-obliterated-q4_K_M/Qwen3.8-27B-OBLITERATED.Q4_K_M-BARO-36e440b.gguf}"
 exec "$HOME/llama.cpp/build/bin/llama-server" -m "$model" \
   -c 102400 -np 1 -ngl 99 -fa on -b 2048 -ub 512 -t 8 -ctk q8_0 -ctv q8_0 \
   --jinja --reasoning-format deepseek \
