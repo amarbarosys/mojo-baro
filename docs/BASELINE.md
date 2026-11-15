@@ -389,6 +389,8 @@ Decode sits at the 290 W cap on the default LACT profile (Ultimate-AI, core 2960
 | AI-2500 | 132.66 | 1.831 | 181.65 | 228.0 | 1.274 (-16.6%, speed -6.1%) |
 | Eco-2200 | 124.41 | 1.775 | 169.18 | 203.7 | 1.230 (-19.4%, speed -12.5%) |
 
+- **Standing profile since 2026-11-15: AI-2500-uv125** (core 2500 MHz, -125 mV, 290 W cap, mem 1250): against AI-2500, 20-prompt ids identical, 8192-token decode 184.8/185.6 vs 177.1/187.6 tok/s and 1.235/1.210 vs 1.308/1.248 J/tok (~-4.5%). Against Ultimate-AI: about -20% J/tok for about -5% tok/s. Memory OC (1300/1350) and 2600 MHz did not pay.
+- **8192-token greedy decode is not reproducible run to run** (spec k=2, same binary, same profile: 4 of 4 runs differ, first at token 1747); 20 prompts x 64 tokens are. A long-run identity check needs a same-arm control.
 - **Standing profile since 2026-11-15: AI-2500** (Mario): -16.6% J/tok for -6.1% tok/s. Speed rows dated before it were measured on Ultimate-AI; compare like with like.
 - Speculation is the cheapest saving: k=2 cuts J/tok 27% at the same watts.
 - CPU: the host thread spins one core in the HIP wait; `HSA_ENABLE_MWAITX=1` (now exported by `tools/baro serve`) takes the
