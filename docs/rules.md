@@ -175,3 +175,4 @@
 - `bench/quick-speed.sh` re-execs under `gpu-wait run` but forwarded only ARMS and SKIP_B_OURS, so my `ENGINE=` and `LLAMA_BENCH=` were dropped, and its default `llama.cpp-master` path no longer existed -> a script that re-queues itself lists every env var it reads inside the queued command, and its default tool paths are checked to exist.
 - street-sim's ailab_resume_check.py hard-coded four bodies and failed when the cast shrank to two -> a check derives its expected count from the input file it reads.
 - The `mojo-neuron` rlens ridge bar (5e-3 vs numpy f64) was set at hidden 896; at Llama hidden 2048 the same f32 Gram reads 9.2e-2 -> a numeric bar carries the dimension it was measured at; on a new model a miss is parked and investigated, the bar is never raised to pass (2026-11-15).
+- `lane-merge` READY run inside the lane worktree did not satisfy the pre-merge-commit hook on main -> run `lane-merge <branch>` from the primary checkout right before `git merge`.

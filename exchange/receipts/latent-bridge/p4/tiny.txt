@@ -1,85 +1,85 @@
-# tiny · 2026-11-11T16:12:59+01:00 · HEAD cc2d7d2 · bin sha bf7f9677523e
+# tiny · 2026-11-11T16:31:08+01:00 · HEAD efbe40d · bin sha 60efc5ab749c
 vram_used_MB_at_start 76
-$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-ALL
+$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-ALL
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run ALL nsrc 3 readers True True True single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-ALL loss 8.244246725414166 1.7537355071546479 4.5716044258789275
-$ env HOME=/home/mario .work/bridge/bridge noxattn data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-noxattn
+$ env HOME=/home/mario .work/bridge/bridge noxattn data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-noxattn
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run noxattn nsrc 3 readers True False False single False ident False own True d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-noxattn loss 8.244152353769866 0.0 0.0
-$ env HOME=/home/mario .work/bridge/bridge single data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-single
+$ env HOME=/home/mario .work/bridge/bridge single data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-single
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run single nsrc 3 readers True False False single True ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-single loss 8.24422720316603 0.0 0.0
-$ env HOME=/home/mario .work/bridge/bridge identical data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-identical
+$ env HOME=/home/mario .work/bridge/bridge identical data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-identical
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run identical nsrc 3 readers True False False single False ident True own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 64 s2 64 R 4 np 74308 ndecay 73216 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-identical loss 8.243896701083633 0.0 0.0
-$ env HOME=/home/mario .work/bridge/bridge A data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-A
+$ env HOME=/home/mario .work/bridge/bridge A data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-A
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run A nsrc 1 readers True False False single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-A loss 8.244247665050809 0.0 0.0
-$ env HOME=/home/mario .work/bridge/bridge B data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-B
+$ env HOME=/home/mario .work/bridge/bridge B data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-B
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run B nsrc 1 readers False True False single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-B loss 0.0 1.7537431611786334 0.0
-$ env HOME=/home/mario .work/bridge/bridge C data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-C
+$ env HOME=/home/mario .work/bridge/bridge C data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-C
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run C nsrc 1 readers False False True single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-C loss 0.0 0.0 4.570615992078204
-$ env HOME=/home/mario .work/bridge/bridge A data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.8 check=.work/bridge/case-tiny-Ag
+$ env HOME=/home/mario .work/bridge/bridge A data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.8 check=.work/bridge/case-tiny-Ag
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run A nsrc 1 readers True False False single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.8
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-Ag loss 8.244303551486892 0.0 0.0
-$ env HOME=/home/mario .work/bridge/bridge D data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-D
+$ env HOME=/home/mario .work/bridge/bridge D data=/home/mario/.cache/baro/latent-bridge/tiny b=8 ginit=0.3 check=.work/bridge/case-tiny-D
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run D nsrc 3 readers True False False single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.3
 split train items 40 present student True teacher True s1 True s2 True
 CHECK written to .work/bridge/case-tiny-D loss 8.244246725414166 0.0 0.0
-$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 gate0=1
+$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/.cache/baro/latent-bridge/tiny b=8 gate0=1
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run ALL nsrc 3 readers True True True single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 2000 b 8 seed 1 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.0
 split train items 40 present student True teacher True s1 True s2 True
 GATE0 rows 8 logits_mismatch 0 of 2400 attnout_mismatch 0 of 512
 GATE0 PASS
-$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 steps=20 every=10 ckpt=10 out=.work/bridge/tiny-rerun1 seed=3
+$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/.cache/baro/latent-bridge/tiny b=8 steps=20 every=10 ckpt=10 out=.work/bridge/tiny-rerun1 seed=3
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run ALL nsrc 3 readers True True True single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 20 b 8 seed 3 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.0
 gate0 losses A 8.112595647952611 B 1.8383343311622222 C 4.666583368295816 weights 0.12326511 0.5439707 0.21428955
-step 10 lr 3e-05 | A 7.93433 / 8.31999 B 2.1631 / 2.11048 C 4.33168 / 4.48991 | acc 0.0 / 0.0 | sep 0.0 0.0 8e-05 | gA -1e-05 gB -1e-05 | gnorm 2.6170163 clip 0.3821144 | Bsimple -0.1032 ema -0.1032 | ms/step 4.49476
+step 10 lr 3e-05 | A 7.93433 / 8.31999 B 2.1631 / 2.11048 C 4.33168 / 4.48991 | acc 0.0 / 0.0 | sep 0.0 0.0 8e-05 | gA -1e-05 gB -1e-05 | gnorm 2.6170163 clip 0.3821144 | Bsimple -0.1032 ema -0.1032 | ms/step 4.30549
 checkpoint written to .work/bridge/tiny-rerun1/step-10.ckpt
-step 20 lr 6e-05 | A 7.92076 / 8.31999 B 2.084 / 2.11047 C 4.11516 / 4.23053 | acc 0.0 / 0.0 | sep 0.0 0.0 0.00014 | gA -3e-05 gB -2e-05 | gnorm 2.502265 clip 0.3996378 | Bsimple 3.19357 ema 0.17473 | ms/step 4.01291
+step 20 lr 6e-05 | A 7.92076 / 8.31999 B 2.084 / 2.11047 C 4.11516 / 4.23053 | acc 0.0 / 0.0 | sep 0.0 0.0 0.00014 | gA -3e-05 gB -2e-05 | gnorm 2.502265 clip 0.3996378 | Bsimple 3.19357 ema 0.17473 | ms/step 4.03813
 checkpoint written to .work/bridge/tiny-rerun1/step-20.ckpt
-RESULT run ALL steps 20 train_sec 0.07701 ms_per_step 3.85042 samples_per_s 2077.69442 dump_GB 0.00302 dump_GBps 2.57594 fill_sec 0.00117 vram_peak_MB 2012 rss_peak_MB 1486 wall_sec 0.2649
-$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/Projects/mojo/mojo-baro-lanes/port-latent-bridge/.work/bridge-data/tiny b=8 steps=20 every=10 ckpt=10 out=.work/bridge/tiny-rerun2 seed=3
+RESULT run ALL steps 20 train_sec 0.07664 ms_per_step 3.8318 samples_per_s 2087.789 dump_GB 0.00302 dump_GBps 2.62744 fill_sec 0.00115 vram_peak_MB 1972 rss_peak_MB 1486 wall_sec 0.23663
+$ env HOME=/home/mario .work/bridge/bridge ALL data=/home/mario/.cache/baro/latent-bridge/tiny b=8 steps=20 every=10 ckpt=10 out=.work/bridge/tiny-rerun2 seed=3
 split train items 40 present student True teacher True s1 True s2 True
 split val items 16 present student True teacher True s1 True s2 True
 params run ALL nsrc 3 readers True True True single False ident False own False d 64 nh 4 ff 128 nz 8 vocab 300 s1 96 s2 64 R 4 np 76356 ndecay 75264 steps 20 b 8 seed 3 lr 0.0003 warmup 100 wd 0.01 clip 1.0 lam 1.0 items 40 eval val maxlp 20 maxla 4 ginit 0.0
 gate0 losses A 8.112595647952611 B 1.8383343311622222 C 4.666583368295816 weights 0.12326511 0.5439707 0.21428955
-step 10 lr 3e-05 | A 7.93433 / 8.31999 B 2.1631 / 2.11048 C 4.33168 / 4.48991 | acc 0.0 / 0.0 | sep 0.0 0.0 8e-05 | gA -1e-05 gB -1e-05 | gnorm 2.6170163 clip 0.3821144 | Bsimple -0.1032 ema -0.1032 | ms/step 4.33166
+step 10 lr 3e-05 | A 7.93433 / 8.31999 B 2.1631 / 2.11048 C 4.33168 / 4.48991 | acc 0.0 / 0.0 | sep 0.0 0.0 8e-05 | gA -1e-05 gB -1e-05 | gnorm 2.6170163 clip 0.3821144 | Bsimple -0.1032 ema -0.1032 | ms/step 4.42405
 checkpoint written to .work/bridge/tiny-rerun2/step-10.ckpt
-step 20 lr 6e-05 | A 7.92076 / 8.31999 B 2.084 / 2.11047 C 4.11516 / 4.23053 | acc 0.0 / 0.0 | sep 0.0 0.0 0.00014 | gA -3e-05 gB -2e-05 | gnorm 2.502265 clip 0.3996378 | Bsimple 3.19357 ema 0.17473 | ms/step 4.04517
+step 20 lr 6e-05 | A 7.92076 / 8.31999 B 2.084 / 2.11047 C 4.11516 / 4.23053 | acc 0.0 / 0.0 | sep 0.0 0.0 0.00014 | gA -3e-05 gB -2e-05 | gnorm 2.502265 clip 0.3996378 | Bsimple 3.19357 ema 0.17473 | ms/step 4.10332
 checkpoint written to .work/bridge/tiny-rerun2/step-20.ckpt
-RESULT run ALL steps 20 train_sec 0.07763 ms_per_step 3.88154 samples_per_s 2061.03949 dump_GB 0.00302 dump_GBps 2.53163 fill_sec 0.00119 vram_peak_MB 2012 rss_peak_MB 1487 wall_sec 0.32127
+RESULT run ALL steps 20 train_sec 0.0788 ms_per_step 3.93997 samples_per_s 2030.4709 dump_GB 0.00302 dump_GBps 2.47111 fill_sec 0.00122 vram_peak_MB 1972 rss_peak_MB 1486 wall_sec 0.24079
 tiny rerun step-10 sha256 1d390d33cafb3e7e511c8561fcc623178d7f684f084334c5f0a920638d63b285 1d390d33cafb3e7e511c8561fcc623178d7f684f084334c5f0a920638d63b285
 tiny rerun PASS

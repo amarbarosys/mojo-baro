@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:?usage}; ENG=${2:?usage}; N=${3:?usage}; ENVS=${4:-}; LAB=${5:-run}
 if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
-  exec gpu-wait run --vram 12 --timeout 900 -- env PATH="$PATH" REQ_SPEC="${REQ_SPEC:-true}" BARO_PACK="${BARO_PACK:-.work/engine-pack-q4}" BARO_TMAX="${BARO_TMAX:-16384}" "$0" "$@"
+  exec gpu-wait run --vram 12 --timeout ${ER_TIMEOUT:-900} -- env PATH="$PATH" REQ_SPEC="${REQ_SPEC:-true}" BARO_PACK="${BARO_PACK:-.work/engine-pack-q4}" BARO_TMAX="${BARO_TMAX:-16384}" "$0" "$@"
 fi
 fail() { echo "FAIL $1: $2"; exit 1; }
 mkdir -p "$OUT"
