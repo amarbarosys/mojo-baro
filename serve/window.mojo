@@ -1746,6 +1746,10 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         var dns = dattn_nsplit[HD, DATT_NLD, NKVH](st.pos + 1, max(m, cfg.kcfg + 1), MEGA_G)
                         var Pa = TileTensor(b.p_ffn_d, p_att_layout)
                         ctx.enqueue_function[datt_k](Q, Kc, Vc, Ao, Pa, b.kvtab_d.unsafe_ptr(), Int32(st.pos + 1), Int32(dns), Float32(0.0625), Int32(att_i), grid_dim=(NKVH, dns, m), block_dim=ROW_THREADS)
+                        var pg_on = np_on and st.pos >= atol(getenv("BARO_PG_FROM", "0")) and st.pos <= atol(getenv("BARO_PG_TO", "1000000"))
+                        if pg_on:
+                            print("PGNS", layer, st.pos, m, dns)
+                        trace_rows[f32](ctx, pg_on, "pg", layer, Int(b.p_ffn_d.unsafe_ptr()), m * NQH * dns, HD + 2, HD + 2)
                         if dns > 1:
                             ctx.enqueue_function[dcomb_k](Pa, Ao, Int32(dns), grid_dim=m * NQH, block_dim=ROW_THREADS)
                     else:
