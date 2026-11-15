@@ -26,20 +26,20 @@
   },
   "granite-4.2-3b": {
     "engine": "spark",
-    "baro_gguf": "~/Models/granite-4.2-3b-bf16/granite-4.2-3b-BF16-BARO-f3bf2c8.gguf",
+    "baro_gguf": "~/Models/granite-4.2-3b-bf16/granite-4.2-3b-BF16-BARO-38e5113.gguf",
     "llama_gguf": "~/Models/granite-4.2-3b-bf16/granite-4.2-3b-BF16.gguf",
     "vram_gb": 8
   },
   "ornith-1.5-9b": {
     "engine": "dense",
-    "baro_gguf": "~/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M-BARO-04867e2.gguf",
+    "baro_gguf": "~/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M-BARO-38e5113.gguf",
     "llama_gguf": "~/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf",
     "vram_gb": 8
   },
   "qwythos-v2": {
     "engine": "dense",
-    "baro_gguf": "~/Models/qwythos-9b-v2-mtp-q6_k/Qwythos-9B-v2-MTP-Q6_K-BARO-04867e2.gguf",
-    "llama_gguf": "~/Models/qwythos-9b-v2-mtp-q6_k/Qwythos-9B-v2-MTP-Q6_K.gguf",
+    "baro_gguf": "~/Models/qwythos-9b-v2-mtp-q6_k/Qwythos-9B-v2-MTP-Q4_0-BARO-eeb082e.gguf",
+    "llama_gguf": "~/Models/qwythos-9b-v2-mtp-q6_k/Qwythos-9B-v2-MTP-Q4_0-BARO-eeb082e.gguf",
     "vram_gb": 10
   },
   "qwythos-champion": {
@@ -62,8 +62,8 @@
   },
   "spark-x2.5-4b": {
     "engine": "spark",
-    "baro_gguf": "~/Models/spark-x2.5-4b/Spark-X2.5-4B-Q8_0-BARO-d84324f.gguf",
-    "llama_gguf": "~/Models/spark-x2.5-4b/Spark-X2.5-4B-Q8_0-BARO-d84324f.gguf",
+    "baro_gguf": "~/Models/spark-x2.5-4b/Spark-X2.5-4B-Q4_K_M-BARO-38e5113.gguf",
+    "llama_gguf": "~/Models/spark-x2.5-4b/Spark-X2.5-4B-Q4_K_M.gguf",
     "vram_gb": 6
   }
 }
