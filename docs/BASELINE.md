@@ -389,6 +389,7 @@ Decode sits at the 290 W cap on the default LACT profile (Ultimate-AI, core 2960
 | AI-2500 | 132.66 | 1.831 | 181.65 | 228.0 | 1.274 (-16.6%, speed -6.1%) |
 | Eco-2200 | 124.41 | 1.775 | 169.18 | 203.7 | 1.230 (-19.4%, speed -12.5%) |
 
+- **Standing profile since 2026-11-15: AI-2500** (Mario): -16.6% J/tok for -6.1% tok/s. Speed rows dated before it were measured on Ultimate-AI; compare like with like.
 - Speculation is the cheapest saving: k=2 cuts J/tok 27% at the same watts.
 - CPU: the host thread spins one core in the HIP wait; `HSA_ENABLE_MWAITX=1` (now exported by `tools/baro serve`) takes the
   package 28.1 -> 25.0 W at the same tok/s (138.97 vs 139.22). `ROC_ACTIVE_WAIT_TIMEOUT=0` alone: no change.
