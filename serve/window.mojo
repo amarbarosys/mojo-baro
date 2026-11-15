@@ -383,15 +383,21 @@ def trace_rows[dt: DType](ctx: DeviceContext, on: Bool, stage: StaticString, lay
     [m, stride] buffer (first n columns) at this stage; tools/nan-first.sh reads it."""
     if not on:
         return
+    var hs = getenv("BARO_SUMPROBE", "0") == "1"
     var cnt_d = ctx.enqueue_create_buffer[DType.int32](m)
     var cnt_h = ctx.enqueue_create_host_buffer[DType.int32](m)
-    ctx.enqueue_function[amar_nonfinite_rows[dt]](
-        UnsafePointer[Scalar[dt], MutAnyOrigin](unsafe_from_address=addr), cnt_d.unsafe_ptr(), Int32(stride), Int32(n),
-        grid_dim=m, block_dim=NP_THREADS)
+    if hs:
+        ctx.enqueue_function[amar_nonfinite_rows[dt, True]](
+            UnsafePointer[Scalar[dt], MutAnyOrigin](unsafe_from_address=addr), cnt_d.unsafe_ptr(), Int32(stride), Int32(n),
+            grid_dim=m, block_dim=NP_THREADS)
+    else:
+        ctx.enqueue_function[amar_nonfinite_rows[dt]](
+            UnsafePointer[Scalar[dt], MutAnyOrigin](unsafe_from_address=addr), cnt_d.unsafe_ptr(), Int32(stride), Int32(n),
+            grid_dim=m, block_dim=NP_THREADS)
     ctx.enqueue_copy(dst_buf=cnt_h, src_buf=cnt_d)
     ctx.synchronize()
     for r in range(m):
-        print("NANTRACE", layer, stage, m, r, cnt_h[r])
+        print("SUMTRACE" if hs else "NANTRACE", layer, stage, m, r, cnt_h[r])
 
 
 # BARO_PROFILE=2 attention split: sync and charge the time since st.tq to ac[i].
@@ -1591,7 +1597,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         var window_pos = st.pos
         var window_ring = st.ring
         var lp_trace = getenv("BARO_PAIR_TRACE", "0") == "1"
-        var np_on = getenv("BARO_NANPROBE", "0") == "1"
+        var np_on = getenv("BARO_NANPROBE", "0") == "1" or getenv("BARO_SUMPROBE", "0") == "1"
         for layer in range(0 if (use_mega or use_mega_win) else N_LAYERS):
             if lp_trace:
                 ctx.synchronize()
