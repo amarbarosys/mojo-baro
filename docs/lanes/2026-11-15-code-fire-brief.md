@@ -92,3 +92,10 @@ L (~190 LOC: 15 + 60 + 40 + 60 + headers). CPU only, except the embed step (GPU 
 ## Open after the plan
 - Whether typed synapse weights help (decided by the held-out bug bar, not upfront).
 - The nondeterminism hunt (Pg partials dump) stays next on the mojo-baro board; code-fire's first bug-candidates run may point at it.
+
+## Addendum (Mario, 2026-11-15): note -> symbol links as bug seeds
+In step 2 add: resolve every backticked name in `~/Brain/SINDEX/mojo-baro.md`, `docs/rules.md` and `~/Brain/mojo/mojo-baro/*.md`
+against the graph's qualified names (exact name, then unique suffix match; ambiguous -> skip and count) and write note -> layer-B
+symbol links. Those symbols are the `bugs` signal's second source and the seeds of bug-candidates.tsv. Report how many names
+resolved, how many were ambiguous, how many unknown. ~20 LOC. The held-out bar stays as frozen (a held-out site's own lesson
+links are hidden with it).
