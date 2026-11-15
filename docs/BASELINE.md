@@ -429,6 +429,19 @@ the bake carries it in `baro.run.build.flags`. Known on this shape: p03/p08-clas
 repeat `.work/turbokernel/det-q4-mega/`), so identity is read on the stable prompts and the kernel-level byte test is the strict check;
 the megakernel's barrier share is 11.2% (5120 / 8 = 640 row groups over 96 blocks, the delta scan on 48 of 96 blocks), the next m = 1 lever.
 
+## FR-Spec draft head on by default (2026-11-16)
+
+The MTP draft head runs over 62080 frequency-ranked ids (`bench/fr/qwen35-ids-62080.txt`, `tools/fr-vocab.mojo` on an
+8.4M-token corpus: Brain notes, repo sources, q4x prompts) instead of all 248320 rows; the verify step still decides every
+token, so output is unchanged. Engine default `BARO_FR=1` (acts only when the pack has `frdraft.ids`; build one with
+`tools/fr-draft.mojo SRC_PACK OUT_PACK IDS`). Qwythos-9B q4, spec k=2, LACT AI-2500-uv125:
+- 20-prompt resident A/B (`bench/ab-resident.sh`, 256 tokens): median 168.75 -> 183.59 tok/s (1.088x, per prompt 0.95 to
+  1.099), identity 20/20.
+- energy-run, 1024 tokens x2 each, mirrored: 182.6/181.0 -> 196.3/194.8 tok/s, GPU 1.294/1.277 -> 1.148/1.151 J/tok
+  (-10.6%), acceptance 652/742 -> 651/744, ids equal. Receipts `exchange/receipts/fr2/`. Measured by energy-run (hwmon,
+  RAPL); kernel share from `rocprofv3 --kernel-trace` (`exchange/receipts/barrier/`): q4 GEMV `amar_turbo_rows` = ~78%
+  of decode GPU time.
+
 ## Megakernel decode path (default since 2026-09-06, `BARO_MEGA=1`)
 
 Decode at m=1 without spec runs as ONE persistent launch per token

@@ -787,13 +787,13 @@ group = "engine"
 label = "BARO_FR"
 type = "bool"
 kind = "env"
-default = false
+default = true
 restart = true
 level = "advanced"
 status = "stable"
 models = ["qwen35"]
 sources = ["serve/engine.mojo"]
-summary = "Use the pack's frequency-restricted draft vocabulary, when the pack has one."
+summary = "Use the pack's frequency-restricted draft vocabulary (FR-Spec), when the pack has one; on by default."
 help = """Use the pack's frequency-restricted draft vocabulary, when the pack has one."""
 
 [[setting]]

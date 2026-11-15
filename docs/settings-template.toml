@@ -521,7 +521,7 @@ group = "speculation"
 [settings.BARO_FR]
 kind = "env"
 type = "bool"
-default = "0"
+default = "1"
 doc = "Use the pack's frequency-restricted draft vocabulary, when the pack has one."
 models = ["qwen35"]
 group = "speculation"

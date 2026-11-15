@@ -1706,7 +1706,7 @@ def main() raises:
     var e = pack.e
     var draft_q4 = getenv("BARO_DRAFT_Q4", "0") == "1" and have_q4_draft
     print("BARO_DRAFT_Q4:", draft_q4)
-    var fr_k = pack.fr_k if getenv("BARO_FR", "0") == "1" else 0
+    var fr_k = pack.fr_k if getenv("BARO_FR", "1") == "1" else 0
     var fr_off = pack.fr_off
     var fr_ids_off = pack.fr_ids_off
     print("BARO_FR:", fr_k > 0, "k", fr_k)
