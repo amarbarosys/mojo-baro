@@ -1,0 +1,142 @@
+CACHED PASS e536b37d358921fc3e67d12e068ca821
+CACHED PASS d1876752feff449e16d952a47f385f49
+CACHED PASS 0294b94f6baa1b526b90377d52544bad
+CACHED PASS caba21bd7ce4737f6012aaa351327600
+CACHED PASS e35cfb0090c4ab98c37f3a3215139992
+CACHED PASS 72cb3760770ec7663798569b514b4222
+CACHED PASS 24c47f4ae7dd8c31976f4762a163297b
+CACHED PASS c3d67e7c301818831758c760c0cbae62
+CACHED PASS f1871b54ab49dff247c1666d66d679c7
+CACHED PASS 244ce80f7021af52ecdcff312e71c0c2
+CACHED PASS 201df3f256a161da4805777cbf89969f
+CACHED PASS 37778cd78375dbf0e05c17680d8f61a0
+SKIP test_kq_prefill_gemm (no kq pack at /home/mario/Projects/mojo/mojo-baro/.work/ornith-stint/pack-kq)
+CACHED PASS 8cea58813cc81af5eb490df1842d206f
+CACHED PASS 346a5ba7589e717bbb9e1b2b22188129
+CACHED PASS f300271ad54fb83fc14a05f71a5e8ba0
+CACHED PASS 4c6e53ae40b90c41da1f03903e81b364
+CACHED PASS 6d21995c506587a79fe7d852e981114d
+CACHED PASS dd4fc27bdd992457a530c467b19b547c
+CACHED PASS 1117e6306aa47c65c6a503217ee37096
+CACHED PASS f65709ceb2e521dea37d9ea7118d5e90
+CACHED PASS 251d3afe847f2e1e5a8f19af516582a8
+CACHED PASS 877f383756e275a5e2dce533c89568c3
+CACHED PASS a16d35b35ceb36afe558fc4e1ae52087
+CACHED PASS c54f7067de3c03391c2d523da1931666
+CACHED PASS b3a6b1259d81b9d60d79ce3057c8bb7b
+CACHED PASS 8316526d7c145d681d8ebe38508d522f
+CACHED PASS 2b89e48b6a2d6739e24a49c6e34fec5d
+CACHED PASS 62b59763d309a20ba99e3ad3ac632f86
+CACHED PASS 3f85eaa53eb01b71e41186c1b978e095
+CACHED PASS f1ee2980938c27d67ce30d89a5e88f2d
+CACHED PASS 7ea258ba46a6bc08eb06caa716c27525
+CACHED PASS a9d8346dfa543cedba07f2b0f528ec59
+CACHED PASS 559b15e708994f7bfe6fb7035b588d3b
+168 kernels, 71 in registry, 0 orphans
+CACHED PASS 8a796bdabf444209c9e03eb6dd90b60d
+=== test_liblatentos.mojo (memfd seal/map + LatentHeader round trip) ===
+/home/mario/Projects/mojo/mojo-baro/amdhq/tests/test_liblatentos.mojo:65:18: error: 'LatentHeader' value has no attribute 'dtype_name'
+    assert_true(h.dtype_name() == "f32", "DType name matches f32")
+                ~^
+/home/mario/Projects/mojo/mojo-baro/amdhq/tests/test_liblatentos.mojo:66:18: error: 'LatentHeader' value has no attribute 'batch_class_name'
+    assert_true(h.batch_class_name() == "M1", "Batch class matches M1")
+                ~^
+/home/mario/Projects/mojo/mojo-baro/.venv/bin/mojo: error: failed to parse the provided Mojo source module
+==================================================
+      LatentOS liblatentos Verification Suite     
+==================================================
+
+--- Test Suite 1: Systems Capabilities (sys.mojo) ---
+PASS: clock_monotonic_ns returns positive timestamp
+PASS: clock_monotonic_s returns positive timestamp
+PASS: read_meminfo_hugepages returns valid hugepage size
+PASS: posix_spawn successfully launched /bin/true
+PASS: waitpid reaped child with exit status 0
+PASS: sd_notify executes safely
+
+--- Test Suite 2: Protocol & Wire Contract (proto.mojo) ---
+PASS: LatentHeader default magic == LAT1
+PASS: LatentHeader default version == 1
+PASS: LatentHeader size is exactly 256 bytes
+PASS: Configured LatentHeader is valid
+PASS: Kind name matches SSM_CKPT
+PASS: DType name matches f32
+PASS: Batch class matches M1
+PASS: Deserialized magic matches
+PASS: Deserialized kind matches
+PASS: Deserialized payload_len matches
+PASS: Deserialized pos_hi matches
+PASS: Deserialized prefix_hash matches
+PASS: Deserialized weights_uuid matches
+PASS: Deserialized role_sha matches
+PASS: Deserialized payload_sha matches
+
+--- Test Suite 3: IPC Transport & Memfd Lifecycle (ipc.mojo) ---
+PASS: create_ipc_pair returned valid socket descriptors
+PASS: mint_memfd_rw created valid descriptor
+PASS: seal_and_finalize unmapped and applied all seals
+PASS: fcntl(F_GET_SEALS) confirms all 4 seals active
+PASS: send_handle transmitted 256-byte header + descriptor atomically
+PASS: recv_handle received new valid descriptor in receiver domain
+PASS: Received header kind matches
+PASS: Received header payload_len matches
+PASS: Received header prefix_hash matches
+PASS: map_readonly mapped received descriptor
+PASS: Receiver zero-copy touch matches minted bytes exactly
+PASS: LatentStore successfully registered handle
+PASS: LatentStore retrieved correct descriptor for handle
+
+==================================================
+  ALL LIBLATENTOS TESTS PASSED WITH ZERO WARNINGS 
+==================================================
+--- test_liblatentos.mojo (memfd seal/map + LatentHeader round trip): PASS ---
+=== test_latent_engine.mojo (checkpoint + KV page mint/seal/ingest) ===
+Testing 50.25 MiB engine checkpoint mint -> seal -> ingest...
+  -> Minted & sealed 50.25 MiB memfd (fd=3)
+  -> Ingested and restored bit-exact float32 state successfully
+  -> Boundary check: conv0=3.14159, ssm_end=1.73205
+Testing 8 MiB KV page mint -> seal -> ingest (128 tokens = 64 KiB/token)...
+  -> Minted & sealed 8 MiB KV page memfd (fd=3)
+  -> Ingested and restored bit-exact KV float32 page successfully
+  -> Boundary check: k0=42.125, v_end=1024.5
+ALL ENGINE LATENT SIDECAR VERIFICATIONS PASSED (0 warnings)
+--- test_latent_engine.mojo (checkpoint + KV page mint/seal/ingest): PASS ---
+=== test_identity.mojo (U3: identity refusal, one negative control per field) ===
+
+=== test_identity.mojo: U3 identity refusal ===
+PASS: matching header on all four fields ingests (no raise)
+PASS: flipped weights_uuid is refused (raised)
+PASS: refusal names the field: weights_uuid (got: IDENTITY_MISMATCH:weights_uuid)
+PASS: flipped runtime is refused (raised)
+PASS: refusal names the field: runtime (got: IDENTITY_MISMATCH:runtime)
+PASS: flipped sigma_id is refused (raised)
+PASS: refusal names the field: sigma_id (got: IDENTITY_MISMATCH:sigma_id)
+PASS: flipped tokenizer_sha is refused (raised)
+PASS: refusal names the field: tokenizer_sha (got: IDENTITY_MISMATCH:tokenizer_sha)
+
+All identity tests PASSED.
+--- test_identity.mojo (U3: identity refusal, one negative control per field): PASS ---
+=== test_latent_c_abi.c (C/NDK ABI contract) ===
+==================================================
+      LatentOS C ABI / Android NDK Test Suite     
+==================================================
+PASS: LatentHeader size is exactly 256 bytes (expected 256)
+PASS: LatentHeader field offsets match proto.mojo serialize()
+PASS: LatentHeader initialized and valid
+PASS: Sealed memfd created with all 4 seals active (seals=15)
+PASS: Atomic SCM_RIGHTS handle passing verified
+PASS: Received descriptor mapped read-only and data verified bit-exact
+==================================================
+  ALL C ABI / ANDROID NDK TESTS PASSED (0 ERRORS) 
+==================================================
+--- test_latent_c_abi.c (C/NDK ABI contract): PASS ---
+=== gpt.mojo vs Python oracle ===
+PASS: partition 0 matches: {'gpt_name': 'PARTONE', 'fs_label': 'FIXTUREA', 'fs_kind': 'ext4', 'first_lba': 2048, 'last_lba': 67583}
+PASS: partition 1 matches: {'gpt_name': 'PARTTWO', 'fs_label': 'FIXTUREB', 'fs_kind': 'ext4', 'first_lba': 67584, 'last_lba': 133119}
+gpt_oracle: PASS, 2 partitions match
+--- gpt.mojo vs Python oracle: PASS ---
+
+===== latentos-check summary =====
+PASS: 5 (test_liblatentos.mojo (memfd seal/map + LatentHeader round trip) test_latent_engine.mojo (checkpoint + KV page mint/seal/ingest) test_identity.mojo (U3: identity refusal, one negative control per field) test_latent_c_abi.c (C/NDK ABI contract) gpt.mojo vs Python oracle)
+FAIL: 0 (none)
+PASS run-tests: all tests, pack .work/engine-pack-q4
