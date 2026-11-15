@@ -1,0 +1,21 @@
+members	root	ids
+9	bench.bench_prefill.view_bf16	 bench.bench_prefill.view_bf16 bench.bench_prefill.view_f32 kernels.test_conv_l2g.view kernels.test_moe_rows.view kernels.test_prefill.view_bf16 kernels.test_prefill.view_f32 kernels.test_ssm_rows.view serve.window.row_bf16 serve.window.row_f32
+4	bench.bench_latent_handoff.greedy_tokenize	 bench.bench_latent_handoff.greedy_tokenize grammar.test_accept_known_good.greedy_tokenize grammar.test_reasoning_boundary.greedy_tokenize grammar.test_rollback.greedy_tokenize
+4	bench.fork-cap-probe.cleanup	 bench.fork-cap-probe.cleanup bench.p0b-gate1-placement.cleanup bench.p0b-gate2-failover.cleanup bench.p4-router-identity.cleanup
+4	bench.kv_ipc_bench.recv_all	 bench.kv_ipc_bench.recv_all bench.kv_ipc_bench.send_all latentos.ipc._tcp_read_all latentos.ipc._tcp_write_all
+4	bench.sample-spark-device.crit	 bench.sample-spark-device.crit kernels.test_sample.crit kernels.test_sample_device.crit kernels.test_sample_mask.crit
+4	bench.sample-spark-device.device_sample	 bench.sample-spark-device.device_sample kernels.test_sample_device.device_sample kernels.test_sample_mask.dev_masked kernels.test_sample_mask.dev_plain
+4	bench.sample-spark-device.load_logits	 bench.sample-spark-device.load_logits kernels.test_sample_device.load_logits kernels.test_sample_mask.load_logits kernels.test_sample_pen.load_logits
+4	miniagi.latent.neuron.rdf	 miniagi.latent.neuron.rdf miniagi.latent.neuron.rdi miniagi.latent.test_latent.load miniagi.latent.test_neuron.load
+4	serve.tokenizer.Reader.u32	 serve.tokenizer.Reader.u32 serve.tokenizer.Reader.u64 tools.gguf_reader.Reader.u32 tools.gguf_reader.Reader.u64
+3	bench.bench_latent_handoff.apply_latent_to_receiver	 bench.bench_latent_handoff.apply_latent_to_receiver bench.bench_latent_handoff.collect_latent_raw bench.bench_latent_handoff.collect_latent_soft
+3	bench.bench_prefill.view	 bench.bench_prefill.view kernels.test_mmq.view kernels.test_prefill.view
+3	bench.checkpoint-api.cleanup	 bench.checkpoint-api.cleanup bench.ckpt-s4.cleanup bench.ckpt-share.cleanup
+3	bench.latent_binding_check.read_exact	 bench.latent_binding_check.read_exact latentos.tests.golden_binding.read_exact serve.semantic_latent.read_bytes_exact
+3	bench.p0b-gate1-placement.start_engine	 bench.p0b-gate1-placement.start_engine bench.p0b-gate2-failover.start_engine bench.p4-router-identity.start_engine
+3	bench.sample-spark-device.configs	 bench.sample-spark-device.configs kernels.test_sample_device.configs kernels.test_sample_device.spec_configs
+3	kernels.bexp.exp	 kernels.bexp.exp kernels.bexp.log kernels.bexp.rsqrt
+3	kernels.test_mega_block.tf	 kernels.test_mega_block.tf kernels.test_mega_block.tq serve.spark.wf
+3	kernels.test_mmq.run_q4	 kernels.test_mmq.run_q4 kernels.test_prefill.run_q4 kernels.test_prefill.run_q8
+3	lab.wavegroup.kernels.llama.llama.tv	 lab.wavegroup.kernels.llama.llama.tv serve.spark.pf_t32 serve.spark.pf_tadt
+3	miniagi.bridge.bridge.Rng.normal	 miniagi.bridge.bridge.Rng.normal miniagi.latent.neuron.Rng.normal miniagi.latent.run.Rng.normal

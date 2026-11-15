@@ -1,0 +1,4 @@
+oracle 94 Mojo functions outside tests, dead.tsv holds 11
+73	lifecycle method (live class)
+6	unique REF in-edge
+4	tools/bench entry

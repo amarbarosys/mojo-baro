@@ -1,0 +1,4 @@
+cmp-identical dead
+cmp-identical bug-candidates
+cmp-identical hot
+cmp-identical dup-clusters

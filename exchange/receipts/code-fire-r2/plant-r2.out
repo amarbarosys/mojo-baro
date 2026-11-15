@@ -1,0 +1,2 @@
+PASS plant: planted_dead_probe_9f3 is in dead.tsv (PASS code-fire run: 3325 spreads in 65.9 s; dead 201, bug-candidates 200, hot 200, dup clusters 115 -> /home/mario/Proje)
+real	1m54.926s
