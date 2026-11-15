@@ -1,0 +1,4 @@
+commit=c8320d0 dirty=' M bench/fsm-wire-gate.sh  M exchange/receipts/front/text-oracle.jsonl  M serve/engine.mojo ?? bench/fsm-http-502-gate.sh '
+engine=.work/away/engine-dense sha=ca124bfa6e4b5ae0
+front=serve/target/release/baro-serve sha=3680087dd84d460d
+pack=.work/engine-pack-q4  env BARO_TMAX=16384 (both arms), BARO_TEST_FAILWORD=1 (knob arm only)

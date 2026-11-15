@@ -2563,6 +2563,13 @@ def main() raises:
                 ctx.enqueue_memset(bufs.kc32_d, 0)
                 ctx.enqueue_memset(bufs.vc32_d, 0)
             ctx.enqueue_memset(bufs.ctr_d, 0)
+            if getenv("BARO_TEST_FAILWORD", "0") == "1":  # test-only: a non-zero fail word before the run, so the live barrier path ends `fail`:1 (B-M1)
+                var fw0 = ctx.enqueue_create_host_buffer[DType.uint32](3)
+                fw0[0] = 0
+                fw0[1] = 0
+                fw0[2] = 1
+                ctx.enqueue_copy(dst_buf=bufs.ctr_d, src_buf=fw0)
+                print("test knob: BARO_TEST_FAILWORD=1, fail word preset to 1")
             ctx.enqueue_memset(bufs.prof_d, 0)
             ctx.synchronize()
             restore_s = Float64(perf_counter_ns() - t_restore) / 1e9
