@@ -35,3 +35,6 @@ Rules: graph is the standard (project `home-mario-Projects-mojo-mojo-baro`; re-i
 `serve/window.mojo` (boss nondeterminism probe). Every mistake -> docs/rules.md + SINDEX lesson-entry (Edit tool). Board card
 on ~/Brain/mojo/mojo-baro/whiteboard.md. Report `docs/lanes/2026-11-15-code-fire-r2-report.md`, then
 `~/iTools/bin/herd tell wXY:p1 'DONE code-fire-r2 -> docs/lanes/2026-11-15-code-fire-r2-report.md'`.
+
+## Change (Mario, 2026-11-15): part C is taken by the boss
+Skip C entirely (no lane-codefire2 worktree, no mojo-baro edits). Do A, B, D; D re-fires against main after the boss merges C.
