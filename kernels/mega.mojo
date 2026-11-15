@@ -982,6 +982,7 @@ def attn_phases[
     comptime assert Q.flat_rank == 2 and Ao.flat_rank == 2 and Gate.flat_rank == 1 and AoB.flat_rank == 2
     comptime assert Kc.flat_rank == 1 and Vc.flat_rank == 1 and Qn.flat_rank == 1 and Kn.flat_rank == 1
     comptime assert MR * (NQH + NKVH) <= MEGA_G
+    comptime assert not KQ or MR == 1, "KQ row paths write row 0 only"
     comptime G_Q = QF // ROW_WAVES
     comptime G_KV = KV // ROW_WAVES
     var tid = Int(thread_idx.x)
