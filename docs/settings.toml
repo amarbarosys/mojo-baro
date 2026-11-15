@@ -2884,3 +2884,33 @@ name = "Long context"
 group = "fit"
 summary = "int8 KV and a 131072 window, as profiles/turbo27b-coder.toml (pack-fit 2026-11-10: fits at 2.0 GB desktop; int8 speed at this window unmeasured)."
 values = { BARO_KVQ = "int8", BARO_TMAX = 131072, BARO_SPEC = true, BARO_MEGA = true }
+
+[[setting]]
+key = "BARO_SUMPROBE"
+group = "engine"
+label = "BARO_SUMPROBE"
+type = "int"
+kind = "env"
+default = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/window.mojo"]
+summary = "Debug: print per-row int hashes (SUMTRACE) of window stages, for nondeterminism hunts."
+help = """Debug: 1 prints SUMTRACE lines (int32 hash of each traced row) from the window path. Adds host syncs; slows decode."""
+
+[[setting]]
+key = "BARO_POISON"
+group = "engine"
+label = "BARO_POISON"
+type = "string"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/harness.mojo"]
+summary = "Debug: fill attention scratch at allocation with nan or a float value."
+help = """Debug: "nan" or a float fills 15 f32 attention/scratch buffers after allocation and prints BARO_POISON: <v>. Empty = off."""

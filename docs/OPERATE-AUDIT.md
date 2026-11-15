@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-190 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+192 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -242,6 +242,8 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_EMBED_BIN` | server-env | `~/.cache/baro/embed/serve_embed` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
 | `BARO_EMBED_MODEL` | server-env | `~/Models/bge-small-en-v1.5` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
 | `BARO_EMBED_NORM` | server-env | `~/.cache/baro/embed/norm.tsv` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
+| `BARO_SUMPROBE` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_POISON` | env | empty | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 
 ## 3. Command-line flags
 

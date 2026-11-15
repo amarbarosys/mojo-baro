@@ -1464,3 +1464,19 @@ default = "~/.cache/baro/embed/norm.tsv"
 doc = "baro-serve: the Unicode normaliser table (embed/norm.tsv, copied next to the binary by embed/build.sh)."
 models = ["all"]
 group = "serving"
+
+[settings.BARO_SUMPROBE]
+kind = "env"
+type = "int"
+default = "0"
+doc = "Debug: print per-row int hashes (SUMTRACE) of window stages."
+models = ["qwen35"]
+group = "debug"
+
+[settings.BARO_POISON]
+kind = "env"
+type = "string"
+default = ""
+doc = "Debug: fill attention scratch at allocation with nan or a float value."
+models = ["qwen35"]
+group = "debug"

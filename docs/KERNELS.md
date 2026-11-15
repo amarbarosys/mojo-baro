@@ -93,7 +93,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_moe_router_top8` | `moe.mojo` | `LLayout: TensorLayout, ILayout: TensorLayout, WLayout: TensorLayout` |  | kernels/test_moe_block.mojo |
 | `amar_moe_router_top8_sig` | `moe.mojo` | `LLayout: TensorLayout, ILayout: TensorLayout, WLayout: TensorLayout, XLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout` |  | serve/registry.mojo, serve/window.mojo, kernels/test_moe_rows.mojo |
 | `amar_moe_sig_gate` | `moe.mojo` | `XLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout` |  | kernels/test_moe_block.mojo |
-| `amar_nonfinite_rows` | `nanprobe.mojo` | `dt: DType` |  | serve/registry.mojo, serve/window.mojo |
+| `amar_nonfinite_rows` | `nanprobe.mojo` | `dt: DType, HASH: Bool = False` |  | serve/registry.mojo, serve/window.mojo |
 | `amar_q4x_argmax_p` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_argmax_r` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_attn` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_attn_split.mojo, kernels/test_q4x_hostops.mojo |
