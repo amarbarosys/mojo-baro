@@ -495,6 +495,12 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
     ctx.enqueue_memset(vc_d, 0)
     ctx.enqueue_memset(kc32_d, 0)
     ctx.enqueue_memset(vc32_d, 0)
+    var poison = getenv("BARO_POISON", "")
+    if poison != "":
+        var nan = Float32(0) / Float32(0) if poison == "nan" else Float32(atof(poison))
+        print("BARO_POISON:", nan)
+        for b in [q_d, k_d, v_d, ao_d, gate_d, qf_d, p_ffn_d, p_ffn2_d, p_kv_d, p_qf_d, p_h_d, qp_d, kp_d, vp_d, aop_d]:
+            b.enqueue_fill(nan)
     ctx.synchronize()
     var off_h = ctx.enqueue_create_host_buffer[DType.int64](OFF_CAP)
     ctx.synchronize()
