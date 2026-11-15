@@ -447,6 +447,8 @@ PYEOF
     rm -rf "$packdir.old"; mv "$packdir" "$packdir.old"; mv "$packdir.fr" "$packdir"; rm -rf "$packdir.old"
   fi
   echo "pack: $([ $pbuilt = 1 ] && echo miss || echo hit) $packdir ($(wc -l < "$packdir/index.txt") tensors)"
+  # A pack with the FR table serves FR-Spec: bake-built engines predate the BARO_FR=1 default (their sources are the bake's).
+  grep -q '^frdraft.ids ' "$packdir/index.txt" && export BARO_FR=${BARO_FR:-1}
 
   # Prefill tile table (bench/tile-tune-protocol.md): the file's baro.tune.pf KV
   # becomes the pack's tune.txt, read by serve/tune.mojo at boot. No KV, no table.
