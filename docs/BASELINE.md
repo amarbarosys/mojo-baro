@@ -377,6 +377,13 @@ hipBLASLt is 0.65 R at 2.9 GHz. The gap is 13% clock (energy per FLOP)
 and 19% issue. Five levers were raced in Round 7 and none kept; details
 and receipts in `bench/wmma-fp16-protocol.md`.
 
+## Turbo rows on by default (2026-11-15)
+
+`-D BARO_TURBO` now defaults to 1: the window path's Q4_0 GEMVs (m <= 4) run `amar_turbo_rows`. Qwythos-9B q4 pack, launch path
+(`BARO_MEGA=0`), spec k = 2, `bench/ab-resident.sh` with `REQ_SPEC=true`, `BARO_TMAX=16384`, 20 mtp-prompts, 64 tokens, two builds of
+one tree (base sha d6eedcd9, turbo 7a276448): **154.80 -> 168.88 tok/s_gen (1.091x)**, per-prompt 1.073 to 1.206, ids identical 20/20,
+fail word 0. Probe that led here (m = 3 window 1.48x an m = 1 step): Brain `2026-11-15-fewrow-window-probe`.
+
 ## Qwen3.8-27B Turbo decode (2026-11-02, lane turbokernel, `docs/lanes/turbokernel-report.md`)
 
 Qwen3.8-27B-TurboFCFusion Q4_K_M (qwen35, H 5120, 64 layers, NQH 24, NH_V 48, FFN 17408, MTP head), engine built with the bake's shape

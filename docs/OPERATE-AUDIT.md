@@ -211,7 +211,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_VOCAB` | build | `248320` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_PACK` | env | `.work/moe-w1/pack` | yes | stable | Context window: see section 1 | Model tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
 | `BARO_GGUF` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
-| `BARO_TURBO` | build | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO` | build | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_Q4` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_CACHE_ONLY` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_WEIGHTS_EXPORT` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |

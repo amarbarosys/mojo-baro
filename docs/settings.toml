@@ -2378,14 +2378,14 @@ group = "model"
 label = "BARO_TURBO"
 type = "bool"
 kind = "build"
-default = false
+default = true
 restart = true
 level = "advanced"
 status = "stable"
 models = ["qwen35"]
 sources = ["serve/engine.mojo", "serve/window.mojo"]
 summary = "Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows staged once per block in LDS"
-help = """Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows staged once per block in LDS; same words as the q4rowb path, 1.124x on the 27B Turbo spec path. Build flag -D BARO_TURBO=1, read back as BARO_TURBO:."""
+help = """Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows staged once per block in LDS; same words as the q4rowb path, 1.124x on the 27B Turbo spec path, 1.091x on the 9B q4 k=2 window (20 prompts, ids 20/20). On by default; -D BARO_TURBO=0 returns q4rowb. Build flag -D BARO_TURBO=1, read back as BARO_TURBO:."""
 
 [[setting]]
 key = "BARO_DRAFT_Q4"

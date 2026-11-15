@@ -52,7 +52,7 @@ from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
 from turbo_rows import amar_turbo_rows
 from std.sys import get_defined_int
 
-comptime TURBO = get_defined_int["BARO_TURBO", 0]() == 1
+comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
 
 
 @always_inline
