@@ -2,7 +2,7 @@
 
 Code-fire leads (rounds 1-2, `docs/lanes/2026-11-15-code-fire-report.md`, `-r2-report.md`) acted on, each checked by grep + graph.
 
-- `50986da` delete dead `q4k_dot_u` (kernels/mega_moe.mojo), `embed_sort_k` (miniagi/latent/lops.mojo), `_opt_field` (serve/front/api.mojo): -96 lines.
+- `50986da` delete dead `embed_sort_k` (miniagi/latent/lops.mojo), `_opt_field` (serve/front/api.mojo): -20 lines (q4k_dot_u reverted, needs a wavewait capture: next kernel lane).
 - `753df62` one `greedy_tokenize` in grammar/trie.mojo, four byte-identical copies now import it: -93 lines.
 - `fcf0beb` delete dead `Vocab.bytes_of` (grammar/vocab.mojo): -3 lines.
 - `4f6739a` register BARO_PG_FROM/TO, regenerate KERNELS.md and OPERATE-AUDIT.md, rule.
