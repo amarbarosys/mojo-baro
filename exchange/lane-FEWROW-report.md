@@ -27,3 +27,7 @@ and exchange halves with `permlanex16` (today both halves load the same 16 B, ha
 
 ## Arm A (bit-exact)
 Not built: its depth lever (UNROLL 4) already lost in the engine; K-split needs the m=1 reduction order and was left out.
+
+## Merge receipts
+- run-tests.sh under gpu-wait: PASS run-tests, FAIL: 0 (none), rc=0, pack .work/engine-pack-q4.
+- wavewait: NOT CAPTURED. amar_fewrow_wmma is on no engine path (bench only); bench/ww.sh captures engine kernels. Capture when it gets wired.
