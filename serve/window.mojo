@@ -1737,7 +1737,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         ctx.enqueue_function[append2_k](Kc, Vc, Khd, Vhd, b.kvtab_d.unsafe_ptr(), Int32(st.pos), Int32(att_i), grid_dim=(NKVH, m, 2), block_dim=HD)
                     att_tick(ctx, st, 2, cfg.pf2)
                     if st.pos + 1 > cfg.att_split:
-                        var dns = dattn_nsplit[HD, DATT_NLD, NKVH](st.pos + 1, m, MEGA_G)
+                        var dns = dattn_nsplit[HD, DATT_NLD, NKVH](st.pos + 1, max(m, cfg.kcfg + 1), MEGA_G)
                         var Pa = TileTensor(b.p_ffn_d, p_att_layout)
                         ctx.enqueue_function[datt_k](Q, Kc, Vc, Ao, Pa, b.kvtab_d.unsafe_ptr(), Int32(st.pos + 1), Int32(dns), Float32(0.0625), Int32(att_i), grid_dim=(NKVH, dns, m), block_dim=ROW_THREADS)
                         if dns > 1:
