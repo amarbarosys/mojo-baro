@@ -1704,6 +1704,11 @@ def main() raises:
         # window.mojo picks amar_mega_token[KQ=True] from off[2]'s kind; it would decode a q8 trunk weight as Q4_K.
         print("kq pack carries q8 trunk weights: BARO_MEGA forced off (the kq megakernel reads Q4_K / Q6_K only)")
         mega = False
+    if pack_kq and mega and getenv("BARO_MEGA", "") == "":
+        # Mojo 1.2: the kq megakernel reads 87.90 tok/s against the launch path's 98.29 (docs/BASELINE.md
+        # "Megakernel on K-quant packs"), so unset BARO_MEGA means launch on kq packs; BARO_MEGA=1 still selects it.
+        print("kq pack: BARO_MEGA unset, launch path (faster than the kq megakernel on Mojo 1.2)")
+        mega = False
     if pack_kq:
         if getenv("BARO_SPEC", "1") == "1":
             raise Error("kq pack: the MTP draft reads q4/q8 only; set BARO_SPEC=0")

@@ -293,7 +293,7 @@ Found by the scan described at the top of `tools/operate-audit.mojo` (production
 | `BARO_ROUTER_NODE_ID` | serve/src/bin/router.rs:1143 |
 | `BARO_RUN_ENV` | tools/bake.sh:72 |
 | `BARO_TEXT_GGUF` | serve/src/vision.rs:31 |
-| `BARO_THREADS` | cpu/engine_cpu.mojo:303 |
+| `BARO_THREADS` | cpu/engine_cpu.mojo:324 |
 | `BARO_TTS_BIN` | serve/src/audio.rs:98 |
 | `BARO_TTS_OUT_DIR` | serve/src/audio.rs:100 |
 | `BARO_TTS_TIMEOUT_SECS` | serve/src/audio.rs:101 |
