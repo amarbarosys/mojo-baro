@@ -883,3 +883,5 @@ The 2.5 GT/s numbers in exchange/lane-moe-miss-report.md (B/A 0.3753) are VOID.
   16 GT/s idle table) do not shrink with more streams.
 - Dispatch fusion warm, NG 256 (main vs pre-fusion build): B/A 0.889. Earlier B/A 0.907 (DEVARG) and 0.865 (MISSPAR) were
   measured while three CPU lanes held all 16 threads and are void.
+
+Model deleted 2026-11-15: the Qwen2.5-7B, Qwen2.5-0.5B, MiniCPM5-2B, Granite-4.2-3B, VibeThinker-1.5B, Spark-X2.5-4B, Spark-X2.6, Lily-7B, Nemotron-3.5-bolt, LFM3, Gemma-3-270M and DistilGPT2 rows above stay as history; their weights are gone, so those numbers cannot be re-taken (spark-engine stand-in: Llama-3.2-1B, `bench/llama1b-packs.sh`). Also deleted later that day: OrcaSAQ-2-27B, Qwen3.8-27B-OBLITERATED and Flash-Next-GSQ Q2_0 (stand-ins: the 27B Turbo bake, Flash-Next UD-IQ1_M).
