@@ -3,7 +3,7 @@
 Rules for every job: toolscript is mandatory; run the smallest test that answers the question on GPU and CPU; every GPU job goes through gpu-wait; Claude spend stops near 24% of the 7-day meter; no fable; nothing goes off-machine except the push pane wY6 (Mario assigned it); close panes that are done; no job stays stuck (a monitor plus a stall check on each).
 
 1. [x] gemma4 merged cc1e9b7 (tests 3291/3297, 6 fixture-sidecar FAILs as on main).
-2. [ ] 27B k sweep: put the best k in spec-k.txt (FR pack) as the default.
+2. [ ] BLOCKED 27B k sweep: k2 arm OOMs 3x (idle GPU, after pack load 14.76 GB a 4 GB alloc fails with about 9 GB free; FR pack, BARO_SPEC=1, TMAX 16384). Suspect: KV pool x SEQ_CAP=4 in one alloc, or a fragmentation/limit. Needs a one-arm repro with BARO_KV_POOL=1, not more sweeps. Log .work/speed/k2-vs-k1/k2.log.
 3. [x] llama.cpp ceiling (3 prompts x 512 tok): plain 31.7, MTP 56.7/58.6/74.7, DFlash2 13.6/12.7/26.5 at ngl52 (ngl99 and ngl60 OOM, so it is not a fair DFlash2 number). Ours: plain 44.4, MTP k2 68.7.
 4. [ ] P1 mega z-overlap, then P2 turbo_rows LDS overlap. A winner becomes the default and goes into BASELINE.
 5. [ ] dflash2 lane (wY9) D1 to D3; P3 falsifier. D1 GO: tau_break 3.2-3.8, ids 14/20 vs control 18/20, D3 uses a forced-agreement gate; D2 running.

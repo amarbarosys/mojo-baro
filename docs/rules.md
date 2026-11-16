@@ -231,3 +231,4 @@
 - A findings file said "9 of 9" for a batch of 8 inputs (I had split one chunk into four and merged it back) -> count a batch from `ls inputs | wc -l`, never from memory, and sum a report's totals from its table rows (62 false was 63: 62+8 did not make 71) (2026-11-16).
 - k sweep OOM'd because gpu-wait co-ran another engine -> resident A/B arms declare --vram 23 (exclusive).
 - gpu-wait --vram 23 still co-ran with a llama-server job that declared no VRAM (20.9 GB), and the engine's 4 GB alloc OOM'd -> before a resident 27B arm, wait until `gpu-wait list` shows no running job.
+- k sweep retried 3 times with the same OOM -> after 2 identical failures, stop retrying, write a one-arm repro and park the job as BLOCKED.
