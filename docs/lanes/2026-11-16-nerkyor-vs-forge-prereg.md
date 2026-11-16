@@ -41,4 +41,12 @@ copy of A.
 Acceptance prediction: A's MTP head is the official head, the body is post-trained; llama.cpp measured 0.88 to 0.90 on the card, q4
 requantisation lowers it: expect 0.60 to 0.75 per drafted token on the q4 pack.
 
+## Amendment 1 (2026-11-16, before any agreement or speed run)
+
+The kq pack of A is 23,544,193,024 B (Q5_K and Q8_0 become q8, which is 1.0625 B per element against 0.56 for Q4_K). `pack-fit
+.work/nerkyor/pack-kq --tmax 16384 --used-gb 1.2` says NO: 25.22 GB needed, pool 24.55 GB, over by 0.66 GB. The K arm cannot run at 16k,
+so the K bar, the K control and the third Q clause (median >= K median - 0.08) are void. The q4 pack is 17,204,711,424 B and FITS with
+5.68 GB headroom. Q is judged against llama.cpp alone: median >= 0.90 and min >= 0.80. The prediction "A plain, kq pack 28 to 34 tok/s"
+is void for the same reason. Q controls itself: Q twice, same binary, on p03 p06 p08 p09 p17.
+
 Disclosure rule: any change to an arm, a bar or the prompt set after this commit goes into the report with its reason.
