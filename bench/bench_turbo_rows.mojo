@@ -22,7 +22,7 @@ from matmul import dtype
 from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
 from elementwise import amar_quantize_q8_rows
 from max.gpu import WARP_SIZE
-from fewrow import amar_fewrow_wmma, FW_THREADS
+from fewrow import amar_fewrow_wmma, amar_fewrow_iu8, amar_q8_cols, FW_THREADS
 
 comptime NT = 8
 comptime H_D = get_defined_int["BARO_H", 5120]()
@@ -175,6 +175,17 @@ def launch[
                 A, Aq, As, Int32(MR), Int32(K), grid_dim=(MR, K // 32), block_dim=WARP_SIZE)
         ctx.enqueue_function[amar_turbo_rows_q8[N, K, MR, UNROLL, ABL == 31, type_of(Sh.a_layout), type_of(aq_l), type_of(as_l), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
             A, Aq, As, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    elif ABL == 40:
+        # int8 WMMA: amar_q8_cols (timed with it) then amar_fewrow_iu8. Scratch after P: Aq[16, K] int8, Ast[K/32, 16] f32.
+        comptime aq_l = row_major[16, K]()
+        comptime as_l = row_major[K // 32, 16]()
+        var base_p = p_d.unsafe_ptr().unsafe_offset(MMAX * N)
+        var Aq = TileTensor(DeviceBuffer[DType.int8](ctx, base_p.unsafe_bitcast[Int8](), 16 * K, owning=False), aq_l)
+        var As = TileTensor(DeviceBuffer[f32](ctx, base_p.unsafe_offset(4 * K), K // 2, owning=False), as_l)
+        ctx.enqueue_function[amar_q8_cols[type_of(Sh.a_layout), type_of(aq_l), type_of(as_l)]](
+            A, Aq, As, Int32(MR), grid_dim=(16, K // 32), block_dim=WARP_SIZE)
+        ctx.enqueue_function[amar_fewrow_iu8[N, K, UNROLL, type_of(aq_l), type_of(as_l), type_of(QL), type_of(SL), type_of(Sh.p_layout)]](
+            Aq, As, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
     elif ABL >= 20 and ABL <= 32:
         comptime NW = 4 if ABL == 23 or ABL == 26 else (2 if ABL == 24 or ABL == 27 else (1 if ABL == 25 or ABL == 28 else 8))
         comptime MODE = 4 if ABL == 32 else (3 if ABL == 29 else (2 if TRANS else (1 if ABL == 21 else 0)))
@@ -222,6 +233,8 @@ def host_check[N: Int, K: Int, U: Int = 2, ABL: Int = 0, MR: Int = 3](ctx: Devic
     ctx.enqueue_copy(dst_buf=p_h, src_buf=p_d)
     ctx.synchronize()
     var worst: Float64 = 0
+    var emax: Float64 = 0
+    var amax: Float64 = 0
     var rows = 0
     var r0 = 0
     while r0 < N:
@@ -238,10 +251,14 @@ def host_check[N: Int, K: Int, U: Int = 2, ABL: Int = 0, MR: Int = 3](ctx: Devic
             var rel = abs(got - acc) / max(abs(acc), 1e-3)
             if rel > worst:
                 worst = rel
+            emax = max(emax, abs(got - acc))
+            amax = max(amax, abs(acc))
+            if r0 == 0 and r < 3:
+                print("  sample row", r, "got", got, "ref", acc)
         rows += 1
         r0 += 97
-    print("host check MR", MR, "ABL", ABL, "vs fp64:", rows, "rows, max rel", worst)
-    if worst > 2e-3:
+    print("host check MR", MR, "ABL", ABL, "vs fp64:", rows, "rows, max rel", worst, " max|err|/max|ref|", emax / amax)
+    if (ABL == 40 and emax / amax > 2e-2) or (ABL != 40 and worst > 2e-3):
         raise Error("FAIL host check: max rel " + String(worst))
 
 
@@ -312,6 +329,7 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
         host_check[N, K, 4, 28, 8](ctx, w_h, a_h, a_d, wt_d, p_d)
         host_check[N, K, 4, 29, 8](ctx, w_h, a_h, a_d, wt_d, p_d)
         host_check[N, K, 4, 32, 8](ctx, w_h, a_h, a_d, wt_d, p_d)
+        host_check[N, K, 4, 40, 8](ctx, w_h, a_h, a_d, w_d, p_d)
         var expected = ctx.enqueue_create_host_buffer[f32](MMAX * N)
         var actual = ctx.enqueue_create_host_buffer[f32](MMAX * N)
         launch[N, K, 4, 8, 20](ctx, a_d, w_d, 0, p_d)
@@ -335,6 +353,8 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
             _ = arm[N, K, 4, 8, 20](ctx, tensor + " BASE", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 21](ctx, tensor + " CENTER", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 22](ctx, tensor + " TRANSPOSE", a_d, wt_d, p_d, base)
+            _ = arm[N, K, 4, 8, 40](ctx, tensor + " IU8", a_d, w_d, p_d, base)
+            _ = arm[N, K, 2, 8, 40](ctx, tensor + " IU8", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 23](ctx, tensor + " WAVES4", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 24](ctx, tensor + " WAVES2", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 25](ctx, tensor + " WAVES1", a_d, w_d, p_d, base)
