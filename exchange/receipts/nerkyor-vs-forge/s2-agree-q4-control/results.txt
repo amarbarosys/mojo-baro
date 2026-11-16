@@ -1,0 +1,5 @@
+prompt agree pct
+p03-story 57/64 0.8906
+p06-translate 61/64 0.9531
+p08-sql 54/64 0.8438
+p09-explain-gpu 51/64 0.7969
