@@ -14,3 +14,4 @@ Rules for every job: toolscript is mandatory; run the smallest test that answers
 10. [x] Claude Code via HQ proxy: orfree route PASS (boss check: claude -p --model orfree ran echo, ORFREE_OK), proxy-subs f2715132. codex 429 (out of usage), gemini 401 (Mario: Antigravity login, then scripts/proxy_oauth.py import --provider gemini), baro not run; leak fix has no test yet.
 11. [ ] BARO_KV_POOL default + needle test at about 150k.
 12. [ ] Parked: Kaggle PLE, latent papers firing, ctxd-in-engine.
+13. [ ] MTP+DFlash2 hybrid H1/H2 falsifier after D3 (docs/research/2026-11-16-mtp-dflash2-hybrid.md).
