@@ -2,7 +2,7 @@
 
 | step | result | receipt |
 |---|---|---|
-| live profile of the 8-row window | GEMMs ~75% of the window; SSM recurrence only 21% of the SSM block | `../dflash2/.work/dflash2/prof2` |
+| live profile of the 8-row window | GEMMs ~75% of the window; SSM recurrence only 21% of the SSM block | `~/Projects/mojo/mojo-baro-lanes/dflash2/.work/dflash2/prof2` |
 | 8-row q4 GEMM, bf16 WMMA | 424 / 399 GB/s (gate / down) vs 805 / 778 for the 1-row turbo GEMV; VALU-bound (64.5%) | `docs/lanes/2026-11-16-verify8-astra-report.md` |
 | R row tiles, half-wave split loads, split-K, centering, bit-built bf16, refill pipeline | all falsified | same |
 | transposed Q/S | +4.5 / +5.9%, bit-exact, needs a pack layout | same |

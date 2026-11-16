@@ -2417,6 +2417,51 @@ summary = "Round A int8-activation turbo GEMV (killed: slower at m=3), opt-in fo
 help = """Round A, KILLED 2026-11-16: window-path Q4_0 GEMVs through amar_turbo_rows_q8 (A rows as int8 + f16 scale per 32-block, sudot4). Teacher-forced 99.30% (repeat 100%) but slower at m=3 (gate 89.2 -> 106.0 us, down 88.6 -> 106.6); opt-in for study only, default 0. Build flag -D BARO_TURBO_Q8=1."""
 
 [[setting]]
+key = "BARO_TURBO_DOT2"
+group = "model"
+label = "BARO_TURBO_DOT2"
+type = "bool"
+kind = "build"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/window.mojo"]
+summary = "m=2..4 window GEMVs on the v_dot2 turbo kernel (1.22x MTP decode on 27B, not bit-exact)"
+help = """Window-path Q4_0 GEMVs with m = 2..4 rows through amar_turbo_rows_dot2 (v_dot2_f32_bf16). Kernel m=3 88.8 -> 65.9 us on 27B FFN shapes, engine MTP k=2 70.4 -> 86.0 tok/s on nerkyor 27B; greedy ids differ on 11/20 vs bar 10, so opt-in. m = 1 stays exact. Build flag -D BARO_TURBO_DOT2=1."""
+
+[[setting]]
+key = "BARO_WIN_LDS"
+group = "model"
+label = "BARO_WIN_LDS"
+type = "bool"
+kind = "build"
+default = true
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["kernels/mega.mojo"]
+summary = "Window megakernel stages window rows in LDS for the K=H GEMVs"
+help = """Window megakernel (BARO_MEGA window path): stage window rows in LDS for the K=H GEMVs. 32.4 -> 59.3 tok/s on 27B, still below the launch path (73.6). Build flag -D BARO_WIN_LDS=0 turns it off."""
+
+[[setting]]
+key = "BARO_WIN_DCH"
+group = "model"
+label = "BARO_WIN_DCH"
+type = "int"
+kind = "build"
+default = 3
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["kernels/mega.mojo"]
+summary = "Window megakernel: K chunks of the LDS-staged down projection"
+help = """Number of K chunks the window megakernel stages the down projection through LDS when BARO_WIN_LDS=1; each stage must fit the block LDS budget. Build flag -D BARO_WIN_DCH=N."""
+
+[[setting]]
 key = "BARO_DRAFT_Q4"
 group = "model"
 label = "BARO_DRAFT_Q4"
