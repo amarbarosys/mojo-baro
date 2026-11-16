@@ -28,6 +28,10 @@ Speed (`bench_turbo_rows`, 9B q4 pack, 8 tensors, 11 rounds, median us; the 27B 
 
 Kill rule (m = 3 not faster on both shapes) fires for both arms. PRE beats LDS everywhere: the per-block
 in-stage quantize (32-wide absmax + divide per row, every block) costs more than one extra launch.
-Mechanism of the PRE loss vs shipped not measured; suspect per the section 11 rule: VGPR count / waves per SIMD
-(int8 path carries 8 i32 A words + sum + scale per row, plus nibble masks). Next probe if reopened: `.vgpr_count`
-of amar_turbo_rows_q8[PRE=True] vs amar_turbo_rows from the bench binary, before any schedule change.
+Mechanism probe (`tools/isa-receipt.py` + `isa-hot` + `isa-loops`, `.work/roundA/isa/`):
+- VGPR suspect REFUTED: amar_turbo_rows_q8 75-78 VGPRs vs amar_turbo_rows 104-155. More waves per SIMD, still slower.
+- LDS arm hot loop ~1100-1300 instr (~600 extra VALU per chunk: the in-stage absmax/divide/round): explains LDS < PRE.
+- PRE hot loop 157-368 instr, 24-72 v_dot4, VALU 58-168: VALU no longer binds, yet it loses. Per loop 12-36 s_waitcnt,
+  19-61 s_delay_alu, 0-3 VOPD dual vs 37-165 in the shipped loop: each row's ds_load -> wait -> 4-deep dot chain runs
+  serial. Candidate (not yet measured): latency-bound dependent sudot4 chains with LDS loads not batched ahead.
+  If reopened: load all MR rows' A words for a block before the first dot, split dlo/dhi into independent chains.
