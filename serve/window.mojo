@@ -50,10 +50,19 @@ from cert_hook import CertHook
 from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
 from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
+from fewrow import amar_fewrow_wmma, FW_THREADS, FW_WAVES
 from std.sys import get_defined_int
 
 comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
 comptime TURBO_Q8 = get_defined_int["BARO_TURBO_Q8", 0]() == 1  # round A: int8 A rows + sudot4 (not bit-exact, gated)
+# dflash2 D1: Q4 windows of m > 4 rows on amar_fewrow_wmma D=4 instead of q4rowb[SM] (WMMA order, not bit-exact)
+comptime FEWROW = get_defined_int["BARO_FEWROW", 0]() == 1
+comptime FEWROW_D = 4
+
+
+@always_inline
+def fewrow_ok[N: Int, K: Int]() -> Bool:
+    return N % 16 == 0 and (K // 32) % (FW_WAVES * FEWROW_D) == 0
 
 
 @always_inline
@@ -433,6 +442,14 @@ def gemm_w[
         comptime if TURBO and turbo_ok[N, K]():
             if m <= 4:
                 gemm_turbo[N, K](ctx, A, wbuf, o, P, m)
+                return
+        comptime if FEWROW and fewrow_ok[N, K]():
+            if m > 4:
+                comptime q_l = row_major[N, K // 2]()
+                comptime s_l = row_major[N, K // 32]()
+                ctx.enqueue_function[amar_fewrow_wmma[N, K, FEWROW_D, AL, type_of(q_l), type_of(s_l), PL]](
+                    A, tens_q4q(ctx, wbuf, o, N * K, q_l), tens_q4s(ctx, wbuf, o, N * K, s_l), P, Int32(m),
+                    grid_dim=N // 16, block_dim=FW_THREADS)
                 return
         gemm_q4(ctx, A, tens_q4q(ctx, wbuf, o, N * K, row_major[N, K // 2]()), tens_q4s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
     else:

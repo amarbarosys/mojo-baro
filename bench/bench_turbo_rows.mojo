@@ -328,6 +328,13 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
         _ = arm[N, K, 8, 1, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
         _ = arm[N, K, 8, 3, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
         _ = arm[N, K, 8, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+    elif (K // 32) % (8 * 4) == 0:
+        # dflash2 D1: 27B shapes fail D=8, D=4 fits; m=8 = the DFlash2 verify window (anchor + 7 drafts).
+        # FULL MR 8 = the engine's m > 5 path today (gemm_q4 -> q4rowb[2, SM]).
+        host_check[N, K, 4, 20](ctx, w_h, a_h, a_d, w_d, p_d)
+        _ = arm[N, K, 2, 8, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
+        comptime for mr in [1, 3, 4, 5, 8]:
+            _ = arm[N, K, 4, mr, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
 
 
 def main() raises:
