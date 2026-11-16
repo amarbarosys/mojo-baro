@@ -95,3 +95,49 @@ the boss below; D2 (drafter) does not depend on it and continues.
 
 Decision for the boss: D3 gate = teacher-forced agreement vs the m=1 arm with a same-arm control (recommended), or keep
 greedy ids and run D3 on the bit-exact q4rowb route (tau_break about 4.7).
+
+**Boss ACK (2026-11-16):** next = D2; D3 gate = teacher-forced agreement with a same-arm control; bar frozen before the
+run; smallest tests.
+
+## D2: drafter
+
+### D2a (landed): draft pack from the boss's Q8_0 GGUF
+
+`~/Models/qwen38-27b-nerkyor-coder-q4lynn/Qwen3.8-27B-nerkyor-DFlash2-Q8_0.gguf` (arch `dflash`, 81 tensors, every matrix
+Q8_0, norms and conv bases F32) is what llama.cpp's DFlash2 runs, so a pack of it compares like with like. The FP8
+safetensors (1375 MiB FP8 + 920 MiB BF16) are not needed. `tools/engine-pack.mojo --arch dflash` reuses the lexical
+qwen35moe path and splits every Q8_0 matrix into the engine q8 layout (qs, then f16 scales).
+Receipt: `.work/dflash2/draft-pack`, 49 q8 + 32 f32, pack.bin 2,045,465,600 B (GGUF 2,056,414,240 B; the gap is the
+GGUF header/tokenizer KV), pack_sha256 `4b39f396...`, 3.40 s, 384 MB RSS.
+
+### Port semantics (llama.cpp, read 2026-11-16)
+
+- Taps: `dflash.target_layers` = 6/20/34/48/62 = target_layer_ids + 1 (`conversion/qwen.py:898-901`): the residual
+  stream OUTPUT of target layers 5/19/33/47/61, concatenated to 25600 per token.
+- Injection (`src/models/dflash.cpp` graph<false>, embd branch): per verified token at its position p:
+  `g = rmsnorm(fc @ feat, enc.output_norm)`; per draft layer `K = rope(rmsnorm_head(Wk g, k_norm), p)`,
+  `V = Wv g` (no norm, wv present), written to the draft KV cache (SWA 2048).
+- Draft block (`common/speculative.cpp:1340-1360`): tokens `[id_last, mask 248070 x 7]` at positions n..n+7 (n = pos of
+  id_last), embedded with the TARGET tok_embd. Per layer: `x0 = rmsnorm(h, attn_norm)`; `dyn = attn_conv_proj @ x0`;
+  `x = conv(x0, dyn, attn_conv_base, side 0)`; q/k/v from x, q_norm/k_norm per head, rope; non-causal attention over the
+  cache window plus the block; `o = Wo att`; `o = conv(o, dyn, base, side 1)`; `h = h + o`; same pattern around the FFN
+  (ffn_norm, ffn_conv_proj, side 0 before the SwiGLU, side 1 after), `h = h + f`. Then `output_norm`, target LM head.
+- Two-tap conv (`build_dflash2_conv`): `dyn` reshapes to [n_groups=320, kernel 2, side 2] per token; weight =
+  `dyn[g, tap, side]` broadcast over the 16 channels of group g + `base[side, tap, ch]`; out[t] = w0 * x[t] + w1 * x[t-1],
+  x[-1] = 0 inside each 8-token block.
+- Selector (`build_dflash2_selector`): per position, top-16 of the draft logits (full vocab), unary = those logits;
+  `gate = selector_hidden @ h_final` (rank 256); score[i][j] = unary[j] + succ[cand_j] . (pred[prev_i] * gate).
+  Position 1's predecessor is the anchor id.
+- Greedy walk (`speculative.cpp:1394-1440`): predecessor = 0; for i = 1..7: scores = lattice row i at predecessor;
+  predecessor = argmax; draft token = cand[i][predecessor].
+
+### D2 plan (remaining)
+
+| step | files | size | check |
+|---|---|---|---|
+| D2b taps | `serve/window.mojo` (copy the residual after layers 5/19/33/47/61 for each window row into a [MROWS, 25600] buffer), `serve/registry.mojo` (buffer) | S | taps of an m=1 replay equal the window's rows, byte for byte |
+| D2c draft forward | new `serve/dflash.mojo`: injection + 5 layers + conv + selector + walk, all on existing q8 GEMV / rmsnorm / rope / attention kernels | L | per-position top-1 and top-16 overlap vs llama.cpp on dumped inputs; reverse arm: taps shifted one layer must drop acceptance |
+| D2d reference dumps | llama.cpp side: target features + lattice per cycle for 20 prompts (needs a dump hook in `common/speculative.cpp`; boss runs llama.cpp) | S | dump of one prompt round-trips |
+
+Memory: k=7 arms peaked at 21.7 GiB VRAM (SLOTS 9, f32 KV 16k). The draft adds 1.90 GiB plus its KV, so D3 needs
+`BARO_KVQ=int8` (saves about 1.5 GiB at 16k) or the MTP head left out of the pack.
