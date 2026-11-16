@@ -1671,6 +1671,42 @@ def serve_seqs(
             ai -= 1
 
 
+def vram_used() raises -> Int:
+    with open(find_drm_dev() + "mem_info_vram_used", "r") as f:
+        return atol(f.read().strip())
+
+
+def auto_tmax(ctx: DeviceContext, pack: Pack) raises -> Int:
+    """BARO_TMAX unset or auto: the largest context whose window buffers fit the VRAM free now (pack loaded),
+    capped by the model's trained context BARO_CTX_MAX (tools/baro reads it from the GGUF). The cost per token is
+    measured, not modelled: two probe allocations of the window buffers give the slope (KV alone was 65536 of the
+    294912 bytes/token on the dense q4 pack). BARO_TMAX_HEADROOM_GB (default 1.5) stays free for later buffers."""
+    var total = 0
+    with open(find_drm_dev() + "mem_info_vram_total", "r") as f:
+        total = atol(f.read().strip())
+    comptime T1 = 4 * KVPAGE * 8
+    comptime T2 = 2 * T1
+    var u0 = vram_used()
+    var b1 = alloc_bufs(ctx, pack, T1)
+    ctx.synchronize()
+    var u1 = vram_used()
+    var b2 = alloc_bufs(ctx, pack, T2)
+    ctx.synchronize()
+    var u2 = vram_used()
+    _ = b1^
+    _ = b2^
+    ctx.synchronize()
+    var per_tok = max(1, ((u2 - u1) - (u1 - u0)) // (T2 - T1))
+    var fixed = max(0, (u1 - u0) - per_tok * T1)
+    var head = Int(atof(getenv("BARO_TMAX_HEADROOM_GB", "1.5")) * 1.0e9)
+    var t = max(0, total - u0 - head - fixed) // per_tok // KVPAGE * KVPAGE
+    var cap = atol(getenv("BARO_CTX_MAX", "0"))
+    if cap > 0:
+        t = min(t, cap)
+    print("auto tmax:", t, " vram free GB:", Float64(total - u0) / 1.0e9, " bytes/token:", per_tok, " fixed GB:", Float64(fixed) / 1.0e9, " ctx max:", cap)
+    return t
+
+
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var vram_pool_pct = getenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "")
@@ -1788,7 +1824,7 @@ def main() raises:
     # the decode window path: pos_prev is set so it covers the last
     # (L-1) mod 8 rows (8 when 0), whose post-final-norm hidden rows the last
     # chunk writes into hn_d. pf_rows/pf_tail are per request (below).
-    var tmax = atol(getenv("BARO_TMAX", String(TMAX)))
+    var tmax = auto_tmax(ctx, pack) if getenv("BARO_TMAX", "auto") == "auto" else atol(getenv("BARO_TMAX"))
     if tmax < CP + PF_MIN:
         tmax = CP + PF_MIN
     var att_split = atol(getenv("BARO_ATT_SPLIT_T", String(TMAX)))
@@ -1882,7 +1918,9 @@ def main() raises:
             if fhave:
                 force_env.append(fval)
         print("BARO_FORCE:", force_path, " (", len(force_env), "ids )")
+    var vram0 = vram_used()
     var bufs = alloc_bufs(ctx, pack, tmax)
+    print("window bufs: vram bytes", vram_used() - vram0, "for TMAX", tmax)
     if cap_on:
         capture_meta(cap_dir, getenv("BARO_CAPTURE_MODEL", pack.packdir), cap_fields, bufs)
     var steer_boot = bufs.steer_on  # BARO_STEER from the environment: every request is steered unless it says otherwise
