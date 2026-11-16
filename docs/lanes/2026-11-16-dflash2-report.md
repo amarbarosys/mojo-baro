@@ -139,5 +139,27 @@ GGUF header/tokenizer KV), pack_sha256 `4b39f396...`, 3.40 s, 384 MB RSS.
 | D2c draft forward | new `serve/dflash.mojo`: injection + 5 layers + conv + selector + walk, all on existing q8 GEMV / rmsnorm / rope / attention kernels | L | per-position top-1 and top-16 overlap vs llama.cpp on dumped inputs; reverse arm: taps shifted one layer must drop acceptance |
 | D2d reference dumps | own worktree `~/Projects/imports/llama.cpp-lanes/dflash2-dump` (branch dflash2-dump, 2cfcd22b4 + ff30654a3, local only): `LLAMA_DFLASH_DUMP=path` writes `'F' seq n_chunk 25600 \| pos[n] \| f32 feat[n x 25600]` per injection chunk (host feature path forced) and `'L' seq pos0 id_last n_block 272 \| f32 lattice[n_block x 272] \| n \| ids` per draft cycle (272 = 16 cands + 16x16 scores). Harness `bench/dflash2-d2d.sh`: target ngl 52 (boss: 99 and 60 OOM), draft on GPU, 7 drafts, greedy, ctx 16384, 64 tokens, prompts p01 p02 | S | dump files non-empty, records parse |
 
+### D2c build plan (kernel survey 2026-11-16)
+
+The target kernels bake the target shape in as comptime globals (HD 256, NQH 24, NKVH 4), so attention cannot be reused
+for the draft (HD 128, 32 q heads, 8 KV heads, SWA 2048, non-causal). Reuse vs new:
+
+| op | reuse | note |
+|---|---|---|
+| every projection (fc 25600->5120, q/k/v/o, conv proj 5120->1280, gate/up/down, selector_hidden 5120->256) | `serve/registry.mojo::gemm_q8` (runtime m, n, k; bf16 A, q8 pack) | the draft pack is all q8 |
+| rmsnorm (hidden, per-head q/k with n=128) | `kernels/elementwise.mojo::amar_rmsnorm` / `amar_rmsnorm_cast` (runtime n) | per-head = rows x 128 view |
+| rope | `kernels/spark_kernels.mojo::amar_rope_plain[NROT 128, NEOX]` (runtime pos, nh) | one launch per row first; NEOX vs normal: read llama's rope type for arch dflash before use |
+| SwiGLU | `kernels/elementwise.mojo::amar_swiglu` | |
+| LM head over 8 rows | the window's head GEMM (`Wheadq4`, m rows) | target head, full vocab |
+| top-16 per row | the sampler top-n kernel behind `topn_ids_d` | check it takes a 248320-wide row |
+| draft attention | NEW `amar_df_attn`: one block per q head, 8 query rows, keys = window cells + the block | ~60 LOC |
+| two-tap conv | NEW `amar_df_conv`: out[t] = (dyn[t,g,0,side] + base[side,0,c]) x[t] + (dyn[t,g,1,side] + base[side,1,c]) x[t-1], x[-1] = 0 | ~25 LOC |
+| selector lattice | NEW `amar_df_lattice`: gather succ/pred codebook rows (q8), score[i][j] = unary[j] + succ[c_j] . (pred[p_i] * gate) | ~50 LOC |
+| draft KV | NEW buffers in `serve/dflash.mojo`: K/V f32[5 layers, 2048 ring, 8 heads, 128], latest injection per position wins | |
+
+Parity harness `bench/dflash_parity.mojo` (oracle = the D2d dump): replay F records into the draft KV, run the block at
+each L record's pos0 with its anchor, compare top-16 candidate sets per position (top-1 equal, overlap /16), the walked ids,
+and score max-abs. Reverse arm: same features shifted one record (wrong positions) must lose top-1 agreement.
+
 Memory: k=7 arms peaked at 21.7 GiB VRAM (SLOTS 9, f32 KV 16k). The draft adds 1.90 GiB plus its KV, so D3 needs
 `BARO_KVQ=int8` (saves about 1.5 GiB at 16k) or the MTP head left out of the pack.
