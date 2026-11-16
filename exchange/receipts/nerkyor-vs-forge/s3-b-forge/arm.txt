@@ -1,0 +1,1 @@
+engine=/home/mario/Projects/mojo/mojo-baro-lanes/gemma4-port/.work/gemma4/engine sha=db2333f3ba28391a pack=/home/mario/Projects/mojo/mojo-baro-lanes/gemma4-port/.work/gemma4/pack lane_head=88a9c66 prompts=20 load=4.69

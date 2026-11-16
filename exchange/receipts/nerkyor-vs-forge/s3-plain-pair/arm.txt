@@ -1,0 +1,15 @@
+engA=.work/nerkyor/engine-k4 sha256 6d4479ea17e5daed
+engB=.work/nerkyor/engine-k4 sha256 6d4479ea17e5daed
+pack .work/nerkyor/pack-q4
+armA='BARO_EMBD_HOST=1 BARO_MEGA=1 BARO_SPEC=0' armB='BARO_EMBD_HOST=1 BARO_MEGA=0 BARO_SPEC=0' gen 64 prompts 20 seq 0 block 5
+power_cap_uW=290000000 load_start 4.13
+mega BARO_MEGA: True
+mega BARO_MOE_DOT: False
+mega BARO_SPEC: False
+mega mega fail word: 0 
+mega vram_max 18869 gtt_max 364 load_max 4.49
+launch BARO_MEGA: False
+launch BARO_MOE_DOT: False
+launch BARO_SPEC: False
+launch mega fail word: 0 
+launch vram_max 18850 gtt_max 366 load_max 4.82

@@ -1,0 +1,13 @@
+pack.bin             23.544193024 GB
+KV cache             0.67108864 GB  (tmax 16384 x 40960 B x seq 1 )
+scratch (assumed)    1.0 GB
+pool capped at 2.0 %: engine buffers allocate from free VRAM, budget = free VRAM
+total                25.215281664 GB of a 24.55302656 GB pool  (card 25.75302656 GB, used now 1.2 GB, pool 2.0 %)
+NO: over the pool by 0.662255104 GB
+----
+pack.bin             17.204711424 GB
+KV cache             0.67108864 GB  (tmax 16384 x 40960 B x seq 1 )
+scratch (assumed)    1.0 GB
+pool capped at 2.0 %: engine buffers allocate from free VRAM, budget = free VRAM
+total                18.875800064 GB of a 24.55302656 GB pool  (card 25.75302656 GB, used now 1.2 GB, pool 2.0 %)
+FITS: headroom 5.677226496 GB
