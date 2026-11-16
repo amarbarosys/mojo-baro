@@ -89,7 +89,33 @@ or in the split full-attention range (`g4_nsplit` > 1 from T 192). The step code
 engine has no separate prefill, each of the 746 M2 positions ran the same one-token decode step (window edge and
 split attention included) and matched llama.cpp at cos >= 0.99993. Forced agreement at a long context is open.
 
-## M4 tokenizer, chat, speed (UNVERIFIED as a whole until M3b, the long-context arm, lands)
+## M3b long-context arm: PASS
+
+The boss's add-on to M3, run before M4 is called done: forced ids at long positions, same bar (MIN_PCT 90), all
+prompts exercised (`MIN_N=3`). The prompts are `bench/gemma4-long-prompts/l00600.txt`, `l05000.txt` and
+`l15000.txt`: repo prose (README, CAPABILITIES, ENGINE-ROADMAP, KERNELS), cut mid-paragraph at 554, 4965 and 14967
+ids. Each is followed by 64 forced ids, so the forced positions are 554 to 617, 4965 to 5028 and 14967 to 15030.
+That puts them past the 512-token window and in the split full-attention range (`g4_nsplit` 8 from T 512). The
+reference is the same: llama.cpp CPU, f32 KV, `-c 16384`.
+
+```
+gpu-wait run --timeout 3600 --vram 12 -- env PROMPT_DIR=bench/gemma4-long-prompts PROMPTS='l*' MIN_N=3 \
+  ENGINE_SRC=serve/gemma4.mojo TOKENIZER=$PWD/.work/gemma4/llama-tok LLAMA_CACHE=$PWD/.work/gemma4/refcache \
+  bench/dense-run.sh GGUF .work/gemma4/pack .work/gemma4/pack .work/gemma4/m3b
+```
+
+| prompt | ids | forced agreement | decode tok/s (64 tokens) | our prefill (single steps) |
+|---|---|---|---|---|
+| l00600 | 554 | 64/64 | 117.1 | |
+| l05000 | 4965 | 64/64 | 115.7 | 38.7 s |
+| l15000 | 14967 | 63/64 | 110.8 | 119.2 s |
+
+`PASS agreement: min 98.4% mean 99.5% over 3 prompts, bar 90%` (receipts `exchange/receipts/gemma4-port/m3b-*`).
+The one miss is forced index 36 at 15k: llama.cpp `Lat` (24469), ours `Int` (3898). Both are plausible next words.
+It is not diagnosed, because no logits were captured, so a near-tie is a guess and not a finding. (The `tok: 20/20
+tokenized` line in the summary is a fixed string in `dense-run.sh`; 3 prompts were tokenized.)
+
+## M4 tokenizer, chat, speed: PASS
 
 Tokenizer (`329f037`): `serve/tokenizer.mojo` reads `tokenizer.ggml.model` gemma4. The spec, from llama.cpp's
 vocab code: BPE on raw UTF-8 codepoints, spaces as U+2581, the text split into newline runs and other runs, a
