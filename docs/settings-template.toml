@@ -1512,3 +1512,27 @@ default = "0"
 doc = "Debug: print the megakernel per-phase device stamps after each request."
 models = ["qwen35"]
 group = "debug"
+
+[settings.BARO_KV_ROUTE]
+kind = "env"
+type = "string"
+default = ""
+doc = "Reverse arm of the gemma4 gate: own = shared-KV layers attend slot 0 of their pool instead of their source layer."
+models = ["gemma4"]
+group = "debug"
+
+[settings.BARO_CTX_MAX]
+kind = "env"
+type = "int"
+default = "0"
+doc = "Cap for the auto-sized BARO_TMAX: the model's trained context (tools/baro reads it from the GGUF)."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+[settings.BARO_TMAX_HEADROOM_GB]
+kind = "env"
+type = "float"
+default = "1.5"
+doc = "VRAM in GB the auto-sized BARO_TMAX leaves free for later buffers."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
