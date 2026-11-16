@@ -1,0 +1,16 @@
+# Overnight jobs (Mario's orders, 2026-11-16), run in this order
+
+Rules for every job: toolscript is mandatory; run the smallest test that answers the question on GPU and CPU; every GPU job goes through gpu-wait; Claude spend stops near 24% of the 7-day meter; no fable; nothing goes off-machine except the push pane wY6 (Mario assigned it); close panes that are done; no job stays stuck (a monitor plus a stall check on each).
+
+1. [ ] gemma4 merge chain (merge-gemma4.sh), then close wY5:p1.
+2. [ ] 27B k sweep: put the best k in spec-k.txt (FR pack) as the default.
+3. [ ] DFlash2 ceiling (llama.cpp): plain / MTP / DFlash2 tok/s to the board.
+4. [ ] P1 mega z-overlap, then P2 turbo_rows LDS overlap. A winner becomes the default and goes into BASELINE.
+5. [ ] dflash2 lane (wY9) D1 to D3; P3 falsifier. D1 GO: tau_break 3.2-3.8, ids 14/20 vs control 18/20, D3 uses a forced-agreement gate; D2 running.
+6. [ ] nerkyor vs forge (wY7) S3: speed + q4-pack bake.
+7. [ ] local-jobs (wYB) J1 to J3 on real mojo-baro work.
+8. [ ] thinkers design (wYC); codex is out of usage, so it switches to OpenRouter free models.
+9. [ ] push pane wY6: GitHub + amarbaro.com; close it on DONE.
+10. [ ] codex/agy working inside the Claude Code harness (scope: ask Mario).
+11. [ ] BARO_KV_POOL default + needle test at about 150k.
+12. [ ] Parked: Kaggle PLE, latent papers firing, ctxd-in-engine.
