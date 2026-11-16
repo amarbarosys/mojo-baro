@@ -152,3 +152,27 @@ RESULT gemma4-speed: ours / llama.cpp = 1.179 (decode 256 tokens, F16, full offl
 Bytes per token are about 4.56 GB of f16 weights (MLP 1.56 G params, LM head 0.40 G, attention 0.28 G, PLE 0.04 G),
 so 118 tok/s reads about 540 GB/s. Prefill is one decode step per position (7.85 ms each at 746 positions);
 no batched prefill.
+
+## Result and open items
+
+| milestone | gate | verdict | commit |
+|---|---|---|---|
+| M1 packer | gguf-py: 541/541 tensors, 9257711756 B, sha + round trip, profile rule; mutant caught | PASS | `d24f685` |
+| M2 forward | per-layer cos >= 0.9999 at 0, 1, 4, 15, 34 (all 35 >= 0.99993) | PASS | `6e884fb` |
+| M3 decode | forced agreement, 20 held-out, bar 90: min 100% over 17; reverse arm 3.7% FAIL | PASS | `3e12269` |
+| M3b long context | 64/64, 64/64, 63/64 at 554, 4965, 14967 ids | PASS | `f0446cc`, `eb3bc71` |
+| M4 | tokenizer 23/23; `baro chat` "My name is Forge. 17 * 23 = 391."; 118.4 vs 100.4 tok/s | PASS | `329f037`, `f0446cc` |
+
+`tools/ci-checks.sh` passes on the lane (`3687ca0`, after `BARO_KV_ROUTE` was registered). Not run:
+`bench/preflight.sh`, `run-tests.sh`, `lane-merge`; the lane is not merged. `kernels/gemma4_attn.mojo` is not
+changed.
+
+Open:
+- Prefill is one decode step per position: a 14967-id prompt takes 119 s. A batched prefill (row GEMM over the f16
+  weights) is the next speed lever for chat with long history.
+- Sampling: `temperature > 0` is parsed and ignored (greedy). No softcap is applied: the argmax does not need it,
+  sampling will.
+- VRAM: the 4.7 GB per-layer token table sits on the device, while each token reads 17.9 KB of it. Keeping it on
+  the host would free that VRAM.
+- The single miss at 15k (forced index 36, `Lat` against `Int`) is not diagnosed.
+- No self-describing bake yet: `tools/bake.sh` needs a gemma4 arch entry and reference ids from this engine.
