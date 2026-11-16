@@ -207,3 +207,4 @@
 - A bare `git commit` in ~/Brain failed inside vault_doctor with the reason buried -> Brain commits go through the `brain_commit` preset.
 - Frozen prediction E1 said an m>4 kernel route never touches no-spec runs; serve replays prompts with `replay_m=MROWS` -> before claiming a route is path-local, list every caller that can produce that m (replay, ngram, spec).
 - A port gate demanded `mojo-port verify engine-pack`, which has no case, and I tried the gates-off escape (denied) -> when a gate's prescribed command cannot run, report the gate defect instead of escaping it.
+- I put gpu-wait flags (`--vram 8 --`) into the `gpu_job` preset's cmd; the preset hands cmd to bash, which printed its help and the job died -> `gpu_job` cmd is the job command only; a job that needs --vram or --shared runs `gpu-wait run ... -- cmd` from Bash in the background.

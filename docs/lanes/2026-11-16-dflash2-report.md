@@ -211,3 +211,33 @@ The handoff's "top-1 equal" is B1: the dump keeps candidates unordered and has n
 cannot be recovered from it; the forced decision is the draft's top-1 at each position on the same path.
 Why the bars are below 1.0: our activations enter every q8 GEMM as bf16, llama's as q8_1; llama ran the original GGUF's
 LM head, we run the q4 pack's re-quantized head; ggml's softmax and rope kernels differ from ours.
+
+#### D2c result: the forward arm matches llama.cpp; R1 FAILED as frozen
+
+Receipt: `.work/dflash2/parity/run1.log` (tree da0c52d, one gpu-wait job, priority 90, under 1 GPU-minute).
+
+| arm | forced decision | overlap /16 | walk all 7 equal | mean equal prefix /7 | score abs diff mean / max (pairs) |
+|---|---|---|---|---|---|
+| fwd p01 | 95 / 98 | 15.22 | 11 / 14 | 6.50 | |
+| fwd p02 | 81 / 84 | 15.36 | 10 / 12 | 6.75 | |
+| **fwd pooled** | **0.967** (176/182) | **15.29** | 21 / 26 | 6.62 | 0.160 / 0.83 (36,822) |
+| rev p01 | 51 / 98 | 8.75 | 0 / 14 | 2.00 | |
+| rev p02 | 64 / 84 | 9.07 | 4 / 12 | 4.17 | |
+| **rev pooled** | **0.632** | 8.90 | 4 / 26 | 3.00 | 1.97 / 22.4 (13,457) |
+
+| id | result | verdict |
+|---|---|---|
+| B1 | 0.967 | PASS |
+| B2 | 15.29 | PASS |
+| R1 | 0.632 > 0.5 x 0.967 = 0.484 | FAIL |
+
+Annotation (does not change the verdict): the reverse arm moves every measure that is not forced. Walk all-7 falls from
+21 to 4 of 26, overlap from 15.3 to 8.9, score diff mean from 0.16 to 1.97. The forced decision stays at 0.63 because it
+gives the lattice the true predecessor, and the selector's pairwise term `succ[c] . (pred[prev] * gate)` alone picks many
+continuations. R1 measured a weak falsifier, not a wrong forward pass: score max-abs 0.83 over 36,822 matched pairs on the
+forward arm needs every layer, the conv, the ring and the selector to agree with llama.
+
+Decision for the boss: accept D2c on B1/B2 and let D3's acceptance gate carry the reverse control (wrong features must
+drop accepted tokens per cycle), or freeze a new reverse bar on an unforced measure (walk all-7 or overlap) and rerun the
+same job (under 1 GPU-minute). The draft's time per block is not measured yet: the host top-16 over 7 x 248,320 logits
+stands in for a GPU top-k and is D3 work.

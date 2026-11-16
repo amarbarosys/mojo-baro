@@ -13,9 +13,16 @@ frozen before the run; smallest tests; dumps at target ngl <= 52; dflash2 is the
 | D2a draft pack (`engine-pack --arch dflash`) | 46eb9ea | `.work/dflash2/draft-pack`, 49 q8 + 32 f32 |
 | D2b taps (`tap_d` f32[5, MROWS, H], BARO_SPEC=dflash2) | fd232e2 | built, verified only through the D2 gate |
 | D2d reference dumps | dade035, llama worktree ff30654a3 | `.work/dflash2/d2d/p01-water.bin`, `p02-python-fib.bin` |
-| D2c kernels `kernels/dflash.mojo` | 86a835e | compile-checked only |
+| D2c kernels `kernels/dflash_kernels.mojo` (renamed) | 86a835e, da0c52d | exercised by the parity replay |
+| D2c host: dump reader + host walk | 1832d16 | CPU: counts equal, walk == dumped ids 26/26 |
+| D2c host: `serve/dflash.mojo` + `bench/dflash_parity.mojo --gpu` | da0c52d | B1 0.967 PASS, B2 15.29 PASS, R1 FAIL as frozen (`.work/dflash2/parity/run1.log`) |
 
-## Next: D2c host side (L), in this order
+## Next: boss decision on R1 (report, "D2c result"), then D3
+
+D2c steps 1-3 below are done. D3 open items: GPU top-k in place of the host top-16, draft time per block, taps from
+`tap_d` in place of dumps, ring rollback on reject, `BARO_KVQ=int8` for memory.
+
+## Done: D2c host side (L)
 
 1. `bench/dflash_parity.mojo` reads a D2d dump (record format in the report). Smallest first test, no engine: replay the F
    records through injection only and compare nothing; prove the reader on both files (counts must equal 15/121/14 and
@@ -44,3 +51,5 @@ frozen before the run; smallest tests; dumps at target ngl <= 52; dflash2 is the
 - Rows exceed positions in the dumps: the replay keeps the latest feature per position.
 - toolscript_gate blocks the 2nd+ parallel read inside run_js: read through `tools.call("Bash", ...)` with write:true.
 - `mojo-port` has no engine-pack case; do not reach for the gates-off escape (denied).
+- `gpu_job` preset cmd is the job command only: gpu-wait flags in it reach bash. Use `gpu-wait run ... -- cmd` from Bash.
+- `ref` and `out` are Mojo keywords: never name a parameter with them.
