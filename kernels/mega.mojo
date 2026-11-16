@@ -198,13 +198,18 @@ def q4_dot_lds_rows[
     comptime nb = H // 32
     var Qb = Q.vectorize[1, QV]()
     var Afv = Af.vectorize[4]()
+    comptime NU = nb // STEP
+    comptime assert nb % STEP == 0
     var acc = Array[SIMD[f32, QV], MR](fill=SIMD[f32, QV](0))
-    var kk = 0
-    while kk < nb:
-        var blk = kk + lane
-        var bytes1 = rebind[SIMD[u8, QV]](Qb[row, blk])
-        var d = rebind[Scalar[f16]](S[row, blk]).cast[f32]()
-        var w32 = bitcast[u32, 4](bytes1)
+    var qb = Array[SIMD[u8, QV], NU](uninitialized=True)
+    var sd = Array[Scalar[f16], NU](uninitialized=True)
+    comptime for u in range(NU):
+        qb[u] = rebind[SIMD[u8, QV]](Qb[row, u * STEP + lane])
+        sd[u] = rebind[Scalar[f16]](S[row, u * STEP + lane])
+    comptime for u in range(NU):
+        var blk = u * STEP + lane
+        var d = sd[u].cast[f32]()
+        var w32 = bitcast[u32, 4](qb[u])
         var lo = bitcast[u8, QV](w32 & 0x0F0F0F0F).cast[f32]()
         var hi = bitcast[u8, QV]((w32 >> 4) & 0x0F0F0F0F).cast[f32]()
         var dv = SIMD[f32, QV](d)
@@ -216,7 +221,6 @@ def q4_dot_lds_rows[
                 var a_lo = bf16x16_to_f32(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 0) * nb + blk])).join(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 1) * nb + blk]))))
                 var a_hi = bf16x16_to_f32(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 2) * nb + blk])).join(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 3) * nb + blk]))))
                 acc[r] = fma(wlo, a_lo, fma(whi, a_hi, acc[r]))
-        kk += STEP
     var out = Array[Float32, MR](fill=0)
     comptime for r in range(MR):
         if r < M:
