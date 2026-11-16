@@ -3,9 +3,9 @@
 # Gate for a new speculation default (bars frozen in docs/lanes/2026-11-16-kdefault-report.md before the run),
 # modelled on bench/dflash2-d3.sh: every arm resident (BARO_SERVE=1), BARO_MEGA default, greedy, 20 mtp-prompts.
 #   ref  FW0 BARO_SPEC=0 BARO_PREFILL=0: m=1 greedy ids = force references
-#   a    FW0 MTP k=2 forced (today's default)      a2  same again (same-arm control)
-#   b    FW1 MTP k=7 forced (candidate: FEWROW build, k=7)
-#   la / lb  live tok/s_gen of a and b
+#   a    FW0 MTP k=2 live (today's default)      a2  same again (same-arm control)
+#   b    FW1 MTP k=7 live (candidate: FEWROW build, k=7)
+# BARO_FORCE refuses spec, so identity = prompts whose greedy ids differ from ref (GEN 256), speed = tok/s_gen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ $# -eq 4 ] || { echo "FAIL args: ENGINE_FW0 ENGINE_FW1 PACK OUTDIR"; exit 1; }
@@ -33,13 +33,11 @@ agree() { grep '^forced agreement:' "$out/$1.log" | awk '{ a += $3; n += $5 } EN
 req "$out/req-plain.jsonl" false 0
 run ref "$e0" "$out/req-plain.jsonl" BARO_SPEC=0 BARO_PREFILL=0 BARO_MEGA=0
 i=0; grep '^GENERATED:' "$out/ref.log" | sed 's/^GENERATED: *//' | while read -r ids; do i=$((i + 1)); echo "$ids" > "$out/ref/$i.ids"; done
-req "$out/req-force.jsonl" true 1; req "$out/req-spec.jsonl" true 0
-run a "$e0" "$out/req-force.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
-run a2 "$e0" "$out/req-force.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
-run b "$e1" "$out/req-force.jsonl" BARO_SPEC=1 BARO_SPEC_K=7
-run la "$e0" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
-run lb "$e1" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=7
-{ echo "a  agreement $(agree a)"; echo "a2 agreement $(agree a2)"; echo "b  agreement $(agree b)"
-  echo "la tok/s_gen median $(med "$out/la.toks")"; echo "lb tok/s_gen median $(med "$out/lb.toks")"; } | tee "$out/summary.txt"
-aa=$(agree a | cut -d' ' -f1); ab=$(agree b | cut -d' ' -f1); sa=$(med "$out/la.toks"); sb=$(med "$out/lb.toks")
-awk -v aa="$aa" -v ab="$ab" -v sa="$sa" -v sb="$sb" 'BEGIN { g1 = ab >= aa - 0.005; g2 = sb > sa; printf "G1 agreement b >= a - 0.005: %s\nG2 speed b > a: %s (%.3fx)\n", g1 ? "PASS" : "FAIL", g2 ? "PASS" : "FAIL", sb / sa; exit !(g1 && g2) }'
+req "$out/req-spec.jsonl" true 0
+run a "$e0" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
+run a2 "$e0" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
+run b "$e1" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=7
+diffn() { diff <(grep '^GENERATED' "$out/ref.log") <(grep '^GENERATED' "$out/$1.log") | grep -c '^>' || true; }
+da=$(diffn a); da2=$(diffn a2); db=$(diffn b); sa=$(med "$out/a.toks"); sa2=$(med "$out/a2.toks"); sb=$(med "$out/b.toks")
+{ echo "a  ids != ref $da/$np  tok/s_gen median $sa"; echo "a2 ids != ref $da2/$np  tok/s_gen median $sa2"; echo "b  ids != ref $db/$np  tok/s_gen median $sb"; } | tee "$out/summary.txt"
+awk -v da="$da" -v da2="$da2" -v db="$db" -v sa="$sa" -v sb="$sb" 'BEGIN { m = (da > da2) ? da : da2; g1 = db <= m + 2; g2 = sb > sa; printf "G1 ids b <= max(a,a2)+2: %s\nG2 speed b > a: %s (%.3fx)\n", g1 ? "PASS" : "FAIL", g2 ? "PASS" : "FAIL", sb / sa; exit !(g1 && g2) }'
