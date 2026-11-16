@@ -37,6 +37,7 @@ comptime i64 = DType.int64
 comptime MEGA_G = 96
 comptime MEGA_G_WIN = 96
 comptime DOT_UNROLL = get_defined_int["BARO_DOT_UNROLL", 1]()
+comptime WIN_LDS = get_defined_int["BARO_WIN_LDS", 1]() == 1
 comptime SPIN_LIMIT = 1 << 22
 comptime QV = 16
 comptime UNROLL = 4
@@ -156,6 +157,72 @@ def stage_a[CBL: TensorLayout, AfL: TensorLayout, BF: Bool = False](
             Afv[(c + 1) * nb + blk] = rebind[Afv.ElementType](v.slice[4, offset=4]())
         t += ROW_THREADS
     barrier()
+
+@always_inline
+def stage_rows[MR: Int, CBL: TensorLayout, AfL: TensorLayout](
+    A: TileTensor[bf16, CBL, MutAnyOrigin],
+    mut Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
+    M: Int,
+):
+    # Window rows (K = H) as bf16 in LDS for q4_dot_lds_rows: chunk c8 (8 elements) of block blk of row r
+    # at vector index (r * 4 + c8) * nb + blk. The window GEMVs otherwise reload every row from global per block.
+    comptime assert A.flat_rank == 2 and Af.flat_rank == 1
+    comptime nb = H // 32
+    var Av8 = A.vectorize[1, 8]()
+    var Afv = Af.vectorize[4]()
+    var t = Int(thread_idx.x)
+    while t < MR * (H // 8):
+        var r = t // (H // 8)
+        var i = t % (H // 8)
+        var blk = (i * 8) // 32
+        var c8 = ((i * 8) % 32) // 8
+        if r < M:
+            Afv[(r * 4 + c8) * nb + blk] = rebind[Afv.ElementType](bitcast[f32, 4](rebind[SIMD[bf16, 8]](Av8[r, i])))
+        t += ROW_THREADS
+    barrier()
+
+
+@always_inline
+def q4_dot_lds_rows[
+    MR: Int, UNROLL: Int, AfL: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout
+](
+    Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
+    Q: TileTensor[u8, QLayout, MutAnyOrigin],
+    S: TileTensor[f16, SLayout, MutAnyOrigin],
+    row: Int, lane: Int, M: Int,
+) -> Array[Float32, MR]:
+    # q4_dot_blocks (matmul_skinny) with the MR activation rows read from stage_rows' LDS copy:
+    # same per-lane block order, same nibble form and fma chain, so each row's result is bit for bit the same.
+    comptime QV = 16
+    comptime STEP = WARP_SIZE
+    comptime nb = H // 32
+    var Qb = Q.vectorize[1, QV]()
+    var Afv = Af.vectorize[4]()
+    var acc = Array[SIMD[f32, QV], MR](fill=SIMD[f32, QV](0))
+    var kk = 0
+    while kk < nb:
+        var blk = kk + lane
+        var bytes1 = rebind[SIMD[u8, QV]](Qb[row, blk])
+        var d = rebind[Scalar[f16]](S[row, blk]).cast[f32]()
+        var w32 = bitcast[u32, 4](bytes1)
+        var lo = bitcast[u8, QV](w32 & 0x0F0F0F0F).cast[f32]()
+        var hi = bitcast[u8, QV]((w32 >> 4) & 0x0F0F0F0F).cast[f32]()
+        var dv = SIMD[f32, QV](d)
+        var m8d = SIMD[f32, QV](d * -8)
+        var wlo = fma(lo, dv, m8d)
+        var whi = fma(hi, dv, m8d)
+        comptime for r in range(MR):
+            if r < M:
+                var a_lo = bf16x16_to_f32(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 0) * nb + blk])).join(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 1) * nb + blk]))))
+                var a_hi = bf16x16_to_f32(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 2) * nb + blk])).join(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[(r * 4 + 3) * nb + blk]))))
+                acc[r] = fma(wlo, a_lo, fma(whi, a_hi, acc[r]))
+        kk += STEP
+    var out = Array[Float32, MR](fill=0)
+    comptime for r in range(MR):
+        if r < M:
+            out[r] = warp.sum(acc[r].reduce_add())
+    return out^
+
 
 @always_inline
 def stage_rms[XL: TensorLayout, GL: TensorLayout, AfL: TensorLayout](
@@ -294,6 +361,8 @@ def row_dot_a[
         var out = Array[Float32, MR](fill=0)
         out[0] = q4_dot_lds[DOT_UNROLL, BF](Af, rebind[TileTensor[u8, QLayout, MutAnyOrigin]](Q), S, row, lane, K // 32)
         return out^
+    elif XLDS and Q4 and MR > 1 and WIN_LDS:
+        return q4_dot_lds_rows[MR, 1](Af, rebind[TileTensor[u8, QLayout, MutAnyOrigin]](Q), S, row, lane, M)
     else:
         return q8_row_dot[MR, Q4](A, Q, S, row, lane, K, M)
 
@@ -493,6 +562,8 @@ def ssm_phases[
         rmsc_phase[MR](X, Gn, CurB, M)
         if not grid_barrier(ctr, gen, fail):
             return False
+        comptime if Q4 and WIN_LDS:
+            stage_rows[MR](CurB, Af, M)
     stamp(prof, pbase + 1)
 
     g = bid
@@ -838,6 +909,8 @@ def ffn_phases[
         rmsc_phase[MR](X, Gn, CurB, M)
         if not grid_barrier(ctr, gen, fail):
             return False
+        comptime if Q4 and WIN_LDS:
+            stage_rows[MR](CurB, Af, M)
     stamp(prof, pbase + 1)
 
     g = bid
@@ -1012,6 +1085,8 @@ def attn_phases[
         rmsc_phase[MR](X, Gn, CurB, M)
         if not grid_barrier(ctr, gen, fail):
             return False
+        comptime if Q4 and WIN_LDS:
+            stage_rows[MR](CurB, Af, M)
     stamp(prof, pbase + 1)
 
     g = bid
@@ -1405,7 +1480,7 @@ def mega_body[
     comptime LDSA = (MR == 1) and Q4
     # f32 LDS staging holds one K-row: every staged K (H, INNER, ATT) must fit.
     comptime assert max(H, max(INNER, ATT)) <= FFN // 2
-    var Af = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[(FFN // 2) if ((MR == 1) and Q4) else ((H // 2) if KQ else 4)]())
+    var Af = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[(FFN // 2) if ((MR == 1) and Q4) else ((H // 2) if KQ else ((MR * H // 2) if (Q4 and WIN_LDS) else 4))]())
     var M = Int(m)
     var fail = Ctr_.ptr.unsafe_offset(2)
     if Atomic[Scalar[u32], scope=GPU_SCOPE].load[ordering=Ordering.ACQUIRE](fail) != 0:
@@ -1531,6 +1606,8 @@ def mega_body[
         rmsc_phase[MR](X_, wf[H](wbuf, ho0), CurB_, M)
         if not grid_barrier(ctrh, genh, fail):
             return
+        comptime if Q4 and WIN_LDS:
+            stage_rows[MR](CurB_, Af, M)
     stamp(prof, 16 * NL + 1)
     var Whq = wq[VOCAB, H, Q4](wbuf, ho1)
     var Whs = ws[VOCAB, H, Q4](wbuf, ho1)
