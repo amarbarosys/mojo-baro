@@ -83,6 +83,56 @@ def amar_df_conv[H: Int, GS: Int, ODT: DType, ACC: Bool](
         O[i] = out.cast[ODT]()
 
 
+def amar_df_topk[K: Int, T: Int](X: P32, ids: PI32, vals: P32, n: Int32):
+    """grid nb - 1, block T: top-K of row r = block + 1 of X [nb, n] into ids / vals [nb, K], descending (row 0 is
+    never read). Each thread keeps a register top-K of its stride (comptime indices only), then K block-argmax rounds
+    over the T x K shared candidates; the winning thread emits and advances its head."""
+    var r = Int(block_idx.x) + 1
+    var t = Int(thread_idx.x)
+    var row = X.unsafe_offset(r * Int(n))
+    var v = Array[Float32, K](fill=-Float32.MAX)
+    var ix = Array[Int32, K](fill=0)
+    var c = t
+    while c < Int(n):
+        var x = row[c]
+        if x > v[K - 1]:
+            var xi = Int32(c)
+            comptime for j in range(K):
+                if x > v[j]:
+                    var tv = v[j]
+                    var ti = ix[j]
+                    v[j] = x
+                    ix[j] = xi
+                    x = tv
+                    xi = ti
+        c += T
+    var sv = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[T * K]())
+    var si = stack_allocation[DType.int32, address_space = AddressSpace.SHARED](row_major[T * K]())
+    var rv = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[T]())
+    var rt = stack_allocation[DType.int32, address_space = AddressSpace.SHARED](row_major[T]())
+    comptime for j in range(K):
+        sv[t * K + j] = rebind[sv.ElementType](v[j])
+        si[t * K + j] = rebind[si.ElementType](ix[j])
+    var h = 0
+    for k in range(K):
+        rv[t] = rebind[rv.ElementType](rebind[Scalar[f32]](sv[t * K + h]) if h < K else -Float32.MAX)
+        rt[t] = rebind[rt.ElementType](Int32(t))
+        barrier()
+        var s = T // 2
+        while s > 0:
+            if t < s and rebind[Scalar[f32]](rv[t + s]) > rebind[Scalar[f32]](rv[t]):
+                rv[t] = rv[t + s]
+                rt[t] = rt[t + s]
+            barrier()
+            s //= 2
+        var w = Int(rebind[Scalar[DType.int32]](rt[0]))
+        barrier()
+        if t == w:
+            ids[r * K + k] = rebind[Scalar[DType.int32]](si[t * K + h])
+            vals[r * K + k] = rebind[Scalar[f32]](sv[t * K + h])
+            h += 1
+
+
 def amar_df_gather[H: Int, NT: Int, MR: Int](T: P32, O: PBF16, r0: Int32, m: Int32):
     """Window taps T [NT, MR, H] (f32) rows r0 .. r0 + m - 1 into feature rows O [m, NT * H] (bf16, tap-major per row)."""
     var i = Int(global_idx.x)

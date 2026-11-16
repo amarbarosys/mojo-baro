@@ -18,7 +18,7 @@ from window import gemm_w, tens_f32, tens_bf16
 from matmul_skinny import amar_skinny_reduce, amar_skinny_reduce_swiglu_bf16, SM
 from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, EW_THREADS
 from spark_kernels import amar_rope_plain
-from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_lattice, amar_df_gather
+from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_lattice, amar_df_gather, amar_df_topk
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
@@ -162,6 +162,7 @@ comptime attn_d = amar_df_attn[DHD, DNQH, DNKVH, RING, SWA]
 comptime put_d = amar_df_put[DKV]
 comptime gather_d = amar_df_gather[DH, DFEAT // DH, SM]
 comptime lat_d = amar_df_lattice[TOPK, RANK]
+comptime topk_d = amar_df_topk[TOPK, 256]
 comptime conv_b = amar_df_conv[DH, DGS, bf16, False]
 comptime conv_acc = amar_df_conv[DH, DGS, f32, True]
 
@@ -204,9 +205,6 @@ struct DFlash(Movable):
     var toks: DeviceBuffer[DType.int32]  # [SM]
     var cells: DeviceBuffer[DType.int32]  # [SM]
     var featb_h: HostBuffer[bf16]
-    var logits_h: HostBuffer[f32]
-    var cand_h: HostBuffer[DType.int32]
-    var unary_h: HostBuffer[f32]
     var lat_h: HostBuffer[f32]
     var toks_h: HostBuffer[DType.int32]
     var cells_h: HostBuffer[DType.int32]
@@ -261,13 +259,14 @@ struct DFlash(Movable):
         self.toks = ctx.enqueue_create_buffer[DType.int32](SM)
         self.cells = ctx.enqueue_create_buffer[DType.int32](SM)
         self.featb_h = ctx.enqueue_create_host_buffer[bf16](SM * DFEAT)
-        self.logits_h = ctx.enqueue_create_host_buffer[f32](SM * VOCAB)
-        self.cand_h = ctx.enqueue_create_host_buffer[DType.int32](NB * TOPK)
-        self.unary_h = ctx.enqueue_create_host_buffer[f32](NB * TOPK)
         self.lat_h = ctx.enqueue_create_host_buffer[f32](NB * COLS)
         self.toks_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
         self.cells_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
         self.kpos_h = ctx.enqueue_create_host_buffer[DType.int32](RING)
+        ctx.synchronize()
+        for i in range(NB * COLS):
+            self.lat_h[i] = 0
+        ctx.enqueue_copy(dst_buf=self.lat, src_buf=self.lat_h)  # row 0 stays zero: the lattice kernel writes rows >= 1
         ctx.synchronize()
 
     def wl(self, l: Int, j: Int) -> Int:
@@ -427,33 +426,9 @@ struct DFlash(Movable):
         )
         self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
         self.proj[RANK, DH](ctx, self.xb, self.dw, self.sel_h, 0, self.gate, NB)
-        ctx.enqueue_copy(dst_buf=self.logits_h, src_buf=self.logits)
-        ctx.synchronize()
-        for r in range(NB):
-            var ids = self.cand_h.unsafe_ptr().unsafe_offset(r * TOPK)
-            var vals = self.unary_h.unsafe_ptr().unsafe_offset(r * TOPK)
-            for j in range(TOPK):
-                ids[j] = 0
-                vals[j] = -Float32.MAX
-            if r == 0:
-                continue
-            var row = self.logits_h.unsafe_ptr().unsafe_offset(r * VOCAB)
-            for c in range(VOCAB):
-                var x = row[c]
-                if x <= vals[TOPK - 1]:
-                    continue
-                var j = TOPK - 1
-                while j > 0 and vals[j - 1] < x:
-                    vals[j] = vals[j - 1]
-                    ids[j] = ids[j - 1]
-                    j -= 1
-                vals[j] = x
-                ids[j] = Int32(c)
-        for i in range(NB * COLS):
-            self.lat_h[i] = 0
-        ctx.enqueue_copy(dst_buf=self.cand, src_buf=self.cand_h)
-        ctx.enqueue_copy(dst_buf=self.unary, src_buf=self.unary_h)
-        ctx.enqueue_copy(dst_buf=self.lat, src_buf=self.lat_h)
+        ctx.enqueue_function[topk_d](
+            ptr(self.logits), ptr(self.cand), ptr(self.unary), Int32(VOCAB), grid_dim=NB - 1, block_dim=256
+        )
         comptime NSEL = VOCAB * RANK
         ctx.enqueue_function[lat_d](
             ptr(self.cand), ptr(self.unary), ptr(self.gate), wptr[DType.int8](self.dw, self.sel_s),
