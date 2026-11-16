@@ -2422,14 +2422,14 @@ group = "model"
 label = "BARO_TURBO_DOT2"
 type = "bool"
 kind = "build"
-default = false
+default = true
 restart = true
 level = "advanced"
 status = "experimental"
 models = ["qwen35"]
 sources = ["serve/window.mojo"]
-summary = "m=2..4 window GEMVs on the v_dot2 turbo kernel (1.22x MTP decode on 27B, not bit-exact)"
-help = """Window-path Q4_0 GEMVs with m = 2..4 rows through amar_turbo_rows_dot2 (v_dot2_f32_bf16). Kernel m=3 88.8 -> 65.9 us on 27B FFN shapes, engine MTP k=2 70.4 -> 86.0 tok/s on nerkyor 27B; greedy ids differ on 11/20 vs bar 10, so opt-in. m = 1 stays exact. Build flag -D BARO_TURBO_DOT2=1."""
+summary = "m=2..4 window GEMVs on the v_dot2 turbo kernel (1.22x MTP decode on 27B, default on, not bit-exact)"
+help = """Window-path Q4_0 GEMVs with m = 2..4 rows through amar_turbo_rows_dot2 (v_dot2_f32_bf16). Kernel m=3 88.8 -> 65.9 us on 27B FFN shapes, engine MTP k=2 70.4 -> 86.0 tok/s on nerkyor 27B; greedy ids 11/20 vs bar 10; 120-task eval 87/120 with vs 79/120 without, so default 1 since 2026-11-16. m = 1 stays exact; -D BARO_TURBO_DOT2=0 for the exact window path. Build flag -D BARO_TURBO_DOT2=1."""
 
 [[setting]]
 key = "BARO_WIN_LDS"

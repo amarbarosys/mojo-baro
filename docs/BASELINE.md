@@ -415,7 +415,7 @@ Exploratory, 3 prompts, GEN 256, TMAX 16384, resident (`bench/gap-ab.sh`, receip
 |---|---|---|
 | plain, launch (BARO_MEGA=0) | 39.0 | no |
 | plain, megakernel (BARO_MEGA=1) | 42.1 | yes (m=1) |
-| MTP k=2, launch window (BARO_SPEC=1, BARO_MEGA_WIN=0) | 73.3 | yes |
+| MTP k=2, launch window (BARO_SPEC=1, BARO_MEGA_WIN=0) | 73.3 exact turbo; 86.0 with dot2 window GEMVs (`.work/dot2gate`, 20 prompts, 1.222x over 70.4 same job) | yes, dot2 (`BARO_TURBO_DOT2` default 1 since 2026-11-16: 120-task eval 87/120 vs 79/120 exact, `docs/lanes/2026-11-16-kdefault-report.md`) |
 | MTP k=2, window megakernel (BARO_MEGA_WIN=1) | 32.4 on main; 59.3 on lane-verify8 (3d2191b: all window GEMV activations staged in LDS, ffn_down in 3 chunks) | no: still below the launch window; was latency-bound on global activation loads (`.work/v8/ww-megawin-g1`, matmul_skinny.mojo:466) |
 | DFlash2 (BARO_SPEC=dflash2, opt-in) | 73.6 (20 prompts, D3) | no |
 

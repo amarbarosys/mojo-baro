@@ -214,7 +214,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_GGUF` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_TURBO` | build | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_TURBO_Q8` | build | `false` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
-| `BARO_TURBO_DOT2` | build | `false` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO_DOT2` | build | `true` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
 | `BARO_WIN_LDS` | build | `true` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
 | `BARO_WIN_DCH` | build | `3` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_Q4` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |

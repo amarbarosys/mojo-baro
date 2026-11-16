@@ -35,3 +35,18 @@ with status 200; the fail word is the only signal.
 G1 (<= 10) FAIL by one prompt, G2 PASS. Mario's call: decide on task quality instead of greedy divergence, so the
 120-task eval (nerkyor-vs-forge `.work/nerkyor/quality.sh`, cap 16000, thinking off) runs on dot2 vs the same-tree
 default; adopt if tasks are not worse. Result below when it lands.
+
+## dot2 default: decided by the 120-task eval (2026-11-16)
+Same tree (lane-verify8 3d9d1cc + wiring), engines `.work/v8/eng-dot2` (`-D BARO_TURBO_DOT2=1`) and `.work/v8/eng-a`, nerkyor 27B q4 pack,
+thinking off, cap 16000, MTP k=2, `nerkyor-vs-forge/.work/nerkyor/quality.sh`. Rule frozen before the run: dot2 becomes the default if its task
+score is not worse than arm a's.
+
+| arm | ours /120 | llama.cpp /120 (same run) | truncated |
+|---|---|---|---|
+| dot2 | 87 (math 85, json 2) | 90 | 0 |
+| a (exact turbo) | 79 (math 77, json 2) | 91 | 1 |
+
+Result: dot2 is not worse (87 vs 79), so `BARO_TURBO_DOT2` defaults to 1 (`serve/window.mojo`). The 8-point gap is larger than the change
+can explain on its own: the earlier default engine scored 83 on the same tasks, so run-to-run spread under MTP is several points; read it as
+"no task loss", not as a quality gain. `-D BARO_TURBO_DOT2=0` restores the exact window path. Receipts: `nerkyor-vs-forge/.work/q-dot2/SUMMARY.txt`,
+`.work/q-a/SUMMARY.txt`.

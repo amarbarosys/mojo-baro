@@ -407,8 +407,8 @@ group = "speed"
 [settings.BARO_TURBO_DOT2]
 kind = "build"
 type = "bool"
-default = "0"
-doc = "Window-path Q4_0 GEMVs with m = 2..4 rows through amar_turbo_rows_dot2 (v_dot2_f32_bf16). Kernel m=3 88.8 -> 65.9 us on 27B FFN shapes, engine MTP k=2 70.4 -> 86.0 tok/s on nerkyor 27B; not bit-exact (greedy ids differ on 11/20 vs bar 10), so opt-in. m = 1 stays exact. Build flag -D BARO_TURBO_DOT2=1."
+default = "1"
+doc = "Window-path Q4_0 GEMVs with m = 2..4 rows through amar_turbo_rows_dot2 (v_dot2_f32_bf16). Kernel m=3 88.8 -> 65.9 us on 27B FFN shapes, engine MTP k=2 70.4 -> 86.0 tok/s on nerkyor 27B; not bit-exact (greedy ids 11/20 vs bar 10), so a 120-task eval decided: 87/120 with dot2 vs 79/120 without (same tree, cap 16000), default 1 since 2026-11-16; -D BARO_TURBO_DOT2=0 for the exact path. m = 1 stays exact. Build flag -D BARO_TURBO_DOT2=1."
 models = ["qwen35"]
 group = "speed"
 
