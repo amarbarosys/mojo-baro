@@ -299,3 +299,26 @@ Limiter: the draft costs 10.4 ms per live cycle (13.55 s / 1298) of a ~57 ms cyc
 host top-16 (8 MB logits copy + a 1.7 M-element scan) is the named suspect. At 4 ms per draft the same acceptance gives
 about 69 x 57 / 50.6 = 77.7 tok/s_gen, above MTP k=2. Next: a GPU top-16 feeding the lattice kernel directly, then the
 same gate again (bars unchanged) with the D2c parity replay in the same job.
+
+### D3 run 2 (tree 3077687, GPU top-16): G1 PASS, R1 PASS, G3 FAIL; the named lever was wrong
+
+Receipt `.work/dflash2/d3r2/` (parity replay + gate, one gpu-wait job). Parity unchanged: B1 0.967, B2 15.29.
+
+| arm | forced agreement | tokens/cycle | draft s | tok/s_gen median |
+|---|---|---|---|---|
+| f1 | 0.99844, min 0.988 | 4.98 | 6.63 | |
+| f0 | 1.00000 | 4.93 | 7.45 | |
+| f1s | 0.99844, predicted == f1 20/20 | 3.10 | 6.65 | |
+| live | ids differ from ref on 5/20 | 3.94 | **13.49** (run 1: 13.55) | **70.18** |
+| MTP k=2 | | | | **71.79** |
+
+G1 PASS (0.99844 vs 1.00000 - 0.005), R1 PASS (3.10 <= 3.73, 20/20), G3 FAIL (0.978). The GPU top-16 left the draft time
+where it was (10.4 ms per cycle): the host top-16 was not the limiter. I named it without a phase split. The
+live-arm gain (68.96 -> 70.18) is inside run-to-run spread (MTP k=2 moved 72.04 -> 71.79 with no change).
+
+Candidate cause, NOT measured: the draft's GEMMs. One block reads about 2.4 GB (5 layers x ~330 MB of q8 + the 0.7 GB q4
+head), all at m = 8, where q8 rows take `amar_matmul_skinny_q8row[4, SM]` (QV 8). D1 measured the q4 equivalent at about
+210 GB/s, not the 650 GB/s the 5 ms estimate assumed; 2.4 GB at 210-300 GB/s is 8-11 ms. Next step proposed: a phase
+split of the draft (sync timers per stage, one 2-prompt run, S), then pick the lever by its number. Levers in view: a q4
+draft pack on the `amar_fewrow_wmma` route (half the bytes, the 8-row kernel D1 measured at ~380 GB/s; draft quality
+must re-pass the D2c gate), or an 8-row q8 WMMA kernel.
