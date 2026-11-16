@@ -230,3 +230,4 @@
 - A digest section was called invented because its file is named `prereg`, which holds a `Result` section -> open the file before judging a claim from its name (2026-11-16).
 - A findings file said "9 of 9" for a batch of 8 inputs (I had split one chunk into four and merged it back) -> count a batch from `ls inputs | wc -l`, never from memory, before it goes into a report (2026-11-16).
 - k sweep OOM'd because gpu-wait co-ran another engine -> resident A/B arms declare --vram 23 (exclusive).
+- gpu-wait --vram 23 still co-ran with a llama-server job that declared no VRAM (20.9 GB), and the engine's 4 GB alloc OOM'd -> before a resident 27B arm, wait until `gpu-wait list` shows no running job.
