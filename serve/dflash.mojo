@@ -18,7 +18,7 @@ from window import gemm_w, tens_f32, tens_bf16
 from matmul_skinny import amar_skinny_reduce, amar_skinny_reduce_swiglu_bf16, SM
 from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, EW_THREADS
 from spark_kernels import amar_rope_plain
-from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_lattice
+from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_lattice, amar_df_gather
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
@@ -160,6 +160,7 @@ comptime swiglu_b = amar_skinny_reduce_swiglu_bf16[type_of(pffn_l), type_of(ffn_
 comptime embed_d = amar_embed_lookup_pos[type_of(emb_l), type_of(x_l), type_of(tok_l)]
 comptime attn_d = amar_df_attn[DHD, DNQH, DNKVH, RING, SWA]
 comptime put_d = amar_df_put[DKV]
+comptime gather_d = amar_df_gather[DH, DFEAT // DH, SM]
 comptime lat_d = amar_df_lattice[TOPK, RANK]
 comptime conv_b = amar_df_conv[DH, DGS, bf16, False]
 comptime conv_acc = amar_df_conv[DH, DGS, f32, True]
@@ -294,18 +295,28 @@ struct DFlash(Movable):
             self.kpos_h[i] = self.kpos[i]
         ctx.enqueue_copy(dst_buf=self.kpos_d, src_buf=self.kpos_h)
 
-    def inject(mut self, ctx: DeviceContext, feat: Pointer[Float32, MutAnyOrigin], pos: List[Int]) raises:
-        """Feature rows feat[n, DFEAT] (host f32) at positions pos[n] into every layer's ring."""
+    def inject(
+        mut self, ctx: DeviceContext, feat: Pointer[Float32, MutAnyOrigin], pos: List[Int],
+        tap: Optional[DeviceBuffer[f32]] = None,
+    ) raises:
+        """Feature rows at positions pos[n] into every layer's ring: host f32 feat[n, DFEAT], or (tap given) window
+        rows 0 .. n - 1 of the target taps, f32 [5, SM, DH] as window.mojo's tap_d holds them."""
         var n = len(pos)
         for c0 in range(0, n, SM):
             var m = min(SM, n - c0)
             ctx.synchronize()  # featb_h / cells_h free again
-            for i in range(m * DFEAT):
-                self.featb_h[i] = feat[c0 * DFEAT + i].cast[bf16]()
+            if tap:
+                ctx.enqueue_function[gather_d](
+                    ptr(tap.value()), ptr(self.featb), Int32(c0), Int32(m), grid_dim=ceildiv(m * DFEAT, 256),
+                    block_dim=256,
+                )
+            else:
+                for i in range(m * DFEAT):
+                    self.featb_h[i] = feat[c0 * DFEAT + i].cast[bf16]()
+                ctx.enqueue_copy(dst_buf=self.featb, src_buf=self.featb_h)
             for r in range(m):
                 self.cells_h[r] = Int32(pos[c0 + r] % RING)
                 self.put_kpos(pos[c0 + r])
-            ctx.enqueue_copy(dst_buf=self.featb, src_buf=self.featb_h)
             ctx.enqueue_copy(dst_buf=self.cells, src_buf=self.cells_h)
             self.proj[DH, DFEAT](ctx, self.featb, self.dw, self.fc, 0, self.h, m)
             ctx.enqueue_function[rmsc_x](
@@ -452,6 +463,20 @@ struct DFlash(Movable):
         )
         ctx.enqueue_copy(dst_buf=self.lat_h, src_buf=self.lat)
         ctx.synchronize()
+
+    def walk(self) -> List[Int]:
+        """Greedy walk of lat_h (speculative.cpp:1419-1466, p_min 0): the NB - 1 draft ids."""
+        var ids = List[Int]()
+        var pred = 0
+        for i in range(1, NB):
+            var row = i * COLS + TOPK + pred * TOPK
+            var best = 0
+            for j in range(1, TOPK):
+                if self.lat_h[row + j] > self.lat_h[row + best]:
+                    best = j
+            pred = best
+            ids.append(Int(self.lat_h[i * COLS + pred]))
+        return ids^
 
     def reset(mut self):
         for i in range(RING):

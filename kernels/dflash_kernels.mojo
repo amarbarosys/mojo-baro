@@ -83,6 +83,17 @@ def amar_df_conv[H: Int, GS: Int, ODT: DType, ACC: Bool](
         O[i] = out.cast[ODT]()
 
 
+def amar_df_gather[H: Int, NT: Int, MR: Int](T: P32, O: PBF16, r0: Int32, m: Int32):
+    """Window taps T [NT, MR, H] (f32) rows r0 .. r0 + m - 1 into feature rows O [m, NT * H] (bf16, tap-major per row)."""
+    var i = Int(global_idx.x)
+    if i >= Int(m) * NT * H:
+        return
+    var r = i // (NT * H)
+    var s = (i % (NT * H)) // H
+    var c = i % H
+    O[i] = T[(s * MR + Int(r0) + r) * H + c].cast[DType.bfloat16]()
+
+
 def amar_df_put[W: Int](Ks: P32, Vs: P32, Kr: P32, Vr: P32, cells: PI32):
     """grid nb, block 256: row r of Ks/Vs [nb, W] into ring cell cells[r] of one layer's Kr/Vr [RING, W]."""
     var r = Int(block_idx.x)
