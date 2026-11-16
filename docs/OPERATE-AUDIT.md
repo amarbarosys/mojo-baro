@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-205 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+208 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -214,6 +214,9 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_GGUF` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_TURBO` | build | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_TURBO_Q8` | build | `false` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO_DOT2` | build | `false` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_WIN_LDS` | build | `true` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_WIN_DCH` | build | `3` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_Q4` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_CACHE_ONLY` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_WEIGHTS_EXPORT` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
@@ -283,13 +286,14 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 
 ## 4. Gaps
 
-### Read by the code, not in `docs/settings.toml` (34)
+### Read by the code, not in `docs/settings.toml` (35)
 
 Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,
 `tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.
 
 | name | read at |
 | --- | --- |
+| `BARO_BUILD_FLAGS` | tools/bake.sh:68 |
 | `BARO_CHAT_TEMPLATE_FILE` | tools/test_server.sh:37 |
 | `BARO_DEVICES` | tools/baro-multi-serve:17 |
 | `BARO_EMBED_DIR` | embed/build.sh:2 |
@@ -298,23 +302,23 @@ Found by the scan described at the top of `tools/operate-audit.mojo` (production
 | `BARO_KVG` | tools/state_diff.mojo:14 |
 | `BARO_MMPROJ` | serve/src/vision.rs:30 |
 | `BARO_MTMD_EMBED` | serve/src/vision.rs:29 |
-| `BARO_MTP_STATS` | tools/bake.sh:65 |
+| `BARO_MTP_STATS` | tools/bake.sh:66 |
 | `BARO_MULTI_WORK` | tools/baro-multi-serve:29 |
-| `BARO_PACK_TOOL` | tools/bake.sh:71 |
+| `BARO_PACK_TOOL` | tools/baro-rebake.sh:85 |
 | `BARO_REBAKE_REF` | tools/baro-rebake.sh:61 |
 | `BARO_ROUTER_ADMIN_TOKEN` | serve/src/bin/router.rs:987 |
 | `BARO_ROUTER_ADVERTISE_IP` | serve/src/bin/router.rs:1225 |
 | `BARO_ROUTER_ENGINES` | serve/src/bin/router.rs:376 |
 | `BARO_ROUTER_MDNS_HOST` | serve/src/bin/router.rs:295 |
 | `BARO_ROUTER_NODE_ID` | serve/src/bin/router.rs:1143 |
-| `BARO_RUN_ENV` | tools/bake.sh:72 |
+| `BARO_RUN_ENV` | tools/baro-rebake.sh:71 |
 | `BARO_TEXT_GGUF` | serve/src/vision.rs:31 |
 | `BARO_THREADS` | cpu/engine_cpu.mojo:324 |
 | `BARO_TTS_BIN` | serve/src/audio.rs:98 |
 | `BARO_TTS_OUT_DIR` | serve/src/audio.rs:100 |
 | `BARO_TTS_TIMEOUT_SECS` | serve/src/audio.rs:101 |
 | `BARO_TTS_VOICE` | serve/src/audio.rs:99 |
-| `BARO_TUNE_TABLE` | tools/bake.sh:57 |
+| `BARO_TUNE_TABLE` | tools/bake.sh:58 |
 | `BARO_VISION_DIR` | serve/src/vision.rs:33 |
 | `BARO_WHISPER_BEAM` | serve/src/audio.rs:92 |
 | `BARO_WHISPER_BIN` | serve/src/audio.rs:89 |

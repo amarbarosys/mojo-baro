@@ -45,7 +45,9 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_swiglu` | `elementwise.mojo` | `GLayout: TensorLayout, ULayout: TensorLayout, OLayout: TensorLayout` |  | kernels/test_elementwise.mojo, kernels/test_q8_gemm.mojo |
 | `amar_tok_copy` | `elementwise.mojo` | `SLayout: TensorLayout, DLayout: TensorLayout` | tokcp_k, tokcp_b | serve/registry.mojo, serve/spark.mojo, bench/mspec_gaps.mojo |
 | `amar_tok_remap` | `elementwise.mojo` | `MLayout: TensorLayout, DLayout: TensorLayout` | remap_d | serve/registry.mojo |
-| `amar_fewrow_wmma` | `fewrow.mojo` | `N: Int, K: Int, D: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_fewrow_iu8` | `fewrow.mojo` | `N: Int, K: Int, D: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
+| `amar_fewrow_wmma` | `fewrow.mojo` | `N: Int, K: Int, D: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout, MODE: Int = 0, WAVES: Int = FW_WAVES,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_q8_cols` | `fewrow.mojo` | `ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
 | `amar_attn_decode_gemma4` | `gemma4_attn.mojo` | `HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int, BT: Int, QLayout: TensorLayout, KLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, NQH_: Int = 8, KVT: DType = DType.float32,` |  | kernels/test_gemma4_attn.mojo |
 | `amar_attn_merge_gemma4` | `gemma4_attn.mojo` | `HD_: Int, PLayout: TensorLayout, OLayout: TensorLayout,` |  | kernels/test_gemma4_attn.mojo |
 | `amar_gemv_kq` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo, serve/window.mojo, bench/gemv-kq-att.mojo, bench/gemv-kq-rows.mojo, kernels/test_gemv_kq.mojo, kernels/test_gemv_kq_rows.mojo, kernels/test_kq_prefill_gemm.mojo |
@@ -178,6 +180,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_merge_bf16_planes` | `state.mojo` | `` |  | kernels/test_moe_rows.mojo |
 | `amar_split_bf16_planes` | `state.mojo` | `` |  | kernels/test_moe_rows.mojo |
 | `amar_turbo_rows` | `turbo_rows.mojo` | `N: Int, K: Int, MR: Int, UNROLL: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo, kernels/test_turbo_rows.mojo |
+| `amar_turbo_rows_dot2` | `turbo_rows.mojo` | `N: Int, K: Int, MR: Int, UNROLL: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
 | `amar_turbo_rows_q8` | `turbo_rows.mojo` | `N: Int, K: Int, MR: Int, UNROLL: Int, PRE: Bool, ALayout: TensorLayout, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo, kernels/test_turbo_rows_q8.mojo |
 | `amar_head_rmsnorm_mrope` | `vision.mojo` | `XLayout: TensorLayout, GLayout: TensorLayout` | hrr_q_m, hrr_kv_m | serve/registry.mojo, serve/window.mojo |
 | `amar_inject_rows` | `vision.mojo` | `OLayout: TensorLayout, ILayout: TensorLayout, MLayout: TensorLayout` | inject_p | serve/registry.mojo |

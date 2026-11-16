@@ -404,6 +404,30 @@ doc = "Round A, KILLED 2026-11-16: window-path Q4_0 GEMVs through amar_turbo_row
 models = ["qwen35"]
 group = "speed"
 
+[settings.BARO_TURBO_DOT2]
+kind = "build"
+type = "bool"
+default = "0"
+doc = "Window-path Q4_0 GEMVs with m = 2..4 rows through amar_turbo_rows_dot2 (v_dot2_f32_bf16). Kernel m=3 88.8 -> 65.9 us on 27B FFN shapes, engine MTP k=2 70.4 -> 86.0 tok/s on nerkyor 27B; not bit-exact (greedy ids differ on 11/20 vs bar 10), so opt-in. m = 1 stays exact. Build flag -D BARO_TURBO_DOT2=1."
+models = ["qwen35"]
+group = "speed"
+
+[settings.BARO_WIN_LDS]
+kind = "build"
+type = "bool"
+default = "1"
+doc = "Window megakernel (BARO_MEGA window path): stage window rows in LDS for the K=H GEMVs. Window megakernel 32.4 -> 59.3 tok/s on 27B (still below the launch path, 73.6). Build flag -D BARO_WIN_LDS=0 turns it off."
+models = ["qwen35"]
+group = "speed"
+
+[settings.BARO_WIN_DCH]
+kind = "build"
+type = "int"
+default = "3"
+doc = "Window megakernel: number of K chunks the down projection stages through LDS when BARO_WIN_LDS=1 (LDS per stage must stay within the block budget). Build flag -D BARO_WIN_DCH=N."
+models = ["qwen35"]
+group = "speed"
+
 [settings.BARO_PREFILL]
 kind = "env"
 type = "bool"
