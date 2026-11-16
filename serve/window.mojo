@@ -49,12 +49,14 @@ from mega import DATT_NLD
 from cert_hook import CertHook
 from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
-from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
+from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8, amar_turbo_rows_dot2
 from fewrow import amar_fewrow_wmma, FW_THREADS, FW_WAVES
 from std.sys import get_defined_int
 
 comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
 comptime TURBO_Q8 = get_defined_int["BARO_TURBO_Q8", 0]() == 1  # round A: int8 A rows + sudot4 (not bit-exact, gated)
+# m = 2..4 windows on amar_turbo_rows_dot2 (v_dot2_f32_bf16; m=3 -25% on 27B FFN shapes, not bit-exact); m = 1 stays exact
+comptime TURBO_DOT2 = get_defined_int["BARO_TURBO_DOT2", 0]() == 1
 # dflash2 D1: Q4 windows of m > 4 rows on amar_fewrow_wmma D=4 instead of q4rowb[SM] (WMMA order, not bit-exact)
 comptime FEWROW = get_defined_int["BARO_FEWROW", 0]() == 1
 comptime FEWROW_D = 4
@@ -116,6 +118,13 @@ def gemm_turbo[
                 ctx.enqueue_function[amar_turbo_rows_q8[N, K, mr, U, False, AL, type_of(q_l), type_of(s_l), type_of(q_l), type_of(s_l), PL]](
                     A, Aq, Ws, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
         return
+    comptime if TURBO_DOT2:
+        if m > 1:
+            comptime for mr in range(2, 5):
+                if m == mr or (mr == 4 and m > 4):
+                    ctx.enqueue_function[amar_turbo_rows_dot2[N, K, mr, U, AL, type_of(q_l), type_of(s_l), PL]](
+                        A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+            return
     if m == 1:
         ctx.enqueue_function[amar_turbo_rows[N, K, 1, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif m == 2:
