@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-198 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+200 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -250,6 +250,8 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_MEGA_PROF` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_PACK_Q4_AUTO` | shell | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_KV_ROUTE` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_CTX_MAX` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TMAX_HEADROOM_GB` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 
 ## 3. Command-line flags
 
