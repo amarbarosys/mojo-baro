@@ -153,6 +153,8 @@ def llama(a):
 
 
 def score(a):
+    # a degenerate digit loop (15,284 digits on Gemma, lane nerkyor-vs-forge) must score wrong or void, not crash the scorer
+    sys.set_int_max_str_digits(0)
     tasks = {t["id"]: t for t in json.loads(Path(a.tasks).read_text())}
     p = json.loads((Path(a.out) / "prompts.json").read_text())
     eog = set(p["eog"])
@@ -167,19 +169,23 @@ def score(a):
             toks = toks[:cut]
             text = post(a.tok_url, "/detokenize", {"tokens": toks})["content"] if toks else ""
             t = tasks[it["id"]]
+            trunc = (it.get("done") or {}).get("finish") == "length" or it.get("stop_type") == "limit"  # hit the cap: void, not wrong
             ok, sub, reason = score_one(t, text)
             exact += ok
             subset += sub
             items.append({"id": it["id"], "type": t["type"], "n_tokens": len(toks), "text": text,
-                          "correct_exact": ok, "correct_subset": sub, "reason": reason})
+                          "correct_exact": ok, "correct_subset": sub, "reason": reason, "truncated": trunc})
         n = len(items)
-        res[arm] = {"arm": arm, "n": n, "exact": exact, "subset": subset, "exact_pct": 100.0 * exact / n,
+        void = sum(1 for x in items if x["truncated"])
+        scored = sum(1 for x in items if not x["truncated"] and x["correct_exact"])
+        res[arm] = {"arm": arm, "n": n, "void": void, "exact_scored": scored, "exact": exact, "subset": subset, "exact_pct": 100.0 * exact / n,
                     "by_type": {ty: sum(1 for x in items if x["type"] == ty and x["correct_exact"]) for ty in ("math", "json")},
                     "items": items}
         (Path(a.out) / f"{arm}.json").write_text(json.dumps(res[arm], indent=1))
     same = sum(1 for x, y in zip(res["ours"]["items"], res["llama"]["items"]) if x["text"] == y["text"])
     print(f"ours {res['ours']['exact']}/{res['ours']['n']} {res['ours']['by_type']}  llama {res['llama']['exact']}/{res['llama']['n']} {res['llama']['by_type']}  "
-          f"delta_pp {res['ours']['exact_pct'] - res['llama']['exact_pct']:.1f}  identical outputs {same}/{res['ours']['n']}")
+          f"delta_pp {res['ours']['exact_pct'] - res['llama']['exact_pct']:.1f}  identical outputs {same}/{res['ours']['n']}  "
+          f"truncated (void) ours {res['ours']['void']} llama {res['llama']['void']}  correct on non-void ours {res['ours']['exact_scored']} llama {res['llama']['exact_scored']}")
 
 
 def main():

@@ -29,7 +29,7 @@ for _ in $(seq 600); do curl -sf "localhost:$TOKP/health" >/dev/null 2>&1 && bre
 TOK=http://127.0.0.1:$TOKP
 "$PY" bench/quality-task-ids.py prep --tok-url "$TOK" --out "$out/task" > "$out/task.log" 2>&1 || die prep "$out/task.log"
 ok prep "$(tail -1 "$out/task.log")"
-gpu-wait run --vram "$vram" --priority 20 --timeout 3600 --label "q-$tag-ours" -- bash -c 'card=$(for d in /sys/class/drm/card*/device; do [ -f $d/mem_info_vram_total ] && echo "$(cat $d/mem_info_vram_total) $d"; done | sort -n | tail -1 | cut -d" " -f2); echo $(( $(cat $card/mem_info_vram_used) >> 20 )) > "$1/ours.vbase"; ( while :; do echo $(( $(cat $card/mem_info_vram_used) >> 20 )); sleep 0.25; done ) > "$1/ours.vram" 2>/dev/null & s=$!; shift; "$@"; rc=$?; kill $s 2>/dev/null; exit $rc' _ "$out" env QUALITY_MAX_TOKENS="$qmax" "$PY" bench/quality-task-ids.py ours --engine "$eng" --pack "$pack" \
+gpu-wait run --vram "$vram" --priority 20 --timeout "${OURS_TIMEOUT:-3600}" --label "q-$tag-ours" -- bash -c 'card=$(for d in /sys/class/drm/card*/device; do [ -f $d/mem_info_vram_total ] && echo "$(cat $d/mem_info_vram_total) $d"; done | sort -n | tail -1 | cut -d" " -f2); echo $(( $(cat $card/mem_info_vram_used) >> 20 )) > "$1/ours.vbase"; ( while :; do echo $(( $(cat $card/mem_info_vram_used) >> 20 )); sleep 0.25; done ) > "$1/ours.vram" 2>/dev/null & s=$!; shift; "$@"; rc=$?; kill $s 2>/dev/null; exit $rc' _ "$out" env QUALITY_MAX_TOKENS="$qmax" "$PY" bench/quality-task-ids.py ours --engine "$eng" --pack "$pack" \
   --env "BARO_TMAX=16384 $renv" --spec "$spec" --out "$out/task" >> "$out/task.log" 2>&1 || die ours "$out/task.log"
 ok ours "$(tail -1 "$out/task.log")"
 vbase=$(cat "$out/ours.vbase")
