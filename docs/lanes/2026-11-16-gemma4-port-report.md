@@ -179,3 +179,27 @@ Open:
 
 ## Merge gate (boss, 2026-11-16)
 - `bench/preflight.sh`: pf=0. `./run-tests.sh` under gpu-wait: PASS run-tests: all tests, rc=0.
+
+## wavewait captures of the new kernels (`kernels/gemma4_ops.mojo`)
+
+One warm SQTT capture per kernel with `bench/ww.sh` (rocprofv3 ATT on WGP 3, engine sha `db2333f3`, real pack,
+p01 prompt). There is no earlier version of these kernels, so this is a baseline, not a diff. No pass bar.
+
+```
+WW_TIMEOUT=600 WW_ITER=12 bench/ww.sh g4_gemv .work/gemma4/engine .work/gemma4/pack .work/gemma4/ww/g4_gemv BARO_GEN=2
+WW_ITER=12 bench/ww.sh g4_ple .work/gemma4/engine .work/gemma4/pack .work/gemma4/ww/g4_ple
+```
+
+| kernel | capture | what it waits on |
+|---|---|---|
+| `g4_gemv` | PASS, `exchange/receipts/gemma4-port/ww-g4_gemv/ww.json` (16 waves on WGP 3) | global loads: `s_waitcnt vmcnt(10)` avg 8593 cycles (max 14441), then the LDS of the wave-sum (1038). 0 spills, 0 barrier. Memory-bound, as the 540 GB/s decode number says |
+| `g4_ple` | PASS, `exchange/receipts/gemma4-port/ww-g4_ple/ww.json` (2 waves) | the LDS read after the `block_sum` barrier, `s_waitcnt lgkmcnt(0)` 1729 cycles, then global loads (609, 443, 393). 0 spills |
+| `g4_rmsnorm` | no wave on WGP 3 | launches 1 to 8 workgroups (one per row), so none lands on the traced WGP |
+| `g4_rope` | no wave on WGP 3 | 1 or 8 workgroups (one per head) |
+| `g4_embed` | no wave on WGP 3 | 6 workgroups |
+
+The first `g4_gemv` and `g4_rmsnorm` captures died at the 300 s ATT timeout, because the full 78-step run issues
+about 47k dispatches under rocprofv3. With `BARO_GEN=2` and `WW_TIMEOUT=600` the `g4_gemv` capture finished. The
+three small kernels cannot be traced at their real launch shape on this card (wavewait skill: one workgroup lands
+on any CU and WGP 0/1 give no instruction tokens). A bench-sized launch of each would trace, but it would not be
+the engine's shape.
