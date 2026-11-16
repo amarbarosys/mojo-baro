@@ -33,6 +33,7 @@ t .work/test_q4x_hostops "kernels/test_q4x_hostops.mojo -I kernels" -- ./.work/t
 t .work/test_gemv_kq "kernels/test_gemv_kq.mojo -I kernels -I tools" -- ./.work/test_gemv_kq
 t .work/test_gemv_kq_rows "kernels/test_gemv_kq_rows.mojo -I kernels -I tools" -- ./.work/test_gemv_kq_rows
 t .work/test_turbo_rows "kernels/test_turbo_rows.mojo -I kernels -I serve -I tools" -- ./.work/test_turbo_rows
+t .work/test_turbo_rows_q8 "kernels/test_turbo_rows_q8.mojo -I kernels -I serve -I tools" -- ./.work/test_turbo_rows_q8
 t .work/test_doorbell "kernels/test_doorbell.mojo -I kernels" -- ./.work/test_doorbell
 # kq batched prefill GEMM (dequant + WMMA) on real Ornith Q4_K / Q6_K rows vs the per-row GEMV, fp64 numpy oracle
 # (bench/llama-stint-protocol.md run 9). Needs a --kq pack; skipped loudly like test_prefix.

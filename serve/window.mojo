@@ -49,10 +49,11 @@ from mega import DATT_NLD
 from cert_hook import CertHook
 from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
-from turbo_rows import amar_turbo_rows
+from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
 from std.sys import get_defined_int
 
 comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
+comptime TURBO_Q8 = get_defined_int["BARO_TURBO_Q8", 0]() == 1  # round A: int8 A rows + sudot4 (not bit-exact, gated)
 
 
 @always_inline
@@ -79,6 +80,14 @@ def gemm_turbo[
     comptime U = turbo_unroll[K]()
     var Wq = tens_q4q(ctx, wbuf, o, N * K, q_l)
     var Ws = tens_q4s(ctx, wbuf, o, N * K, s_l)
+    comptime if TURBO_Q8:
+        # PRE=False never reads Aq/As: non-owning views over the weights stand in for them
+        var Aq = TileTensor(DeviceBuffer[DType.int8](ctx, wbuf.unsafe_ptr().unsafe_offset(o).unsafe_bitcast[Scalar[DType.int8]](), N * K // 2, owning=False), q_l)
+        comptime for mr in range(1, 5):
+            if m == mr or (mr == 4 and m > 4):
+                ctx.enqueue_function[amar_turbo_rows_q8[N, K, mr, U, False, AL, type_of(q_l), type_of(s_l), type_of(q_l), type_of(s_l), PL]](
+                    A, Aq, Ws, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+        return
     if m == 1:
         ctx.enqueue_function[amar_turbo_rows[N, K, 1, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif m == 2:

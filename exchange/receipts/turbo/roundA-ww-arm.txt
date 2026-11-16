@@ -1,0 +1,1 @@
+regex amar_turbo_rows_q8 engine /home/mario/Projects/mojo/mojo-baro-lanes/turbo/.work/roundA/engine-q1 sha256 8538ee2cb2aead0b pack /home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack knobs BARO_TMAX=16384 BARO_MEGA=0 BARO_EMBD_HOST=1 wavewait 927b2b3 iter 12

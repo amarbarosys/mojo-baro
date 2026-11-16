@@ -1,0 +1,26 @@
+    pc    avg   max   n  cause         instruction
+0x2d5c 2029.8  9703 128  issue wait    ds_store_2addr_b32 v15, v3, v2 offset0:6 offset1:7
+0x2ea0 1218.2  6519 128  issue wait    ds_load_2addr_b32 v[27:28], v11 offset0:4 offset1:5
+0x17d8  690.0  5020 128  barrier       s_barrier
+0x1838  668.4  8418 128  mem           s_waitcnt vmcnt(3)
+0x2d98  597.1  8838 128  barrier       s_barrier
+0x3190  570.1  3515 128  issue wait    ds_load_2addr_b32 v[27:28], v27 offset1:1
+0x2e50  459.4  1270 128  mem           s_waitcnt vmcnt(3)
+0x2ec8  421.8  1465 128  lds/smem      s_waitcnt lgkmcnt(4)
+0x31b8  406.1  1321 128  lds/smem      s_waitcnt lgkmcnt(3)
+0x30c8  396.2  1664 128  lds/smem      s_waitcnt lgkmcnt(3)
+(10 of 1123 rows, by charged cycles; --top 0 prints all)
+
+cycles by cause (all traced waves):
+  606663  23%  lds/smem
+  488710  19%  issue wait
+  422011  16%  lds queue
+  420254  16%  issue
+  164752   6%  barrier
+  157661   6%  mem
+  135743   5%  valu dep
+   94723   3%  depctr
+   29266   1%  fetch
+   26614   1%  salu dep
+   11299   0%  vmem issue
+    4603   0%  wave start

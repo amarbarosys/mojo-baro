@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-196 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+197 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -213,6 +213,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_PACK` | env | `.work/moe-w1/pack` | yes | stable | Context window: see section 1 | Model tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
 | `BARO_GGUF` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_TURBO` | build | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO_Q8` | build | `false` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_Q4` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_DRAFT_CACHE_ONLY` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_WEIGHTS_EXPORT` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
