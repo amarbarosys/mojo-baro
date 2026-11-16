@@ -358,3 +358,21 @@ so the D2c parity gate runs again.
 | L1 | the dot route cuts the q8 draft GEMMs | attn + ffn <= 0.70 x 8.03 ms = 5.62 ms per draft (profile arm, same 2 prompts) |
 | L2 | parity holds | D2c B1 >= 0.90 and B2 >= 14.0 on the dot route |
 | L3 | the D3 bars | G1, R1 as frozen; G3 judged again (ratio > 1.00) |
+
+### D3 run 3 (tree 6bbfa3c, int8-dot draft): every bar passes
+
+Receipt `.work/dflash2/d3r3/` (parity replay, profile, gate: one gpu-wait job, priority 90).
+
+| id | result | verdict |
+|---|---|---|
+| L1 | attn + ffn 2.04 + 3.42 = 5.45 (p01), 1.91 + 3.32 = 5.23 (p02) ms per draft, <= 5.62 | PASS |
+| L2 | D2c B1 0.9725 (was 0.967 on the bf16 route), B2 15.30 | PASS |
+| G1 | f1 0.99844 vs f0 1.00000 - 0.005 | PASS |
+| R1 | f1s 3.106 <= 0.75 x 4.967; predicted equal 20/20 | PASS |
+| G3 | live **73.58** vs MTP k=2 **71.99** tok/s_gen, ratio **1.022** | PASS |
+
+Draft per live cycle 9.56 s / 1296 = 7.4 ms (run 2: 10.4). Live tokens per cycle 3.95, ids differ from the m=1 reference
+on 5/20 (WMMA route; reported, no bar). The G3 margin is thin: the live arm moved 68.96 -> 70.18 between runs 1 and 2
+with no draft change (1.8%), MTP k=2 stayed in 71.79-72.04. A claim of "faster than MTP k=2" needs a sequential A/B
+(`ab-resident.sh SEQ=1`) before it leaves this report. Open costs, in order: the q4 head on 8 rows (1.73 ms), attention
+projections at 128 GB/s (small matrices), inject 0.72 ms, rope launched per row in inject.
