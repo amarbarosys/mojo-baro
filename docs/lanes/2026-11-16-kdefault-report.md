@@ -29,3 +29,9 @@ starts, 4 default + 4 HSA_NO_SCRATCH_RECLAIM=1, back to back): 0/8 (`.work/mfr/s
 Lead not yet tested: ROCr on-demand scratch on the first dispatch (the window kernel spills to scratch; docs:
 rocr-runtime env_variables HSA_NO_SCRATCH_RECLAIM / HSA_SCRATCH_SINGLE_LIMIT). The invalid tokens still return
 with status 200; the fail word is the only signal.
+
+## dot2 GEMV for the MTP window (lane verify8 3d9d1cc + -D BARO_TURBO_DOT2=1), same gate with B_K=2
+`.work/dot2gate/summary.txt`: a 8/20 ids != ref at 70.41 tok/s, a2 8/20 at 71.38, b (dot2) 11/20 at **86.04 (1.222x)**.
+G1 (<= 10) FAIL by one prompt, G2 PASS. Mario's call: decide on task quality instead of greedy divergence, so the
+120-task eval (nerkyor-vs-forge `.work/nerkyor/quality.sh`, cap 16000, thinking off) runs on dot2 vs the same-tree
+default; adopt if tasks are not worse. Result below when it lands.
