@@ -3,6 +3,12 @@
 Owner: the main session (Opus) ports gemma4 (Forge-1 E2B) into mojo-baro's dense engine; you write ONE kernel and its
 test. Report file: `docs/lanes/2026-11-16-gemma4-attn-report.md` (what landed, commits, test output, open items).
 
+## Mandatory skills: load ALL of these before the first edit (Mario, 2026-11-16)
+Skill tool, or Read the SKILL.md when the Skill tool does not list it (paths under `~/Brain/Skills/own/` or
+`.claude/skills/` in this repo): `gpu-kernels`, `mojo-gpu-fundamentals`, `mojo-syntax`, `mojo-lean`,
+`mojo-nightly-lane-builder`, `inference-kernels`, `rdna3-isa`, `kernel-parity`, `bench-gates`, `wavewait`,
+`memory-optimization`. Name each one you loaded in the first lines of your report; a skill not loaded is a FAIL item.
+
 ## Read first (gates enforce it)
 - `~/Brain/Skills/own/rdna3-isa/SKILL.md`, `~/Brain/Skills/own/inference-kernels/SKILL.md` (amd_docs_gate).
 - mojo-baro `CLAUDE.md` (gpu-wait carries no env/stdin; 16k floor: tests use T up to >= 16384).
