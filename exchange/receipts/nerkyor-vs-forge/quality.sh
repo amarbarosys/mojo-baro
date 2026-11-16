@@ -13,6 +13,7 @@ usage="usage: .work/nerkyor/quality.sh TAG GGUF ENGINE PACK ENGINE_ENV SPEC OUTD
 tag=${1:?$usage}; gguf=${2:?$usage}; eng=$(realpath "${3:?$usage}"); pack=$(realpath "${4:?$usage}"); renv=${5-}; spec=${6:?$usage}
 out=$(realpath -m "${7:?$usage}"); vram=${8:?$usage}
 qmax=${QMAX:-300}; skip_ppl=${SKIP_PPL:-0}   # QMAX: generation cap for both arms (16000 for the brief); SKIP_PPL=1 leaves the perplexity step out
+[ "${QMAX_ALLOW_LOW:-0}" = 1 ] || { . bench/min16k.sh; min16k 16384 "$qmax"; }   # the brief's floor: a cap under 16000 voids most tasks of a reasoning model (A at 300: 93 of 120)
 np=8; [ "$qmax" -gt 300 ] && np=${NP:-2}   # llama.cpp slots: each slot holds 16384 ids, so a 16000-token cap needs np x 16384 context
 PY=$PWD/.venv/bin/python3; LB=$HOME/llama.cpp/build/bin; WIKI=$HOME/Models/quant-lab/wikitext-2-raw/wiki.test.raw
 die() { echo "FAIL $1: $2" | tee -a "$out/SUMMARY.txt"; exit 1; }
