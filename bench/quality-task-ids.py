@@ -53,7 +53,9 @@ def score_one(task, text):
 
 
 EOG_STRINGS = ["<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end_of_text|>", "</s>", "<|end|>"]
-MAX_TOKENS = 300
+# 300 is the repo's cap (thinking off). QUALITY_MAX_TOKENS overrides it: lane nerkyor-vs-forge sets 16000, because at 300 a reasoning-trained
+# model truncates most tasks (A: 93 of 120 finish=length) and a truncated task is void, not wrong.
+MAX_TOKENS = int(os.environ.get("QUALITY_MAX_TOKENS", "300"))
 
 
 def post(url, path, body, timeout=600):
