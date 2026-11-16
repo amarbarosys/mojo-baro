@@ -215,3 +215,7 @@
 - `bench/gemma4-layers.sh` was denied until its namesake `bench/gemma4-attn.sh` was read whole -> open the sibling whole, by absolute path, before writing a script that shares its prefix (2026-11-16).
 - A python replace into the lane report was denied -> an insert at a known anchor is an Edit call (2026-11-16).
 - `herd tell` refused the first M1 report (job with a space, no status word) -> HM/1 is `VERB job status -> path | k=v`, job one token, values without spaces (2026-11-16).
+
+- OpenRouter assistants were started in opencode, and `herd start ... omp` passed --effort, so it hung -> OpenRouter models run in omp: `omp --model openrouter/free --thinking high '<brief>'` in a `herd up` pane (herdr-ops skill).
+- Panes stayed open after their job ended until Mario asked 3 times -> on every DONE report or status turn, sweep `herdr pane list` and close finished panes in the same turn.
+- A `while pgrep -f NAME` wait matched its own `bash -c` line and looped forever -> wait on the PID (`kill -0 PID`) or on a result file.
