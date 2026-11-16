@@ -11,4 +11,10 @@ if [[ ! -f $s/libnvidia-ml.so.1 || $root/tools/zluda/nvml_shim.c -nt $s/libnvidi
   cc -O2 -shared -fPIC -o "$s/libnvidia-ml.so.1" "$root/tools/zluda/nvml_shim.c" -ldl || { echo "FAIL zluda: nvml shim build"; exit 1; }
   ln -sfn libnvidia-ml.so.1 "$s/libnvidia-ml.so"
 fi
-exec env LD_LIBRARY_PATH="$s:$z${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$@"
+w=$root/.work/zluda/wrap
+if [[ ! -f $w/libcuda.so.1 || $root/tools/zluda/gen_cuda_wrap.sh -nt $w/libcuda.so.1 ]]; then
+  mkdir -p "$w"; "$root/tools/zluda/gen_cuda_wrap.sh" "$z" "$w/cuda_wrap.c"
+  cc -O2 -shared -fPIC -Wl,-soname,libcuda.so.1 -o "$w/libcuda.so.1" "$w/cuda_wrap.c" -ldl || { echo "FAIL zluda: cuda wrapper build"; exit 1; }
+  ln -sfn libcuda.so.1 "$w/libcuda.so"
+fi
+exec env LD_LIBRARY_PATH="$w:$s:$z${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$@"
