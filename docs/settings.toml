@@ -2402,6 +2402,21 @@ summary = "Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows s
 help = """Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows staged once per block in LDS; same words as the q4rowb path, 1.124x on the 27B Turbo spec path, 1.091x on the 9B q4 k=2 window (20 prompts, ids 20/20). On by default; -D BARO_TURBO=0 returns q4rowb. Build flag -D BARO_TURBO=1, read back as BARO_TURBO:."""
 
 [[setting]]
+key = "BARO_TURBO_Q8"
+group = "model"
+label = "BARO_TURBO_Q8"
+type = "bool"
+kind = "build"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/window.mojo"]
+summary = "Round A int8-activation turbo GEMV (killed: slower at m=3), opt-in for study"
+help = """Round A, KILLED 2026-11-16: window-path Q4_0 GEMVs through amar_turbo_rows_q8 (A rows as int8 + f16 scale per 32-block, sudot4). Teacher-forced 99.30% (repeat 100%) but slower at m=3 (gate 89.2 -> 106.0 us, down 88.6 -> 106.6); opt-in for study only, default 0. Build flag -D BARO_TURBO_Q8=1."""
+
+[[setting]]
 key = "BARO_DRAFT_Q4"
 group = "model"
 label = "BARO_DRAFT_Q4"

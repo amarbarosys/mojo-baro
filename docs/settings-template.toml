@@ -396,6 +396,14 @@ doc = "Window-path Q4_0 GEMVs (m <= 4) through amar_turbo_rows, the A rows stage
 models = ["qwen35"]
 group = "speed"
 
+[settings.BARO_TURBO_Q8]
+kind = "build"
+type = "bool"
+default = "0"
+doc = "Round A, KILLED 2026-11-16: window-path Q4_0 GEMVs through amar_turbo_rows_q8 (A rows as int8 + f16 scale per 32-block, sudot4). Teacher-forced 99.30% (repeat 100%) but slower at m=3 (gate 89.2 -> 106.0 us, down 88.6 -> 106.6); opt-in for study only, default 0. Build flag -D BARO_TURBO_Q8=1."
+models = ["qwen35"]
+group = "speed"
+
 [settings.BARO_PREFILL]
 kind = "env"
 type = "bool"
