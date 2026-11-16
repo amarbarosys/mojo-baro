@@ -31,7 +31,7 @@ run() {  # label engine reqfile env...
 med() { sort -g "$1" | awk '{ v[NR] = $1 } END { print (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2 }'; }
 agree() { grep '^forced agreement:' "$out/$1.log" | awk '{ a += $3; n += $5 } END { printf "%.5f %d %d\n", a / n, a, n }'; }
 req "$out/req-plain.jsonl" false 0
-run ref "$e0" "$out/req-plain.jsonl" BARO_SPEC=0 BARO_PREFILL=0
+run ref "$e0" "$out/req-plain.jsonl" BARO_SPEC=0 BARO_PREFILL=0 BARO_MEGA=0
 i=0; grep '^GENERATED:' "$out/ref.log" | sed 's/^GENERATED: *//' | while read -r ids; do i=$((i + 1)); echo "$ids" > "$out/ref/$i.ids"; done
 req "$out/req-force.jsonl" true 1; req "$out/req-spec.jsonl" true 0
 run a "$e0" "$out/req-force.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
