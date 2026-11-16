@@ -20,5 +20,9 @@ Speed at m = 3, median us: ffn_gate shipped 89.2 / PRE 106.0 / LDS 119.8; ffn_do
 Mechanism: VGPR suspect refuted (77 vs 139 VGPRs); the PRE loop is latency-bound (s_waitcnt + s_delay_alu, no VOPD).
 Reopen only with A-word LDS loads batched ahead of independent dot chains (inference-kernels skill line).
 
+Wavewait (`bench/ww.sh amar_turbo_rows_q8 .work/roundA/engine-q1 .work/engine-pack-q4 ...`, BARO_MEGA=0, PASS): LDS 36.7% of
+cycles, waitcnt lgkmcnt 23.7%, vmcnt 6.2%; top stalls `ds_store_2addr_b32` / `ds_load_2addr_b32`: the int8 stage compiled
+to 4-byte LDS pairs, not b128 (alignment not proven). Reopen lead: make the 48 B stage provably 16 B aligned -> b128.
+
 Receipts: `exchange/receipts/turbo/` (force-ab results + arm, repeat, bench lines, isa-hot table).
 Checks: ci-checks PASS after merging main; preflight and run-tests below.
