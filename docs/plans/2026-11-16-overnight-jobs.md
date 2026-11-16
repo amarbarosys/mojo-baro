@@ -2,7 +2,7 @@
 
 Rules for every job: toolscript is mandatory; run the smallest test that answers the question on GPU and CPU; every GPU job goes through gpu-wait; Claude spend stops near 24% of the 7-day meter; no fable; nothing goes off-machine except the push pane wY6 (Mario assigned it); close panes that are done; no job stays stuck (a monitor plus a stall check on each).
 
-1. [ ] gemma4 merge chain (merge-gemma4.sh), then close wY5:p1.
+1. [x] gemma4 merged cc1e9b7 (tests 3291/3297, 6 fixture-sidecar FAILs as on main).
 2. [ ] 27B k sweep: put the best k in spec-k.txt (FR pack) as the default.
 3. [ ] DFlash2 ceiling (llama.cpp): plain / MTP / DFlash2 tok/s to the board.
 4. [ ] P1 mega z-overlap, then P2 turbo_rows LDS overlap. A winner becomes the default and goes into BASELINE.
