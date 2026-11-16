@@ -16,6 +16,8 @@ frozen before the run; smallest tests; dumps at target ngl <= 52; dflash2 is the
 | D2c kernels `kernels/dflash_kernels.mojo` (renamed) | 86a835e, da0c52d | exercised by the parity replay |
 | D2c host: dump reader + host walk | 1832d16 | CPU: counts equal, walk == dumped ids 26/26 |
 | D2c host: `serve/dflash.mojo` + `bench/dflash_parity.mojo --gpu` | da0c52d | B1 0.967 PASS, B2 15.29 PASS, R1 FAIL as frozen (`.work/dflash2/parity/run1.log`) |
+| D3 wiring `BARO_SPEC=dflash2` + gate `bench/dflash2-d3.sh` | 616a223, dc3a3da | run 1: G1 PASS, R1 PASS, G3 FAIL 0.957 (`.work/dflash2/d3`) |
+| D3 GPU top-16 | 3077687 | run 2: G1/R1 PASS, G3 FAIL 0.978, draft still 10.4 ms/cycle (`.work/dflash2/d3r2`): BLOCK sent, next = draft phase split |
 
 ## Next: D3 (boss ACK 2026-11-16: D2c accepted on B1/B2, R1 FAIL recorded, D3 reverse bar frozen before the run)
 
