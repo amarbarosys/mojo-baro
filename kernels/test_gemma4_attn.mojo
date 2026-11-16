@@ -11,14 +11,15 @@ Reverse arms (the pass needs the code path): the page table is reversed, the dat
 and every float outside the attended rows of that slot is NaN, so a kernel that ignores the table, the
 slot, the window start or the context end reads NaN.
 Mutants that must miss the bar: the kernel built with WINDOW - 1 and WINDOW + 1, and a launch with
-t_len - 1 (the oldest and the newest attended rows are planted on heads 0 and 2).
+t_len - 1 (the oldest and the newest attended rows are planted on heads 0 and 2), and a launch whose q is
+multiplied by 1 / sqrt(HD), which is the output of a kernel with the usual attention scale (T >= 2).
 qs 1 and 4 scale q: random scores of std 5 to 30, planted scores 43 to 341 (exp far from 0).
 Split counts above the span count leave empty blocks (ns 64 at T 1). two_pools keeps an S pool (HD 256,
 window 512) and an F pool (HD 512, full) live and interleaves their launches before one sync.
 Bench reference arm: amar_attn_decode_swa_gated and amar_attn_split_part + amar_attn_split_merge
 (kernels/spark_kernels.mojo) at the same shape. -D G4_GB=n -D G4_NLD=n -D G4_BT=n override the tuned picks.
 """
-from std.math import exp
+from std.math import exp, sqrt
 from std.memory import bitcast
 from std.sys import argv, has_accelerator, get_defined_int
 from std.time import perf_counter_ns
@@ -162,6 +163,7 @@ struct Case[HD_: Int, WINDOW: Int]:
     var q_h: HostBuffer[f32]
     var o_h: HostBuffer[f32]
     var q_d: DeviceBuffer[f32]
+    var qm_d: DeviceBuffer[f32]
     var o_d: DeviceBuffer[f32]
     var k_d: DeviceBuffer[f32]
     var v_d: DeviceBuffer[f32]
@@ -199,7 +201,13 @@ struct Case[HD_: Int, WINDOW: Int]:
                     k_h[b + d] = q_h[d] * (0.5 / Float32(qs))
                 if t == T - 1:
                     k_h[b + d] = q_h[2 * Self.HD_ + d] * (0.5 / Float32(qs))
+        var qm_h = ctx.enqueue_create_host_buffer[f32](NQH * Self.HD_)
+        ctx.synchronize()
+        for i in range(NQH * Self.HD_):
+            qm_h[i] = q_h[i] / sqrt(Float32(Self.HD_))
         self.q_d = ctx.enqueue_create_buffer[f32](NQH * Self.HD_)
+        self.qm_d = ctx.enqueue_create_buffer[f32](NQH * Self.HD_)
+        ctx.enqueue_copy(dst_buf=self.qm_d, src_buf=qm_h)
         self.o_d = ctx.enqueue_create_buffer[f32](NQH * Self.HD_)
         self.k_d = ctx.enqueue_create_buffer[f32](pool)
         self.v_d = ctx.enqueue_create_buffer[f32](pool)
@@ -215,9 +223,12 @@ struct Case[HD_: Int, WINDOW: Int]:
         self.T = T
         self.qs = qs
 
-    def go[WIN: Int](mut self, ctx: DeviceContext, t_len: Int, ns: Int) raises:
+    def go[WIN: Int](mut self, ctx: DeviceContext, t_len: Int, ns: Int, scaled: Bool = False) raises:
         self.o_d.enqueue_fill(3.0e38)
-        launch[Self.HD_, WIN](ctx, self.q_d, self.k_d, self.v_d, self.o_d, self.p_d, self.tab_d, 0, t_len, ns, SLOT)
+        if scaled:
+            launch[Self.HD_, WIN](ctx, self.qm_d, self.k_d, self.v_d, self.o_d, self.p_d, self.tab_d, 0, t_len, ns, SLOT)
+        else:
+            launch[Self.HD_, WIN](ctx, self.q_d, self.k_d, self.v_d, self.o_d, self.p_d, self.tab_d, 0, t_len, ns, SLOT)
 
     def check(mut self, ctx: DeviceContext, what: String, want_miss: Bool) raises -> Int:
         ctx.enqueue_copy(dst_buf=self.o_h, src_buf=self.o_d)
@@ -239,6 +250,8 @@ def run_case[HD_: Int, WINDOW: Int](ctx: DeviceContext, T: Int, qs: Int) raises 
     if T >= 2:
         c.go[WINDOW](ctx, T - 1, 1)
         fails += c.check(ctx, "mutant t_len-1", True)
+        c.go[WINDOW](ctx, T, 1, True)
+        fails += c.check(ctx, "mutant scale 1/sqrt(HD)", True)
     comptime if WINDOW > 0 and HD_ == 256:
         if T >= WINDOW:
             c.go[WINDOW - 1](ctx, T, 1)

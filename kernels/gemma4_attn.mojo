@@ -4,6 +4,9 @@ KV pool contract: dkv_tab_off pages a pool with stride KVPAGE * HD_, so one pool
 Gemma4 needs two pools: S (HD 256, window 512) and F (HD 512, full), each with its own NAT; att_i is the
 slot inside the pool of that kind. A shared layer passes the slot of its source layer in that pool.
 t_len counts the new token: the kernel attends to positions max(0, t_len - WINDOW) .. t_len - 1.
+Preconditions: t_len >= 1 (t_len 0 divides by a zero sum) and finite scores well above NEG (-3.4e38):
+a non-finite q . k gives a non-finite output, and a live score equal to NEG is not told from a masked lane.
+The launched block must be BT threads (whole waves); merge threads past HD_ // 8 return.
 Launch: grid (NQH_ // GB, nsplit), block BT (g4_bt); nsplit > 1 writes partials to Pg (NQH_ * nsplit *
 (HD_ + G4_PHDR) floats) and needs amar_attn_merge_gemma4, grid NQH_, block HD_ // 8.
 g4_gb, g4_nld, g4_bt and g4_nsplit hold the measured picks (docs/lanes/2026-11-16-gemma4-attn-report.md).
@@ -66,6 +69,7 @@ def amar_attn_decode_gemma4[
     comptime PSTR = HD_ + G4_PHDR
     comptime assert W * WARP_SIZE == HD_ and DUP * NLD == WARP_SIZE, "HD_ and NLD must fill a wave"
     comptime assert NQH_ % GB == 0 and GB <= NW, "GB heads per block: one output wave each"
+    comptime assert BT % WARP_SIZE == 0, "BT must be whole waves"
     comptime assert KVT != DType.int8, "int8 KV needs its per-token scale"
     var hb = Int(block_idx.x) * GB
     var sp = Int(block_idx.y)

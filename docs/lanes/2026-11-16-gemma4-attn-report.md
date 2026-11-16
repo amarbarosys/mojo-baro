@@ -7,7 +7,7 @@ Skills loaded before the first edit: `gpu-kernels`, `mojo-gpu-fundamentals`, `mo
 
 ## Result
 
-`amar_attn_decode_gemma4` passes its gate (400 of 400 arms, worst error 5.8e-6 against the 1e-4 bar, 62 of 62
+`amar_attn_decode_gemma4` passes its gate (400 of 400 arms, worst error 5.8e-6 against the 1e-4 bar, 110 of 110
 mutants caught) and is faster than the existing per-head kernels on every gemma4 shape. Cold numbers, final job,
 microseconds per layer call including the host enqueue:
 
@@ -96,19 +96,23 @@ HD / 32, so one body serves HD 256 and 512. `amar_dattn_split` cannot serve HD 5
 
 ## Test output
 
-`bench/gemma4-attn.sh test`, binary sha `45ee06c7dfbd2a03`, receipt `exchange/receipts/gemma4-attn/test-final.log`:
+`bench/gemma4-attn.sh test` after the Codex fixes, receipt `exchange/receipts/gemma4-attn/test-final.log` (the bench
+tables below come from the build before those fixes, sha `45ee06c7dfbd2a03`; the fixes add a comptime assert and
+docstring lines to the kernel, no executable statement; the bench was not rerun, the ISA receipt was):
 
 ```
-pass lines 400, mutants caught 62
+pass lines 400, mutants caught 110
 worst pass: hd 512 win 512 T 16384 qs 4 ns 1 rel 5.805605202698661e-06 PASS
-weakest mutant: hd 256 win 0 T 4096 qs 1 mutant t_len-1 rel 1.2544775370050314 CAUGHT
+weakest t_len / window mutant: hd 256 win 0 T 4096 qs 1 mutant t_len-1 rel 1.2544775370050314 CAUGHT
+scale mutants: 48 weakest: hd 256 win 512 T 2 qs 4 mutant scale 1/sqrt(HD) rel 0.7107938154080797 CAUGHT
 PASS test_gemma4_attn
 ```
 
 400 = 2 HD x 2 windows x 7 T x 2 q scales x 7 split counts (1, 2, 3, 7, 16, 64 and the shipped `g4_nsplit`) plus 8
 arms with the S and F pools live together. Bar, set before the first run: max over heads of
 max|o - ref| / max|ref| <= 1e-4 against an f64 oracle in the same binary. Mutants are real kernels: `WINDOW - 1`
-and `WINDOW + 1` builds, and a launch with `t_len - 1`. The reverse arms (reversed page table, slot 1 of 2, NaN
+and `WINDOW + 1` builds, a launch with `t_len - 1`, and (Codex finding 1) a launch whose q is multiplied by
+1 / sqrt(HD), which is what a kernel with the usual attention scale would compute. The reverse arms (reversed page table, slot 1 of 2, NaN
 outside the attended rows) make a kernel that ignores the table, the slot or a window edge read NaN.
 The `run-tests.sh` line ran green through the runner's own `t()` helper; the full `run-tests.sh` did not run.
 
@@ -148,7 +152,21 @@ Knob sweeps (`sweep-F.log`, `sweep-S.log`), F shape at T 16384 / 4096, best spli
 12.0 to 13.7 across three jobs, NLD 4 BT 1024 12.0, NLD 4 BT 512 13.0, NLD 8 BT 512 21.2. The top S picks tie
 inside the job-to-job spread of about 1.5 us; I kept NLD 8 because fewer serial round trips is the mechanism.
 
-ISA receipt of the shipped instances (`isa-final.txt`): S 114 VGPR, LDS 32 KB; F 223 VGPR, LDS 32 KB; 0 spills.
+### Emitted code of the shipped instances (Codex finding 4)
+
+Read from the device per dispatch (`rocprofv3 --kernel-trace`, columns VGPR_Count, Scratch_Size, LDS_Block_Size)
+and from the code object (`tools/isa-receipt.py`, `isa-final.txt`). The trace names the instance each shape
+launched, so the mapping is not inferred:
+
+| shipped instance | kernel hash | VGPR (ISA / device) | spills | scratch | LDS | block | grid | device time |
+|---|---|---|---|---|---|---|---|---|
+| S: HD 256, window 512, GB 1, NLD 8, BT 1024 | `ad74c58e` | 114 / 120 | 0 | 0 B | 33280 B | 1024 | 8 blocks | 13.6 us avg, 8.1 min (T 512) |
+| F: HD 512, full, GB 2, NLD 4, BT 256 | `7d19187d` | 223 / 224 | 0 | 0 B | 33280 B | 256 | 4 x 8 blocks | 22.8 us avg, 18.4 min (T 4096, 8 splits) |
+| merge, HD 512 | `c9227b8a` | 22 / 24 | 0 | 0 B | 0 B | 64 | 8 blocks | 3.6 us avg, 3.4 min |
+
+Device averages mix the cold and the hot arm of one bench run. Occupancy that follows: F at 224 VGPR holds 6
+waves per SIMD (1536 / 224), and 33 KB of LDS allows at most 3 blocks per 128 KB workgroup processor; the best
+split of 8 launches 32 blocks, so neither limit binds at the measured optimum. I make no occupancy claim past that.
 
 ## Review items
 
@@ -160,6 +178,15 @@ ISA receipt of the shipped instances (`isa-final.txt`): S 114 VGPR, LDS 32 KB; F
 | merge block size | merge threads past HD_ / 8 return; block HD_ // 8 is in the docstring |
 | large scores through bexp exp | q scale 4: random scores to std 30, planted scores to 341, worst error 5.8e-6 |
 | empty splits | split 64 at T 1 and T 2 in the gate |
+
+Codex audit (`2026-11-16-gemma4-attn-codex-audit.md`, 0 MUST, 1 SHOULD, 3 NOTE):
+
+| finding | state |
+|---|---|
+| 1 SHOULD: no negative control for the scale | scale mutant in the gate, 48 of 48 caught, weakest 0.71 |
+| 2 NOTE: implicit preconditions | kernel docstring: `t_len >= 1`, finite scores well above NEG; not enforced in the kernel |
+| 3 NOTE: BT not asserted | `comptime assert BT % WARP_SIZE == 0`; the launch must use BT threads (docstring) |
+| 4 NOTE: no emitted-code receipt | table above |
 
 ## Open items
 
