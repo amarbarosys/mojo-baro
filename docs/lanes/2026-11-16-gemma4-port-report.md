@@ -84,6 +84,7 @@ Receipts: `exchange/receipts/gemma4-port/m3-SUMMARY.txt`, `m3-results.txt`, `m3-
 reference tokens were cached in the first job (`.work/gemma4/refcache`) and reused by the reverse job.
 Decode in the forward arm: 119.1 to 120.2 tok/s over 64 tokens on every prompt.
 
-What M3 does not cover: the held-out prompts are 8 to 50 ids long. Decode past the 512-token window and the split
-full-attention path (`g4_nsplit` > 1 from T 192) are therefore not exercised by this gate. M2 exercised 746
-positions, but only through prefill steps.
+What M3 does not cover: the held-out prompts are 8 to 50 ids long, so no forced id sits past the 512-token window
+or in the split full-attention range (`g4_nsplit` > 1 from T 192). The step code there is covered by M2: the
+engine has no separate prefill, each of the 746 M2 positions ran the same one-token decode step (window edge and
+split attention included) and matched llama.cpp at cos >= 0.99993. Forced agreement at a long context is open.
