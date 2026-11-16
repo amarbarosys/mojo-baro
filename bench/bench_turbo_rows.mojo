@@ -19,7 +19,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from matmul_skinny import amar_matmul_skinny_q4rowb, bf16x16_to_f32, ROW_WAVES, ROW_THREADS
 from matmul import dtype
-from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
+from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8, amar_turbo_rows_dot2
 from elementwise import amar_quantize_q8_rows
 from max.gpu import WARP_SIZE
 from fewrow import amar_fewrow_wmma, amar_fewrow_iu8, amar_q8_cols, FW_THREADS
@@ -175,6 +175,9 @@ def launch[
                 A, Aq, As, Int32(MR), Int32(K), grid_dim=(MR, K // 32), block_dim=WARP_SIZE)
         ctx.enqueue_function[amar_turbo_rows_q8[N, K, MR, UNROLL, ABL == 31, type_of(Sh.a_layout), type_of(aq_l), type_of(as_l), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
             A, Aq, As, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    elif ABL == 50:
+        ctx.enqueue_function[amar_turbo_rows_dot2[N, K, MR, UNROLL, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
+            A, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif ABL == 40:
         # int8 WMMA: amar_q8_cols (timed with it) then amar_fewrow_iu8. Scratch after P: Aq[16, K] int8, Ast[K/32, 16] f32.
         comptime aq_l = row_major[16, K]()
@@ -330,6 +333,7 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
         host_check[N, K, 4, 29, 8](ctx, w_h, a_h, a_d, wt_d, p_d)
         host_check[N, K, 4, 32, 8](ctx, w_h, a_h, a_d, wt_d, p_d)
         host_check[N, K, 4, 40, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 2, 50, 3](ctx, w_h, a_h, a_d, w_d, p_d)
         var expected = ctx.enqueue_create_host_buffer[f32](MMAX * N)
         var actual = ctx.enqueue_create_host_buffer[f32](MMAX * N)
         launch[N, K, 4, 8, 20](ctx, a_d, w_d, 0, p_d)
@@ -354,6 +358,9 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
             _ = arm[N, K, 4, 8, 21](ctx, tensor + " CENTER", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 22](ctx, tensor + " TRANSPOSE", a_d, wt_d, p_d, base)
             _ = arm[N, K, 4, 8, 40](ctx, tensor + " IU8", a_d, w_d, p_d, base)
+            comptime for mr in range(1, 5):
+                _ = arm[N, K, 2, mr, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+                _ = arm[N, K, 2, mr, 50](ctx, tensor + " DOT2", a_d, w_d, p_d, base)
             _ = arm[N, K, 2, 8, 40](ctx, tensor + " IU8", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 23](ctx, tensor + " WAVES4", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 24](ctx, tensor + " WAVES2", a_d, w_d, p_d, base)
