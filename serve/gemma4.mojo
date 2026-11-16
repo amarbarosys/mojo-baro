@@ -7,6 +7,7 @@ docs/provenance/gemma4.md. Attention: kernels/gemma4_attn.mojo with two KV pools
 Env (same CLI contract as serve/spark.mojo for bench/dense-run.sh):
   BARO_PACK=dir  BARO_PROMPT=ids file  BARO_GEN=n  BARO_FORCE=ids file (teacher-forced: feed these, count argmax hits)
   BARO_DUMP_DIR=dir  write l_out-<il> (every prompt position, [n_prompt, H] f32) in the tdiff layout
+  BARO_SERVE=1  serve/PROTOCOL.md line loop on stdin (greedy; sampling fields parsed, not used)
   BARO_KV_ROUTE=own  reverse arm: a shared-KV layer attends slot 0 of its pool instead of its source's slot
 Prints: generated: ..., predicted: ..., forced agreement: A / N, tok/s_gen: X (N steps, S s)
 
@@ -17,7 +18,9 @@ from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv, sqrt
 from std.os import getenv, setenv
 from std.time import perf_counter_ns
-from max.gpu.host import DeviceContext, DeviceBuffer
+from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
+from serve_proto import read_line, is_cancel_line, idle_cancel_note, parse_request, default_sample_params
+from wire import err_line, window_exceeded, window_error
 from layout import TileTensor, row_major
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from dattn import dkv_tab_off, KVPAGE
@@ -268,13 +271,88 @@ def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int) raises:
         Int32(pos + 1), Int32(forced), grid_dim=1, block_dim=32)
 
 
+def serve(ctx: DeviceContext, e: Eng, mut toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32]) raises:
+    """serve/PROTOCOL.md line loop, greedy (sampling fields are parsed and ignored), one request at a time.
+    A request overwrites the KV from position 0 and attention reads only [t_lo, t_len), so nothing is cleared."""
+    var tok1 = ctx.enqueue_create_host_buffer[DType.int32](1)
+    print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"gemma4\"}")
+    while True:
+        var line = read_line(0)
+        if not line:
+            break
+        var l = line.value()
+        var c = is_cancel_line(l)
+        if c[0]:
+            print(idle_cancel_note(c[1]))
+            continue
+        var id = 0
+        var prompt = List[Int]()
+        var n = 0
+        var spec = False
+        var has_spec = False
+        var stop = List[List[Int]]()
+        var ckpt = List[Int]()
+        var sample = default_sample_params()
+        var s1 = String()
+        var s2 = String()
+        var sp = False
+        var m1 = String()
+        var m2 = String()
+        var mp = 0
+        var now = Int64(0)
+        var perr = parse_request(l, id, prompt, n, spec, has_spec, stop, ckpt, sample, s1, s2, sp, m1, m2, mp, now)
+        if perr == "" and (len(prompt) == 0 or n < 1):
+            perr = "empty prompt or n < 1"
+        if perr == "" and window_exceeded(len(prompt), n, TMAX):
+            perr = window_error(len(prompt), n, TMAX)
+        if perr != "":
+            print(err_line(id, perr))
+            continue
+        for i in range(len(prompt)):
+            toks_h[i] = Int32(prompt[i])
+        ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
+        var t0 = perf_counter_ns()
+        for pos in range(len(prompt)):
+            step(ctx, e, pos)
+        ctx.synchronize()
+        var t1 = perf_counter_ns()
+        var gen = List[Int]()
+        var finish = String("length")
+        for i in range(n):
+            var pos = len(prompt) - 1 + i
+            head(ctx, e, pos, -1)
+            ctx.enqueue_copy(dst_buf=tok1, src_buf=toks_d.create_sub_buffer[DType.int32](pos + 1, 1))
+            if i + 1 < n:
+                step(ctx, e, pos + 1)  # queued before the sync: the host prints while the GPU runs the next step
+            ctx.synchronize()
+            gen.append(Int(tok1[0]))
+            print("{\"id\":" + String(id) + ",\"tok\":" + String(tok1[0]) + "}")
+            var hit = False
+            for s in stop:
+                if len(s) > 0 and len(s) <= len(gen):
+                    var eq = True
+                    for k in range(len(s)):
+                        if gen[len(gen) - len(s) + k] != s[k]:
+                            eq = False
+                    hit = hit or eq
+            if hit:
+                finish = "stop"
+                break
+        ctx.synchronize()
+        var dec = Float64(perf_counter_ns() - t1) / 1e9
+        var ng = len(gen)
+        print("{\"id\":" + String(id) + ",\"done\":true,\"n\":" + String(ng) + ",\"prefill_s\":" + String(Float64(t1 - t0) / 1e9)
+            + ",\"decode_s\":" + String(dec) + ",\"tok_s\":" + String(Float64(ng - 1) / dec if ng > 1 else 0.0) + ",\"finish\":\"" + finish + "\"}")
+    _ = tok1.unsafe_ptr()
+
+
 def main() raises:
     if getenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "") == "":
         _ = setenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "60")
     print("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT:", getenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", ""))
     var ctx = DeviceContext()
     var packdir = getenv("BARO_PACK", ".work/gemma4/pack")
-    var prompt = read_ids(getenv("BARO_PROMPT", ""))
+    var prompt = read_ids(getenv("BARO_PROMPT", "")) if getenv("BARO_PROMPT", "") != "" else List[Int]()
     var n_gen = Int(getenv("BARO_GEN", "64"))
     var force = List[Int]()
     if getenv("BARO_FORCE", "") != "":
@@ -282,7 +360,8 @@ def main() raises:
     var dump_dir = getenv("BARO_DUMP_DIR", "")
     var own_route = getenv("BARO_KV_ROUTE", "") == "own"
     var n_prompt = len(prompt)
-    if n_prompt == 0 or n_prompt + n_gen > TMAX:
+    var serving = getenv("BARO_SERVE", "0") == "1"
+    if not serving and (n_prompt == 0 or n_prompt + n_gen > TMAX):
         raise Error("prompt of " + String(n_prompt) + " ids + BARO_GEN " + String(n_gen) + " must fit TMAX " + String(TMAX))
 
     var off = Dict[String, Int]()
@@ -328,6 +407,11 @@ def main() raises:
         Int(dump_d.unsafe_ptr()) if dump_dir != "" else 0, n_prompt, own_route)
     print("gemma4 engine: H", H, "layers", NL, "TMAX", TMAX, "prompt", n_prompt, "gen", n_gen, "force", len(force), "kv_route", "own" if own_route else "source")
 
+    if serving:
+        serve(ctx, e, toks_h, toks_d)
+        _ = (wbuf.unsafe_ptr(), act.unsafe_ptr(), ks.unsafe_ptr(), vs.unsafe_ptr(), kf.unsafe_ptr(), vf.unsafe_ptr(), dump_d.unsafe_ptr())
+        _ = (tab_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(), tab_h.unsafe_ptr())
+        return
     var t_pf = perf_counter_ns()
     for pos in range(n_prompt):
         step(ctx, e, pos)

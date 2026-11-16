@@ -5,6 +5,9 @@
 # PROMPTS=glob limits the set (quick runs, P18: a verdict needs the full 20 and at least 15 exercised).
 # LLAMA_CACHE=dir caches the llama.cpp reference tokens per (gguf sha, ids sha) (P17); ours is never cached.
 # DEFS="-D K=V ..." extra mojo build defines for the engine (an arm knob: print it in the arm file).
+# ENGINE_SRC=serve/gemma4.mojo builds another engine with the same CLI contract (gemma4: PROFILEDIR = the pack dir).
+# TOKENIZER=cmd replaces .work/baro-tokenize (same "encode FILE GGUF" interface, one id per line).
+# LLAMA_SERVER=path replaces ~/llama.cpp/build/bin/llama-server.
 # Run inside gpu-wait; engine and llama-server never overlap. LLAMA_NGL: reference layers on the GPU, default 0 (CPU); a GPU reference differs from CPU on 6 of 8 prompts, so LLAMA_NGL=99 is exploratory only.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -18,21 +21,21 @@ die() { echo "FAIL $1: $2" | tee -a "$OUT/SUMMARY.txt"; exit 1; }
 echo "== build =="
 # profile dir first: tools/profile.mojo (the TOML profile tool) would shadow the generated profile module; tools/ for
 # gguf_reader (2026-10-12, the old line no longer built)
-./.venv/bin/mojo build serve/spark.mojo ${DEFS:-} -I "$PROFILE" -I . -I kernels -I serve -I tools -o "$BIN" > "$OUT/build.log" 2>&1 \
+./.venv/bin/mojo build ${ENGINE_SRC:-serve/spark.mojo} ${DEFS:-} -I "$PROFILE" -I . -I kernels -I serve -I tools -o "$BIN" > "$OUT/build.log" 2>&1 \
   || die build "$(grep -m1 error: "$OUT/build.log" | cut -c1-200)"
 ok build "$BIN"
 
 echo "== tokenize 20 prompts with our own tokenizer =="
 for tf in bench/mtp-prompts/${PROMPTS:-p*}.txt; do
   p=$(basename "$tf" .txt)
-  ./.work/baro-tokenize encode "$tf" "$GGUF" > "$OUT/$p.ids" 2>"$OUT/$p.tok.log" \
+  ${TOKENIZER:-./.work/baro-tokenize} encode "$tf" "$GGUF" > "$OUT/$p.ids" 2>"$OUT/$p.tok.log" \
     || die tok "$p: $(cat "$OUT/$p.tok.log")"
 done
 ok tok "20/20 tokenized"
 
 echo "== llama.cpp: start server (CPU reference, f32 KV: GPU f16+FA was 0.7 relL2 off f64, open3 item 2) =="
 ngl=${LLAMA_NGL:-0}; echo "reference ngl $ngl"
-~/llama.cpp/build/bin/llama-server -m "$GGUF" -c 16384 -ngl "$ngl" -fa off -ctk f32 -ctv f32 \
+${LLAMA_SERVER:-~/llama.cpp/build/bin/llama-server} -m "$GGUF" -c 16384 -ngl "$ngl" -fa off -ctk f32 -ctv f32 \
   -b 2048 -ub 512 -t 16 --host 127.0.0.1 --port "$PORT" > "$OUT/llama-server.log" 2>&1 &
 LPID=$!
 cleanup_llama() { kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null; }
