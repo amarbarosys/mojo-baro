@@ -4,7 +4,7 @@
 # a flag naming a missing setting, a stale audit file and a stale skill reference. A gate that cannot fail is not a gate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MOJO=${MOJO:-./.venv/bin/mojo}
+MOJO=${MOJO:-./.venv/bin/mojo}; [ -x "$MOJO" ] || MOJO=mojo
 mkdir -p .work
 rm -f .work/operate-audit
 timeout 300 "$MOJO" build tools/operate-audit.mojo -I . -o .work/operate-audit > .work/operate-audit-build.log 2>&1 || { echo "FAIL build: see .work/operate-audit-build.log"; exit 1; }
