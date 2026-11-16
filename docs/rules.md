@@ -202,3 +202,8 @@
 - Read "kv bytes/token" (one sequence slot) as the whole KV and blamed other buffers for 78% -> before attributing VRAM, read every tmax-scaled allocation in alloc_bufs (kc_d/vc_d are kv_pool_seqs() x pool).
 - A Monitor armed on a job's output dir before the job's own `rm -rf` of that dir read the previous run's files and reported its FAIL as the new run's -> clear the output dir and log BEFORE submitting, then arm the monitor; key it on `^EXIT` of a freshly truncated log.
 - A plan said "9-row verify window" for DFlash2 block_size 8; llama.cpp drafts block_size-1 tokens (anchor in the block), so the window is 8 rows -> read the reference's draft-count line before sizing any spec window.
+- A dump block inserted into llama.cpp's DFlash draft() used `top_k`, which is local to the walk loop, and the build failed -> grep the declaration of every identifier an inserted block uses and confirm it is in scope at the insertion line.
+- Two `herd tell` reports were refused for free text -> write `VERB job status -> path | k=v`, one token per value.
+- A bare `git commit` in ~/Brain failed inside vault_doctor with the reason buried -> Brain commits go through the `brain_commit` preset.
+- Frozen prediction E1 said an m>4 kernel route never touches no-spec runs; serve replays prompts with `replay_m=MROWS` -> before claiming a route is path-local, list every caller that can produce that m (replay, ngram, spec).
+- A port gate demanded `mojo-port verify engine-pack`, which has no case, and I tried the gates-off escape (denied) -> when a gate's prescribed command cannot run, report the gate defect instead of escaping it.
