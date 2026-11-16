@@ -21,3 +21,11 @@ b is 7.9% faster but differs from the reference on 4 more prompts than the defau
 8-row WMMA verify route is not bit-exact (dflash2 D1 E2). It stays opt-in (`-D BARO_FEWROW=1`, `BARO_SPEC_K=7`).
 Side finding: the default plain megakernel hit NOT-RESIDENT on request 1 of a resident run three times today
 (fail word 1, invalid tokens); the gate's reference arm runs on the launch path for that reason.
+
+## First-request NOT-RESIDENT on the plain megakernel (2026-11-16)
+Seen 3 times today, always request 1 of a resident run inside a multi-arm script (gap-ab plain1 twice, right after the
+plain0 engine exited; kdefault ref once, first arm of the job). Repro attempt `bench/mega-first-req.sh` (8 fresh
+starts, 4 default + 4 HSA_NO_SCRATCH_RECLAIM=1, back to back): 0/8 (`.work/mfr/summary.txt`). Cause UNRESOLVED.
+Lead not yet tested: ROCr on-demand scratch on the first dispatch (the window kernel spills to scratch; docs:
+rocr-runtime env_variables HSA_NO_SCRATCH_RECLAIM / HSA_SCRATCH_SINGLE_LIMIT). The invalid tokens still return
+with status 200; the fail word is the only signal.
