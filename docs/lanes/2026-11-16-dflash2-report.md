@@ -336,3 +336,25 @@ the unprofiled draft). Run: live dflash2, 2 mtp-prompts (p01, p02), GEN 256, TMA
 | P1 | the FFN GEMMs dominate | ffn >= 50% of embed + attn + ffn + head + select |
 | P2 | the select stage is small since the GPU top-16 | select < 1.0 ms per draft |
 | P3 | the q8 draft GEMMs run far under the 650 GB/s the estimate assumed | attn + ffn bytes (5 x 330 MB) / (attn + ffn ms) < 400 GB/s |
+
+Result (`.work/dflash2/prof/live.log`, tree c32abc5; ms per draft, p01 / p02): embed 0.04 / 0.03, attn 2.49 / 2.46, ffn
+5.56 / 5.55, head 1.74 / 1.73, select 0.49 / 0.47; inject 0.91 / 1.00 (after the window, outside the draft).
+
+| id | result | verdict |
+|---|---|---|
+| P1 | ffn 5.56 of 10.29 ms = 54% | PASS |
+| P2 | select 0.48 ms | PASS |
+| P3 | 1.77 GB (q8 incl. scales) / 8.03 ms = 220 GB/s; ffn alone 262, attn 128; the q4 head on the WMMA route 411 | PASS |
+
+The q8 GEMMs at m = 8 (`amar_matmul_skinny_q8row[4, SM]`, QV 8) are the limiter. The lever (one, per the ACK): the
+int8-dot kernel the trunk already has for m >= 5 (`quant_rows` + `gemm_q8dot`, memory M3-dot: wins at m >= 5) on every
+q8 draft GEMM, `BARO_DF_DOT=1` default, 0 = the bf16 route. It quantizes activations per 32 values, as llama's q8_1 does,
+so the D2c parity gate runs again.
+
+#### Lever predictions (frozen before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| L1 | the dot route cuts the q8 draft GEMMs | attn + ffn <= 0.70 x 8.03 ms = 5.62 ms per draft (profile arm, same 2 prompts) |
+| L2 | parity holds | D2c B1 >= 0.90 and B2 >= 14.0 on the dot route |
+| L3 | the D3 bars | G1, R1 as frozen; G3 judged again (ratio > 1.00) |

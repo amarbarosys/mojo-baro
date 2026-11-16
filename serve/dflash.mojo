@@ -16,7 +16,8 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 
 from model import VOCAB
-from window import gemm_w, tens_f32, tens_bf16
+from window import gemm_w, tens_f32, tens_bf16, tens_q8q, tens_q8s
+from registry import quant_rows, gemm_q8dot
 from matmul_skinny import amar_skinny_reduce, amar_skinny_reduce_swiglu_bf16, SM
 from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, EW_THREADS
 from spark_kernels import amar_rope_plain
@@ -211,6 +212,9 @@ struct DFlash(Movable):
     var toks_h: HostBuffer[DType.int32]
     var cells_h: HostBuffer[DType.int32]
     var kpos_h: HostBuffer[DType.int32]
+    var dot: Bool  # BARO_DF_DOT (default 1): q8 draft GEMMs on the int8-dot kernel, activations quantized per 32
+    var aq: DeviceBuffer[DType.int8]  # [SM, DFEAT] quantized A
+    var asc: DeviceBuffer[DType.float16]  # [SM, DFEAT / 32]
     var prof: Bool  # BARO_DF_PROF=1: sync timers per draft stage (serialises the draft)
     var pt: List[Int]  # ns: embed, attn, ffn, head, select, inject; [6] = drafts
     var t0: Int
@@ -269,6 +273,9 @@ struct DFlash(Movable):
         self.cells_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
         self.kpos_h = ctx.enqueue_create_host_buffer[DType.int32](RING)
         self.prof = getenv("BARO_DF_PROF", "0") == "1"
+        self.dot = getenv("BARO_DF_DOT", "1") == "1"
+        self.aq = ctx.enqueue_create_buffer[DType.int8](SM * DFEAT)
+        self.asc = ctx.enqueue_create_buffer[DType.float16](SM * DFEAT // 32)
         self.pt = List[Int](length=7, fill=0)
         self.t0 = 0
         ctx.synchronize()
@@ -285,14 +292,33 @@ struct DFlash(Movable):
         c: DeviceBuffer[f32], m: Int,
     ) raises:
         """c[m, N] (f32, row stride N) = a[m, K] (bf16) @ W[N, K]^T."""
-        comptime a_l = row_major[SM, K]()
         comptime p_l = row_major[1, SM, N]()
         comptime c_l = row_major[SM, N]()
-        gemm_w[N, K](ctx, tt(ctx, a, 0, a_l), w, o, kind, tt(ctx, self.p, 0, p_l), m)
+        self.gemm[N, K](ctx, a, w, o, kind, self.p, m)
         ctx.enqueue_function[amar_skinny_reduce[type_of(p_l), type_of(c_l), 1]](
             tt(ctx, self.p, 0, p_l), tt(ctx, c, 0, c_l), Int32(m), Int32(N),
             grid_dim=ceildiv(m * N, 256), block_dim=256,
         )
+
+    def gemm[N: Int, K: Int](
+        self, ctx: DeviceContext, a: DeviceBuffer[bf16], w: DeviceBuffer[DType.uint8], o: Int, kind: Int,
+        p: DeviceBuffer[f32], m: Int,
+    ) raises:
+        """Partials p[0, m, N] of a[m, K] @ W[N, K]^T: q8 weights on the int8-dot kernel when dot is on, else gemm_w."""
+        comptime a_l = row_major[SM, K]()
+        comptime p_l = row_major[1, SM, N]()
+        if kind == 0 and self.dot:
+            comptime aq_l = row_major[SM, K]()
+            comptime as_l = row_major[SM, K // 32]()
+            var Aq = tt(ctx, self.aq, 0, aq_l)
+            var As = tt(ctx, self.asc, 0, as_l)
+            quant_rows(ctx, tt(ctx, a, 0, a_l), Aq, As, m, K)
+            gemm_q8dot(
+                ctx, Aq, As, tens_q8q(ctx, w, o, N * K, row_major[N, K]()), tens_q8s(ctx, w, o, N * K, row_major[N, K // 32]()),
+                tt(ctx, p, 0, p_l), m, N, K,
+            )
+        else:
+            gemm_w[N, K](ctx, tt(ctx, a, 0, a_l), w, o, kind, tt(ctx, p, 0, p_l), m)
 
     def put_kpos(mut self, pos: Int):
         self.kpos[pos % RING] = Int32(pos)
@@ -426,9 +452,8 @@ struct DFlash(Movable):
             self.norm2(ctx, self.h, self.wl(l, L_FNORM), NB)
             self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_FCP), 0, self.dyn, NB)
             self.conv[bf16, False](ctx, self.x0, self.wl(l, L_FCB), self.xb, 0)
-            comptime a_l = row_major[SM, DH]()
-            gemm_w[DFFN, DH](ctx, tt(ctx, self.xb, 0, a_l), self.dw, self.wl(l, L_G), 0, tt(ctx, self.p, 0, pffn_l), NB)
-            gemm_w[DFFN, DH](ctx, tt(ctx, self.xb, 0, a_l), self.dw, self.wl(l, L_U), 0, tt(ctx, self.p2, 0, pffn_l), NB)
+            self.gemm[DFFN, DH](ctx, self.xb, self.dw, self.wl(l, L_G), 0, self.p, NB)
+            self.gemm[DFFN, DH](ctx, self.xb, self.dw, self.wl(l, L_U), 0, self.p2, NB)
             ctx.enqueue_function[swiglu_b](
                 tt(ctx, self.p, 0, pffn_l), tt(ctx, self.p2, 0, pffn_l), tt(ctx, self.fb, 0, ffn_l), Int32(NB),
                 Int32(DFFN), grid_dim=ceildiv(NB * DFFN, 256), block_dim=256,
