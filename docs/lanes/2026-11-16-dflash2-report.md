@@ -139,6 +139,20 @@ GGUF header/tokenizer KV), pack_sha256 `4b39f396...`, 3.40 s, 384 MB RSS.
 | D2c draft forward | new `serve/dflash.mojo`: injection + 5 layers + conv + selector + walk, all on existing q8 GEMV / rmsnorm / rope / attention kernels | L | per-position top-1 and top-16 overlap vs llama.cpp on dumped inputs; reverse arm: taps shifted one layer must drop acceptance |
 | D2d reference dumps | own worktree `~/Projects/imports/llama.cpp-lanes/dflash2-dump` (branch dflash2-dump, 2cfcd22b4 + ff30654a3, local only): `LLAMA_DFLASH_DUMP=path` writes `'F' seq n_chunk 25600 \| pos[n] \| f32 feat[n x 25600]` per injection chunk (host feature path forced) and `'L' seq pos0 id_last n_block 272 \| f32 lattice[n_block x 272] \| n \| ids` per draft cycle (272 = 16 cands + 16x16 scores). Harness `bench/dflash2-d2d.sh`: target ngl 52 (boss: 99 and 60 OOM), draft on GPU, 7 drafts, greedy, ctx 16384, 64 tokens, prompts p01 p02 | S | dump files non-empty, records parse |
 
+### D2d result (landed): reference dumps
+
+`.work/dflash2/d2d/` (gpu-wait priority 90, llama dflash2-dump ff30654a3, target ngl 52, draft ngl 99, k 7, greedy, ctx 16384):
+
+| prompt | dump B | F chunks / rows / distinct pos | L cycles | llama drafted / accepted | decoded tokens | tokens per cycle |
+|---|---|---|---|---|---|---|
+| p01-water | 12,513,764 | 15 / 121 / 83 | 14 | 95 / 53 (55.8%) | 67 | 4.8 |
+| p02-python-fib | 10,960,152 | 13 / 106 / 85 | 12 | 81 / 56 (69.1%) | 68 | 5.7 |
+
+Every record parses to EOF (cols 272, block 8, feature width 25600). Rows exceed distinct positions: the server re-injects
+verify rows at positions it later overwrites, so the replay keeps the latest feature per position. llama.cpp's tokens per
+cycle (4.8, 5.7) sit above the D1 break-even (3.2-3.8): two prompts, a receipt, not a claim. llama.cpp ran 17.8 / 20.6 tok/s
+here at ngl 52 (partial offload, not a speed comparison).
+
 ### D2c build plan (kernel survey 2026-11-16)
 
 The target kernels bake the target shape in as comptime globals (HD 256, NQH 24, NKVH 4), so attention cannot be reused
