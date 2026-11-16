@@ -244,3 +244,29 @@ stands in for a GPU top-k and is D3 work.
 
 **Boss ACK (2026-11-16):** D2c accepted on B1/B2; R1 FAIL stays recorded, no new bar for D2c; D3's reverse control gets
 its bar frozen before the run; next = D3.
+
+## D3: integrate
+
+Wiring (616a223): `BARO_SPEC=dflash2` loads the drafter beside the target pack and shares the target's token_embd and LM
+head. Each cycle drafts 7 ids at the last committed position, writes them to `toks_d` and verifies them through
+`step_window`'s ngram path (greedy accept, ring rollback). After every window the kept rows of `tap_d` go into the draft
+ring through `amar_df_gather`, so prompt replay windows feed it too. The taps exist only in the launch-path layer loop,
+so dflash2 turns prompt prefill, the megakernel and prefix reuse off. Under `BARO_FORCE` the window carries the reference
+tokens and the draft is scored against them: one forced run measures the 8-row verify numerics and the draft's
+acceptance. `BARO_DF_SHIFT=k` injects every feature at position + k.
+
+### D3 gate (frozen before the gate run)
+
+Harness `bench/dflash2-d3.sh ENGINE_FW1 ENGINE_FW0 PACK OUTDIR`, one gpu-wait job, 20 mtp-prompts, GEN 256, TMAX 16384,
+every arm resident with `BARO_MEGA=0`. Reference = FW1 `BARO_SPEC=0 BARO_PREFILL=0` greedy ids (m=1 decode, prompts
+replayed as in the dflash2 arms).
+
+| id | measure | bar |
+|---|---|---|
+| G1 | forced agreement, pooled over all positions, f1 (FW1 = WMMA 8-row route) vs the same-arm control f0 (FW0 = shipped q4rowb route), both vs the reference | f1 >= f0 - 0.5 pp |
+| R1 | reverse arm f1s (f1 + `BARO_DF_SHIFT=1`): forced draft acceptance, tokens per cycle (accepted + 1) | f1s <= 0.75 x f1, and predicted ids equal to f1's on 20/20 (the draft must not reach the verified ids) |
+| G3 | live `BARO_SPEC=dflash2` vs MTP k=2, median tok/s_gen, same binary, same job | ratio > 1.00 |
+| -  | accepted-prefix histogram (forced and live), live ids vs the reference, draft seconds per arm, f0/f1 per-prompt min agreement | reported, no bar |
+
+Known costs at this stage, not bars: the draft's top-16 runs on the host (8 MB logits copy and a 1.7 M-element scan per
+cycle); `kpos` uploads per call; injection launches rope once per row.
