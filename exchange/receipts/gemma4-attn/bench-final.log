@@ -1,0 +1,159 @@
+ 04:22:42 up  4:44,  1 user,  load average: 2,40, 3,02, 2,62
+45ee06c7dfbd2a036575c22037df3f7d78213fc455a2544172517a7f5684defb  .work/g4/test_gemma4_attn-gb0-nld0-bt0
+args: bench 
+RULE hd 256 win 512 T 512 g4_nsplit 1
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 1 blocks 8 cold_us 13.635855 min 13.59771 max 13.80986 iters 200 hot_us 10.119095 enq_us 0.8532550000000001 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 2 blocks 16 cold_us 13.759005 min 13.72971 max 13.800709999999999 iters 200 hot_us 11.822799999999999 enq_us 1.581805 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 4 blocks 32 cold_us 13.547059999999998 min 13.514905 max 13.590805 iters 200 hot_us 11.7844 enq_us 1.59376 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 8 blocks 64 cold_us 17.909575 min 17.767375 max 17.99688 iters 200 hot_us 14.796165 enq_us 1.598055 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 12 blocks 96 cold_us 18.83303 min 18.75403 max 19.16038 iters 200 hot_us 15.727965 enq_us 1.596455 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 16 blocks 128 cold_us 23.363494999999997 min 23.24475 max 23.673905 iters 200 hot_us 19.754685 enq_us 1.66066 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 24 blocks 192 cold_us 33.867845 min 33.61029 max 34.218695 iters 200 hot_us 23.898049999999998 enq_us 2.014405 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 32 blocks 256 cold_us 45.12414 min 45.00894 max 45.736194999999995 iters 200 hot_us 31.04088 enq_us 1.59931 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 48 blocks 384 cold_us 58.6146 min 58.365345 max 59.984004999999996 iters 200 hot_us 39.584715 enq_us 1.5869550000000001 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm g4 gb 1 nld 8 bt 1024 ns 64 blocks 512 cold_us 76.88103 min 76.564875 max 78.433385 iters 200 hot_us 51.020115 enq_us 1.607405 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm ref-one blocks 8 cold_us 61.392264999999995 min 61.313109999999995 max 61.93096499999999 iters 200 hot_us 32.68944 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 512 arm ref-split span 32 blocks 128 cold_us 21.656689999999998 min 21.60964 max 22.23249 iters 200 hot_us 16.56747 rot 256 rot_MB 268.435456
+RULE hd 256 win 0 T 512 g4_nsplit 8
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 1 blocks 2 cold_us 29.586275 min 29.400425 max 30.14653 iters 200 hot_us 18.320375 enq_us 0.8536050000000001 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 2 blocks 4 cold_us 17.26012 min 17.12527 max 17.793525 iters 200 hot_us 14.55981 enq_us 1.592455 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 4 blocks 8 cold_us 13.142605000000001 min 13.05935 max 13.539705 iters 200 hot_us 11.77565 enq_us 1.597805 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 8 blocks 16 cold_us 11.923499999999999 min 11.8321 max 12.0975 iters 200 hot_us 10.904449999999999 enq_us 1.58256 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 12 blocks 24 cold_us 12.674155 min 12.577455 max 13.007555 iters 200 hot_us 11.40765 enq_us 1.57506 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 16 blocks 32 cold_us 13.125105000000001 min 13.059355 max 13.27546 iters 200 hot_us 11.77595 enq_us 1.588355 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 24 blocks 48 cold_us 14.698409999999999 min 14.657065 max 15.112765 iters 200 hot_us 13.49136 enq_us 1.74756 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 32 blocks 64 cold_us 16.956225 min 16.849675 max 17.301775 iters 200 hot_us 15.71827 enq_us 1.57456 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 48 blocks 96 cold_us 20.464435 min 20.42089 max 20.533635 iters 200 hot_us 19.18328 enq_us 1.56351 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm g4 gb 4 nld 4 bt 256 ns 64 blocks 128 cold_us 24.055304999999997 min 23.962855 max 24.243555 iters 200 hot_us 23.495549999999998 enq_us 1.5702600000000002 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm ref-one blocks 8 cold_us 48.63476 min 48.578005000000005 max 49.185410000000005 iters 200 hot_us 32.66229 rot 256 rot_MB 268.435456
+BENCH hd 256 win 0 T 512 arm ref-split span 32 blocks 128 cold_us 21.677695 min 21.645995 max 22.267094999999998 iters 200 hot_us 16.758869999999998 rot 256 rot_MB 268.435456
+RULE hd 256 win 512 T 4096 g4_nsplit 1
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 1 blocks 8 cold_us 13.494655 min 13.45781 max 13.606505 iters 200 hot_us 10.133545 enq_us 0.840205 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 2 blocks 16 cold_us 13.88501 min 13.817260000000001 max 14.10671 iters 200 hot_us 11.8349 enq_us 1.57281 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 4 blocks 32 cold_us 13.556959999999998 min 13.458710000000002 max 13.948805 iters 200 hot_us 11.835999999999999 enq_us 1.594055 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 8 blocks 64 cold_us 18.19903 min 18.055225 max 18.62263 iters 200 hot_us 14.808615 enq_us 1.5717599999999998 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 12 blocks 96 cold_us 19.25738 min 19.021034999999998 max 19.453734999999998 iters 200 hot_us 15.780115 enq_us 1.5769049999999998 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 16 blocks 128 cold_us 23.664845 min 23.512249999999998 max 23.986055 iters 200 hot_us 19.268635 enq_us 1.580905 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 24 blocks 192 cold_us 29.192075 min 29.109675000000003 max 29.840374999999998 iters 200 hot_us 23.586905 enq_us 1.5881049999999999 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 32 blocks 256 cold_us 39.130865 min 38.653965 max 40.284225 iters 200 hot_us 30.639685 enq_us 1.598505 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 48 blocks 384 cold_us 50.63437 min 50.155165 max 51.416365 iters 200 hot_us 39.552365 enq_us 1.5962100000000001 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm g4 gb 1 nld 8 bt 1024 ns 64 blocks 512 cold_us 71.962805 min 71.147905 max 73.16906 iters 200 hot_us 51.37062 enq_us 1.583955 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm ref-one blocks 8 cold_us 56.609545 min 55.97444 max 56.88674 iters 200 hot_us 32.79789 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 4096 arm ref-split span 32 blocks 128 cold_us 20.871039999999997 min 20.781534999999998 max 21.297345 iters 200 hot_us 16.29072 rot 256 rot_MB 268.435456
+RULE hd 256 win 0 T 4096 g4_nsplit 8
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 1 blocks 2 cold_us 184.44245512820513 min 183.75328205128204 max 185.16675 iters 156 hot_us 140.3832 enq_us 0.8271794871794871 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 2 blocks 4 cold_us 87.947975 min 87.755925 max 88.105275 iters 200 hot_us 72.22156 enq_us 1.562755 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 4 blocks 8 cold_us 41.063725000000005 min 40.891975 max 41.342225 iters 200 hot_us 37.64641 enq_us 1.771105 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 8 blocks 16 cold_us 27.313769999999998 min 27.136115 max 27.606064999999997 iters 200 hot_us 24.076555 enq_us 1.5634549999999998 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 12 blocks 24 cold_us 23.406595000000003 min 23.3174 max 23.477294999999998 iters 200 hot_us 20.264585 enq_us 1.570155 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 16 blocks 32 cold_us 22.46375 min 22.437395000000002 max 22.663395 iters 200 hot_us 18.422629999999998 enq_us 1.577305 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 24 blocks 48 cold_us 24.89516 min 24.810904999999998 max 24.94751 iters 200 hot_us 18.97743 enq_us 1.5731600000000001 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 32 blocks 64 cold_us 27.190115000000002 min 27.130365 max 27.673465 iters 200 hot_us 22.242845000000003 enq_us 1.579905 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 48 blocks 96 cold_us 32.455935 min 32.391535 max 32.82739 iters 200 hot_us 25.52166 enq_us 1.57636 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm g4 gb 4 nld 4 bt 256 ns 64 blocks 128 cold_us 36.68001 min 36.550205 max 36.925305 iters 200 hot_us 29.82198 enq_us 1.5735599999999998 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm ref-one blocks 8 cold_us 323.76615909090907 min 322.99580681818185 max 324.770125 iters 88 hot_us 279.1981153846154 rot 32 rot_MB 268.435456
+BENCH hd 256 win 0 T 4096 arm ref-split span 64 blocks 512 cold_us 95.79800999999999 min 95.020655 max 96.555765 iters 200 hot_us 90.691035 rot 32 rot_MB 268.435456
+RULE hd 256 win 512 T 16384 g4_nsplit 1
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 1 blocks 8 cold_us 13.464655 min 13.434004999999999 max 13.64571 iters 200 hot_us 10.080544999999999 enq_us 0.8495050000000001 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 2 blocks 16 cold_us 13.801105 min 13.78236 max 14.052114999999999 iters 200 hot_us 11.845550000000001 enq_us 1.601455 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 4 blocks 32 cold_us 13.43666 min 13.41316 max 13.74396 iters 200 hot_us 11.7841 enq_us 1.588705 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 8 blocks 64 cold_us 18.097025000000002 min 18.03003 max 18.15593 iters 200 hot_us 14.753910000000001 enq_us 1.5944049999999999 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 12 blocks 96 cold_us 18.89553 min 18.85748 max 18.989829999999998 iters 200 hot_us 15.70817 enq_us 1.579705 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 16 blocks 128 cold_us 23.613699999999998 min 23.465149999999998 max 24.034905 iters 200 hot_us 19.21903 enq_us 1.62536 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 24 blocks 192 cold_us 29.190875000000002 min 28.98537 max 29.65203 iters 200 hot_us 23.215799999999998 enq_us 1.57531 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 32 blocks 256 cold_us 38.538315 min 38.460865 max 38.890715 iters 200 hot_us 30.365025 enq_us 1.59326 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 48 blocks 384 cold_us 54.178185000000006 min 54.002185 max 55.412735000000005 iters 200 hot_us 38.858365 enq_us 1.59391 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm g4 gb 1 nld 8 bt 1024 ns 64 blocks 512 cold_us 71.133805 min 70.86015 max 72.67046 iters 200 hot_us 50.404515 enq_us 1.73471 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm ref-one blocks 8 cold_us 56.02639 min 55.859685 max 56.492645 iters 200 hot_us 32.275884999999995 rot 256 rot_MB 268.435456
+BENCH hd 256 win 512 T 16384 arm ref-split span 32 blocks 128 cold_us 18.54613 min 18.42823 max 22.717550000000003 iters 200 hot_us 15.85877 rot 256 rot_MB 268.435456
+RULE hd 256 win 0 T 16384 g4_nsplit 8
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 1 blocks 2 cold_us 612.8934583333333 min 611.7519791666667 max 644.3812916666667 iters 48 hot_us 519.2773928571429 enq_us 0.861875 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 2 blocks 4 cold_us 313.2435217391304 min 311.88677173913044 max 314.22308695652174 iters 92 hot_us 269.08244444444443 enq_us 1.5997934782608696 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 4 blocks 8 cold_us 141.137905 min 140.917555 max 141.470955 iters 200 hot_us 130.57666 enq_us 1.5571549999999998 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 8 blocks 16 cold_us 81.243045 min 81.07575 max 81.63695 iters 200 hot_us 69.264145 enq_us 1.565755 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 12 blocks 24 cold_us 59.341905 min 59.202355 max 59.935755 iters 200 hot_us 52.99178 enq_us 1.5840100000000001 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 16 blocks 32 cold_us 51.979620000000004 min 51.84762 max 52.414775 iters 200 hot_us 43.776535 enq_us 1.6926050000000001 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 24 blocks 48 cold_us 53.289425 min 53.232730000000004 max 53.79998 iters 200 hot_us 35.683555 enq_us 1.5912549999999999 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 32 blocks 64 cold_us 56.00099 min 55.87444000000001 max 56.31534 iters 200 hot_us 40.790375 enq_us 1.55141 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 48 blocks 96 cold_us 60.67350999999999 min 60.50996 max 60.977115000000005 iters 200 hot_us 38.906864999999996 enq_us 1.5715549999999998 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm g4 gb 4 nld 4 bt 256 ns 64 blocks 128 cold_us 66.582735 min 66.397385 max 66.961135 iters 200 hot_us 44.14544 enq_us 1.5456549999999998 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm ref-one blocks 8 cold_us 1476.1838 min 1433.43665 max 1509.953 iters 20 hot_us 1365.75035 rot 8 rot_MB 268.435456
+BENCH hd 256 win 0 T 16384 arm ref-split span 256 blocks 512 cold_us 389.006375 min 385.98179166666665 max 392.2451527777778 iters 72 hot_us 323.4854772727273 rot 8 rot_MB 268.435456
+RULE hd 512 win 512 T 512 g4_nsplit 1
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 1 blocks 8 cold_us 25.35726 min 25.33011 max 25.42656 iters 200 hot_us 17.12432 enq_us 0.821 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 2 blocks 16 cold_us 21.496239999999997 min 21.445639999999997 max 21.574045 iters 200 hot_us 18.179280000000002 enq_us 1.6003550000000002 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 4 blocks 32 cold_us 18.67533 min 18.62503 max 18.93113 iters 200 hot_us 17.751324999999998 enq_us 1.575905 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 8 blocks 64 cold_us 23.749499999999998 min 23.643 max 24.422555000000003 iters 200 hot_us 21.710340000000002 enq_us 1.568855 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 12 blocks 96 cold_us 24.075705 min 23.9825 max 24.254749999999998 iters 200 hot_us 21.80904 enq_us 1.576755 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 16 blocks 128 cold_us 29.578874999999996 min 29.456925000000002 max 30.01003 iters 200 hot_us 27.374670000000002 enq_us 1.594505 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 24 blocks 192 cold_us 36.64621 min 36.605755 max 36.88781 iters 200 hot_us 34.334295000000004 enq_us 1.59201 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 32 blocks 256 cold_us 49.930159999999994 min 49.71926499999999 max 50.387015 iters 200 hot_us 46.35795 enq_us 1.57006 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 48 blocks 384 cold_us 64.10057499999999 min 63.76642 max 64.89858 iters 200 hot_us 60.500855 enq_us 1.576505 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm g4 gb 1 nld 4 bt 1024 ns 64 blocks 512 cold_us 92.09309499999999 min 90.70744 max 93.300995 iters 200 hot_us 80.468395 enq_us 1.580405 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm ref-one blocks 8 cold_us 73.231765 min 73.14201 max 73.85841500000001 iters 200 hot_us 40.551125 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 512 arm ref-split span 32 blocks 128 cold_us 27.366915 min 27.242869999999996 max 27.49042 iters 200 hot_us 21.826495 rot 128 rot_MB 268.435456
+RULE hd 512 win 0 T 512 g4_nsplit 8
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 1 blocks 4 cold_us 23.2304 min 23.134050000000002 max 23.3769 iters 200 hot_us 18.12453 enq_us 0.841705 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 2 blocks 8 cold_us 17.950625 min 17.857125 max 18.32418 iters 200 hot_us 15.108715 enq_us 1.585105 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 4 blocks 16 cold_us 14.18481 min 14.144459999999999 max 14.24376 iters 200 hot_us 12.334655 enq_us 1.5972049999999998 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 8 blocks 32 cold_us 17.924825000000002 min 14.02761 max 28.74542 iters 200 hot_us 11.8852 enq_us 2.50326 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 12 blocks 48 cold_us 15.148515 min 14.917110000000001 max 17.850525 iters 200 hot_us 12.310550000000001 enq_us 2.38191 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 16 blocks 64 cold_us 16.037865 min 15.847964999999999 max 16.10552 iters 200 hot_us 13.67086 enq_us 1.64261 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 24 blocks 96 cold_us 17.744525 min 17.703225 max 18.47148 iters 200 hot_us 15.296615 enq_us 1.610255 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 32 blocks 128 cold_us 19.304280000000002 min 19.25718 max 19.748685000000002 iters 200 hot_us 17.299425 enq_us 1.599255 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 48 blocks 192 cold_us 23.401750000000003 min 23.338255 max 23.831554999999998 iters 200 hot_us 21.759545 enq_us 1.61121 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm g4 gb 2 nld 4 bt 256 ns 64 blocks 256 cold_us 28.363925 min 28.207725 max 28.790875 iters 200 hot_us 27.44672 enq_us 1.59416 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm ref-one blocks 8 cold_us 55.252539999999996 min 55.023289999999996 max 55.64564 iters 200 hot_us 40.23052 rot 128 rot_MB 268.435456
+BENCH hd 512 win 0 T 512 arm ref-split span 32 blocks 128 cold_us 27.58757 min 27.441170000000003 max 27.84862 iters 200 hot_us 21.774545 rot 128 rot_MB 268.435456
+RULE hd 512 win 512 T 4096 g4_nsplit 1
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 1 blocks 8 cold_us 25.453960000000002 min 25.40151 max 25.50541 iters 200 hot_us 17.19897 enq_us 0.8244 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 2 blocks 16 cold_us 21.531190000000002 min 21.48824 max 21.646945000000002 iters 200 hot_us 18.194075 enq_us 1.562605 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 4 blocks 32 cold_us 19.02628 min 18.956935 max 19.07658 iters 200 hot_us 17.58578 enq_us 1.5825049999999998 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 8 blocks 64 cold_us 23.8541 min 23.804000000000002 max 23.900355 iters 200 hot_us 21.678345 enq_us 1.582405 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 12 blocks 96 cold_us 23.968249999999998 min 23.914755 max 24.498005 iters 200 hot_us 21.610595 enq_us 1.59406 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 16 blocks 128 cold_us 29.680979999999998 min 29.614225 max 29.72533 iters 200 hot_us 27.068115 enq_us 1.577055 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 24 blocks 192 cold_us 36.890455 min 36.804305 max 37.14566 iters 200 hot_us 33.91515 enq_us 1.577405 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 32 blocks 256 cold_us 50.011365 min 49.918265 max 50.83922 iters 200 hot_us 45.93445 enq_us 1.585805 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 48 blocks 384 cold_us 64.89417499999999 min 64.78133 max 65.862135 iters 200 hot_us 60.265505000000005 enq_us 1.58511 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm g4 gb 1 nld 4 bt 1024 ns 64 blocks 512 cold_us 92.352345 min 91.76179 max 93.0236 iters 200 hot_us 81.5176 enq_us 1.6028049999999998 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm ref-one blocks 8 cold_us 73.66487000000001 min 73.546115 max 74.28357 iters 200 hot_us 40.75373 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 4096 arm ref-split span 32 blocks 128 cold_us 27.91047 min 27.84557 max 28.01592 iters 200 hot_us 22.098045000000003 rot 128 rot_MB 268.435456
+RULE hd 512 win 0 T 4096 g4_nsplit 8
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 1 blocks 4 cold_us 153.91289361702127 min 153.6723085106383 max 154.07991489361703 iters 188 hot_us 125.49004000000001 enq_us 0.8319148936170213 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 2 blocks 8 cold_us 78.61113999999999 min 78.54899 max 78.84204 iters 200 hot_us 66.206085 enq_us 1.58941 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 4 blocks 16 cold_us 43.067585 min 42.510185 max 43.225035 iters 200 hot_us 38.723115 enq_us 1.623305 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 8 blocks 32 cold_us 30.46718 min 30.421979999999998 max 30.562385 iters 200 hot_us 26.819415 enq_us 1.5805099999999999 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 12 blocks 48 cold_us 32.25224 min 32.198035 max 32.42054 iters 200 hot_us 23.37245 enq_us 1.58966 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 16 blocks 64 cold_us 35.874455 min 35.622205 max 35.943555 iters 200 hot_us 26.809315 enq_us 1.569855 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 24 blocks 96 cold_us 35.9656 min 35.906105 max 36.107155 iters 200 hot_us 26.446714999999998 enq_us 1.5786099999999998 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 32 blocks 128 cold_us 40.12837 min 40.018375 max 40.26712 iters 200 hot_us 29.726280000000003 enq_us 1.613255 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 48 blocks 192 cold_us 45.185795 min 45.04823999999999 max 45.469295 iters 200 hot_us 33.502894999999995 enq_us 1.601205 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm g4 gb 2 nld 4 bt 256 ns 64 blocks 256 cold_us 52.083220000000004 min 51.972675 max 52.37787 iters 200 hot_us 39.93517 enq_us 1.62286 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm ref-one blocks 8 cold_us 370.83435 min 369.578325 max 372.44960000000003 iters 80 hot_us 329.6298295454545 rot 16 rot_MB 268.435456
+BENCH hd 512 win 0 T 4096 arm ref-split span 64 blocks 512 cold_us 100.020175 min 99.71258 max 100.41433 iters 200 hot_us 81.24340000000001 rot 16 rot_MB 268.435456
+RULE hd 512 win 512 T 16384 g4_nsplit 1
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 1 blocks 8 cold_us 25.296355 min 25.263105 max 25.643960000000003 iters 200 hot_us 17.118275 enq_us 0.84285 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 2 blocks 16 cold_us 21.479490000000002 min 21.43474 max 21.525595 iters 200 hot_us 18.09208 enq_us 1.6068600000000002 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 4 blocks 32 cold_us 18.98563 min 18.957385 max 19.040435 iters 200 hot_us 17.564175 enq_us 1.5722550000000002 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 8 blocks 64 cold_us 23.87645 min 23.8073 max 24.002305 iters 200 hot_us 21.527845000000003 enq_us 1.567655 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 12 blocks 96 cold_us 23.954050000000002 min 23.90495 max 24.084505 iters 200 hot_us 21.644389999999998 enq_us 1.5873599999999999 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 16 blocks 128 cold_us 29.749875000000003 min 29.66233 max 30.09748 iters 200 hot_us 27.088465 enq_us 1.5844550000000002 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 24 blocks 192 cold_us 37.023155 min 36.858205 max 37.523065 iters 200 hot_us 33.890245 enq_us 1.5709549999999999 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 32 blocks 256 cold_us 49.459165000000006 min 49.403465 max 50.407315 iters 200 hot_us 46.005950000000006 enq_us 1.57441 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 48 blocks 384 cold_us 64.57322500000001 min 64.44368 max 65.34908 iters 200 hot_us 60.628659999999996 enq_us 1.593005 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm g4 gb 1 nld 4 bt 1024 ns 64 blocks 512 cold_us 90.02709 min 88.208925 max 92.570995 iters 200 hot_us 81.90135000000001 enq_us 1.582405 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm ref-one blocks 8 cold_us 69.64865 min 68.157595 max 71.46975499999999 iters 200 hot_us 40.807475 rot 128 rot_MB 268.435456
+BENCH hd 512 win 512 T 16384 arm ref-split span 32 blocks 128 cold_us 27.82567 min 27.745165 max 28.460320000000003 iters 200 hot_us 21.774295000000002 rot 128 rot_MB 268.435456
+RULE hd 512 win 0 T 16384 g4_nsplit 8
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 1 blocks 4 cold_us 588.230875 min 587.2850208333333 max 590.4514791666667 iters 48 hot_us 467.45733333333334 enq_us 0.8685416666666667 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 2 blocks 8 cold_us 268.3142037037037 min 267.8697685185185 max 269.1192037037037 iters 108 hot_us 240.57520000000002 enq_us 1.5963888888888889 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 4 blocks 16 cold_us 145.03257 min 144.72117 max 145.112225 iters 200 hot_us 130.955815 enq_us 1.587305 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 8 blocks 32 cold_us 91.726645 min 91.24499 max 92.6216 iters 200 hot_us 81.12485 enq_us 1.599505 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 12 blocks 48 cold_us 91.21119 min 91.03644 max 91.63564000000001 iters 200 hot_us 55.867839999999994 enq_us 1.606405 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 16 blocks 64 cold_us 100.643585 min 100.517935 max 100.992385 iters 200 hot_us 66.800635 enq_us 1.5881549999999998 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 24 blocks 96 cold_us 99.10023 min 98.91647499999999 max 99.338125 iters 200 hot_us 54.762834999999995 enq_us 1.6041050000000001 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 32 blocks 128 cold_us 102.98484 min 102.851345 max 103.328195 iters 200 hot_us 61.135915000000004 enq_us 1.5668549999999999 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 48 blocks 192 cold_us 111.12118000000001 min 110.63817499999999 max 111.63203 iters 200 hot_us 64.56898 enq_us 1.596155 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm g4 gb 2 nld 4 bt 256 ns 64 blocks 256 cold_us 118.37540999999999 min 118.04581 max 118.66301 iters 200 hot_us 71.246605 enq_us 1.57756 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm ref-one blocks 8 cold_us 1653.089 min 1597.72 max 1686.37725 iters 16 hot_us 1469.5058000000001 rot 4 rot_MB 268.435456
+BENCH hd 512 win 0 T 16384 arm ref-split span 256 blocks 512 cold_us 799.2856666666667 min 791.4481388888889 max 809.59875 iters 36 hot_us 715.7164166666666 rot 4 rot_MB 268.435456
