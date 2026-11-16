@@ -8,7 +8,7 @@ Rules for every job: toolscript is mandatory; run the smallest test that answers
 4. [ ] P1 mega z-overlap, then P2 turbo_rows LDS overlap. A winner becomes the default and goes into BASELINE.
 5. [ ] dflash2 lane (wY9) D1 to D3; P3 falsifier. D1 GO: tau_break 3.2-3.8, ids 14/20 vs control 18/20, D3 uses a forced-agreement gate; D2 running.
 6. [ ] nerkyor vs forge (wY7) S3: speed + q4-pack bake.
-7. [ ] local-jobs (wYB) J1 to J3 on real mojo-baro work.
+7. [x] local-jobs: J1 true findings 0/111 (qwythos9b, gemma4e2b), J2 digest defects 6/11, J3 Mojo survivors 1/3; gemma4 J3 cancelled (GPU to dflash2/k sweep). Report docs/lanes/2026-11-16-local-jobs-report.md.
 8. [ ] thinkers design (wYC); codex is out of usage, so it switches to OpenRouter free models.
 9. [ ] push pane wY6: GitHub + amarbaro.com; close it on DONE.
 10. [x] Claude Code via HQ proxy: orfree route PASS (boss check: claude -p --model orfree ran echo, ORFREE_OK), proxy-subs f2715132. codex 429 (out of usage), gemini 401 (Mario: Antigravity login, then scripts/proxy_oauth.py import --provider gemini), baro not run; leak fix has no test yet.
