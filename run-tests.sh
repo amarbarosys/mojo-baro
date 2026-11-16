@@ -96,6 +96,9 @@ mkdir -p .work/katt
 # fused decode rope (q + k/v append, one launch) byte-equal to the two-launch path
 t .work/test_rope_qkv "kernels/test_rope_qkv.mojo -I kernels -I serve" -- ./.work/test_rope_qkv
 t .work/test_spark_attn "kernels/test_spark_attn.mojo -I kernels -I serve" tools/spark-attn-ref.py -- "./.work/test_spark_attn && ./.venv/bin/python tools/spark-attn-ref.py .work/katt"
+# gemma4 decode attention (8 query heads on 1 KV head; HD 256 / 512, window 512 / full, T up to 16384) vs the in-binary
+# f64 oracle at bar 1e-4: split counts 1..64, reversed page table, NaN outside the attended rows, three mutants that must miss
+t .work/test_gemma4_attn "kernels/test_gemma4_attn.mojo -I kernels -I serve" -- ./.work/test_gemma4_attn
 
 # serve/latent.mojo sat broken from 506e91d to 2e7b5d3 because nothing here
 # built it. This test names both mint and ingest, so the whole sidecar is

@@ -4,8 +4,9 @@ KV pool contract: dkv_tab_off pages a pool with stride KVPAGE * HD_, so one pool
 Gemma4 needs two pools: S (HD 256, window 512) and F (HD 512, full), each with its own NAT; att_i is the
 slot inside the pool of that kind. A shared layer passes the slot of its source layer in that pool.
 t_len counts the new token: the kernel attends to positions max(0, t_len - WINDOW) .. t_len - 1.
-Launch: grid (NQH_ // GB, nsplit), block G4_THREADS; nsplit > 1 writes partials to Pg (NQH_ * nsplit *
+Launch: grid (NQH_ // GB, nsplit), block BT (g4_bt); nsplit > 1 writes partials to Pg (NQH_ * nsplit *
 (HD_ + G4_PHDR) floats) and needs amar_attn_merge_gemma4, grid NQH_, block HD_ // 8.
+g4_gb, g4_nld, g4_bt and g4_nsplit hold the measured picks (docs/lanes/2026-11-16-gemma4-attn-report.md).
 """
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from max.gpu import block_idx, thread_idx, WARP_SIZE
@@ -21,8 +22,7 @@ from arch import readlane
 from dattn import dkv_tab_off, NEG
 
 comptime f32 = DType.float32
-comptime G4_THREADS = 256
-comptime G4_NW = G4_THREADS // WARP_SIZE
+comptime G4_SLAB = 32768
 comptime G4_PHDR = 8
 comptime G4_NSMAX = 64
 
@@ -31,13 +31,21 @@ def g4_gb(hd: Int, window: Int) -> Int:
     return 1 if window > 0 else (4 if hd <= 256 else 2)
 
 
+def g4_bt(hd: Int, window: Int) -> Int:
+    return 1024 if window > 0 else 256
+
+
 def g4_nld(hd: Int, window: Int) -> Int:
     return 8 if window > 0 and hd <= 256 else 4
 
 
-@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(G4_THREADS)))
+def g4_nsplit(window: Int, t_len: Int) -> Int:
+    return 1 if window > 0 or t_len < 192 else min(8, t_len // 64)
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(BT)))
 def amar_attn_decode_gemma4[
-    HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int,
+    HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int, BT: Int,
     QLayout: TensorLayout, KLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout,
     NQH_: Int = 8, KVT: DType = DType.float32,
 ](
@@ -52,10 +60,12 @@ def amar_attn_decode_gemma4[
     att_i: Int32,
 ):
     comptime W = HD_ // WARP_SIZE
+    comptime NW = BT // WARP_SIZE
+    comptime SLAB = NW * GB * HD_ * 4 <= G4_SLAB
     comptime DUP = WARP_SIZE // NLD
     comptime PSTR = HD_ + G4_PHDR
     comptime assert W * WARP_SIZE == HD_ and DUP * NLD == WARP_SIZE, "HD_ and NLD must fill a wave"
-    comptime assert NQH_ % GB == 0 and GB <= G4_NW, "GB heads per block: one output wave each"
+    comptime assert NQH_ % GB == 0 and GB <= NW, "GB heads per block: one output wave each"
     comptime assert KVT != DType.int8, "int8 KV needs its per-token scale"
     var hb = Int(block_idx.x) * GB
     var sp = Int(block_idx.y)
@@ -123,10 +133,10 @@ def amar_attn_decode_gemma4[
         comptime for i in range(NLD):
             comptime for g in range(GB):
                 o[g] = fma(vr[i], SIMD[f32, W](readlane(p[g], Int32(i * DUP))), o[g])
-        k += G4_NW
-    var wm = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[G4_NW * GB]())
-    var wl = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[G4_NW * GB]())
-    var acc = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[GB * HD_]())
+        k += NW
+    var wm = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[NW * GB]())
+    var wl = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[NW * GB]())
+    var acc = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[(NW if SLAB else 1) * GB * HD_]())
     if lane == 0:
         comptime for g in range(GB):
             wm[wave * GB + g] = rebind[wm.ElementType](m[g])
@@ -136,26 +146,34 @@ def amar_attn_decode_gemma4[
     var lb = Array[Float32, GB](uninitialized=True)
     comptime for g in range(GB):
         var mm = NEG
-        comptime for w in range(G4_NW):
+        comptime for w in range(NW):
             mm = max(mm, rebind[Scalar[f32]](wm[w * GB + g]))
         var ll = Float32(0)
-        comptime for w in range(G4_NW):
+        comptime for w in range(NW):
             ll += exp(rebind[Scalar[f32]](wm[w * GB + g]) - mm) * rebind[Scalar[f32]](wl[w * GB + g])
         mb[g] = mm
         lb[g] = ll
         o[g] = o[g] * exp(m[g] - mm)
     var accv = acc.vectorize[W]()
-    comptime for w in range(G4_NW):
-        if wave == w:
-            comptime for g in range(GB):
-                comptime if w == 0:
-                    accv[g * WARP_SIZE + lane] = rebind[accv.ElementType](o[g])
-                else:
-                    accv[g * WARP_SIZE + lane] = rebind[accv.ElementType](rebind[SIMD[f32, W]](accv[g * WARP_SIZE + lane]) + o[g])
+    comptime if SLAB:
+        comptime for g in range(GB):
+            accv[(wave * GB + g) * WARP_SIZE + lane] = rebind[accv.ElementType](o[g])
         barrier()
+    else:
+        comptime for w in range(NW):
+            if wave == w:
+                comptime for g in range(GB):
+                    comptime if w == 0:
+                        accv[g * WARP_SIZE + lane] = rebind[accv.ElementType](o[g])
+                    else:
+                        accv[g * WARP_SIZE + lane] = rebind[accv.ElementType](rebind[SIMD[f32, W]](accv[g * WARP_SIZE + lane]) + o[g])
+            barrier()
     comptime for g in range(GB):
         if wave == g:
             var v = rebind[SIMD[f32, W]](accv[tid])
+            comptime if SLAB:
+                for w in range(1, NW):
+                    v += rebind[SIMD[f32, W]](accv[(w * GB + g) * WARP_SIZE + lane])
             if ns == 1:
                 var op = O.ptr.unsafe_offset((hb + g) * HD_ + lc)
                 var r = v * (1 / lb[g])

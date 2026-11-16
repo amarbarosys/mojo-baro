@@ -2,10 +2,11 @@
 against a CPU brute-force oracle with f64 accumulation. Mojo only, no Python twin.
 
 usage: test_gemma4_attn                      correctness gate, exit 1 on any miss
-       test_gemma4_attn bench [HD WIN T]     microseconds per launch, cold (rotated KV) per arm
+       test_gemma4_attn bench [HD WIN T NS]  microseconds per launch, cold (rotated KV) per arm; 0 = all,
+                                             WIN -1 = both; enq_us = host enqueue time alone
 
-Gate: HD 256 and 512, WINDOW 512 and 0, T in {1, 2, 511, 512, 513, 4096, 16384}, every split count
-in NSS. Bar, fixed before the first run: max over heads of max|o - ref| / max|ref| <= 1e-4.
+Gate: HD 256 and 512, WINDOW 512 and 0, T in {1, 2, 511, 512, 513, 4096, 16384}, split counts
+1, 2, 3, 7, 16, 64 and the shipped rule g4_nsplit. Bar, fixed before the first run: max over heads of max|o - ref| / max|ref| <= 1e-4.
 Reverse arms (the pass needs the code path): the page table is reversed, the data sit in KV slot 1 of 2
 and every float outside the attended rows of that slot is NaN, so a kernel that ignores the table, the
 slot, the window start or the context end reads NaN.
@@ -15,7 +16,7 @@ qs 1 and 4 scale q: random scores of std 5 to 30, planted scores 43 to 341 (exp 
 Split counts above the span count leave empty blocks (ns 64 at T 1). two_pools keeps an S pool (HD 256,
 window 512) and an F pool (HD 512, full) live and interleaves their launches before one sync.
 Bench reference arm: amar_attn_decode_swa_gated and amar_attn_split_part + amar_attn_split_merge
-(kernels/spark_kernels.mojo) at the same shape. -D G4_GB=n -D G4_NLD=n override the tuned picks.
+(kernels/spark_kernels.mojo) at the same shape. -D G4_GB=n -D G4_NLD=n -D G4_BT=n override the tuned picks.
 """
 from std.math import exp
 from std.memory import bitcast
@@ -24,7 +25,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, row_major
 from dattn import dkv_off
-from gemma4_attn import amar_attn_decode_gemma4, amar_attn_merge_gemma4, g4_gb, g4_nld, G4_THREADS, G4_PHDR, G4_NSMAX
+from gemma4_attn import amar_attn_decode_gemma4, amar_attn_merge_gemma4, g4_gb, g4_nld, g4_bt, g4_nsplit, G4_PHDR, G4_NSMAX
 from spark_kernels import amar_attn_decode_swa_gated, amar_attn_split_part, amar_attn_split_merge, att_span_len, ATT_NSMAX
 
 comptime f32 = DType.float32
@@ -40,10 +41,15 @@ comptime flat = row_major[1 << 27]()
 comptime FL = type_of(flat)
 comptime GB_D = get_defined_int["G4_GB", 0]()
 comptime NLD_D = get_defined_int["G4_NLD", 0]()
+comptime BT_D = get_defined_int["G4_BT", 0]()
 
 
 def cfg_gb(hd: Int, window: Int) -> Int:
     return GB_D if GB_D > 0 else g4_gb(hd, window)
+
+
+def cfg_bt(hd: Int, window: Int) -> Int:
+    return BT_D if BT_D > 0 else g4_bt(hd, window)
 
 
 def cfg_nld(hd: Int, window: Int) -> Int:
@@ -61,11 +67,11 @@ def launch[HD_: Int, WINDOW: Int](
     T: Int, ns: Int, slot: Int,
 ) raises:
     comptime GB = cfg_gb(HD_, WINDOW)
-    comptime k_part = amar_attn_decode_gemma4[HD_, WINDOW, NAT, GB, cfg_nld(HD_, WINDOW), FL, FL, FL, FL]
+    comptime k_part = amar_attn_decode_gemma4[HD_, WINDOW, NAT, GB, cfg_nld(HD_, WINDOW), cfg_bt(HD_, WINDOW), FL, FL, FL, FL]
     comptime k_merge = amar_attn_merge_gemma4[HD_, FL, FL]
     ctx.enqueue_function[k_part](
         TileTensor(q_d, flat), TileTensor(k_d, flat), TileTensor(v_d, flat), TileTensor(o_d, flat), TileTensor(p_d, flat),
-        tab_d.unsafe_ptr().unsafe_offset(tab_off), Int32(T), Int32(ns), Int32(slot), grid_dim=(NQH // GB, ns), block_dim=G4_THREADS,
+        tab_d.unsafe_ptr().unsafe_offset(tab_off), Int32(T), Int32(ns), Int32(slot), grid_dim=(NQH // GB, ns), block_dim=cfg_bt(HD_, WINDOW),
     )
     if ns > 1:
         ctx.enqueue_function[k_merge](TileTensor(p_d, flat), TileTensor(o_d, flat), Int32(ns), grid_dim=NQH, block_dim=HD_ // 8)
@@ -226,7 +232,7 @@ struct Case[HD_: Int, WINDOW: Int]:
 def run_case[HD_: Int, WINDOW: Int](ctx: DeviceContext, T: Int, qs: Int) raises -> Int:
     var c = Case[HD_, WINDOW](ctx, T, qs)
     var fails = 0
-    var nss: List[Int] = [1, 2, 3, 7, 16, G4_NSMAX]
+    var nss: List[Int] = [1, 2, 3, 7, 16, G4_NSMAX, g4_nsplit(WINDOW, T)]
     for ns in nss:
         c.go[WINDOW](ctx, T, ns)
         fails += c.check(ctx, "ns " + String(ns), False)
@@ -262,9 +268,10 @@ def time_arm[HD_: Int, WINDOW: Int, ARM: Int](
     ctx: DeviceContext, mut q_d: DeviceBuffer[f32], mut k_d: DeviceBuffer[f32], mut v_d: DeviceBuffer[f32],
     mut o_d: DeviceBuffer[f32], mut p_d: DeviceBuffer[f32], mut g_d: DeviceBuffer[f32], mut tab_d: DeviceBuffer[i32],
     T: Int, ns: Int, rot: Int, npage: Int, warm_ns: Int,
-) raises -> SIMD[f64, 4]:
+) raises -> SIMD[f64, 8]:
     comptime BLOCKS = 11
     var r = 0
+    var enq = Float64(1.0e30)
     var iters = 0
     var ts = List[Float64]()
     for blk in range(BLOCKS + 1):
@@ -283,23 +290,25 @@ def time_arm[HD_: Int, WINDOW: Int, ARM: Int](
             n += 4
             if blk == 0:
                 ctx.synchronize()
+        var te = perf_counter_ns()
         ctx.synchronize()
         var us = Float64(perf_counter_ns() - t0) / 1.0e3 / Float64(n)
         if blk == 0:
             iters = max(8, min(200, Int(30000.0 / us) // 4 * 4))
         else:
+            enq = min(enq, Float64(te - t0) / 1.0e3 / Float64(n))
             var j = len(ts)
             ts.append(us)
             while j > 0 and ts[j - 1] > us:
                 ts[j] = ts[j - 1]
                 j -= 1
             ts[j] = us
-    return SIMD[f64, 4](ts[BLOCKS // 2], ts[0], ts[BLOCKS - 1], Float64(iters))
+    return SIMD[f64, 8](ts[BLOCKS // 2], ts[0], ts[BLOCKS - 1], Float64(iters), enq, 0, 0, 0)
 
 
 def bench_case[HD_: Int, WINDOW: Int](
     ctx: DeviceContext, mut q_d: DeviceBuffer[f32], mut k_d: DeviceBuffer[f32], mut v_d: DeviceBuffer[f32],
-    mut o_d: DeviceBuffer[f32], mut p_d: DeviceBuffer[f32], mut g_d: DeviceBuffer[f32], T: Int,
+    mut o_d: DeviceBuffer[f32], mut p_d: DeviceBuffer[f32], mut g_d: DeviceBuffer[f32], T: Int, nssel: Int,
 ) raises:
     comptime GB = cfg_gb(HD_, WINDOW)
     comptime NLD = cfg_nld(HD_, WINDOW)
@@ -320,15 +329,16 @@ def bench_case[HD_: Int, WINDOW: Int](
     var mb = Float64(rot * npg * PAGE * HD_ * 8) / 1.0e6
     var nss: List[Int] = [1, 2, 4, 8, 12, 16, 24, 32, 48, G4_NSMAX]
     var first = True
+    print("RULE hd", HD_, "win", WINDOW, "T", T, "g4_nsplit", g4_nsplit(WINDOW, T))
     for ns in nss:
-        if ns > spans:
+        if (ns > spans and ns > 1) or (nssel > 0 and ns != nssel):
             continue
         var w = 1500000000 if first else 400000000
         first = False
         var c = time_arm[HD_, WINDOW, 0](ctx, q_d, k_d, v_d, o_d, p_d, g_d, tab_d, T, ns, rot, npage, w)
         var h = time_arm[HD_, WINDOW, 0](ctx, q_d, k_d, v_d, o_d, p_d, g_d, tab_d, T, ns, 1, npage, 400000000)
-        print("BENCH hd", HD_, "win", WINDOW, "T", T, "arm g4 gb", GB, "nld", NLD, "ns", ns, "blocks", ns * NQH // GB,
-            "cold_us", c[0], "min", c[1], "max", c[2], "iters", Int(c[3]), "hot_us", h[0], "rot", rot, "rot_MB", mb)
+        print("BENCH hd", HD_, "win", WINDOW, "T", T, "arm g4 gb", GB, "nld", NLD, "bt", cfg_bt(HD_, WINDOW), "ns", ns, "blocks", ns * NQH // GB,
+            "cold_us", c[0], "min", c[1], "max", c[2], "iters", Int(c[3]), "hot_us", h[0], "enq_us", c[4], "rot", rot, "rot_MB", mb)
     var c1 = time_arm[HD_, WINDOW, 1](ctx, q_d, k_d, v_d, o_d, p_d, g_d, tab_d, T, 1, rot, npage, 400000000)
     var h1 = time_arm[HD_, WINDOW, 1](ctx, q_d, k_d, v_d, o_d, p_d, g_d, tab_d, T, 1, 1, npage, 400000000)
     print("BENCH hd", HD_, "win", WINDOW, "T", T, "arm ref-one blocks", NQH,
@@ -342,7 +352,7 @@ def bench_case[HD_: Int, WINDOW: Int](
     _ = tab_d.unsafe_ptr()
 
 
-def bench_hd[HD_: Int](ctx: DeviceContext, win: Int, tsel: Int) raises:
+def bench_hd[HD_: Int](ctx: DeviceContext, win: Int, tsel: Int, nssel: Int) raises:
     var k_h = ctx.enqueue_create_host_buffer[f32](BPOOL)
     var v_h = ctx.enqueue_create_host_buffer[f32](BPOOL)
     var q_h = ctx.enqueue_create_host_buffer[f32](NQH * HD_)
@@ -365,13 +375,13 @@ def bench_hd[HD_: Int](ctx: DeviceContext, win: Int, tsel: Int) raises:
     g_d.enqueue_fill(0)
     ctx.synchronize()
     var ts: List[Int] = [512, 4096, 16384]
+    if tsel > 0:
+        ts = [tsel]
     for t in ts:
-        if tsel > 0 and t != tsel:
-            continue
         if win != 0:
-            bench_case[HD_, 512](ctx, q_d, k_d, v_d, o_d, p_d, g_d, t)
+            bench_case[HD_, 512](ctx, q_d, k_d, v_d, o_d, p_d, g_d, t, nssel)
         if win <= 0:
-            bench_case[HD_, 0](ctx, q_d, k_d, v_d, o_d, p_d, g_d, t)
+            bench_case[HD_, 0](ctx, q_d, k_d, v_d, o_d, p_d, g_d, t, nssel)
     _ = (q_d.unsafe_ptr(), k_d.unsafe_ptr(), v_d.unsafe_ptr(), o_d.unsafe_ptr(), p_d.unsafe_ptr(), g_d.unsafe_ptr())
 
 
@@ -383,10 +393,11 @@ def main() raises:
         var hd = Int(String(a[2])) if len(a) > 2 else 0
         var win = Int(String(a[3])) if len(a) > 3 else -1
         var tsel = Int(String(a[4])) if len(a) > 4 else 0
+        var nssel = Int(String(a[5])) if len(a) > 5 else 0
         if hd == 0 or hd == 256:
-            bench_hd[256](ctx, win, tsel)
+            bench_hd[256](ctx, win, tsel, nssel)
         if hd == 0 or hd == 512:
-            bench_hd[512](ctx, win, tsel)
+            bench_hd[512](ctx, win, tsel, nssel)
         return
     print("bar: max over heads of max|o - ref| / max|ref| <=", BAR, "against the f64 oracle")
     var ts: List[Int] = [1, 2, 511, 512, 513, 4096, 16384]
