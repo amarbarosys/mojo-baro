@@ -19,7 +19,9 @@ from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from matmul_skinny import amar_matmul_skinny_q4rowb, bf16x16_to_f32, ROW_WAVES, ROW_THREADS
 from matmul import dtype
-from turbo_rows import amar_turbo_rows
+from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
+from elementwise import amar_quantize_q8_rows
+from max.gpu import WARP_SIZE
 from fewrow import amar_fewrow_wmma, FW_THREADS
 
 comptime NT = 8
@@ -158,7 +160,19 @@ def launch[
     var Q = TileTensor(qb, Sh.q_layout)
     var S = TileTensor(sb, Sh.s_layout)
     var P = TileTensor(p_d, Sh.p_layout)
-    comptime if ABL == 20:
+    comptime if ABL == 30 or ABL == 31:
+        # round A: int8 A rows. 31 = PRE, timed with its amar_quantize_q8_rows launch. Scratch sits after P in p_d.
+        comptime aq_l = row_major[MMAX, K]()
+        comptime as_l = row_major[MMAX, K // 32]()
+        var base_p = p_d.unsafe_ptr().unsafe_offset(MMAX * N)
+        var Aq = TileTensor(DeviceBuffer[DType.int8](ctx, base_p.unsafe_bitcast[Int8](), MMAX * K, owning=False), aq_l)
+        var As = TileTensor(DeviceBuffer[f16](ctx, base_p.unsafe_offset(MMAX * K // 4).unsafe_bitcast[Float16](), MMAX * (K // 32), owning=False), as_l)
+        comptime if ABL == 31:
+            ctx.enqueue_function[amar_quantize_q8_rows[type_of(Sh.a_layout), type_of(aq_l), type_of(as_l)]](
+                A, Aq, As, Int32(MR), Int32(K), grid_dim=(MR, K // 32), block_dim=WARP_SIZE)
+        ctx.enqueue_function[amar_turbo_rows_q8[N, K, MR, UNROLL, ABL == 31, type_of(Sh.a_layout), type_of(aq_l), type_of(as_l), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
+            A, Aq, As, Q, S, P, Int32(MR), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+    elif ABL == 20:
         ctx.enqueue_function[amar_fewrow_wmma[N, K, UNROLL, type_of(Sh.a_layout), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
             A, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
     elif ABL >= 10:
@@ -262,7 +276,7 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
         a_h[i] = (Float32(seed % 2001) / 1000.0 - 1.0).cast[bf16]()
     var w_d = ctx.enqueue_create_buffer[u8](NT * Sh.TB)
     var a_d = ctx.enqueue_create_buffer[bf16](MMAX * K)
-    var p_d = ctx.enqueue_create_buffer[f32](MMAX * N)
+    var p_d = ctx.enqueue_create_buffer[f32](MMAX * N + MMAX * K)  # tail: round A int8 scratch
     ctx.enqueue_copy(dst_buf=w_d, src_buf=w_h)
     ctx.enqueue_copy(dst_buf=a_d, src_buf=a_h)
     ctx.synchronize()
@@ -289,6 +303,9 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     _ = arm[N, K, 4, 2, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
     _ = arm[N, K, 4, 3, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
     _ = arm[N, K, 4, 4, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+    comptime for mr in range(1, 5):
+        _ = arm[N, K, 2, mr, 30](ctx, tensor + " Q8LDS", a_d, w_d, p_d, base)
+        _ = arm[N, K, 2, mr, 31](ctx, tensor + " Q8PRE", a_d, w_d, p_d, base)
     comptime if (K // 32) % (8 * 8) == 0:
         _ = arm[N, K, 1, 1, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
         _ = arm[N, K, 1, 2, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
