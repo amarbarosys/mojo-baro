@@ -50,10 +50,38 @@ from cert_hook import CertHook
 from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
 from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8
+from fewrow import amar_fewrow_wmma, FW_THREADS, FW_WAVES
 from std.sys import get_defined_int
 
 comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
 comptime TURBO_Q8 = get_defined_int["BARO_TURBO_Q8", 0]() == 1  # round A: int8 A rows + sudot4 (not bit-exact, gated)
+# dflash2 D1: Q4 windows of m > 4 rows on amar_fewrow_wmma D=4 instead of q4rowb[SM] (WMMA order, not bit-exact)
+comptime FEWROW = get_defined_int["BARO_FEWROW", 0]() == 1
+comptime FEWROW_D = 4
+
+
+@always_inline
+def fewrow_ok[N: Int, K: Int]() -> Bool:
+    return N % 16 == 0 and (K // 32) % (FW_WAVES * FEWROW_D) == 0
+
+
+# dflash2 taps: the draft reads the residual OUTPUT of these target layers (GGUF dflash.target_layers = ids + 1).
+comptime DF_NTAP = 5
+
+
+@always_inline
+def df_tap_slot(layer: Int) -> Int:
+    if layer == 5:
+        return 0
+    if layer == 19:
+        return 1
+    if layer == 33:
+        return 2
+    if layer == 47:
+        return 3
+    if layer == 61:
+        return 4
+    return -1
 
 
 @always_inline
@@ -434,6 +462,14 @@ def gemm_w[
             if m <= 4:
                 gemm_turbo[N, K](ctx, A, wbuf, o, P, m)
                 return
+        comptime if FEWROW and fewrow_ok[N, K]():
+            if m > 4:
+                comptime q_l = row_major[N, K // 2]()
+                comptime s_l = row_major[N, K // 32]()
+                ctx.enqueue_function[amar_fewrow_wmma[N, K, FEWROW_D, AL, type_of(q_l), type_of(s_l), PL]](
+                    A, tens_q4q(ctx, wbuf, o, N * K, q_l), tens_q4s(ctx, wbuf, o, N * K, s_l), P, Int32(m),
+                    grid_dim=N // 16, block_dim=FW_THREADS)
+                return
         gemm_q4(ctx, A, tens_q4q(ctx, wbuf, o, N * K, row_major[N, K // 2]()), tens_q4s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
     else:
         gemm_q8(ctx, A, tens_q8q(ctx, wbuf, o, N * K, row_major[N, K]()), tens_q8s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
@@ -663,6 +699,8 @@ def prefill_forward(
 struct WindowBufs(Copyable, Movable):
     var sv_d: DeviceBuffer[f32]  # BARO_STEER: f32[N_LAYERS * H], row L is added to X after layer L (steer_on)
     var steer_on: Bool
+    var tap_d: DeviceBuffer[f32]  # dflash2: f32[DF_NTAP, MROWS, H], post-layer residual of DF_TAPS per window row (tap_on)
+    var tap_on: Bool
     var cert: CertHook
     var wbuf: DeviceBuffer[DType.uint8]
     var off: List[Int]
@@ -2141,6 +2179,9 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         ctx.enqueue_function[graft_mean_k](row_f32(ctx, b.x_d, 0, H, h_layout), row_f32(ctx, graft_d.value(), 0, H, h_layout), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
                     else:
                         ctx.enqueue_copy(dst_buf=x_row, src_buf=graft_d.value())
+                if b.tap_on and df_tap_slot(layer) >= 0:
+                    ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.tap_d.unsafe_ptr().unsafe_offset(df_tap_slot(layer) * MROWS * H), m * H, owning=False),
+                        src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), m * H, owning=False))
                 if cap >= 0:
                     ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + 2 * H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))
                 if cfg.dump and m == 1 and st.pos + 1 >= cfg.n_prompt:

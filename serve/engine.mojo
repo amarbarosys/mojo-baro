@@ -15,6 +15,7 @@ from kvpage import PageTable
 from std.sys import exit, has_accelerator
 from std.time import perf_counter_ns
 from ngram import ngram_propose
+from dflash import DFlash
 
 from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer
@@ -1860,6 +1861,18 @@ def main() raises:
         pf_on = False
     if IS_MOE and pf_on and getenv("BARO_EXPERTS", "") != "":
         pf_on = False
+    # dflash2 (BARO_SPEC=dflash2, lane-dflash2 D3): DFlash2 block drafter, greedy. The draft reads the target taps of
+    # every kept window row, which only the launch-path layer loop writes: prompt prefill and the megakernel go off,
+    # prompts replay through windows. Drafts verify through step_window's ngram path (accept + ring rollback).
+    var df_on = getenv("BARO_SPEC", "1") == "dflash2"
+    var df_shift = atol(getenv("BARO_DF_SHIFT", "0"))  # reverse arm: features injected at position + shift
+    if df_on:
+        if IS_MOE:
+            raise Error("BARO_SPEC=dflash2: dense qwen35 profile only")
+        pf_on = False
+        mega = False
+        mega_win = False
+        print("BARO_SPEC: dflash2 (prefill, megakernel and prefix reuse off), BARO_DF_SHIFT:", df_shift)
     # Tier mode stages all 256 experts of every layer from host per batched
     # chunk (ExpertTier.stage_layer, ~18 GB, ~1.2 s) whatever its row count,
     # while one-token replay reads the VRAM expert cache at ~12.7 ms a row
@@ -1921,6 +1934,12 @@ def main() raises:
     var vram0 = vram_used()
     var bufs = alloc_bufs(ctx, pack, tmax)
     print("window bufs: vram bytes", vram_used() - vram0, "for TMAX", tmax)
+    var df = Optional[DFlash]()
+    if df_on:
+        var vram1 = vram_used()
+        var wf = 1 + N_SSM * 10 + N_ATT * 7 + N_LAYERS * 4  # output_norm; the LM head follows it
+        df = DFlash(ctx, getenv("BARO_DFLASH_PACK", ".work/dflash2/draft-pack"), bufs.wbuf.copy(), bufs.off[0], bufs.off[wf + 1], bufs.kind[wf + 1])
+        print("dflash2 draft: pack", getenv("BARO_DFLASH_PACK", ".work/dflash2/draft-pack"), " vram bytes", vram_used() - vram1)
     if cap_on:
         capture_meta(cap_dir, getenv("BARO_CAPTURE_MODEL", pack.packdir), cap_fields, bufs)
     var steer_boot = bufs.steer_on  # BARO_STEER from the environment: every request is steered unless it says otherwise
@@ -2593,7 +2612,7 @@ def main() raises:
                 # state_prefix / ipc_ingest grew the prompt after the first window check: an error line, never exit(2) (B-M1)
                 print(err_line(req_id, window_error(len(prompt), gen_n, tmax)))
                 continue
-            ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
+            ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on or df_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
             cached = chain.pos_of(ckpt_idx)
             chain.touch(ckpt_idx)
             if chain.npages > 0:
@@ -2648,7 +2667,7 @@ def main() raises:
                     prompt.append(val)
             print("prompt tokens:", len(prompt))
             if chain.cap > 0:
-                ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
+                ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on or df_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
                 cached = chain.pos_of(ckpt_idx)
                 if ckpt_idx >= 0:
                     var t_rs = perf_counter_ns()
@@ -2751,6 +2770,10 @@ def main() raises:
             raise Error("BARO_FORCE requires BARO_SPEC=0 (teacher forcing is a no-spec identity gate)")
         wst.reset(t0)
         wst.pos = cached
+        var df_hist = List[Int](length=8, fill=0)  # dflash2: accepted drafts per cycle (forced: draft prefix equal to the reference)
+        var df_ns = 0
+        if df_on:
+            df.value().reset()
         wst.pos_prev = cached
         var prefill_done = False
         var cancelled = False
@@ -2796,6 +2819,38 @@ def main() raises:
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, bufs.toks_d.unsafe_ptr().unsafe_offset(wst.pos + 1), ngram_n, owning=False), src_buf=bufs.win_h.create_sub_buffer[DType.int32](0, ngram_n))
                         ctx.synchronize()
                     ngram_ns += Int(perf_counter_ns() - draft_start)
+            comptime if not IS_MOE:
+                if df_on and wst.pos + 1 >= len(prompt) and wst.pos + 2 < n_total:
+                    var draft_start = perf_counter_ns()
+                    ctx.enqueue_copy(dst_buf=force_tok_h, src_buf=DeviceBuffer[DType.int32](ctx, bufs.toks_d.unsafe_ptr().unsafe_offset(wst.pos), 1, owning=False))
+                    ctx.synchronize()
+                    df.value().draft(ctx, Int(force_tok_h[0]), wst.pos)
+                    var ids = df.value().walk()
+                    ngram_n = min(len(ids), n_total - 2 - wst.pos)
+                    var fi0 = wst.pos + 1 - len(prompt)
+                    if len(force) > 0:
+                        # Teacher forcing: the window carries the reference tokens (so the verify path still runs
+                        # 8-row windows); the draft is scored against them.
+                        ngram_n = min(ngram_n, len(force) - fi0)
+                        var a = 0
+                        while a < ngram_n and ids[a] == force[fi0 + a]:
+                            a += 1
+                        if ngram_n > 0:
+                            df_hist[a] += 1
+                        for ni in range(ngram_n):
+                            bufs.win_h[ni] = Int32(force[fi0 + ni])
+                    else:
+                        # single-id stops are never drafted, as on the ngram path
+                        for ni in range(len(ids)):
+                            for si in range(len(stop_seqs)):
+                                if ni < ngram_n and stop_seqs[si][0] == ids[ni]:
+                                    ngram_n = ni
+                        for ni in range(ngram_n):
+                            bufs.win_h[ni] = Int32(ids[ni])
+                    if ngram_n > 0:
+                        ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, bufs.toks_d.unsafe_ptr().unsafe_offset(wst.pos + 1), ngram_n, owning=False), src_buf=bufs.win_h.create_sub_buffer[DType.int32](0, ngram_n))
+                        ctx.synchronize()
+                    df_ns += Int(perf_counter_ns() - draft_start)
             var verify_start = perf_counter_ns()
             if len(ckpt_hints) > 0 and wst.pos < pf_rows:
                 # A hint may fall inside what would otherwise be one big
@@ -2806,6 +2861,14 @@ def main() raises:
                 step_window(ctx, bufs, step_cfg, wst)
             else:
                 step_window(ctx, bufs, cfg, wst, ngram_n)
+            if df_on:
+                var n_new = wst.pos - pos_before
+                if ngram_n > 0 and len(force) == 0:
+                    df_hist[n_new - 1] += 1
+                var df_pos = List[Int]()
+                for r in range(n_new):
+                    df_pos.append(pos_before + r + df_shift)
+                df.value().inject(ctx, Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(bufs.tap_d.unsafe_ptr())), df_pos, bufs.tap_d.copy())  # feat unused on the tap path
             if cap_on:
                 var adv = wst.pos - pos_before
                 if adv == 1:
@@ -2902,15 +2965,20 @@ def main() raises:
                     js += "]}"
                     jf.write_bytes(js.as_bytes())
             if len(force) > 0 and pos_before >= len(prompt) - 1:
-                if wst.pos != pos_before + 1:
+                if wst.pos != pos_before + 1 and not df_on:
                     raise Error("BARO_FORCE: step advanced by more than one position (spec/prefill batching) -- void arm")
-                var fi = pos_before - (len(prompt) - 1)
+                # dflash2 keeps n_acc + 1 positions: the rows before the last carried reference tokens the target's argmax
+                # equalled (that is what accepted them), the last position holds its own argmax.
+                for q in range(pos_before + 1, wst.pos):
+                    if q - len(prompt) < len(force):
+                        predicted.append(force[q - len(prompt)])
+                var fi = wst.pos - len(prompt)
                 if fi < len(force):
                     ctx.enqueue_copy(dst_buf=force_tok_h, src_buf=DeviceBuffer[DType.int32](ctx, toks_d.unsafe_ptr().unsafe_offset(wst.pos), 1, owning=False))
                     ctx.synchronize()
                     var got = Int(force_tok_h[0])
                     predicted.append(got)
-                    if margin:
+                    if margin and wst.pos == pos_before + 1:
                         var wf = 1 + N_SSM * 10 + N_ATT * 7 + N_LAYERS * 4
                         var Xm = TileTensor(bufs.x_d, xm_layout)
                         var CurBm = TileTensor(bufs.curb_d, xm_layout)
@@ -3282,6 +3350,17 @@ def main() raises:
             print("forced agreement:", agree, "/", checked)
         if spec:
             print("mtp: drafted", wst.n_drafted, " accepted", wst.n_accepted, " k", kcfg)
+        if df_on:
+            var hl = String("")
+            var cyc = 0
+            var acc = 0
+            for i in range(8):
+                hl += " " + String(df_hist[i])
+                cyc += df_hist[i]
+                acc += i * df_hist[i]
+            print("dflash2:", "forced" if len(force) > 0 else "live", "cycles", cyc, " accepted", acc, " tokens/cycle", Float64(acc + cyc) / Float64(max(cyc, 1)), " draft s", Float64(df_ns) / 1e9, " hist0-7" + hl)
+            if df.value().prof:
+                print(df.value().prof_line())
         if serve:
             var finish = String("length")
             if errored:
