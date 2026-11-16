@@ -17,13 +17,14 @@ comptime P32 = Pointer[Float32, MutAnyOrigin]
 comptime PI32 = Pointer[Int32, MutAnyOrigin]
 comptime PI8 = Pointer[Int8, MutAnyOrigin]
 comptime PF16 = Pointer[Float16, MutAnyOrigin]
+comptime PBF16 = Pointer[BFloat16, MutAnyOrigin]
 
 
 def amar_df_attn[HD: Int, NQH: Int, NKVH: Int, RING: Int, SWA: Int](
-    Q: P32, Kr: P32, Vr: P32, kpos: PI32, O: P32, pos0: Int32, nb: Int32, scale: Float32,
+    Q: P32, Kr: P32, Vr: P32, kpos: PI32, O: PBF16, pos0: Int32, nb: Int32, scale: Float32,
 ):
     """grid (NQH, nb), block HD. Q [nb, NQH, HD]; Kr/Vr [RING, NKVH, HD] of one layer; kpos[RING] = position held
-    by each cell (-1 empty). O [nb, NQH * HD]."""
+    by each cell (-1 empty). O [nb, NQH * HD] bf16 (its only reader is the Wo GEMM)."""
     var h = Int(block_idx.x)
     var r = Int(block_idx.y)
     var d = Int(thread_idx.x)
@@ -54,11 +55,14 @@ def amar_df_attn[HD: Int, NQH: Int, NKVH: Int, RING: Int, SWA: Int](
         acc = acc * a + p * Vr[kv * HD + d]
         den = den * a + p
         m = mn
-    O[r * (NQH * HD) + h * HD + d] = acc / den
+    O[r * (NQH * HD) + h * HD + d] = (acc / den).cast[DType.bfloat16]()
 
 
-def amar_df_conv[H: Int, GS: Int](X: P32, dyn: P32, base: P32, O: P32, nb: Int32, side: Int32):
-    """One thread per (t, c) of an nb x H block. dyn [nb, 2 side, 2 tap, H / GS]; base [2 side, 2 tap, H]."""
+def amar_df_conv[H: Int, GS: Int, ODT: DType, ACC: Bool](
+    X: P32, dyn: P32, base: P32, O: Pointer[Scalar[ODT], MutAnyOrigin], nb: Int32, side: Int32
+):
+    """One thread per (t, c) of an nb x H block. dyn [nb, 2 side, 2 tap, H / GS]; base [2 side, 2 tap, H].
+    ACC adds into O (side 1: the residual add); else O = out (side 0: bf16, the next GEMM's A)."""
     comptime NG = H // GS
     var i = Int(global_idx.x)
     if i >= Int(nb) * H:
@@ -73,7 +77,21 @@ def amar_df_conv[H: Int, GS: Int](X: P32, dyn: P32, base: P32, O: P32, nb: Int32
     if t > 0:
         var w1 = dt[NG + g] + base[(sd * 2 + 1) * H + c]
         out += w1 * X[i - H]
-    O[i] = out
+    comptime if ACC:
+        O[i] = (O[i].cast[f32]() + out).cast[ODT]()
+    else:
+        O[i] = out.cast[ODT]()
+
+
+def amar_df_put[W: Int](Ks: P32, Vs: P32, Kr: P32, Vr: P32, cells: PI32):
+    """grid nb, block 256: row r of Ks/Vs [nb, W] into ring cell cells[r] of one layer's Kr/Vr [RING, W]."""
+    var r = Int(block_idx.x)
+    var c = Int(cells[r])
+    var i = Int(thread_idx.x)
+    while i < W:
+        Kr[c * W + i] = Ks[r * W + i]
+        Vr[c * W + i] = Vs[r * W + i]
+        i += 256
 
 
 @always_inline

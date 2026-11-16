@@ -177,3 +177,37 @@ and score max-abs. Reverse arm: same features shifted one record (wrong position
 
 Memory: k=7 arms peaked at 21.7 GiB VRAM (SLOTS 9, f32 KV 16k). The draft adds 1.90 GiB plus its KV, so D3 needs
 `BARO_KVQ=int8` (saves about 1.5 GiB at 16k) or the MTP head left out of the pack.
+
+### D2c host side (2026-11-16)
+
+Files: `serve/dflash.mojo` (struct `DFlash`: draft pack + ring + buffers, `inject`, `draft`), `bench/dflash_parity.mojo`
+(dump reader, CPU walk check, GPU replay), `kernels/dflash.mojo` renamed `kernels/dflash_kernels.mojo` (with `-I kernels
+-I serve`, `serve/dflash.mojo` shadows it; same fix as `spark_kernels`). Kernel changes: `amar_df_attn` writes bf16 (its
+only reader is the Wo GEMM); `amar_df_conv[H, GS, ODT, ACC]` writes bf16 on side 0 (the next GEMM's A) and accumulates
+f32 on side 1 (the residual add); new `amar_df_put` (rows into ring cells).
+
+Semantics re-read from `src/models/dflash.cpp` before the build: `build_attn` stores the block's own K/V before it
+attends, so `draft` writes block rows to ring cells pos0..pos0+7 first and the next injection overwrites them; SWA stays
+2048 (the `n_swa += 1` at `dflash.cpp:101` is the DSV4 single-pass branch only); the GGUF has no embedding, value or
+logit scale; the attention conv's `dyn` comes from `attn_norm(h)` and serves both sides, the FFN conv's from
+`ffn_norm(ffn_inp)`.
+
+Step 1 receipt (CPU, 1832d16): p01 F 15 / rows 121 / pos 83 / L 14, p02 13 / 106 / 85 / 12, host walk == dumped ids 26/26.
+
+#### D2c parity gate (frozen before the first GPU run)
+
+One gpu-wait job: `dflash_parity --gpu .work/dflash2/draft-pack ../nerkyor-vs-forge/.work/nerkyor/pack-q4 p01 p02`.
+Replay in file order (F -> inject, L -> draft at the record's pos0 and anchor), ring reset per dump. Rows i = 1..7 of the
+26 L records (182 rows).
+
+| id | measure | bar |
+|---|---|---|
+| B1 | forced decision: our argmax at the dumped predecessor == the dumped draft id | >= 0.90 of 182 rows |
+| B2 | candidate overlap of our top-16 with the dumped set | mean >= 14.0 / 16 |
+| R1 | reverse arm (every feature at position + 1): forced decision rate | <= 0.5 x B1 |
+| -  | free greedy walk (cycles with all 7 ids equal, mean equal prefix); score abs diff over (prev id, cand id) pairs present in both lattices (mean, max) | reported, no bar |
+
+The handoff's "top-1 equal" is B1: the dump keeps candidates unordered and has no unary column, so the logits' top-1
+cannot be recovered from it; the forced decision is the draft's top-1 at each position on the same path.
+Why the bars are below 1.0: our activations enter every q8 GEMM as bf16, llama's as q8_1; llama ran the original GGUF's
+LM head, we run the q4 pack's re-quantized head; ggml's softmax and rope kernels differ from ours.
