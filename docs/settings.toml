@@ -3031,3 +3031,77 @@ models = ["qwen35", "qwen35moe"]
 sources = ["serve/engine.mojo"]
 summary = "VRAM in GB the auto-sized BARO_TMAX leaves free for later buffers."
 help = """1.5 (default). The auto TMAX takes free VRAM minus this headroom and the measured fixed bytes, divided by the measured bytes per token, in whole KV pages."""
+[[setting]]
+key = "BARO_DFLASH_PACK"
+group = "engine"
+label = "BARO_DFLASH_PACK"
+type = "string"
+kind = "env"
+default = ".work/dflash2/draft-pack"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/engine.mojo", "serve/dflash.mojo"]
+summary = "DFlash2 draft pack directory (BARO_SPEC=dflash2)"
+help = """DFlash2 draft pack directory (engine-pack --arch dflash of the Q8_0 draft GGUF), read when BARO_SPEC=dflash2."""
+
+[[setting]]
+key = "BARO_DF_DOT"
+group = "engine"
+label = "BARO_DF_DOT"
+type = "bool"
+kind = "env"
+default = true
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/engine.mojo", "serve/dflash.mojo"]
+summary = "DFlash2 draft q8 GEMMs on the int8-dot kernel"
+help = """DFlash2 draft q8 GEMMs quantize their activations per 32 and run gemm_q8dot (attn + ffn 8.03 -> 5.3 ms per draft, D2c parity B1 0.9725); 0 keeps the bf16 gemm_q8 route."""
+
+[[setting]]
+key = "BARO_DF_PROF"
+group = "engine"
+label = "BARO_DF_PROF"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/engine.mojo", "serve/dflash.mojo"]
+summary = "DFlash2 draft phase split (sync timers)"
+help = """Sync timers after each DFlash2 draft stage (embed, attn, ffn, head, select) and around inject; prints ms per draft at request end. Serialises the draft: never in a timed arm."""
+
+[[setting]]
+key = "BARO_DF_SHIFT"
+group = "engine"
+label = "BARO_DF_SHIFT"
+type = "int"
+kind = "env"
+default = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/engine.mojo", "serve/dflash.mojo"]
+summary = "DFlash2 reverse arm: features at position + k"
+help = """Injects every DFlash2 feature at position + k (gate reverse arm: acceptance must drop, verified ids must not change). 0 in any real run."""
+
+[[setting]]
+key = "BARO_FEWROW"
+group = "engine"
+label = "BARO_FEWROW"
+type = "bool"
+kind = "build"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/engine.mojo", "serve/dflash.mojo", "serve/window.mojo"]
+summary = "Q4 window GEMMs with m > 4 on amar_fewrow_wmma D=4"
+help = """Build flag -D BARO_FEWROW=1: Q4 window GEMMs with m > 4 run amar_fewrow_wmma D=4 (8-row window 1.53x on the 27B k=7 window; WMMA order, not bit-exact: forced agreement 0.99844 vs 1.00000 on the shipped route). Serve replays prompts with up to MROWS rows, so it also reaches no-spec runs. Default 0."""

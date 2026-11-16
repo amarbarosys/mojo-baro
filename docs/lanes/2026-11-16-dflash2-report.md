@@ -15,7 +15,8 @@ SLOTS >= k + 2 = 9 (`serve/engine.mojo:1819`), which is the registry default `KM
 ## D1: 8-row verify window at 27B shapes (falsifier)
 
 Target: nerkyor Q4LynnStyle-Q8MTP requantized to the q4 pack (`../nerkyor-vs-forge/.work/nerkyor/pack-q4`, 505 q4
-tensors, pack_sha256 `9485055a...`). The 8-row window runs today as an MTP k=7 window: same trunk, same accept and
+tensors, pack_sha256 `9485055a...`; in this worktree `.work/nerkyor` is a symlink to that lane's `.work/nerkyor`, so
+`.work/nerkyor/pack-q4` is the same pack). The 8-row window runs today as an MTP k=7 window: same trunk, same accept and
 ring rollback, a different drafter.
 
 Change: `serve/window.mojo::gemm_w` sends Q4 GEMMs with m > 4 to `amar_fewrow_wmma` D=4 when `-D BARO_FEWROW=1`
@@ -376,3 +377,14 @@ on 5/20 (WMMA route; reported, no bar). The G3 margin is thin: the live arm move
 with no draft change (1.8%), MTP k=2 stayed in 71.79-72.04. A claim of "faster than MTP k=2" needs a sequential A/B
 (`ab-resident.sh SEQ=1`) before it leaves this report. Open costs, in order: the q4 head on 8 rows (1.73 ms), attention
 projections at 128 GB/s (small matrices), inject 0.72 ms, rope launched per row in inject.
+
+### Wavewait captures of the new kernels (merge prep)
+
+`bench/ww.sh KERNEL engine-d3 pack-q4 OUT BARO_SPEC=dflash2 BARO_MEGA=0`, 12th dispatch, p01 prompt; receipts
+`.work/dflash2/ww/{amar_df_attn,amar_df_conv,amar_df_lattice}/ww.json` (+ classes.txt, top.txt). No spills in any.
+
+| kernel | top stall classes (share of cycles) | reading |
+|---|---|---|
+| `amar_df_attn` | waitcnt vmcnt 48.4%, lgkmcnt 11.3%, lds 4.3%, barrier 2.4% | one key per loop trip, its K load waited on before the dot and two barriers per key: latency-bound; tiling keys (several per trip) is the lever if attention ever matters (it is inside attn's 2 ms, mostly GEMMs) |
+| `amar_df_conv` | lgkmcnt 39.1%, vmcnt 29.3% | elementwise, one 1.1k-cycle wait on the scalar side/base loads; small |
+| `amar_df_lattice` | one lgkmcnt wait of 11.2k cycles (scalar loads of cand/gate), vmem 11% | 16-thread blocks fill half a wave32 and each thread runs a 256-long rank dot serially; part of select's 0.45 ms |
