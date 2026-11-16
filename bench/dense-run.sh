@@ -2,6 +2,7 @@
 # Dense-family per-target verify: BARO_FORCE teacher-forced agreement vs llama.cpp
 # on the 20-prompt set, plus no-spec tok/s_gen. bench/dense-protocol.md, PROFILE step 3.
 # Usage: bench/dense-run.sh GGUF PACKDIR PROFILEDIR OUTDIR [PORT]
+# PROMPT_DIR=dir replaces bench/mtp-prompts; MIN_N (default 15) = prompts that must be exercised for a PASS.
 # PROMPTS=glob limits the set (quick runs, P18: a verdict needs the full 20 and at least 15 exercised).
 # LLAMA_CACHE=dir caches the llama.cpp reference tokens per (gguf sha, ids sha) (P17); ours is never cached.
 # DEFS="-D K=V ..." extra mojo build defines for the engine (an arm knob: print it in the arm file).
@@ -26,7 +27,7 @@ echo "== build =="
 ok build "$BIN"
 
 echo "== tokenize 20 prompts with our own tokenizer =="
-for tf in bench/mtp-prompts/${PROMPTS:-p*}.txt; do
+for tf in ${PROMPT_DIR:-bench/mtp-prompts}/${PROMPTS:-p*}.txt; do
   p=$(basename "$tf" .txt)
   ${TOKENIZER:-./.work/baro-tokenize} encode "$tf" "$GGUF" > "$OUT/$p.ids" 2>"$OUT/$p.tok.log" \
     || die tok "$p: $(cat "$OUT/$p.tok.log")"
@@ -52,7 +53,7 @@ ok llama "up"
 
 echo "== per-prompt: llama greedy (reference), ours no-spec (tok/s), ours forced (agreement) =="
 echo "prompt n_ids tok_s_gen forced_agreement" > "$OUT/results.txt"
-for tf in bench/mtp-prompts/${PROMPTS:-p*}.txt; do
+for tf in ${PROMPT_DIR:-bench/mtp-prompts}/${PROMPTS:-p*}.txt; do
   p=$(basename "$tf" .txt)
   ids=$(tr -s '\n' ',' < "$OUT/$p.ids" | sed 's/,$//')
   # P17: the reference arm is a pure function of (gguf, ids); LLAMA_CACHE=dir keeps it across arms of one job
@@ -82,7 +83,7 @@ cleanup_llama; trap - EXIT
 # A results table with 0/64 everywhere used to print PASS here (2026-09-17, m.ledger/mojo-baro.md).
 MIN_PCT=${MIN_PCT:-90}; MIN_REF=${MIN_REF:-16}
 # a reference that ends after < MIN_REF tokens scores a near-tie, not the engine: NOT EXERCISED, and at least 15 must remain
-verdict=$(python3 - "$OUT/results.txt" "$MIN_PCT" "$MIN_REF" <<'PY'
+verdict=$(python3 - "$OUT/results.txt" "$MIN_PCT" "$MIN_REF" "${MIN_N:-15}" <<'PY'
 import sys
 rows = [l.split() for l in open(sys.argv[1]).read().splitlines()[1:]]
 short = [r[0] for r in rows if int(r[3].split("/")[1]) < int(sys.argv[3])]
@@ -90,7 +91,7 @@ rows = [r for r in rows if r[0] not in short]
 pct = [100.0 * int(r[3].split("/")[0]) / int(r[3].split("/")[1]) for r in rows]
 bad = [r[0] for r, x in zip(rows, pct) if x < float(sys.argv[2])]
 print(f"min {min(pct):.1f}% mean {sum(pct)/len(pct):.1f}% over {len(pct)} prompts, bar {sys.argv[2]}%; below bar: {len(bad)} {' '.join(bad)}; NOT EXERCISED (ref < {sys.argv[3]}): {len(short)} {' '.join(short)}")
-sys.exit(1 if bad or len(rows) < 15 else 0)
+sys.exit(1 if bad or len(rows) < int(sys.argv[4]) else 0)
 PY
 ) && ok agreement "$verdict" || die agreement "$verdict"
 ok run "$(cat "$OUT/results.txt")"

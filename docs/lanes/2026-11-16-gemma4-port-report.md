@@ -88,3 +88,41 @@ What M3 does not cover: the held-out prompts are 8 to 50 ids long, so no forced 
 or in the split full-attention range (`g4_nsplit` > 1 from T 192). The step code there is covered by M2: the
 engine has no separate prefill, each of the 746 M2 positions ran the same one-token decode step (window edge and
 split attention included) and matched llama.cpp at cos >= 0.99993. Forced agreement at a long context is open.
+
+## M4 tokenizer, chat, speed (UNVERIFIED as a whole until M3b, the long-context arm, lands)
+
+Tokenizer (`329f037`): `serve/tokenizer.mojo` reads `tokenizer.ggml.model` gemma4. The spec, from llama.cpp's
+vocab code: BPE on raw UTF-8 codepoints, spaces as U+2581, the text split into newline runs and other runs, a
+newline run that is one token stays whole, add_bos forced on. `bench/gemma4-tok-parity.sh` against llama-tokenize:
+23/23 (20 held-out prompts, the 746-id prompt, a unicode/whitespace text, a turn text with specials). The change
+moves nothing else: Llama-3.2-1B, Ornith-1.5-9B and Qwythos-9B-v2 read 23/23 each.
+
+Chat (`bench/gemma4-chat.sh`, receipt `exchange/receipts/gemma4-port/m4-chat.log`): `baro-serve` spawns
+`serve/gemma4.mojo` with `BARO_SERVE=1`. The pack carries `tokenizer.json` (a link to the base model's HF file) and
+`tokenizer-meta.json` (the GGUF's embedded template, bos 2, eos `<turn|>` 106). `baro chat -p` at temperature 0,
+max_tokens 16000:
+
+```
+server tokenize parity 20/20
+reply: My name is Forge. 17 * 23 = 391.
+stats: [19 tok · 111.6 tok/s · prefill 0.7 s · cached 0] [finish stop]
+PASS gemma4-chat: reply names Forge and 391, tokenize 20/20
+```
+
+That is the answer in the llama.cpp receipt (`RUN.md`). The llama.cpp run there spent 273 tokens because it
+thought first (`--jinja`, reasoning on); ours answered without a thinking block under baro-serve's default
+render. Sampling is not wired: the engine parses the sampling fields and decodes greedy.
+
+Speed (`bench/gemma4-speed.sh`, one gpu-wait job, interleaved A B x 3, 256 tokens after a 14-id prompt, F16,
+full offload; receipt `exchange/receipts/gemma4-port/m4-speed.log`, engine sha `db2333f3`, load average 5.9 at
+the start):
+
+```
+ours tok/s 118.5 118.4 117.8 median 118.4
+llama.cpp tg256 tok/s 100.6 99.9 100.4 median 100.4
+RESULT gemma4-speed: ours / llama.cpp = 1.179 (decode 256 tokens, F16, full offload)
+```
+
+Bytes per token are about 4.56 GB of f16 weights (MLP 1.56 G params, LM head 0.40 G, attention 0.28 G, PLE 0.04 G),
+so 118 tok/s reads about 540 GB/s. Prefill is one decode step per position (7.85 ms each at 746 positions);
+no batched prefill.
