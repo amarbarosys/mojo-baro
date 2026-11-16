@@ -1512,3 +1512,11 @@ default = "0"
 doc = "Debug: print the megakernel per-phase device stamps after each request."
 models = ["qwen35"]
 group = "debug"
+
+[settings.BARO_KV_ROUTE]
+kind = "env"
+type = "string"
+default = ""
+doc = "Reverse arm of the gemma4 gate: own = shared-KV layers attend slot 0 of their pool instead of their source layer."
+models = ["gemma4"]
+group = "debug"

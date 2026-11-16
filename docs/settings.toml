@@ -2989,3 +2989,17 @@ models = ["qwen35"]
 sources = ["tools/baro"]
 summary = "tools/baro packs an all-Q4_0 bake with --q4 (byte-exact, packs/<sha>-q4) instead of the bake's q8 flags."
 help = """1 (default): a bake whose 2D weights are all Q4_0 is packed --q4; the Q4_0 re-encode is lossless, q8 only adds bytes (1.38x slower decode). 0 keeps the bake's own pack flags."""
+
+[[setting]]
+key = "BARO_KV_ROUTE"
+group = "engine"
+label = "BARO_KV_ROUTE"
+type = "string"
+kind = "env"
+restart = true
+level = "advanced"
+status = "bench-only"
+models = ["gemma4"]
+sources = ["serve/gemma4.mojo"]
+summary = "Reverse arm of the gemma4 gate: own = shared-KV layers attend slot 0 of their pool instead of their source layer."
+help = """Unset (default): a gemma4 layer without its own K/V attends its source layer's slot. own: it attends slot 0, which must fail bench/dense-run.sh (2026-11-16: mean 3.7% forced agreement). Never set for serving."""
