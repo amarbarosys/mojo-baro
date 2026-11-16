@@ -84,7 +84,7 @@ kind = "build"
 type = "int"
 default = "2048"
 doc = "qwen35moe shape: hidden size (embedding_length). tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe"]
+models = ["qwen35moe", "qwen35"]
 group = "build"
 
 [settings.BARO_N_LAYERS]
@@ -92,7 +92,7 @@ kind = "build"
 type = "int"
 default = "40"
 doc = "qwen35moe shape: layer count (block_count). tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe"]
+models = ["qwen35moe", "qwen35"]
 group = "build"
 
 [settings.BARO_ATT_EVERY]
@@ -108,7 +108,7 @@ kind = "build"
 type = "int"
 default = "16"
 doc = "qwen35moe shape: attention query heads. tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe"]
+models = ["qwen35moe", "qwen35"]
 group = "build"
 
 [settings.BARO_NKVH]
@@ -180,7 +180,7 @@ kind = "build"
 type = "int"
 default = "32"
 doc = "qwen35moe shape: DeltaNet value heads (ssm.time_step_rank). tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe"]
+models = ["qwen35moe", "qwen35"]
 group = "build"
 
 [settings.BARO_SSM_STATE]
