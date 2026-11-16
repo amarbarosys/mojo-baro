@@ -10,3 +10,24 @@ Gate (fixed before any speed number):
 3. Kernel test (`kernels/test_turbo_rows_q8.mojo`): QA-LDS and QA-PRE bit-identical, both within 1e-5 of sum|terms| of a host f64 reference over the read-back int8 rows (integer block dots are exact; the f32 sum order is not, so "= 0" was not testable). Amended before any measurement.
 Only an arm passing 1-3 gets a speed read: bench_turbo_rows m = 1, 2, 3 on gate and down shapes, cold cache,
 against the shipped kernel (80.8 / 82.7 us at m = 3). Kill if m = 3 is not faster than shipped on both shapes.
+
+## Result (2026-11-16): KILLED
+
+Agreement (9B q4 pack, `bench/force-ab.sh`, `BARO_MEGA=0 BARO_EMBD_HOST=1`, 20 prompts x 64 forced ids, `.work/roundA/`):
+cand `BARO_TURBO_Q8=1` 1271/1280 = 99.30% (8 prompts lose 1-2 ids); same-arm repeat q0 vs q0 1280/1280 = 100%.
+Item 1 passes; item 2 (logit cosine) UNVERIFIED, no cosine tool on this path. Item 3 passed (`test_turbo_rows_q8`).
+
+Speed (`bench_turbo_rows`, 9B q4 pack, 8 tensors, 11 rounds, median us; the 27B pack is gone after the ~/Models trim):
+
+| shape | m | shipped TURBO | Q8LDS | Q8PRE (incl. quantize launch) |
+|---|---|---|---|---|
+| ffn_gate 17408x5120 | 1 | 62.6 | 67.7 | 65.3 |
+| ffn_gate | 3 | **89.2** | 119.8 | 106.0 |
+| ffn_down 5120x17408 | 1 | 64.3 | 73.4 | 67.3 |
+| ffn_down | 3 | **88.6** | 125.1 | 106.6 |
+
+Kill rule (m = 3 not faster on both shapes) fires for both arms. PRE beats LDS everywhere: the per-block
+in-stage quantize (32-wide absmax + divide per row, every block) costs more than one extra launch.
+Mechanism of the PRE loss vs shipped not measured; suspect per the section 11 rule: VGPR count / waves per SIMD
+(int8 path carries 8 i32 A words + sum + scale per row, plus nibble masks). Next probe if reopened: `.vgpr_count`
+of amar_turbo_rows_q8[PRE=True] vs amar_turbo_rows from the bench binary, before any schedule change.
