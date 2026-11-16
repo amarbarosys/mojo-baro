@@ -12,3 +12,7 @@
 
 Open: the int8 GEMM is not wired into the engine (no engine gate, no wavewait capture of it in the engine yet). Next lever: the
 inter-kernel gaps, which every spec path pays because spec turns the megakernel off.
+
+## Merge gate (2026-11-16)
+- preflight: PASS f489438aa1b9, `.work/merge/preflight.log`
+- run-tests.sh at ef8bb09: rc=0, PASS all tests, `.work/merge/run-tests.log`
