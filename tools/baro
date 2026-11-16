@@ -323,6 +323,9 @@ serve)
   # engine never reads BARO_TMAX at run time (only engine.mojo does). A BARO_TMAX that differs from the baked one
   # rebuilds the engine with that TMAX in its own slot (-t<N>); unset keeps the baked engine.
   tmax_ov=""
+  # engine.mojo sizes TMAX itself when BARO_TMAX is unset (auto_tmax): free VRAM, capped by the trained context.
+  ctxmax=$(jq -r '[to_entries[] | select(.key | endswith(".context_length")) | .value][0] // empty' "$meta")
+  [ -z "$ctxmax" ] || export BARO_CTX_MAX=${BARO_CTX_MAX:-$ctxmax}
   if [ "$hname" = spark.mojo ] && [ -n "${BARO_TMAX:-}" ]; then
     case $BARO_TMAX in ''|*[!0-9]*) die "BARO_TMAX=$BARO_TMAX is not an integer" ;; esac
     baked=$(jq -r '.["baro.kernel.src.profile.mojo"] // empty' "$meta" | sed -n 's/^comptime TMAX = \([0-9]*\).*/\1/p')
