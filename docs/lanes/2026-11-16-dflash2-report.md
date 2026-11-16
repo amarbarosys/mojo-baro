@@ -322,3 +322,17 @@ head), all at m = 8, where q8 rows take `amar_matmul_skinny_q8row[4, SM]` (QV 8)
 split of the draft (sync timers per stage, one 2-prompt run, S), then pick the lever by its number. Levers in view: a q4
 draft pack on the `amar_fewrow_wmma` route (half the bytes, the 8-row kernel D1 measured at ~380 GB/s; draft quality
 must re-pass the D2c gate), or an 8-row q8 WMMA kernel.
+
+**Boss ACK (2026-11-16):** one more lever, chosen from the draft phase split; then lane-merge as opt-in if G1/R1 hold;
+G3 0.978 recorded open; stop after this lever.
+
+### Draft phase split (predictions frozen before the run)
+
+`BARO_DF_PROF=1` puts a sync timer after each stage of `draft` and around `inject` (serialised, so the stage sum exceeds
+the unprofiled draft). Run: live dflash2, 2 mtp-prompts (p01, p02), GEN 256, TMAX 16384, resident, `BARO_MEGA=0`.
+
+| id | claim | pass if |
+|---|---|---|
+| P1 | the FFN GEMMs dominate | ffn >= 50% of embed + attn + ffn + head + select |
+| P2 | the select stage is small since the GPU top-16 | select < 1.0 ms per draft |
+| P3 | the q8 draft GEMMs run far under the 650 GB/s the estimate assumed | attn + ffn bytes (5 x 330 MB) / (attn + ffn ms) < 400 GB/s |

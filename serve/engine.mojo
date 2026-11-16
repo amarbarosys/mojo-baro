@@ -3359,6 +3359,8 @@ def main() raises:
                 cyc += df_hist[i]
                 acc += i * df_hist[i]
             print("dflash2:", "forced" if len(force) > 0 else "live", "cycles", cyc, " accepted", acc, " tokens/cycle", Float64(acc + cyc) / Float64(max(cyc, 1)), " draft s", Float64(df_ns) / 1e9, " hist0-7" + hl)
+            if df.value().prof:
+                print(df.value().prof_line())
         if serve:
             var finish = String("length")
             if errored:

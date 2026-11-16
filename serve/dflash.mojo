@@ -9,6 +9,8 @@
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv, sqrt
 from std.collections import Dict
+from std.time import perf_counter_ns
+from std.os import getenv
 
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
@@ -209,6 +211,9 @@ struct DFlash(Movable):
     var toks_h: HostBuffer[DType.int32]
     var cells_h: HostBuffer[DType.int32]
     var kpos_h: HostBuffer[DType.int32]
+    var prof: Bool  # BARO_DF_PROF=1: sync timers per draft stage (serialises the draft)
+    var pt: List[Int]  # ns: embed, attn, ffn, head, select, inject; [6] = drafts
+    var t0: Int
 
     def __init__(
         out self, ctx: DeviceContext, draft_dir: String, var tw: DeviceBuffer[DType.uint8], emb_off: Int,
@@ -263,6 +268,9 @@ struct DFlash(Movable):
         self.toks_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
         self.cells_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
         self.kpos_h = ctx.enqueue_create_host_buffer[DType.int32](RING)
+        self.prof = getenv("BARO_DF_PROF", "0") == "1"
+        self.pt = List[Int](length=7, fill=0)
+        self.t0 = 0
         ctx.synchronize()
         for i in range(NB * COLS):
             self.lat_h[i] = 0
@@ -300,6 +308,7 @@ struct DFlash(Movable):
     ) raises:
         """Feature rows at positions pos[n] into every layer's ring: host f32 feat[n, DFEAT], or (tap given) window
         rows 0 .. n - 1 of the target taps, f32 [5, SM, DH] as window.mojo's tap_d holds them."""
+        var ti = self.start(ctx)
         var n = len(pos)
         for c0 in range(0, n, SM):
             var m = min(SM, n - c0)
@@ -340,6 +349,8 @@ struct DFlash(Movable):
                 )
         self.upload_kpos(ctx)
         ctx.synchronize()
+        if self.prof:
+            self.pt[5] += Int(perf_counter_ns()) - ti
 
     def norm2(self, ctx: DeviceContext, src: DeviceBuffer[f32], g_off: Int, m: Int) raises:
         """x0 = rmsnorm(src, g) in f32 (the conv input) and xb = the same in bf16 (the conv-proj GEMM input)."""
@@ -363,6 +374,8 @@ struct DFlash(Movable):
         """One block [anchor, MASK x 7] at pos0 .. pos0 + NB - 1; the lattice lands in lat_h [NB, COLS], row 0 zero.
         The block's own K/V go to the ring first (llama's build_attn stores them before attending)."""
         ctx.synchronize()
+        self.t0 = Int(perf_counter_ns())
+        self.pt[6] += 1
         for r in range(NB):
             self.toks_h[r] = Int32(anchor) if r == 0 else Int32(MASK)
             self.cells_h[r] = Int32((pos0 + r) % RING)
@@ -375,6 +388,7 @@ struct DFlash(Movable):
             tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH), grid_dim=(ceildiv(DH, 256), NB), block_dim=256,
         )
         var scale = Float32(1.0) / sqrt(Float32(DHD))
+        self.tick(ctx, 0)
         for l in range(DNL):
             self.norm2(ctx, self.h, self.wl(l, L_ANORM), NB)
             self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_ACP), 0, self.dyn, NB)
@@ -408,6 +422,7 @@ struct DFlash(Movable):
             )
             self.proj[DH, DQ](ctx, self.ao, self.dw, self.wl(l, L_O), 0, self.o, NB)
             self.conv[f32, True](ctx, self.o, self.wl(l, L_ACB), self.h, 1)
+            self.tick(ctx, 1)
             self.norm2(ctx, self.h, self.wl(l, L_FNORM), NB)
             self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_FCP), 0, self.dyn, NB)
             self.conv[bf16, False](ctx, self.x0, self.wl(l, L_FCB), self.xb, 0)
@@ -420,11 +435,13 @@ struct DFlash(Movable):
             )
             self.proj[DH, DFFN](ctx, self.fb, self.dw, self.wl(l, L_D), 0, self.o, NB)
             self.conv[f32, True](ctx, self.o, self.wl(l, L_FCB), self.h, 1)
+            self.tick(ctx, 2)
         ctx.enqueue_function[rmsc_x](
             tt(ctx, self.h, 0, x_l), tens_f32(ctx, self.dw, self.out_norm, DH, h_l), tt(ctx, self.xb, 0, x_l),
             Int32(DH), EPS, grid_dim=NB, block_dim=EW_THREADS,
         )
         self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
+        self.tick(ctx, 3)
         self.proj[RANK, DH](ctx, self.xb, self.dw, self.sel_h, 0, self.gate, NB)
         ctx.enqueue_function[topk_d](
             ptr(self.logits), ptr(self.cand), ptr(self.unary), Int32(VOCAB), grid_dim=NB - 1, block_dim=256
@@ -438,6 +455,29 @@ struct DFlash(Movable):
         )
         ctx.enqueue_copy(dst_buf=self.lat_h, src_buf=self.lat)
         ctx.synchronize()
+        self.tick(ctx, 4)
+
+    def start(self, ctx: DeviceContext) raises -> Int:
+        if self.prof:
+            ctx.synchronize()
+        return Int(perf_counter_ns())
+
+    def tick(mut self, ctx: DeviceContext, i: Int) raises:
+        if self.prof:
+            ctx.synchronize()
+            var now = Int(perf_counter_ns())
+            self.pt[i] += now - self.t0
+            self.t0 = now
+
+    def prof_line(mut self) -> String:
+        """Mean ms per draft of each stage since the last call; resets the counters."""
+        var names: List[String] = ["embed", "attn", "ffn", "head", "select", "inject"]
+        var s = String("dflash2 prof ms/draft (") + String(self.pt[6]) + " drafts):"
+        for i in range(6):
+            s += " " + names[i] + " " + String(Float64(self.pt[i]) / 1e6 / Float64(max(self.pt[6], 1)))
+        for i in range(7):
+            self.pt[i] = 0
+        return s
 
     def walk(self) -> List[Int]:
         """Greedy walk of lat_h (speculative.cpp:1419-1466, p_min 0): the NB - 1 draft ids."""
