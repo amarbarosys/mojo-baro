@@ -407,6 +407,20 @@ Decode sits at the 290 W cap on the default LACT profile (Ultimate-AI, core 2960
 one tree (base sha d6eedcd9, turbo 7a276448): **154.80 -> 168.88 tok/s_gen (1.091x)**, per-prompt 1.073 to 1.206, ids identical 20/20,
 fail word 0. Probe that led here (m = 3 window 1.48x an m = 1 step): Brain `2026-11-15-fewrow-window-probe`.
 
+## nerkyor Qwen3.8-27B q4 pack: decode paths (2026-11-16, lane verify8, `mojo-baro-lanes/verify8/docs/lanes/2026-11-16-verify8-report.md`)
+
+Exploratory, 3 prompts, GEN 256, TMAX 16384, resident (`bench/gap-ab.sh`, receipts `.work/v8/gap-ab2`, `.work/v8/gap-hoist`). Defaults are the fastest measured path.
+
+| path | tok/s_gen | default? |
+|---|---|---|
+| plain, launch (BARO_MEGA=0) | 39.0 | no |
+| plain, megakernel (BARO_MEGA=1) | 42.1 | yes (m=1) |
+| MTP k=2, launch window (BARO_SPEC=1, BARO_MEGA_WIN=0) | 73.3 | yes |
+| MTP k=2, window megakernel (BARO_MEGA_WIN=1) | 32.4 on main; 59.3 on lane-verify8 (3d2191b: all window GEMV activations staged in LDS, ffn_down in 3 chunks) | no: still below the launch window; was latency-bound on global activation loads (`.work/v8/ww-megawin-g1`, matmul_skinny.mojo:466) |
+| DFlash2 (BARO_SPEC=dflash2, opt-in) | 73.6 (20 prompts, D3) | no |
+
+Launch path: GPU 82.6% busy, ~1,100 kernels/token, 3.4 us median gap (rocprofv3 kernel trace `.work/v8/kt`); host 99.2% in the HSA wait (corewait --pid). 8-row q4 GEMM: bf16 WMMA 424/399 GB/s, int8 WMMA 538/447 (not wired), turbo m=1 805/778.
+
 ## Qwen3.8-27B Turbo decode (2026-11-02, lane turbokernel, `docs/lanes/turbokernel-report.md`)
 
 Qwen3.8-27B-TurboFCFusion Q4_K_M (qwen35, H 5120, 64 layers, NQH 24, NH_V 48, FFN 17408, MTP head), engine built with the bake's shape
