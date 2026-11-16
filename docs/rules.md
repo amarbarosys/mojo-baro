@@ -228,6 +228,6 @@
 - The T3 gate expected a duplicate P21 in `bench/PROTOCOL-RULES.md`; the second heading has no dot and the reference solution said PASS -> print the lines a fixture depends on before writing its expectation, and run a reference solution through every gate before the model job is queued (repeat of the 2026-11-07 fixture entry) (2026-11-16).
 - A zero-row parse of three model responses was reported as `NONE` while each held 7 to 9 findings in another column layout -> read the raw head of a response a parser yields nothing for before saying what it holds; `quotecheck.py` prints it (2026-11-16).
 - A digest section was called invented because its file is named `prereg`, which holds a `Result` section -> open the file before judging a claim from its name (2026-11-16).
-- A findings file said "9 of 9" for a batch of 8 inputs (I had split one chunk into four and merged it back) -> count a batch from `ls inputs | wc -l`, never from memory, before it goes into a report (2026-11-16).
+- A findings file said "9 of 9" for a batch of 8 inputs (I had split one chunk into four and merged it back) -> count a batch from `ls inputs | wc -l`, never from memory, and sum a report's totals from its table rows (62 false was 63: 62+8 did not make 71) (2026-11-16).
 - k sweep OOM'd because gpu-wait co-ran another engine -> resident A/B arms declare --vram 23 (exclusive).
 - gpu-wait --vram 23 still co-ran with a llama-server job that declared no VRAM (20.9 GB), and the engine's 4 GB alloc OOM'd -> before a resident 27B arm, wait until `gpu-wait list` shows no running job.
