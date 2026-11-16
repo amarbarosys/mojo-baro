@@ -136,3 +136,10 @@ One line per axis:
 - Our engine's perplexity for A (needs a bake, `tools/bake.sh` + a reference id file) and for B (needs logprobs in `serve/gemma4.mojo`) not run.
 - DFlash2 out of scope, per the brief. B is not merged: its numbers come from the gemma4-port lane's build.
 - The dflash2 and gemma4 lanes shared the card during this lane; every timed arm above records its load and VRAM base in its receipt.
+
+## Merge gate (2026-11-16)
+
+- main merged into the lane (`docs/rules.md` conflict, both sides kept, 6b63808).
+- `bench/preflight.sh` under a 24G scope: PASS preflight ad266257c48f. The first run failed `ci-checks` on `serve/test_tune.mojo`; that test passes on its own and
+  `tools/ci-checks.sh` passes on a rerun, so the failure was transient (cause unverified; the lane has no `serve/` or `kernels/` diff against main).
+- `./run-tests.sh` under gpu-wait (job mwj0quok2f4v, `RUN_ALL=1`, `STATE_ENGINE=.work/preflight/engine-dense`): run-tests PASS, all tests, rc=0, FAIL: 0 (log `.work/run-tests.log`).
