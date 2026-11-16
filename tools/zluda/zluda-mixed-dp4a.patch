@@ -1,0 +1,39 @@
+diff --git a/ptx/src/pass/llvm/emit.rs b/ptx/src/pass/llvm/emit.rs
+index 079a801..cae1ddd 100644
+--- a/ptx/src/pass/llvm/emit.rs
++++ b/ptx/src/pass/llvm/emit.rs
+@@ -3549,13 +3549,31 @@ impl<'a> MethodEmitContext<'a> {
+             (ast::ScalarType::U32, ast::ScalarType::U32) => c"llvm.amdgcn.udot4",
+             (ast::ScalarType::S32, ast::ScalarType::S32) => c"llvm.amdgcn.sdot4",
+             (ast::ScalarType::U32, ast::ScalarType::S32)
+-            | (ast::ScalarType::S32, ast::ScalarType::U32) => {
+-                return Err(error_todo_msg("dp4a with mixed types is not yet supported"))
+-            }
++            | (ast::ScalarType::S32, ast::ScalarType::U32) => c"llvm.amdgcn.sudot4",
+             _ => return Err(error_unreachable()),
+         };
+         let pred = get_scalar_type(self.context, ast::ScalarType::Pred);
+         let zero = unsafe { LLVMConstInt(pred, 0, 0) };
++        if data.atype != data.btype {
++            let int = get_scalar_type(self.context, data.ctype());
++            let sign = |t: ast::ScalarType| unsafe {
++                LLVMConstInt(pred, (t == ast::ScalarType::S32) as u64, 0)
++            };
++            self.emit_intrinsic(
++                intrinsic,
++                Some(arguments.dst),
++                vec![&data.ctype().into()],
++                vec![
++                    (sign(data.atype), pred),
++                    (self.resolver.value(arguments.src1)?, int),
++                    (sign(data.btype), pred),
++                    (self.resolver.value(arguments.src2)?, int),
++                    (self.resolver.value(arguments.src3)?, int),
++                    (zero, pred),
++                ],
++            )?;
++            return Ok(());
++        }
+         self.emit_intrinsic(
+             intrinsic,
+             Some(arguments.dst),
