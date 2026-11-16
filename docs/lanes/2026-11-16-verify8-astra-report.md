@@ -142,3 +142,10 @@ epilogue instructions differ. The original supplied timings independently suppor
 
 Next action: driver review of the transposed prototype and its memory/layout cost. Treat the
 near-800 GB/s target and full live-engine causal explanation as open work, not a completed fix.
+
+The repeated register-preflight miss now has an executable CPU gate:
+`bench/verify8-resource-gate.sh BINARY KERNEL_SUBSTRING MAX_VGPR`. For this build, target
+`4414ee860887c6fd` with a 160-VGPR budget before queueing a changed transpose arm. The gate
+checks one matching kernel, register budget, and spills. It passed the 138-VGPR transpose
+and rejected the known 251-VGPR pipeline; receipt `resource-gate.txt`. The budget is an
+experiment constraint, not a hardware occupancy guarantee.
