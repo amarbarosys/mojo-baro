@@ -388,3 +388,11 @@ projections at 128 GB/s (small matrices), inject 0.72 ms, rope launched per row 
 | `amar_df_attn` | waitcnt vmcnt 48.4%, lgkmcnt 11.3%, lds 4.3%, barrier 2.4% | one key per loop trip, its K load waited on before the dot and two barriers per key: latency-bound; tiling keys (several per trip) is the lever if attention ever matters (it is inside attn's 2 ms, mostly GEMMs) |
 | `amar_df_conv` | lgkmcnt 39.1%, vmcnt 29.3% | elementwise, one 1.1k-cycle wait on the scalar side/base loads; small |
 | `amar_df_lattice` | one lgkmcnt wait of 11.2k cycles (scalar loads of cand/gate), vmem 11% | 16-thread blocks fill half a wave32 and each thread runs a 256-long rank dot serially; part of select's 0.45 ms |
+
+### Merge receipts
+
+- main merged into the lane first (380c526; only `docs/rules.md` overlapped, both sides kept).
+- `bench/preflight.sh`: PASS preflight 7c900afb2140 (ci-checks clean after 28621aa: census, settings, OPERATE-AUDIT).
+- run-tests: `RUN_ALL=1 ./run-tests.sh` under gpu-wait on tree 28621aa: "PASS run-tests: all tests, pack
+  .work/engine-pack-q4", rc=0; log `.work/dflash2/run-tests.log`.
+- Default behaviour unchanged: dflash2 runs only under `BARO_SPEC=dflash2`; MTP stays the default spec path.
