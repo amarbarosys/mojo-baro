@@ -270,3 +270,32 @@ replayed as in the dflash2 arms).
 
 Known costs at this stage, not bars: the draft's top-16 runs on the host (8 MB logits copy and a 1.7 M-element scan per
 cycle); `kpos` uploads per call; injection launches rope once per row.
+
+### D3 run 1 (tree dc3a3da): G1 PASS, R1 PASS, G3 FAIL
+
+Receipt `.work/dflash2/d3/` (one gpu-wait job, priority 90; fw1 `2917d66b`, fw0 `04594e97`). Smoke before it
+(`.work/dflash2/d3-smoke`, 2 prompts, GEN 64): forced 128/128, live ids equal 2/2.
+
+| arm | forced agreement (pooled, min prompt) | tokens/cycle | cycles | draft s | tok/s_gen median |
+|---|---|---|---|---|---|
+| ref (m=1) | - | - | - | - | 39.86 |
+| f1 forced, WMMA route | 0.99824 (5111/5120), 0.984 | 4.98 | 644 | 6.74 | |
+| f0 forced, shipped route | 0.99980 (5119/5120), 0.996 | 4.92 | 641 | 7.84 | |
+| f1s forced, shift 1 | 0.99824, predicted == f1 20/20 | 3.10 | 644 | 6.76 | |
+| live dflash2 | ids differ from ref on 5/20 | 3.94 | 1298 | 13.55 | **68.96** |
+| MTP k=2 | accepted 3048/4126 | - | - | - | **72.04** |
+
+| id | result | verdict |
+|---|---|---|
+| G1 | f1 0.99824 vs f0 0.99980 - 0.005 | PASS |
+| R1 | f1s 3.10 <= 0.75 x 4.98 = 3.73; predicted equal 20/20 | PASS |
+| G3 | 68.96 / 72.04 = 0.957 | FAIL |
+
+Forced histogram f1 (accepted 0..7): 86 110 59 42 43 33 27 244; live: 335 229 150 104 73 58 51 298. Live tokens per cycle
+(3.94) sit below the forced figure (4.98): forced drafts are evenly spaced (one per kept window), live cycles crowd into
+hard stretches, where every miss starts a new short cycle.
+
+Limiter: the draft costs 10.4 ms per live cycle (13.55 s / 1298) of a ~57 ms cycle, against the 5 ms estimate. The
+host top-16 (8 MB logits copy + a 1.7 M-element scan) is the named suspect. At 4 ms per draft the same acceptance gives
+about 69 x 57 / 50.6 = 77.7 tok/s_gen, above MTP k=2. Next: a GPU top-16 feeding the lattice kernel directly, then the
+same gate again (bars unchanged) with the D2c parity replay in the same job.
