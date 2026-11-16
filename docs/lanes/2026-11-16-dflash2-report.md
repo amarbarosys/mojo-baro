@@ -135,7 +135,7 @@ GGUF header/tokenizer KV), pack_sha256 `4b39f396...`, 3.40 s, 384 MB RSS.
 
 | step | files | size | check |
 |---|---|---|---|
-| D2b taps | `serve/window.mojo` (copy the residual after layers 5/19/33/47/61 for each window row into a [MROWS, 25600] buffer), `serve/registry.mojo` (buffer) | S | taps of an m=1 replay equal the window's rows, byte for byte |
+| D2b taps (built, UNVERIFIED) | `serve/window.mojo`: `tap_d` f32[5, MROWS, H] + `tap_on` in WindowBufs, one copy per tapped layer at the end-of-layer hook of the window loop; `serve/harness.mojo` allocates it only under `BARO_SPEC=dflash2` (else 1 float). Prompt rows reach the taps through window replay (`BARO_PF_ROWS=0`); prefill-path taps are D3 work. | S | engine builds (`c7a2f836`, CPU only). Layer and offset correctness is checked by the D2 gate itself (draft logits vs llama.cpp; the reverse arm shifts the taps one layer); no separate GPU run, per smallest-tests |
 | D2c draft forward | new `serve/dflash.mojo`: injection + 5 layers + conv + selector + walk, all on existing q8 GEMV / rmsnorm / rope / attention kernels | L | per-position top-1 and top-16 overlap vs llama.cpp on dumped inputs; reverse arm: taps shifted one layer must drop acceptance |
 | D2d reference dumps | llama.cpp side: target features + lattice per cycle for 20 prompts (needs a dump hook in `common/speculative.cpp`; boss runs llama.cpp) | S | dump of one prompt round-trips |
 
