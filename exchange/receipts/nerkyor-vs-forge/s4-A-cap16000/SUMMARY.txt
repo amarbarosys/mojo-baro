@@ -1,0 +1,6 @@
+OK A prep: prep: thinking off, 120 prompts, first prompt 75 ids, eog [248044, 248046]
+OK A ours: ours: spec=True 120 items, errors 0
+OK A vram: base 1162 MiB (read before the job), peak 19120 MiB, delta 17958 MiB (ours arm, TMAX 16384)
+OK A llama: llama: 120 items, first tokens_evaluated 75 vs prompt 75
+OK A task: ours 83/120 {'math': 81, 'json': 2}  llama 89/120 {'math': 87, 'json': 2}  delta_pp -5.0  identical outputs 3/120
+OK A finish: cap 16000; ours {"stop":120} llama {"eos":120} (length/limit = truncated, void not wrong)

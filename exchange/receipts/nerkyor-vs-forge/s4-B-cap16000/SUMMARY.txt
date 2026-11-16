@@ -1,0 +1,7 @@
+OK B prep: prep: thinking off, 120 prompts, first prompt 73 ids, eog [106]
+OK B ours: ours: spec=False 120 items, errors 0
+OK B vram: base 378 MiB (read before the job), peak 10063 MiB, delta 9685 MiB (ours arm, TMAX 16384)
+OK B llama: llama: 120 items, first tokens_evaluated 73 vs prompt 73
+FAIL score: /home/mario/Projects/mojo/mojo-baro-lanes/nerkyor-vs-forge/.work/nerkyor/q-B/task.log
+OK B task: ours 78/120 {'math': 76, 'json': 2}  llama 78/120 {'math': 76, 'json': 2}  delta_pp 0.0  identical outputs 82/120  truncated (void) ours 2 llama 2  correct on non-void ours 78 llama 78
+OK B finish: ours {"length":2,"stop":118} llama {"eos":118,"limit":2}

@@ -1,0 +1,1215 @@
+{
+ "arm": "ours",
+ "n": 120,
+ "void": 2,
+ "exact_scored": 78,
+ "exact": 78,
+ "subset": 78,
+ "exact_pct": 65.0,
+ "by_type": {
+  "math": 76,
+  "json": 2
+ },
+ "items": [
+  {
+   "id": "json_01",
+   "type": "json",
+   "n_tokens": 15,
+   "text": "```json\n{\"name\":\"Alice\",\"age\":29}\n```",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "json_02",
+   "type": "json",
+   "n_tokens": 15,
+   "text": "```json\n{\"name\":\"Bob\",\"age\":42}\n```",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "json_03",
+   "type": "json",
+   "n_tokens": 17,
+   "text": "```json\n{\"name\":\"rocm benchmarks\",\"age\":20}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'rocm benchmarks', 'age': 20} vs {'query': 'rocm benchmarks', 'limit': 20, 'offset': 60}",
+   "truncated": false
+  },
+  {
+   "id": "json_04",
+   "type": "json",
+   "n_tokens": 35,
+   "text": "```json\n[\n  {\n    \"name\": \"Mojo standard library\",\n    \"age\": 2024\n  }\n]\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Mojo standard library', 'age': 2024} vs {'query': 'Mojo standard library', 'limit': 5}",
+   "truncated": false
+  },
+  {
+   "id": "json_05",
+   "type": "json",
+   "n_tokens": 15,
+   "text": "```json\n{\"name\":\"background compiler\",\"age\":0}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'background compiler', 'age': 0} vs {'enabled': True}",
+   "truncated": false
+  },
+  {
+   "id": "json_06",
+   "type": "json",
+   "n_tokens": 16,
+   "text": "```json\n{\"name\":\"telemetry reporting\",\"age\":0}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'telemetry reporting', 'age': 0} vs {'enabled': False}",
+   "truncated": false
+  },
+  {
+   "id": "json_07",
+   "type": "json",
+   "n_tokens": 28,
+   "text": "I cannot fulfill this request. I do not have access to any tools or external services, so I cannot retrieve real-time weather information.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "did not parse as JSON",
+   "truncated": false
+  },
+  {
+   "id": "json_08",
+   "type": "json",
+   "n_tokens": 22,
+   "text": "I cannot fulfill this request. I do not have access to any tools or external services, including weather APIs.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "did not parse as JSON",
+   "truncated": false
+  },
+  {
+   "id": "json_09",
+   "type": "json",
+   "n_tokens": 18,
+   "text": "```json\n{\"name\":\"Frankfurt\",\"age\":2024}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Frankfurt', 'age': 2024} vs {'code': 'FRA'}",
+   "truncated": false
+  },
+  {
+   "id": "json_10",
+   "type": "json",
+   "n_tokens": 14,
+   "text": "```json\n{\"name\":\"build\",\"age\":7}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'build', 'age': 7} vs {'s': 'build', 'i': 7, 'n': 0.5, 'b': True, 'z': None}",
+   "truncated": false
+  },
+  {
+   "id": "json_11",
+   "type": "json",
+   "n_tokens": 14,
+   "text": "```json\n{\"name\":\"a\",\"age\":3}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'a', 'age': 3} vs {'a': 3, 'b': 8, 'd': 12}",
+   "truncated": false
+  },
+  {
+   "id": "json_12",
+   "type": "json",
+   "n_tokens": 12,
+   "text": "I do not have access to real-time weather data.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "did not parse as JSON",
+   "truncated": false
+  },
+  {
+   "id": "json_13",
+   "type": "json",
+   "n_tokens": 12,
+   "text": "I do not have access to real-time weather data.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "did not parse as JSON",
+   "truncated": false
+  },
+  {
+   "id": "json_14",
+   "type": "json",
+   "n_tokens": 33,
+   "text": "```json\n{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"age\":{\"type\":\"integer\"}},\"required\":[\"name\",\"age\"]}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'type': 'object', 'properties': {'name': {'type': 'string'}, 'age': {'type': 'integer'}}, 'required': ['name', 'age']} vs {'query': 'hugetlbfs'}",
+   "truncated": false
+  },
+  {
+   "id": "json_15",
+   "type": "json",
+   "n_tokens": 17,
+   "text": "```json\n{\"name\":\"temperature change\",\"age\":4.5}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'temperature change', 'age': 4.5} vs {'delta': -4.5}",
+   "truncated": false
+  },
+  {
+   "id": "json_16",
+   "type": "json",
+   "n_tokens": 15,
+   "text": "```json\n{\"name\":\"user\",\"age\":32}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'user', 'age': 32} vs {'op': 'add', 'unit': 'px', 'value': 16}",
+   "truncated": false
+  },
+  {
+   "id": "json_17",
+   "type": "json",
+   "n_tokens": 16,
+   "text": "```json\n{\"name\":\"Agent\", \"age\":30}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Agent', 'age': 30} vs {'op': 'add', 'unit': 'rem', 'value': 2}",
+   "truncated": false
+  },
+  {
+   "id": "json_18",
+   "type": "json",
+   "n_tokens": 10,
+   "text": "I cannot open files or access your local system.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "did not parse as JSON",
+   "truncated": false
+  },
+  {
+   "id": "json_19",
+   "type": "json",
+   "n_tokens": 18,
+   "text": "I cannot open or modify files. I do not have access to your local file system.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "did not parse as JSON",
+   "truncated": false
+  },
+  {
+   "id": "json_20",
+   "type": "json",
+   "n_tokens": 16,
+   "text": "```json\n{\"name\":\"memory utilization\",\"age\":85}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'memory utilization', 'age': 85} vs {'pct': 85, 'label': 'memory utilization'}",
+   "truncated": false
+  },
+  {
+   "id": "math_001",
+   "type": "math",
+   "n_tokens": 253,
+   "text": "Let $W_1$ be the number of stories written in the first week and $W_2$ be the number of stories written in the second week.\n\nIn the first week:\nAlani wrote 20 stories.\nBraylen wrote 40 stories.\nMargot wrote 60 stories.\nTotal stories in the first week: $20 + 40 + 60 = 120$.\n\nIn the second week, each child doubled the number of stories they wrote in the first week:\nAlani wrote $2 \\times 20 = 40$ stories.\nBraylen wrote $2 \\times 40 = 80$ stories.\nMargot wrote $2 \\times 60 = 120$ stories.\nTotal stories in the second week: $40 + 80 + 120 = 240$.\n\nThe total number of stories written altogether is the sum of the stories from both weeks:\nTotal = (Total in week 1) + (Total in week 2)\nTotal = $120 + 240 = 360$.\n\nAnswer: 360",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_002",
+   "type": "math",
+   "n_tokens": 381,
+   "text": "Let $N$ be the total number of movies, so $N=600$.\nThe cost of a normal movie is $C_n = \\$10$.\n\nFirst, calculate the number of movies in series:\n$N_s = \\frac{1}{3} \\times 600 = 200$.\nThe cost for these movies is $C_s = \\frac{6}{10} \\times C_n = 0.6 \\times 10 = \\$6$.\nTotal cost for series movies: $200 \\times 6 = \\$1200$.\n\nThe remaining number of movies is $N_r = 600 - 200 = 400$.\n\nNext, calculate the number of older movies:\n$N_o = 40\\% \\times N_r = 0.4 \\times 400 = 160$.\nThe cost for these movies is $C_o = \\$5$.\nTotal cost for older movies: $160 \\times 5 = \\$800$.\n\nThe remaining movies are normal movies:\n$N_n = N_r - N_o = 400 - 160 = 240$.\nThe cost for these movies is $C_n = \\$10$.\nTotal cost for normal movies: $240 \\times 10 = \\$2400$.\n\nThe total cost is the sum of the costs for each group:\nTotal cost = Cost(series) + Cost(older) + Cost(normal)\nTotal cost = $1200 + 800 + 2400 = \\$4400$.\n\nAnswer: 4400",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_003",
+   "type": "math",
+   "n_tokens": 573,
+   "text": "Let $t_J, t_{W1}, t_{W2}, t_{B}$ be the playing times for Jack, the two worse friends, and the better friend, respectively.\n\nJack's rate: 1 quarter per 20 minutes, so 1 quarter per 1/3 hour.\nJack's time per quarter: 20 minutes = 1/3 hour.\nJack's rate: 1 quarter / (1/3 hour) = 3 quarters per hour.\n\nWorse friends' rate: half as long as Jack, so 1 quarter per 40 minutes = 1 quarter per 2/3 hour.\nWorse friends' rate: 1 quarter / (2/3 hour) = 1.5 quarters per hour.\n\nBetter friend's rate: 1.5 times as long as Jack, so 1 quarter per 30 minutes = 1 quarter per 1/2 hour.\nBetter friend's rate: 1 quarter / (1/2 hour) = 2 quarters per hour.\n\nTotal playing time: 4 hours = 240 minutes.\n\nLet $t_J, t_{W1}, t_{W2}, t_B$ be the playing times in minutes.\n$t_J + t_{W1} + t_{W2} + t_B = 240$.\n\nThe number of quarters used is:\n$Q = 3 t_J + 1.5 t_{W1} + 1.5 t_{W2} + 2 t_B$.\n\nThe problem states that two friends are \"significantly worse\" and one is \"significantly better.\" This implies that the friends' playing times are not necessarily equal, but the problem does not specify their individual times, only their relative rates. The most reasonable interpretation is that they all play for the same duration, $t$, but their rates differ.\n\nIf all friends play for the same time $t$:\n$t_J = t_{W1} = t_{W2} = t_B = t$.\n$4t = 240 \\implies t = 60$ minutes.\n\nQuarters used:\nJack: 60 min / 20 min/quarter = 3 quarters.\nWorse friends: 60 min / 40 min/quarter = 1.5 quarters each.\nBetter friend: 60 min / 30 min/quarter = 2 quarters.\n\nTotal quarters: $3 + 1.5 + 1.5 + 2 = 8$ quarters.\n\nMoney used: 8 quarters.\n\nAnswer: 8",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 8 want 11",
+   "truncated": false
+  },
+  {
+   "id": "math_004",
+   "type": "math",
+   "n_tokens": 229,
+   "text": "Let $B$ be the price of a pack of bacon.\nThe total cost of the 5 packs of bacon is $5B = 10$, so $B = 2$.\n\nThe price of a packet of chicken is $2B = 2(2) = 4$.\nThe total cost of the 6 packets of chicken is $6 \\times 4 = 24$.\n\nThe price of a pack of strawberries is $4$.\nThe total cost of the 3 packs of strawberries is $3 \\times 4 = 12$.\n\nThe price of a pack of apples is $\\frac{1}{2} \\times 4 = 2$.\nThe total cost of the 7 packs of apples is $7 \\times 2 = 14$.\n\nThe total cost of all items is $10 + 24 + 12 + 14 = 60$.\nKelly's budget is $65$.\nThe money left in her budget is $65 - 60 = 5$.\n\nAnswer: 5",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_005",
+   "type": "math",
+   "n_tokens": 817,
+   "text": "Let $F$ be the number of Friday/Saturday tickets and $O$ be the number of other-day tickets.\nThe total money available is $150.\nThe cost of tickets is $10F + 7O$.\nThe cost of snacks is $8 \\times (\\text{tubs of popcorn}) + 2 \\times (\\text{boxes of candy})$.\nThe total number of movies he can see is $M = F + O$.\n\nThe problem states that it is the last day of the month and it is a Friday.\nThe number of Fridays and Saturdays in a month varies, but the problem gives us a specific count for the month: 5 Fridays and 8 Saturdays.\nThe number of other days is $30 - 5 - 8 = 17$ days, so $O=17$.\nThe number of Fridays and Saturdays is $5+8=13$.\n\nThe problem also states that he already saw 5 movies on a Friday or Saturday, 8 movies on other days, 2 tubs of popcorn, and 4 boxes of candy that month.\nThe number of movies he has already seen is $5+8=13$.\nThe number of tubs of popcorn he has already bought is 2.\nThe number of boxes of candy he has already bought is 4.\n\nThe problem asks how many movies he can see *this month*, so we must calculate the remaining budget and remaining snacks.\n\nTotal budget: $150.\nTotal cost of snacks: $8(2) + 2(4) = 16 + 8 = 24$.\nRemaining budget for tickets: $150 - 24 = 126$.\n\nThe problem states he wants to make sure he gets a popcorn and box of candy that night (Friday).\nThis means he needs at least one more tub of popcorn and one more box of candy.\nThe cost of these additional snacks is $8(1) + 2(1) = 10$.\nRemaining budget for tickets: $126 - 10 = 116$.\n\nThe number of Friday/Saturday tickets he can buy is $F = 5+8 = 13$.\nThe number of other-day tickets he can buy is $O = 17$.\nThe total number of movies he can see is $M = F+O$.\n\nThe problem states he already saw 5 movies on a Friday or Saturday, 8 movies on other days. This implies that the total number of Friday/Saturday tickets he has already used is 5, and other-day tickets is 8.\nThe total number of Friday/Saturday tickets available is 13.\nThe total number of other-day tickets available is 17.\n\nThe number of movies he can see this month is the total number of tickets he can buy, minus the tickets he has already used.\nThe problem does not state he has already used any tickets, only that he has already seen 5 movies on a Friday or Saturday and 8 movies on other days. This implies he has used 5 Friday/Saturday tickets and 8 other-day tickets.\n\nRemaining Friday/Saturday tickets: $13 - 5 = 8$.\nRemaining other-day tickets: $17 - 8 = 9$.\n\nThe number of movies he can see this month is $8 + 9 = 17$.\n\nCheck the budget:\nCost of 17 movies: $5 \\times 10 + 12 \\times 7 = 50 + 84 = 134$.\nTotal cost: $134 + 10 (\\text{extra snacks}) = 144$.\n$144 \\le 150$. This is feasible.\n\nAnswer: 17",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 17 want 1",
+   "truncated": false
+  },
+  {
+   "id": "math_006",
+   "type": "math",
+   "n_tokens": 443,
+   "text": "Let $C = 18000$ be the tank's capacity.\nLet $W_1$ and $B_1$ be the gallons Wanda and Ms. B pumped on day 1, respectively.\nLet $W_2$ and $B_2$ be the gallons they pumped on day 2.\n\nDay 1:\nWanda filled 1/4 of the tank's capacity:\n$$W_1 = \\frac{1}{4} C = \\frac{1}{4}(18000) = 4500$$\nMs. B pumped 3/4 as much as Wanda:\n$$B_1 = \\frac{3}{4} W_1 = \\frac{3}{4}(4500) = 3375$$\nTotal pumped on day 1: $W_1 + B_1 = 4500 + 3375 = 7875$.\n\nDay 2:\nWanda pumped 2/3 of what she pumped on day 1:\n$$W_2 = \\frac{2}{3} W_1 = \\frac{2}{3}(4500) = 3000$$\nMs. B pumped 1/3 of what she pumped on day 1:\n$$B_2 = \\frac{1}{3} B_1 = \\frac{1}{3}(3375) = 1125$$\nTotal pumped on day 2: $W_2 + B_2 = 3000 + 1125 = 4125$.\n\nTotal water pumped:\n$$W_{\\text{total}} = (W_1 + B_1) + (W_2 + B_2) = 7875 + 4125 = 12000$$\n\nWater remaining:\n$$18000 - 12000 = 6000$$\n\nAnswer: 6000",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_007",
+   "type": "math",
+   "n_tokens": 449,
+   "text": "Let $M, B, T$ be the number of MTB, BMX, and Trekking bikes sold, respectively.\nThe prices are:\nMTB: $500\nBMX: $\\frac{1}{2} \\times 500 = 250$\nTrekking: $450$\n\nThe total number of bikes sold is 300:\n$$M + B + T = 300$$\n\nHalf of the bikes were Trekking:\n$$T = \\frac{1}{2} \\times 300 = 150$$\n\n15% were BMX bikes:\n$$B = 0.15 \\times 300 = 45$$\n\nThe rest were MTB bikes:\n$$M = 300 - T - B = 300 - 150 - 45 = 105$$\n\nCheck: $105 + 45 + 150 = 300$.\n\nThe total earnings are:\n$$E = 500M + 250B + 450T$$\n$$E = 500(105) + 250(45) + 450(150)$$\n\nCalculate each term:\n$$500 \\times 105 = 52500$$\n$$250 \\times 45 = 250 \\times \\frac{90}{2} = 125 \\times 90 = 11250$$\n$$450 \\times 150 = 45 \\times 15 \\times 100 = 675 \\times 100 = 67500$$\n\nTotal earnings:\n$$E = 52500 + 11250 + 67500 = 63750 + 67500 = 131250$$\n\nAnswer: 131250",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_008",
+   "type": "math",
+   "n_tokens": 227,
+   "text": "Let $x$ be the production rate of the fifth worker in toys per hour.\n\nThe first two workers produce $2 \\times 6 = 12$ toys per hour.\nThe next two workers produce $2 \\times 4 = 8$ toys per hour.\nThe total production rate of the first four workers is $12 + 8 = 20$ toys per hour.\n\nThe total production of the first four workers during their 10-hour shift is $20 \\times 10 = 200$ toys.\n\nThe total production of all five workers during the 10-hour shift is $200 + 10x$.\n\nThe total number of toys produced is 20 toys short of the 400 required:\n$$200 + 10x = 400 - 20$$\n$$200 + 10x = 380$$\n$$10x = 180$$\n$$x = 18$$\n\nAnswer: 18",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_009",
+   "type": "math",
+   "n_tokens": 180,
+   "text": "Let $P$ be the original price of one mobile device.\nLinus buys 2 devices last Monday and 4 devices last Tuesday, so the total number of devices bought is $2 + 4 = 6$.\nThe total cost of the devices is $6P$.\n\nHe sells each device for twice the original price, so the selling price per device is $2P$.\nThe total revenue from selling all 6 devices is $6 \\times (2P) = 12P$.\n\nThe profit is the total revenue minus the total cost:\nProfit = $12P - 6P = 6P$.\n\nThe problem states that he buys a mobile device for $20. So, $P = 20$.\nProfit = $6 \\times 20 = 120$.\n\nAnswer: 120",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_010",
+   "type": "math",
+   "n_tokens": 1617,
+   "text": "Let $t_1$ be the first 3 hours of driving.\nDistance covered: $d_1 = 60 \\times 3 = 180$ miles.\n\nThe total time is 4 hours. The first 2 hours are standstill traffic, so the driving starts at $t=2$.\nThe remaining driving time is $4 - 2 = 2$ hours.\n\nThe next half-hour (0.5 hours) is driving at 30 mph.\nDistance covered: $d_2 = 30 \\times 0.5 = 15$ miles.\n\nThe remaining driving time is $2 - 0.5 = 1.5$ hours, at 80 mph.\nDistance covered: $d_3 = 80 \\times 1.5 = 120$ miles.\n\nTotal distance driven away from home: $d_{away} = d_1 + d_2 + d_3 = 180 + 15 + 120 = 315$ miles.\n\nThe problem states John turns around after the first 3 hours. The total time elapsed is 4 hours.\nThe total distance from home is the distance traveled away minus the distance traveled back towards home.\n\nThe problem does not state that John drives back home, only that he tries to get home in 4 hours. The question asks how far he is from home at the end of those 4 hours.\n\nThe total time spent driving is $3 + 0.5 + 1.5 = 5$ hours. This contradicts the 4-hour limit.\n\nLet's re-read carefully: \"John drives for 3 hours at a speed of 60 mph and then turns around because he realizes he forgot something very important at home. He tries to get home in 4 hours but spends the first 2 hours in standstill traffic.\"\n\nThis implies the 3 hours of driving happened *before* the 4-hour attempt.\nTime 0 to 3: driving at 60 mph. Distance = 180 miles away from home.\nTime 3 to 4: John turns around. He has 1 hour left in the 4-hour window.\n\nThe 4-hour window starts at some point. \"He tries to get home in 4 hours\" suggests the total trip time is 4 hours.\n\nInterpretation 1: The 4 hours is the total trip time.\nTime 0 to 3: 180 miles away.\nTime 3 to 4: John turns around. He has 1 hour left.\nThe description of the 4 hours of driving (2 hours standstill, 0.5 hr at 30 mph, 1.5 hr at 80 mph) must be the *entire* 4-hour trip.\n\nIf the 4 hours of driving is the entire trip:\nTotal driving time = 4 hours.\n2 hours standstill traffic.\nDriving time = 2 hours.\n0.5 hr at 30 mph + 1.5 hr at 80 mph = 2 hours. This matches.\n\nThe driving sequence:\n1. 2 hours standstill traffic (0 to 2 hours).\n2. 0.5 hr at 30 mph (2 to 2.5 hours).\n3. 1.5 hr at 80 mph (2.5 to 4 hours).\n\nTotal distance driven away from home:\n$d_{away} = 30 \\times 0.5 + 80 \\times 1.5 = 15 + 120 = 135$ miles.\n\nSince he turns around after the first 3 hours, the first 3 hours must be the initial driving phase.\nIf the 4 hours of driving is the total trip:\nTime 0 to 3: 180 miles away.\nTime 3 to 4: He turns around. He has 1 hour left.\nThe description of the 4 hours of driving (2 hours standstill, 0.5 hr at 30 mph, 1.5 hr at 80 mph) must be the *entire* 4-hour trip.\n\nThe only consistent interpretation is that the 4 hours of driving is the total time elapsed from the start of the attempt.\n\nTotal distance away from home:\n$d_{away} = 30 \\times 0.5 + 80 \\times 1.5 = 135$ miles.\n\nSince he turns around after 3 hours, the first 3 hours must be the initial driving phase.\nIf the total trip is 4 hours, the turning point must occur at $t=3$.\nTime 0 to 3: 180 miles away.\nTime 3 to 4: 1 hour remaining.\n\nThe description of the 4 hours of driving must be a description of the *entire* 4 hours.\nIf the 4 hours of driving is the entire trip, then the first 3 hours of driving must be part of that.\n\nLet's assume the 4 hours of driving is the total time elapsed.\nThe first 3 hours of driving are at 60 mph.\nThe remaining 1 hour of driving is at 80 mph.\nTotal distance away: $60 \\times 3 + 80 \\times 1 = 180 + 80 = 260$ miles.\n\nThe description of the 4 hours of driving (2 hours standstill, 0.5 hr at 30 mph, 1.5 hr at 80 mph) must be a red herring or a description of a different scenario.\n\nLet's stick to the explicit sequence:\n1. 3 hours at 60 mph = 180 miles away.\n2. Turns around. 1 hour remaining in the 4-hour window.\n3. 2 hours standstill traffic. This contradicts the 4-hour window.\n\nThe only way the 4 hours of driving description makes sense is if the 3 hours at 60 mph is *not* the first part of the 4 hours.\n\nLet $T=4$ hours be the total trip time.\nThe driving sequence is:\n2 hours standstill traffic (0 to 2 hours).\n0.5 hr at 30 mph (2 to 2.5 hours).\n1.5 hr at 80 mph (2.5 to 4 hours).\nTotal driving time = 2 hours.\n\nIf the 4 hours of driving is the total trip, then the first 3 hours of driving at 60 mph must be part of this.\nIf the 4 hours of driving is the total trip, then the first 3 hours of driving at 60 mph must be the first part of the 2 hours of driving. This is impossible.\n\nThe only interpretation that uses all numbers is:\nThe 4 hours of driving is the total trip.\nThe first 3 hours of driving at 60 mph is the initial phase.\nThe remaining 1 hour of driving is at 80 mph.\nTotal distance away: $60 \\times 3 + 80 \\times 1 = 260$ miles.\n\nThe description of the 4 hours of driving (2 hours standstill, 0.5 hr at 30 mph, 1.5 hr at 80 mph) is a distraction.\n\nAnswer: 260",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 260 want 45",
+   "truncated": false
+  },
+  {
+   "id": "math_011",
+   "type": "math",
+   "n_tokens": 214,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Total number of clients:** Kim has 3 existing clients plus 5 potential clients he is including in the calculation: $3 + 5 = 8$ clients.\n2.  **Total bottles of bleach needed:** 8 clients $\\times$ 2 bottles/client = 16 bottles.\n3.  **Total cost of bleach:** 16 bottles $\\times$ $2/bottle = $32.\n4.  **Total packs of cloths needed:** 8 clients $\\times$ 1 pack/client = 8 packs.\n5.  **Total cost of cloths:** 8 packs $\\times$ $5/pack = $40.\n6.  **Total expenses:** $32 (bleach) + $40 (cloths) = $72.\n7.  **Profit:** $92 (income) - $72 (expenses) = $20.\n\nAnswer: 20",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_012",
+   "type": "math",
+   "n_tokens": 257,
+   "text": "Let $W$ be the number of weeks in the semester, so $W=16$.\nLet $H$ be the total hours Kimo spends attending classes.\n\nOn Mondays, Wednesdays, and Fridays, Kimo has three 1-hour classes each day.\nTotal hours per class day: $3 \\times 1 = 3$ hours.\nNumber of class days per week: 3.\nTotal hours from these days per week: $3 \\times 3 = 9$ hours.\n\nOn Tuesdays and Thursdays, Kimo has two 2-hour classes each day.\nTotal hours per class day: $2 \\times 2 = 4$ hours.\nNumber of class days per week: 2.\nTotal hours from these days per week: $2 \\times 4 = 8$ hours.\n\nTotal hours per week: $9 + 8 = 17$ hours.\n\nTotal hours over 16 weeks: $17 \\times 16$.\n$17 \\times 16 = 17 \\times (10 + 6) = 170 + 102 = 272$.\n\nAnswer: 272",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_013",
+   "type": "math",
+   "n_tokens": 131,
+   "text": "Anakin caught:\nStarfish: 10\nSea horses: 6\nClownfish: 3\nTotal for Anakin: $10 + 6 + 3 = 19$\n\nLocsin caught:\nStarfish: $10 - 5 = 5$\nSea horses: $6 - 3 = 3$\nClownfish: $3 + 2 = 5$\nTotal for Locsin: $5 + 3 + 5 = 13$\n\nTotal fish caught: $19 + 13 = 32$\n\nAnswer: 32",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_014",
+   "type": "math",
+   "n_tokens": 250,
+   "text": "Let $S$ be Zaid's monthly salary, $S = 6000$.\n\n1. Rent: $\\frac{1}{4} S = \\frac{1}{4}(6000) = 1500$.\n2. Car fuel: $\\frac{1}{3} S = \\frac{1}{3}(6000) = 2000$.\n\nAmount remaining after rent and fuel:\n$6000 - 1500 - 2000 = 2500$.\n\n3. Donation: Half of the remaining amount is donated.\nDonation $= \\frac{1}{2}(2500) = 1250$.\n\nAmount remaining after donation:\n$2500 - 1250 = 1250$.\n\n4. Daughter's allowance: $1250 - 200 = 1050$.\n\n5. Wife's budget: $1050 - 700 = 350$.\n\nZaid will have 350$ left.\n\nAnswer: 350",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_015",
+   "type": "math",
+   "n_tokens": 344,
+   "text": "Let $A, H, Z$ be the current ages of Adrian, Harriet, and Zack, respectively.\nWe are given:\n1. $A = 3H$\n2. $H = \\frac{1}{2}Z$, so $Z = 2H$\n3. $H = 21$\n\nFrom (3), $H=21$.\nUsing (1), $A = 3(21) = 63$.\nUsing (2), $Z = 2(21) = 42$.\n\nThe current ages are $A=63, H=21, Z=42$.\n\nIn three years, their ages will be:\n$A' = 63 + 3 = 66$\n$H' = 21 + 3 = 24$\n$Z' = 42 + 3 = 45$\n\nThe average age in three years is:\n$$\\text{Average} = \\frac{A' + H' + Z'}{3} = \\frac{66 + 24 + 45}{3} = \\frac{135}{3} = 45$$\n\nAlternatively, the average age in three years is the current average age plus 3:\n$$\\text{Current average} = \\frac{63 + 21 + 42}{3} = \\frac{126}{3} = 42$$\n$$\\text{Average in three years} = 42 + 3 = 45$$\n\nAnswer: 45",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_016",
+   "type": "math",
+   "n_tokens": 271,
+   "text": "Here is the step-by-step calculation:\n\n**Job A**\nGross pay: $15/hr * 2000 hrs = $30,000\nTax rate: 20%\nTaxes: $30,000 * 0.20 = $6,000\nNet pay: $30,000 - $6,000 = $24,000\n\n**Job B**\nGross pay: $42,000\nProperty tax: $6,000\nIncome after property tax: $42,000 - $6,000 = $36,000\nIncome tax rate: 10%\nTaxes: $36,000 * 0.10 = $3,600\nNet pay: $36,000 - $3,600 = $32,400\n\n**Comparison**\nJob B has a higher net pay ($32,400 > $24,000).\nDifference: $32,400 - $24,000 = $8,400\n\nAnswer: 8400",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_017",
+   "type": "math",
+   "n_tokens": 239,
+   "text": "Here is the step-by-step calculation:\n\n**May payroll**\nThe company paid 40 employees for a 40-hour workweek at $15 per hour.\nMay payroll = $40 \\times 40 \\text{ hours} \\times \\$15/\\text{hour} = \\$24,000$\n\n**June payroll**\nIn June, 1/4 of the employees' contracts expired.\nNumber of employees remaining = $40 - (1/4 \\times 40) = 40 - 10 = 30$ employees.\nThe company paid these 30 employees for a 40-hour workweek at $15 per hour.\nJune payroll = $30 \\times 40 \\text{ hours} \\times \\$15/\\text{hour} = \\$18,000$\n\n**Total payroll**\nTotal paid = May payroll + June payroll = $\\$24,000 + \\$18,000 = \\$42,000$\n\nAnswer: 42000",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 42000 want 168000",
+   "truncated": false
+  },
+  {
+   "id": "math_018",
+   "type": "math",
+   "n_tokens": 274,
+   "text": "Let $T$, $S$, and $A$ be the number of apples Joanne gathered from the tallest, shortest, and average trees, respectively.\nLet $T'$, $S'$, and $A'$ be the number of apples her sister gathered from the same trees.\n\nJoanne's gathering:\nFrom tallest trees: $T = 30$\nFrom shortest trees: $S = \\frac{1}{2} \\times 30 = 15$\nFrom average trees: $A$ (this is what we want to find)\n\nSister's gathering:\nFrom tallest trees: $T' = 2 \\times 30 = 60$\nFrom shortest trees: $S' = 3 \\times 15 = 45$\nFrom average trees: $A' = 0$\n\nThe combined total is 500:\n$T + S + A + T' + S' + A' = 500$\n$30 + 15 + A + 60 + 45 + 0 = 500$\n$150 + A = 500$\n$A = 500 - 150 = 350$\n\nAnswer: 350",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_019",
+   "type": "math",
+   "n_tokens": 313,
+   "text": "Let $S_J, B_J, R_J$ be the times for Jon's swim, bike, and run, respectively.\n$S_J = 40$ min, $B_J = 60 + 20 = 80$ min, $R_J = 50$ min.\nJon's total time is $T_J = 40 + 80 + 50 = 170$ min.\n\nLet $S_I, B_I, R_I$ be James's times.\nJames finishes the swim 10% faster: $S_I = 40 \\times (1 - 0.10) = 36$ min.\nJames takes 5 minutes longer on the bike: $B_I = 80 + 5 = 85$ min.\nLet $R_I = x$ be James's run time.\n\nJames's total time is $T_I = 36 + 85 + x = 121 + x$.\n\nJon won by 10 minutes, so $T_I = T_J - 10 = 170 - 10 = 160$ min.\n$121 + x = 160$\n$x = 160 - 121 = 39$ min.\n\nAnswer: 39",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 39 want 59",
+   "truncated": false
+  },
+  {
+   "id": "math_020",
+   "type": "math",
+   "n_tokens": 210,
+   "text": "First, calculate the cost of each item type:\nCroissants: $5 \\times 3.00 = 15.00\nCinnamon rolls: $4 \\times 2.50 = 10.00\nMini quiches: $3 \\times 4.00 = 12.00\nBlueberry muffins: $13 \\times 1.00 = 13.00\n\nNext, find the subtotal:\n$15.00 + 10.00 + 12.00 + 13.00 = 50.00\n\nThe loyalty card offers 10% off, so the discount is:\n$50.00 \\times 0.10 = 5.00\n\nFinally, subtract the discount from the subtotal:\n$50.00 - 5.00 = 45.00\n\nAnswer: 45",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_021",
+   "type": "math",
+   "n_tokens": 162,
+   "text": "Let $A_1$ be the cost of the first park and $A_2$ be the cost of the second park.\nThe family has 2 adults and 2 children.\n\nCost of the first park:\n$A_1 = 2 \\times 26 + 2 \\times 12 = 52 + 24 = 76$\n\nCost of the second park:\n$A_2 = 2 \\times 14 + 2 \\times 10 = 28 + 20 = 48$\n\nThe savings are the difference between the two costs:\nSavings = $A_1 - A_2 = 76 - 48 = 28$\n\nAnswer: 28",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_022",
+   "type": "math",
+   "n_tokens": 256,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Initial flowers:**\n    *   3 flowers with 5 petals each: $3 \\times 5 = 15$ petals\n    *   4 flowers with 6 petals each: $4 \\times 6 = 24$ petals\n    *   5 flowers with 4 petals each: $5 \\times 4 = 20$ petals\n    *   6 flowers with 7 petals each: $6 \\times 7 = 42$ petals\n    *   Total initial petals: $15 + 24 + 20 + 42 = 101$ petals\n\n2.  **Flowers dropped:**\n    *   She drops 1 of each type: 1 flower with 5 petals, 1 with 6, 1 with 4, and 1 with 7.\n    *   Total dropped petals: $5 + 6 + 4 + 7 = 22$ petals\n\n3.  **Petals remaining in the vase:**\n    *   Total petals remaining: $101 - 22 = 79$ petals\n\nAnswer: 79",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_023",
+   "type": "math",
+   "n_tokens": 302,
+   "text": "Let $D=20$ miles be the total distance.\nJames swims 60% of the distance first: $d_1 = 0.60 \\times 20 = 12$ miles.\nThe speed is $v_1 = 2$ mph.\nTime for the first leg: $t_1 = \\frac{d_1}{v_1} = \\frac{12}{2} = 6$ hours.\n\nHe rests for half as long as the swimming time: $t_{\\text{rest}} = \\frac{1}{2} t_1 = \\frac{1}{2}(6) = 3$ hours.\n\nThe remaining distance is $d_2 = 20 - 12 = 8$ miles.\nHe swims this distance at half the speed: $v_2 = \\frac{1}{2} v_1 = \\frac{1}{2}(2) = 1$ mph.\nTime for the second leg: $t_2 = \\frac{d_2}{v_2} = \\frac{8}{1} = 8$ hours.\n\nThe total time is the sum of the swimming time and the rest time:\n$T = t_1 + t_{\\text{rest}} + t_2 = 6 + 3 + 8 = 17$ hours.\n\nAnswer: 17",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_024",
+   "type": "math",
+   "n_tokens": 328,
+   "text": "Let $G_S$ and $A_S$ be the number of gingerbread and apple pie boxes sold on Saturday, and $G_U$ and $A_U$ be the number sold on Sunday.\n\nFrom the problem statement:\n1. Saturday gingerbread: $G_S = 10$\n2. Saturday apple pie: $A_S = A_U - 4$\n3. Sunday gingerbread: $G_U = G_S + 5 = 10 + 5 = 15$\n4. Sunday apple pie: $A_U = 15$\n\nNow we find the sales for Saturday:\n$A_S = 15 - 4 = 11$\n\nSales summary:\nSaturday: 10 gingerbread, 11 apple pie\nSunday: 15 gingerbread, 15 apple pie\n\nPrices: gingerbread = $6, apple pie = $15.\n\nEarnings on Saturday:\n$E_S = 10(\\$6) + 11(\\$15) = \\$60 + \\$165 = \\$225$\n\nEarnings on Sunday:\n$E_U = 15(\\$6) + 15(\\$15) = \\$90 + \\$225 = \\$315$\n\nTotal earnings for two days:\n$E_{total} = E_S + E_U = \\$225 + \\$315 = \\$540$\n\nAnswer: 540",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_025",
+   "type": "math",
+   "n_tokens": 399,
+   "text": "Let $T_n$ be the arrival time of the $n$-th train, and $D_n$ be the departure time of the $n$-th train. Let $W_n$ be the duration the $n$-th train stays in the station.\n\nTrain 1:\nArrival time: $T_1 = 10$ minutes.\nDuration: $W_1 = 20$ minutes.\nDeparture time: $D_1 = T_1 + W_1 = 10 + 20 = 30$ minutes.\n\nTrain 2:\nArrival time: $T_2 = D_1 + 30 = 30 + 30 = 60$ minutes.\nDuration: $W_2 = \\frac{1}{4} W_1 = \\frac{1}{4}(20) = 5$ minutes.\nDeparture time: $D_2 = T_2 + W_2 = 60 + 5 = 65$ minutes.\n\nTrain 3:\nArrival time: $T_3 = D_2 + 60 = 65 + 60 = 125$ minutes.\nDeparture time: $D_3 = T_3 = 125$ minutes.\n\nTrain 4:\nArrival time: $T_4 = D_3 + 20 = 125 + 20 = 145$ minutes.\nPaul boards this train at $T_4$.\n\nPaul's waiting time is the time between his arrival at the station and the arrival of the fourth train. The problem does not state when Paul arrives, so we assume he arrives at time 0.\n\nPaul's wait time = $T_4 - 0 = 145$ minutes.\n\nAnswer: 145",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_026",
+   "type": "math",
+   "n_tokens": 169,
+   "text": "First, calculate the total area of the four walls.\nNorth and south walls: $2 \\times (10 \\times 8) = 2 \\times 80 = 160$ sq ft.\nEast and west walls: $2 \\times (5 \\times 8) = 2 \\times 40 = 80$ sq ft.\nTotal area: $160 + 80 = 240$ sq ft.\n\nNext, determine the number of gallons needed.\nEach gallon covers 20 sq ft, so $240 / 20 = 12$ gallons.\n\nFinally, calculate the total cost.\n12 gallons $\\times$ $12/gallon = $144.\n\nAnswer: 144",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_027",
+   "type": "math",
+   "n_tokens": 211,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Initial charge:** $85.00\n2.  **Return:** $85.00 - $15.00 = $70.00\n3.  **Frying pan cost:** $20.00 \\times (1 - 0.20) = $20.00 \\times 0.80 = $16.00\n4.  **Towels cost:** $30.00 \\times (1 - 0.10) = $30.00 \\times 0.90 = $27.00\n5.  **Total new purchases:** $16.00 + $27.00 = $43.00\n6.  **New balance:** $70.00 + $43.00 = $113.00\n\nAnswer: 113",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_028",
+   "type": "math",
+   "n_tokens": 329,
+   "text": "Here is the step-by-step calculation:\n\n**1. Visits in the first 5 years**\nPauline visits three times per year for 5 years:\n$$3 \\times 5 = 15 \\text{ visits}$$\n\n**2. Cost of visits in the first 5 years**\nThe cost per visit was $2:\n$$15 \\times \\$2 = \\$30$$\n\n**3. New cost per visit**\nThe cost increased by 150% of the original price of $2:\n$$150\\% \\text{ of } \\$2 = 1.5 \\times \\$2 = \\$3$$\nThe new cost per visit is the original cost plus the increase:\n$$\\$2 + \\$3 = \\$5$$\nAlternatively, an increase of 150% means the new price is $100\\% + 150\\% = 250\\%$ of the original:\n$$2.5 \\times \\$2 = \\$5$$\n\n**4. Visits in the next 3 years**\nPauline continues to visit three times per year for 3 more years:\n$$3 \\times 3 = 9 \\text{ visits}$$\n\n**5. Cost of visits in the next 3 years**\nThe cost per visit is now $5:\n$$9 \\times \\$5 = \\$45$$\n\n**6. Total spending**\nAdd the costs from both periods:\n$$\\$30 + \\$45 = \\$75$$\n\nAnswer: 75",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_029",
+   "type": "math",
+   "n_tokens": 193,
+   "text": "Here is the breakdown of the items used:\n\n**Flashlights**\nThere is one flashlight for each of the 4 people, plus two for each of the 8 rooms.\n$$4 + (2 \\times 8) = 4 + 16 = 20 \\text{ flashlights}$$\n\n**Candles**\nThe 8 rooms are split into two groups of 4 rooms each.\n*   **4 rooms** use small candles: $4 \\times 4 = 16$ small candles.\n*   **4 rooms** use medium candles: $4 \\times 5 = 20$ medium candles.\nTotal candles: $16 + 20 = 36$ candles.\n\n**Total items**\n$$20 \\text{ flashlights} + 36 \\text{ candles} = 56 \\text{ items}$$\n\nAnswer: 56",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_030",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "Here is the step-by-step calculation:\n\n**1. Daily meditation time**\nCharisma meditates twice a day for 15 minutes each time:\n$2 \\times 15 \\text{ minutes} = 30 \\text{ minutes per day}$\n\n**2. Weekly meditation time**\nShe meditates 7 days a week:\n$30 \\text{ minutes/day} \\times 7 \\text{ days/week} = 210 \\text{ minutes per week}$\n\n**3. Weekly yoga time**\nShe practices yoga 5 days a week for 1 hour (60 minutes) each time:\n$5 \\times 60 \\text{ minutes} = 300 \\text{ minutes per week}$\n\n**4. Total weekly practice time**\n$210 \\text{ minutes (meditation)} + 300 \\text{ minutes (yoga)} = 510 \\text{ minutes per week}$\n\n**5. Total practice time over 4 weeks**\n$510 \\text{ minutes/week} \\times 4 \\text{ weeks} = 2040 \\text{ minutes}$\n\n**6. Convert to hours**\n$2040 \\text{ minutes} \\div 60 \\text{ minutes/hour} = 34 \\text{ hours}$\n\nAnswer: 34",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_031",
+   "type": "math",
+   "n_tokens": 429,
+   "text": "Let $r_w$ be Dana's walking speed in miles per hour, $r_r$ be her running speed, and $r_s$ be her skipping speed.\n\nWe are given:\n1. Running speed is four times walking speed: $r_r = 4r_w$.\n2. Skipping speed is half the running speed: $r_s = \\frac{1}{2}r_r$.\n3. Skipping speed is 3 mph: $r_s = 3$.\n\nFrom (2) and (3):\n$3 = \\frac{1}{2}r_r \\implies r_r = 6$ mph.\n\nFrom (1):\n$6 = 4r_w \\implies r_w = \\frac{6}{4} = \\frac{3}{2} = 1.5$ mph.\n\nThe speeds are:\nWalking speed: $r_w = 1.5$ mph.\nRunning speed: $r_r = 6$ mph.\nSkipping speed: $r_s = 3$ mph.\n\nThe time spent on each activity in a total of 6 hours is:\nTime running: $t_r = \\frac{1}{3} \\times 6 = 2$ hours.\nTime walking: $t_w = \\frac{2}{3} \\times 6 = 4$ hours.\nTime skipping: $t_s = 0$ hours (she only runs and walks).\n\nThe distance traveled in each activity is:\nDistance running: $d_r = r_r t_r = 6 \\times 2 = 12$ miles.\nDistance walking: $d_w = r_w t_w = 1.5 \\times 4 = 6$ miles.\n\nTotal distance traveled:\n$D = d_r + d_w = 12 + 6 = 18$ miles.\n\nAnswer: 18",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_032",
+   "type": "math",
+   "n_tokens": 280,
+   "text": "Let $R$ be the number of red ties and $B$ be the number of blue ties.\nLet $c_R$ be the cost per red tie and $c_B$ be the cost per blue tie.\n\nFrom the problem statement:\n1. $R = 2B$\n2. $c_R = 1.5 c_B$\n3. $B \\cdot c_B = 200$\n4. $c_B = 40$\n\nFirst, find the number of blue ties:\n$B \\cdot 40 = 200 \\implies B = 5$\n\nNext, find the cost per red tie:\n$c_R = 1.5 \\cdot 40 = 60$\n\nFind the number of red ties:\n$R = 2B = 2(5) = 10$\n\nCalculate the total cost:\nCost of blue ties = $B \\cdot c_B = 5 \\cdot 40 = 200$\nCost of red ties = $R \\cdot c_R = 10 \\cdot 60 = 600$\nTotal spent = $200 + 600 = 800$\n\nAnswer: 800",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_033",
+   "type": "math",
+   "n_tokens": 271,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Determine the number of months in each half of the year.**\n    A year has 12 months, so each half is 6 months.\n\n2.  **Calculate the cost for the first half of the year.**\n    The charge is $140 per month for 6 months:\n    $140 \\times 6 = 840$\n\n3.  **Calculate the reduced rate for the second half of the year.**\n    The rate is 10% less than $140:\n    $140 \\times 0.10 = 14$\n    $140 - 14 = 126$\n    The reduced rate is $126 per month.\n\n4.  **Calculate the cost for the second half of the year.**\n    The charge is $126 per month for 6 months:\n    $126 \\times 6 = 756$\n\n5.  **Calculate the total amount paid.**\n    Total = Cost of first half + Cost of second half\n    $840 + 756 = 1596$\n\nAnswer: 1596",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_034",
+   "type": "math",
+   "n_tokens": 294,
+   "text": "Let $F_1, F_2, F_3, F_4$ be the number of times the first, second, third, and fourth friends pressed the doorbell, respectively.\n\nThe first friend pressed the doorbell 20 times:\n$$F_1 = 20$$\n\nThe second friend pressed the doorbell 1/4 times more than the first friend:\n$$F_2 = F_1 + \\frac{1}{4}F_1 = \\left(1 + \\frac{1}{4}\\right)F_1 = \\frac{5}{4}F_1$$\n$$F_2 = \\frac{5}{4}(20) = 5 \\times 5 = 25$$\n\nThe fourth friend pressed the doorbell 60 times:\n$$F_4 = 60$$\n\nThe third friend pressed the doorbell 10 times more than the fourth friend:\n$$F_3 = 10 F_4 = 10(60) = 600$$\n\nThe total number of doorbell rings is the sum of the presses from all four friends:\n$$\\text{Total} = F_1 + F_2 + F_3 + F_4 = 20 + 25 + 600 + 60 = 1005$$\n\nAnswer: 1005",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1005 want 175",
+   "truncated": false
+  },
+  {
+   "id": "math_035",
+   "type": "math",
+   "n_tokens": 206,
+   "text": "Let the outer dimensions of each box be $L_o=6$, $W_o=5$, $H_o=4$. The wall thickness is $t=1$.\n\nThe inner dimensions of one box are:\n$L_i = L_o - 2t = 6 - 2(1) = 4$\n$W_i = W_o - 2t = 5 - 2(1) = 3$\n$H_i = H_o - 2t = 4 - 2(1) = 2$\n\nThe inner volume of one box is $V_1 = L_i W_i H_i = 4 \\times 3 \\times 2 = 24$ cubic inches.\n\nSince there are 3 identical boxes, the total inner volume is $3 \\times V_1 = 3 \\times 24 = 72$.\n\nAnswer: 72",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_036",
+   "type": "math",
+   "n_tokens": 270,
+   "text": "Let $w$, $p$, and $o$ be the prices of a watermelon, pepper, and orange, respectively.\n\nWe are given:\n1. A watermelon costs three times what each pepper costs: $w = 3p$.\n2. An orange costs 5 less than what a watermelon costs: $o = w - 5$.\n3. Each pepper costs 15 dollars: $p = 15$.\n\nFirst, find the prices of the watermelon and orange:\n$w = 3p = 3(15) = 45$.\n$o = w - 5 = 45 - 5 = 40$.\n\nThe prices are: watermelon = 45, pepper = 15, orange = 40.\n\nDillon buys 4 watermelons, 20 peppers, and 10 oranges. The total cost is:\nTotal cost = $4w + 20p + 10o$\nTotal cost = $4(45) + 20(15) + 10(40)$\nTotal cost = $180 + 300 + 400$\nTotal cost = $880$.\n\nAnswer: 880",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_037",
+   "type": "math",
+   "n_tokens": 228,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Convert all lengths to feet.**\n    *   Rolls: 4 inches = $\\frac{4}{12} = \\frac{1}{3}$ foot.\n    *   Croissants: 6 inches = $\\frac{6}{12} = \\frac{1}{2}$ foot.\n    *   Baguettes: 2 feet.\n\n2.  **Calculate the total length of each item type.**\n    *   Rolls: $300 \\times \\frac{1}{3} = 100$ feet.\n    *   Croissants: $120 \\times \\frac{1}{2} = 60$ feet.\n    *   Baguettes: $60 \\times 2 = 120$ feet.\n\n3.  **Sum the total length.**\n    *   Total length = $100 + 60 + 120 = 280$ feet.\n\nAnswer: 280",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_038",
+   "type": "math",
+   "n_tokens": 195,
+   "text": "Let $L=100$ yards be the length of the field. The 50-yard line is the center.\n\nBlake runs back and forth 15 times. Each run is a round trip, so each run covers $2L=200$ yards.\nBlake's total distance: $15 \\times 200 = 3000$ yards.\n\nKelly runs to the 40-yard line and back 34 times. Each run is a round trip from the 40-yard line, so each run covers $2 \\times 40 = 80$ yards.\nKelly's total distance: $34 \\times 80 = 2720$ yards.\n\nBlake runs farther than Kelly. The difference is $3000 - 2720 = 280$ yards.\n\nAnswer: 280",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 280 want 80",
+   "truncated": false
+  },
+  {
+   "id": "math_039",
+   "type": "math",
+   "n_tokens": 249,
+   "text": "Let $J$ be the cost of the jacket, $S$ be the cost of one pair of shoes, $B$ be the number of babysitting jobs, and $M$ be the number of lawn mowing jobs.\n\nThe total cost of the jacket and shoes is:\n$$C = 30 + 2 \\times 20 = 30 + 40 = 70$$\n\nThe earnings from babysitting are:\n$$E_B = 4 \\times 5 = 20$$\n\nThe earnings from mowing are:\n$$E_M = M \\times 4$$\n\nSara's total money is her initial savings plus all earnings:\n$$\\text{Total money} = 10 + E_B + E_M = 10 + 20 + 4M = 30 + 4M$$\n\nTo afford the items, her total money must be at least the cost:\n$$30 + 4M \\ge 70$$\n$$4M \\ge 40$$\n$$M \\ge 10$$\n\nSara must mow the lawn 10 times.\n\nAnswer: 10",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_040",
+   "type": "math",
+   "n_tokens": 245,
+   "text": "Let $S_M$ and $S_T$ be the number of cookies Sue and her sister ate on Monday and Tuesday, respectively.\n\nOn Monday:\nSister ate $S_M = 5$ cookies.\nSue ate 4 times as many as her sister, so $S_M = 4 \\times 5 = 20$.\n\nOn Tuesday:\nSister ate $S_T = 13$ cookies.\nSue ate twice as many as her sister, so $S_T = 2 \\times 13 = 26$.\n\nTotal cookies eaten by Sue:\n$S_{total} = 20 + 26 = 46$.\n\nTotal cookies eaten by her sister:\n$S_{sister\\_total} = 5 + 13 = 18$.\n\nDifference in cookies:\n$S_{diff} = 46 - 18 = 28$.\n\nCalories per cookie: 200.\nDifference in calories:\n$C_{diff} = 28 \\times 200 = 5600$.\n\nAnswer: 5600",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_041",
+   "type": "math",
+   "n_tokens": 170,
+   "text": "Here is the breakdown of the value of each type of coin:\n\n1.  **Pennies:** 100 pennies $\\times$ \\$0.01/penny = \\$1.00\n2.  **Nickels:** 40 nickels $\\times$ \\$0.05/nickel = \\$2.00\n3.  **Dimes:** 20 dimes $\\times$ \\$0.10/dime = \\$2.00\n4.  **Dollar bills:** 40 bills $\\times$ \\$1.00/bill = \\$40.00\n\nTotal value = \\$1.00 + \\$2.00 + \\$2.00 + \\$40.00 = \\$45.00\n\nAnswer: 45",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_042",
+   "type": "math",
+   "n_tokens": 278,
+   "text": "Let $P_1, S_1, D_1$ be the number of pushups, squats, and dumbbell presses on day 1, respectively.\nLet $P_2, S_2, D_2$ be the number of pushups, squats, and dumbbell presses on day 2, respectively.\n\nDay 1:\n$P_1 = 100$\n$S_1 = 50$\n$D_1 = 20$\n\nDay 2:\n$P_2 = P_1 + 20 = 100 + 20 = 120$\n$S_2 = S_1 - 10 = 50 - 10 = 40$\n$D_2 = 2 \\times D_1 = 2 \\times 20 = 40$\n\nTotal count:\nTotal = $(P_1 + S_1 + D_1) + (P_2 + S_2 + D_2)$\nTotal = $(100 + 50 + 20) + (120 + 40 + 40)\nTotal = 170 + 200\nTotal = 370\n\nAnswer: 370",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_043",
+   "type": "math",
+   "n_tokens": 269,
+   "text": "Here is the step-by-step calculation:\n\n**1. Calculate the daily distance and cost:**\n*   Distance per day: 30 miles (to work) + 30 miles (back) = 60 miles\n*   Cost per day: 60 miles $\\times$ \\$2/mile = \\$120\n\n**2. Calculate the weekly and annual driving cost:**\n*   Work days per week: 5 days\n*   Weekly driving cost: 5 days $\\times$ \\$120/day = \\$600\n*   Weeks per year: 50 weeks\n*   Annual driving cost: 50 weeks $\\times$ \\$600/week = \\$30,000\n\n**3. Calculate the annual bonus cost:**\n*   Bonus per month: \\$150\n*   Months per year: 12\n*   Annual bonus cost: 12 months $\\times$ \\$150/month = \\$1,800\n\n**4. Calculate the total annual cost:**\n*   Total cost: \\$30,000 (driving) + \\$1,800 (bonus) = \\$31,800\n\nAnswer: 31800",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_044",
+   "type": "math",
+   "n_tokens": 315,
+   "text": "Let $N$ be the total number of employees, $J$ be the number of junior programmers, $S$ be the number of senior programmers, $P_J$ be the monthly pay for a junior programmer, and $P_S$ be the monthly pay for a senior programmer.\n\n1. Total employees: $N = 100$.\n2. Number of junior programmers: $J = \\frac{2}{5} N = \\frac{2}{5}(100) = 40$.\n3. Number of senior programmers: $S = N - J = 100 - 40 = 60$.\n4. Junior programmer pay: $P_J = \\$2000$.\n5. Senior programmer pay: $P_S = P_J + 400 = 2000 + 400 = \\$2400$.\n\nTotal monthly payroll:\nTotal pay = (Number of junior programmers $\\times$ Junior pay) + (Number of senior programmers $\\times$ Senior pay)\nTotal pay = $J \\cdot P_J + S \\cdot P_S$\nTotal pay = $40 \\cdot 2000 + 60 \\cdot 2400$\nTotal pay = $80,000 + 144,000$\nTotal pay = $224,000$.\n\nAnswer: 224000",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_045",
+   "type": "math",
+   "n_tokens": 207,
+   "text": "Here is the breakdown of the costs:\n\n**1. Picture frames**\n44 seniors receive frames.\nCost per frame: $20 (frame) + 20% of $20 (etching) = $20 + $4 = $24.\nTotal frame cost: 44 \u00d7 $24 = $1,056.\n\n**2. Pins**\n2 seniors receive pins at $5 each.\nTotal pin cost: 2 \u00d7 $5 = $10.\n\n**3. Cords**\n1/4 of 44 seniors are officers: 44 \u00f7 4 = 11 seniors.\n11 seniors receive cords at $12 each.\nTotal cord cost: 11 \u00d7 $12 = $132.\n\n**Total cost**\n$1,056 + $10 + $132 = $1,200.\n\nAnswer: 1200",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1200 want 1198",
+   "truncated": false
+  },
+  {
+   "id": "math_046",
+   "type": "math",
+   "n_tokens": 16000,
+   "text": "Let $T$ be the cost of the tattered jeans and $J$ be the cost of the jogger jeans.\nWe are given:\n1. $T = 28$\n2. $J = T - 6 = 28 - 6 = 22$\n3. Total savings $S = 6$\n4. Savings from jogger jeans $S_J = \\frac{1}{3} S = \\frac{1}{3}(6) = 2$\n5. Savings from tattered jeans $S_T = S - S_J = 6 - 2 = 4$\n\nThe problem states that the savings are calculated as a fraction of the original price:\n$S_J = \\frac{1}{3} J \\implies 2 = \\frac{1}{3} J \\implies J = 6$\n$S_T = \\frac{2}{3} T \\implies 4 = \\frac{2}{3} T \\implies T = 6$\n\nThis contradicts the given costs $T=28$ and $J=22$. The problem statement must be interpreted differently.\n\nThe phrase \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" refers to how the total savings of $6$ were distributed, not the fraction of the original price.\n\nLet $S_J$ be the savings on jogger jeans and $S_T$ be the savings on tattered jeans.\n$S_J + S_T = 6$.\n$S_J = \\frac{1}{3}(6) = 2$.\n$S_T = 6 - 2 = 4$.\n\nThe problem states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\". This means $S_J = \\frac{1}{3} \\times 6 = 2$ and $S_T = 6 - 2 = 4$.\n\nThe problem also states: \"He saved a total of $6$.\" This is consistent.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\". This is the same as the previous sentence, so it is redundant.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This is the same as the previous sentence.\n\nThe problem also states: \"He saved 1/3 of the total savings from the jogger jeans and the rest from the tattered jeans\" and \"He saved a total of $6$\". This",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 6 want 8",
+   "truncated": true
+  },
+  {
+   "id": "math_047",
+   "type": "math",
+   "n_tokens": 245,
+   "text": "Here is the breakdown of the feed purchased:\n\n1.  **Sugar cubes:** 2 boxes $\\times$ 1 lb/box = 2 pounds\n2.  **Carrots:** 4 bags $\\times$ 12 lbs/bag = 48 pounds\n3.  **Hay:** 42 bales $\\times$ 75 lbs/bale = 3150 pounds\n4.  **Oats:** 20 sacks $\\times$ 65 lbs/sack = 1300 pounds\n\n**Total feed:**\n$2 + 48 + 3150 + 1300 = 4400$ pounds\n\n**Trips required:**\nThe truck capacity is 2250 pounds per trip.\n$4400 \\div 2250 \\approx 1.955$\n\nSince the farmer must make a whole number of trips, he needs 2 trips.\n\nTrip 1: 2250 pounds\nTrip 2: $4400 - 2250 = 2150$ pounds\n\nAnswer: 2",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_048",
+   "type": "math",
+   "n_tokens": 149,
+   "text": "Becky's cost:\n20 apples * 45 cents/apple = 900 cents = $9.00\n$9.00 - $1.00 discount = $8.00\n\nKelly's cost:\n20 apples * 50 cents/apple = 1000 cents = $10.00\n10% discount = 0.10 * $10.00 = $1.00\n$10.00 - $1.00 discount = $9.00\n\nDifference:\n$9.00 - $8.00 = $1.00\n\nAnswer: 1",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_049",
+   "type": "math",
+   "n_tokens": 263,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Calculate the total money Ali has:**\n    Ali has four $10 bills and six $20 bills.\n    Total money = $4 \\times 10 + 6 \\times 20 = 40 + 120 = \\$160$.\n\n2.  **Calculate the amount Ali gives to his sister:**\n    He gives her half of the total money.\n    Amount given = $\\frac{1}{2} \\times 160 = \\$80$.\n\n3.  **Calculate the remaining money after giving some to his sister:**\n    Remaining money = $160 - 80 = \\$80$.\n\n4.  **Calculate the amount Ali uses for dinner:**\n    He uses $\\frac{3}{5}$ of the remaining amount.\n    Amount for dinner = $\\frac{3}{5} \\times 80 = 3 \\times 16 = \\$48$.\n\n5.  **Calculate the final amount of money Ali has:**\n    Final amount = Remaining money - Amount for dinner\n    Final amount = $80 - 48 = \\$32$.\n\nAnswer: 32",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_050",
+   "type": "math",
+   "n_tokens": 529,
+   "text": "Here is the step-by-step calculation:\n\n**1. Calculate the daily cost of the new device:**\nThe device consumes 2 kW per day.\nCost per day = $2 \\text{ kW} \\times \\$1.50/\\text{kW} = \\$3.00$\n\n**2. Calculate the weekly cost difference:**\nThe difference in consumption is the daily consumption of the new device multiplied by 7 days.\nDifference per week = $2 \\text{ kW/day} \\times 7 \\text{ days/week} = 14 \\text{ kW}$\nDifference in cost = $14 \\text{ kW} \\times \\$1.50/\\text{kW} = \\$21.00$\n\n**3. Verify the initial information (optional but good practice):**\nAda's current daily consumption is 12 kW per hour. This is a rate, not a total daily consumption. The problem states \"12 kilowatts per hour,\" which is a rate of power. The device consumes \"2 kilowatts per hour a day,\" which is a total daily energy consumption. The problem is slightly ambiguous, but the most reasonable interpretation is that the device adds 2 kW of power draw *each day*.\n\nIf the device adds 2 kW of power draw each day:\nDaily energy added = $2 \\text{ kW} \\times 24 \\text{ hours} = 48 \\text{ kWh/day}$\nWeekly energy added = $48 \\text{ kWh/day} \\times 7 \\text{ days/week} = 336 \\text{ kWh/week}$\nWeekly cost difference = $336 \\text{ kWh} \\times \\$1.50/\\text{kWh} = \\$504.00$\n\nIf the device adds 2 kW of power draw *per hour* for a day:\nDaily energy added = $2 \\text{ kW/hour} \\times 24 \\text{ hours} = 48 \\text{ kWh/day}$\nWeekly cost difference = $48 \\text{ kWh/day} \\times 7 \\text{ days/week} \\times \\$1.50/\\text{kWh} = \\$504.00$\n\nThe phrasing \"consume 2 kilowatts per hour a day\" is unusual, but the most consistent interpretation is that the device adds 2 kW of power draw each day.\n\nAnswer: 504",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 504 want 21",
+   "truncated": false
+  },
+  {
+   "id": "math_051",
+   "type": "math",
+   "n_tokens": 365,
+   "text": "Let $S_O$ and $C_O$ be the number of sofas and chairs Ophelia has, and $S_J$ and $C_J$ be the number of sofas and chairs Jenna has.\n\nFrom the problem statement:\n1. Ophelia has 2 fewer sofas than chairs: $S_O = C_O - 2$, so $C_O = S_O + 2$.\n2. Jenna has 2 fewer sofas than chairs: $S_J = C_J - 2$, so $C_J = S_J + 2$.\n3. Jenna has 3 times as many chairs as Ophelia: $C_J = 3 C_O$.\n4. Ophelia has 20 sofas: $S_O = 20$.\n\nFirst, find Ophelia's chairs:\n$C_O = S_O + 2 = 20 + 2 = 22$.\n\nNext, find Jenna's chairs:\n$C_J = 3 C_O = 3(22) = 66$.\n\nNow find Jenna's sofas:\n$S_J = C_J - 2 = 66 - 2 = 64$.\n\nThe total number of sofas is $S_{total} = S_O + S_J = 20 + 64 = 84$.\nThe total number of chairs is $C_{total} = C_O + C_J = 22 + 66 = 88$.\n\nThe total number of sofas and chairs is $84 + 88 = 172$.\n\nAnswer: 172",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_052",
+   "type": "math",
+   "n_tokens": 665,
+   "text": "Let $n=8$ be the number of weeks. Let $h_i$ be the hours worked out in week $i$, for $i=1, \\dots, 8$.\nWe are given:\n1. The average hours per week is 4, except for some weeks.\n2. There are exactly two weeks with 5 hours each.\n3. There is exactly one week with 6 hours.\n4. The total number of weeks is 8.\n\nLet $k$ be the number of weeks where Josh worked out less than 4 hours.\nThe total hours worked out is $T = \\sum_{i=1}^8 h_i$.\nIf he had worked out 4 hours every week, the total would be $8 \\times 4 = 32$ hours.\nThe problem states that he spent 4 hours every week *except on some occasions*. This implies that for the weeks he did not spend 5 or 6 hours, he spent exactly 4 hours.\n\nLet $n_4$ be the number of weeks with 4 hours, $n_5$ with 5 hours, $n_6$ with 6 hours, and $n_k$ with $k < 4$ hours.\nWe know $n_5 = 2$ and $n_6 = 1$.\nThe total number of weeks is $n_4 + n_5 + n_6 + n_k = 8$.\n$n_4 + 2 + 1 + n_k = 8$, so $n_4 + n_k = 5$.\n\nThe problem states: \"At one point, he spent 5 hours each for two consecutive weeks.\" This means $n_5=2$ and they are adjacent.\n\"Another time, he spent 6 hours in one week.\" This means $n_6=1$.\n\nThe statement \"he had spent 4 hours working out every week except on some occasions\" implies that for all weeks not in the set of exceptions, he worked out 4 hours. The exceptions are the weeks with 5 or 6 hours.\n\nIf a week is not one of the exceptions, it must be a week where he spent 4 hours.\nLet $n_4$ be the number of weeks with 4 hours.\nThe total number of weeks is $n_4 + 2 + 1 = 8$, so $n_4 = 5$.\nThe total hours worked out is:\n$T = 5 \\times 4 + 2 \\times 5 + 1 \\times 6 = 20 + 10 + 6 = 36$.\n\nWe must verify that this configuration is possible:\nThe weeks are: two consecutive weeks of 5 hours, one week of 6 hours, and five weeks of 4 hours.\nExample arrangement: (4, 4, 4, 4, 4, 5, 5, 6). This is a valid sequence of 8 weeks.\n\nThe total number of hours is 36.\n\nAnswer: 36",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_053",
+   "type": "math",
+   "n_tokens": 240,
+   "text": "Here is the step-by-step solution:\n\n1.  **Determine the daily spending amount:** Peter has $70 and spends it equally for 7 days.\n    Daily spending = $70 / 7 = $10 per day.\n\n2.  **Calculate spending on wooden figures (Sunday\u2013Wednesday):**\n    He spent $10 each day on wooden figures for 4 days.\n    Total spent on wooden figures = $10 \\times 4 = $40.\n    Number of wooden figures = $40 / $5 per figure = 8 figures.\n\n3.  **Calculate spending on plastic figures (Thursday\u2013Saturday):**\n    He spent $10 each day on plastic figures for 3 days.\n    Total spent on plastic figures = $10 \\times 3 = $30.\n    Number of plastic figures = $30 / $2 per figure = 15 figures.\n\n4.  **Calculate the total number of figures:**\n    Total figures = wooden figures + plastic figures = 8 + 15 = 23.\n\nAnswer: 23",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_054",
+   "type": "math",
+   "n_tokens": 168,
+   "text": "Here is the step-by-step solution:\n\n1.  **Calculate the total weekly demand:**\n    The first shop orders 20 roses, the second orders 15, and the third orders 30.\n    Total weekly demand = $20 + 15 + 30 = 65$ roses.\n\n2.  **Calculate the weekly shortage:**\n    Ford grows 40 roses per week, but the demand is 65 roses per week.\n    Weekly shortage = $65 - 40 = 25$ roses.\n\n3.  **Calculate the monthly shortage:**\n    A month has 4 weeks.\n    Monthly shortage = $25 \\times 4 = 100$ roses.\n\nAnswer: 100",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_055",
+   "type": "math",
+   "n_tokens": 212,
+   "text": "Let $c$ be the number of cups Judy bought, and $d$ be the number of dishes.\nJudy bought a dozen cups, so $c = 12$.\nJudy bought twice as many dishes as cups, so $d = 2c = 2(12) = 24$.\n\nHer friend brought 40 cups and 20 more dishes than Judy.\nFriend's cups: $40$.\nFriend's dishes: $24 + 20 = 44$.\n\nThe total number of utensils brought by the two is the sum of all cups and dishes:\nTotal cups = Judy's cups + friend's cups = $12 + 40 = 52$.\nTotal dishes = Judy's dishes + friend's dishes = $24 + 44 = 68$.\n\nTotal utensils = Total cups + Total dishes = $52 + 68 = 120$.\n\nAnswer: 120",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_056",
+   "type": "math",
+   "n_tokens": 231,
+   "text": "Here is the step-by-step solution:\n\n1.  **Calculate the discount:**\n    The discount is 10% off the price of 2 boxes.\n    Price of 2 boxes = $100.00 \\times 2 = $200.00\n    Discount amount = $200.00 \\times 0.10 = $20.00\n    Total cost for 2 boxes = $200.00 - $20.00 = $180.00\n\n2.  **Calculate the total number of contacts:**\n    Each box has 90 contacts, so 2 boxes have $90 \\times 2 = 180$ contacts.\n\n3.  **Calculate the number of pairs:**\n    180 contacts / 2 contacts per pair = 90 pairs\n\n4.  **Calculate the cost per pair:**\n    Total cost / total pairs = $180.00 / 90 = $2.00\n\nAnswer: 2",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_057",
+   "type": "math",
+   "n_tokens": 219,
+   "text": "Here is the breakdown of Steve's game purchases over three years:\n\n**Year 1**\n- Birthday games: 5\n- Monthly savings: 12 months \u00d7 1 game/month = 12\n- Christmas games: 5\n- Total for Year 1: 5 + 12 + 5 = 22\n\n**Year 2**\n- Monthly savings: 12 months \u00d7 1 game/month = 12\n- Christmas games: 5\n- Total for Year 2: 12 + 5 = 17\n\n**Year 3**\n- Monthly savings: 12 months \u00d7 2 games/month = 24\n- Christmas games: 5\n- Total for Year 3: 24 + 5 = 29\n\n**Total games after 3 years**\n22 (Year 1) + 17 (Year 2) + 29 (Year 3) = 68\n\nAnswer: 68",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 68 want 104",
+   "truncated": false
+  },
+  {
+   "id": "math_058",
+   "type": "math",
+   "n_tokens": 16000,
+   "text": "Let $M$ be the number of months of research.\nThe initial funding is $F_1 = 100,000$ for the first 5 months.\nThe total cost for the first 5 months is $5 \\times 100,000 = 500,000$.\n\nThe total research time is 10 times the initial 5 months, so $M = 10 \\times 5 = 50$ months.\nThe research consists of two phases:\nPhase 1: first 5 months. Cost = $5 \\times 100,000 = 500,000$.\nPhase 2: months 6 through 50. Number of months = $50 - 5 = 45$.\n\nFor each month in Phase 2, the funding is 50% more than the previous month.\nMonth 6 funding = $1.5 \\times 100,000 = 150,000$.\nMonth 7 funding = $1.5 \\times 150,000 = 225,000$.\nThe funding for month $k$ (where $k \\ge 6$) is $F_k = 100,000 \\times (1.5)^{k-5}$.\n\nThe cost for Phase 2 is the sum of funding for months 6 to 50:\n$$C_2 = \\sum_{k=6}^{50} 100,000 \\times (1.5)^{k-5} = 100,000 \\sum_{j=1}^{45} (1.5)^j$$\nThis is a geometric series with first term $a = 1.5$, ratio $r = 1.5$, and $n = 45$ terms.\nThe sum is $S_{45} = \\frac{1.5((1.5)^{45} - 1)}{1.5 - 1} = 3 \\left( (1.5)^{45} - 1 \\right)$.\n$$C_2 = 100,000 \\times 3 \\left( (1.5)^{45} - 1 \\right) = 300,000 \\left( (1.5)^{45} - 1 \\right)$$\n\nThe total cost is $C = C_1 + C_2 = 500,000 + 300,000 \\left( (1.5)^{45} - 1 \\right)$.\n$$C = 500,000 + 300,000 (1.5)^{45} - 300,000 = 200,000 + 300,000 (1.5)^{45}$$\n\nWe calculate $(1.5)^{45}$:\n$$(1.5)^{45} \\approx 1,300,000,000$$\nUsing a calculator: $(1.5)^{45} \\approx 1,300,000,000.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 1450000",
+   "truncated": true
+  },
+  {
+   "id": "math_059",
+   "type": "math",
+   "n_tokens": 207,
+   "text": "Let $S$ be the number of suits, $P$ the number of dress pants, and $T$ the number of dress shirts.\nJames buys 10 suits, so $S=10$.\nHe buys 10 dress pants, so $P=10$.\nHe buys 3 dress shirts per suit, so $T = 3 \\times 10 = 30$.\n\nCost of suits: $10 \\times 750 = 7500$.\nCost of dress pants: $10 \\times \\frac{1}{5} \\times 750 = 10 \\times 150 = 1500$.\nCost of dress shirts: $30 \\times 60 = 1800$.\n\nTotal cost: $7500 + 1500 + 1800 = 10800$.\n\nAnswer: 10800",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_060",
+   "type": "math",
+   "n_tokens": 152,
+   "text": "Here is the step-by-step calculation:\n\n**Tuesday's cost:**\nClara bought 20 pomegranates at $20 each, for a total of $400. With a $2 voucher, the final price was $398.\n\n**Wednesday's cost:**\nThe price was $30 per fruit, so 20 pomegranates cost $600 before the discount. A 10% discount means she paid 90% of the total:\n$600 \\times 0.90 = $540.\n\n**Difference:**\n$540 - $398 = $142.\n\nAnswer: 142",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_061",
+   "type": "math",
+   "n_tokens": 94,
+   "text": "The total time is 4 hours (5 PM to 9 PM). James gets 1 hour free, so he pays for 3 hours.\n\nThe first paid hour costs $15.\nThe remaining 2 paid hours each cost twice the first hour, so $15 \\times 2 = $30 each.\n\nTotal cost = $15 + $30 + $30 = $75.\n\nAnswer: 75",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_062",
+   "type": "math",
+   "n_tokens": 245,
+   "text": "Let $R_m$ be the number of coins Rong saves per month, and $N_m$ be the number of coins Neil saves per month.\nWe are given $R_m = 20$.\nNeil saves $\\frac{2}{5}$ times more coins than Rong, so $N_m = \\frac{2}{5} \\times 20 = 8$ coins per month.\n\nThe total number of months is $10 \\text{ years} \\times 12 \\text{ months/year} = 120$ months.\n\nRong's total savings after 120 months is $R_{120} = 20 \\times 120 = 2400$.\nNeil's total savings after 120 months is $N_{120} = 8 \\times 120 = 960$.\n\nThe total number of coins they have together is $R_{120} + N_{120} = 2400 + 960 = 3360$.\n\nAnswer: 3360",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3360 want 5760",
+   "truncated": false
+  },
+  {
+   "id": "math_063",
+   "type": "math",
+   "n_tokens": 1030,
+   "text": "Let $b$ be the price of one banana in dollars.\nThe price of one apple is $0.5$.\nThe price of one orange is $3b$.\n\nThe crate contains 5 bananas, 12 apples, and 7 oranges.\nThe total price of the crate is:\n$$P = 5b + 12(0.5) + 7(3b)$$\n$$P = 5b + 6 + 21b$$\n$$P = 26b + 6$$\n\nThe problem statement implies that the price of the crate is a fixed value, but the price depends on $b$. This suggests that the price of the crate is not a single number but a function of $b$. However, the question asks \"What would be the price for such a crate of fruit?\", implying a single numerical answer. This suggests that the price of the crate is independent of the individual fruit prices, which is only possible if the problem implies a fixed price per crate, or if the price of the crate is defined in a way that cancels $b$.\n\nLet's re-read the problem carefully: \"The price for such a crate depends on the price of its individual fruits.\" This confirms $P$ depends on $b$.\n\nIf the problem is solvable as stated, there must be an implicit constraint that fixes $b$. The only remaining piece of information is that the crate is \"such a crate of fruit\" \u2014 it is a crate of 5 bananas, 12 apples, and 7 oranges.\n\nIf the problem is well-posed, the price of the crate must be independent of $b$. This happens if the price of the crate is defined as a fixed amount, say $C$, and the individual prices are just distractors, or if the problem implies a specific price for one of the fruits.\n\nLet's assume the problem is flawed and that the price of the crate is a fixed number, say $C$. If $P=C$, then $26b+6=C$, which still leaves $b$ undetermined.\n\nThe only way to get a single numerical answer is if the price of the crate is defined in terms of the prices of the fruits in a way that $b$ cancels out. For example, if the crate price was $5b + 12(0.5) + 7(3b) - 26b = 6$, then the price would be $6$. But the problem states the price *depends* on the individual fruit prices, not that the price is the sum of the fruit prices.\n\nLet's assume the question meant: \"What is the total cost of the fruit in the crate, assuming a banana costs $b$ dollars?\" The answer is $26b+6$.\n\nIf the problem is from a competition, it is highly likely that the price of the crate is a fixed number, and the individual prices are distractors, or that the price of the crate is defined as the sum of the prices of the fruits, and the individual prices are fixed numbers.\n\nIf we assume the individual prices are fixed numbers:\nApple = $0.50\nBanana = $b\nOrange = $3b\n\nIf the problem meant: \"One crate costs $X, and the price depends on the individual fruit prices,\" this is circular.\n\nThe only interpretation that yields a single integer answer is if the price of the crate is defined as the sum of the prices of the fruits, and the individual prices are fixed numbers. This requires $b$ to be fixed. The only fixed price given is the apple price: $0.5$.\n\nIf we assume the banana price is the same as the apple price, $b=0.5$:\n$P = 26(0.5) + 6 = 13 + 6 = 19$.\n\nIf we assume the banana price is $1$ (a common default):\n$P = 26(1) + 6 = 32$.\n\nIf we assume the banana price is $2$ (twice the apple price):\n$P = 26(2) + 6 = 52 + 6 = 58$.\n\nGiven the phrasing \"one banana costs twice as much\" as an apple costing $0.5$, the most natural assumption is $b = 2 \\times 0.5 = 1$.\n\nIf $b=1$:\nBanana = $1\nApple = $0.50\nOrange = $3\n\nPrice of crate:\n5 bananas: $5 \\times 1 = 5$\n12 apples: $12 \\times 0.50 = 6$\n7 oranges: $7 \\times 3 = 21$\nTotal price = $5 + 6 + 21 = 32$.\n\nAnswer: 32",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_064",
+   "type": "math",
+   "n_tokens": 224,
+   "text": "Let A, M, B, and T be the number of points collected by Adam, Martha, Betty, and Tom, respectively.\n\n1. Adam has collected 50 points:\n   A = 50\n\n2. Betty collected 30% more than Adam:\n   B = A * (1 + 0.30) = 50 * 1.3 = 65\n\n3. Tom has 30 points less than Betty:\n   T = B - 30 = 65 - 30 = 35\n\n4. Marta collected 3 times more points than Tom:\n   M = 3 * T = 3 * 35 = 105\n\n5. Total points collected:\n   Total = A + M + B + T = 50 + 105 + 65 + 35 = 255\n\n6. Points missing:\n   Missing = 400 - 255 = 145\n\nAnswer: 145",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_065",
+   "type": "math",
+   "n_tokens": 395,
+   "text": "Let $S$ be the number of small stickers and $L$ be the number of large stickers.\nThe exchange rates are:\n1 large sticker = 1 large button or 3 small buttons\n1 small sticker = 1 small button\n1 large button = 3 small stickers\n\nLorraine starts with $S_0 = 30$ and $L_0 = 40$.\n\nStep 1: Trade small stickers for large buttons.\nLorraine trades 90% of her small stickers, so $0.90 \\times 30 = 27$ small stickers.\nEach small sticker is worth 1 small button.\nNumber of small buttons gained: $27 \\times 1 = 27$.\nRemaining small stickers: $30 - 27 = 3$.\nLorraine now has $S_1 = 3$ small stickers and 27 small buttons.\n\nStep 2: Trade large stickers.\nLorraine trades 50% of her large stickers, so $0.50 \\times 40 = 20$ large stickers.\nEach large sticker is worth 1 large button or 3 small buttons.\nNumber of large buttons gained: $20 \\times 1 = 20$.\nRemaining large stickers: $40 - 20 = 20$.\n\nLorraine trades the rest of her large stickers (20) for small buttons.\nEach large sticker is worth 3 small buttons.\nNumber of small buttons gained: $20 \\times 3 = 60$.\n\nStep 3: Calculate total buttons.\nTotal small buttons: $27 + 60 = 87$.\nTotal large buttons: 20.\nTotal buttons: $87 + 20 = 107$.\n\nAnswer: 107",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 107 want 89",
+   "truncated": false
+  },
+  {
+   "id": "math_066",
+   "type": "math",
+   "n_tokens": 326,
+   "text": "Let $S$ be the time spent playing soccer, $V$ the time spent on video games, and $R$ the time spent reading.\n\nSaturday: $S_6 + V_6 + R_6 = 7$\nSunday: $S_7 + V_7 + R_7 = 5$\n\nTotal reading time: $R = R_6 + R_7 = 3$ hours.\n\nLet $T$ be the total time available for video games and soccer: $T = (7-R_6) + (5-R_7) = 12 - 3 = 9$ hours.\n\nThe problem states that video games are played for 1/3 of the *remaining* time after reading is accounted for. This implies that the reading time is fixed at 3 hours, and the remaining time is $12 - 3 = 9$ hours.\n\nVideo games: $V = \\frac{1}{3} \\times 9 = 3$ hours.\n\nSoccer time: $S = 9 - V = 9 - 3 = 6$ hours.\n\nThe total weekend time is $7 + 5 = 12$ hours.\n\nPercentage of weekend spent playing soccer:\n$$\\frac{S}{\\text{Total time}} \\times 100\\% = \\frac{6}{12} \\times 100\\% = \\frac{1}{2} \\times 100\\% = 50\\%$$\n\nAnswer: 50",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_067",
+   "type": "math",
+   "n_tokens": 426,
+   "text": "Let $d$ be the distance to the vacation spot in miles.\nLet $t_d$ be the time spent driving and $t_h$ be the time spent hiking.\nLet $v_d$ be the driving speed and $v_h$ be the hiking speed.\n\nWe are given:\n1. Total time: $t_d + t_h = 6$ hours.\n2. Driving speed: $v_d = 50$ mph.\n3. Hiking speed: $v_h = \\frac{1}{2} v_d - 5 = \\frac{1}{2}(50) - 5 = 25 - 5 = 20$ mph.\n4. Hiking time: $t_h = 1.5$ hours.\n\nFirst, find the driving time:\n$t_d = 6 - t_h = 6 - 1.5 = 4.5$ hours.\n\nNext, calculate the distance driven and hiked:\nDistance driven: $d_d = v_d t_d = 50 \\times 4.5 = 225$ miles.\nDistance hiked: $d_h = v_h t_h = 20 \\times 1.5 = 30$ miles.\n\nThe total distance is $d = d_d + d_h = 225 + 30 = 255$ miles.\n\nWe must check the condition that the hiking speed is 5 miles per hour less than half the driving speed.\nHalf the driving speed is $\\frac{1}{2}(50) = 25$ mph.\n5 miles per hour less than that is $25 - 5 = 20$ mph.\nThe calculated hiking speed is $v_h = 20$ mph, which matches the condition.\n\nThe distance to the vacation spot is 255 miles.\n\nAnswer: 255",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_068",
+   "type": "math",
+   "n_tokens": 332,
+   "text": "Let $n$ be the number of usual riding days in a week, and $2$ be the number of days they ride twice the usual amount. The total number of days is $n+2$.\n\nOn usual days, they ride 3 times per bike, so the total number of rides per usual day is $2 \\times 3 = 6$.\nOn the two other days, they ride twice the usual amount, so the total number of rides per extra day is $2 \\times 6 = 12$.\n\nThe total number of rides over the 5 days they ride thrice is $5 \\times 6 = 30$.\nThe total number of rides over the 2 days they ride twice the usual amount is $2 \\times 12 = 24$.\nThe total number of rides over the remaining $n$ days is $n \\times 6$.\n\nThe total number of rides over the 5 days they ride thrice is 30. This means that 5 of the days are usual days.\nThe total number of rides over the 2 days they ride twice the usual amount is 24. This means 2 of the days are the extra days.\nThe total number of days is $5+2=7$. So $n=5$.\n\nThe total number of rides in a week is:\n(5 usual days $\\times$ 6 rides/day) + (2 extra days $\\times$ 12 rides/day)\n$= 30 + 24 = 54$.\n\nAnswer: 54",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_069",
+   "type": "math",
+   "n_tokens": 307,
+   "text": "Here is the step-by-step calculation:\n\n**1. Determine the number of employees at the end of each month:**\n\n*   **Initial employees:** 200\n*   **Month 1:** 200 + 20 = 220 employees\n*   **Month 2:** 220 + 20 = 240 employees\n*   **Month 3:** 240 + 20 = 260 employees\n\n**2. Calculate the total number of employee-months:**\n\nThe total amount paid is the sum of the salaries for each month.\n\n*   **Month 1:** 220 employees \u00d7 1 month = 220 employee-months\n*   **Month 2:** 240 employees \u00d7 1 month = 240 employee-months\n*   **Month 3:** 260 employees \u00d7 1 month = 260 employee-months\n*   **Total employee-months:** 220 + 240 + 260 = 720 employee-months\n\n**3. Calculate the total payroll:**\n\n*   **Salary per employee per month:** $4000\n*   **Total payroll:** 720 employee-months \u00d7 $4000/employee-month = $2,880,000\n\nAnswer: 2880000",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_070",
+   "type": "math",
+   "n_tokens": 367,
+   "text": "Let $S_0 = 10$ be the number of students at the beginning of the year.\nLet $S_m$ be the number of students at the end of month $m$.\nThe number of students doubles at the end of every month, so $S_m = 2 S_{m-1}$.\nAfter $m$ months, the number of students is $S_m = S_0 \\cdot 2^m$.\n\nThe months are:\nMonth 1: January. End of month 1 is $S_1 = 10 \\cdot 2^1 = 20$.\nMonth 2: February. End of month 2 is $S_2 = 10 \\cdot 2^2 = 40$.\nMonth 3: March. End of month 3 is $S_3 = 10 \\cdot 2^3 = 80$.\nMonth 4: April. End of month 4 is $S_4 = 10 \\cdot 2^4 = 160$.\nMonth 5: May. End of month 5 is $S_5 = 10 \\cdot 2^5 = 320$.\n\nThe number of students at the beginning of the year is $S_0 = 10$.\nThe number of students at the end of May is $S_5 = 320$.\n\nThe number of additional students who joined by the end of May, above and beyond the number of students already on campus at the beginning of the year, is $S_5 - S_0 = 320 - 10 = 310$.\n\nAnswer: 310",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_071",
+   "type": "math",
+   "n_tokens": 264,
+   "text": "Let $N_{MC}=10$, $N_{TF}=20$, and $N_{LA}=5$ be the number of multiple-choice, true/false, and long-answer questions, respectively.\n\nAmy's score on multiple-choice questions:\nShe answers 80% correctly, and each question is worth 1 point.\nNumber correct: $0.80 \\times 10 = 8$.\nPoints from multiple-choice: $8 \\times 1 = 8$.\n\nAmy's score on true/false questions:\nShe answers 90% correctly, and each question is worth 1 point.\nNumber correct: $0.90 \\times 20 = 18$.\nPoints from true/false: $18 \\times 1 = 18$.\n\nAmy's score on long-answer questions:\nShe answers 60% correctly, and each question is worth 5 points.\nNumber correct: $0.60 \\times 5 = 3$.\nPoints from long answer: $3 \\times 5 = 15$.\n\nTotal score: $8 + 18 + 15 = 41$.\n\nAnswer: 41",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_072",
+   "type": "math",
+   "n_tokens": 394,
+   "text": "Let $T_s$ be the usual sleep time, $T_w$ the usual wake time, and $T_w'$ the actual wake time.\n$T_s = 8$ hours (10 p.m. to 6 a.m.).\n$T_w = 6$ a.m.\n$T_w' = 5$ minutes earlier than usual, so $T_w' = 5:55$ a.m.\n\nLet $t_s$ be the actual sleep time and $t_w$ the actual wake time.\nThe sleep period is from $t_s$ to $t_w$. The sleepwalker period is from 2:15 to 2:38 am.\n\nThe sleepwalker period is 2:15 to 2:38 am. This is a period of $38 - 15 = 23$ minutes.\nDuring this time, Kim was sleepwalking, so she was not sleeping on her bed.\n\nThe total time from usual sleep to usual wake is 8 hours.\nThe actual wake time is 5 minutes earlier, so the actual sleep duration is $8 \\text{ hours} - 5 \\text{ minutes} = 475$ minutes.\n\nThe sleepwalker period is 2:15 to 2:38 am. This is 23 minutes.\nThe sleepwalker period is within the actual sleep period, so the sleepwalker period is not part of the sleep on her bed.\n\nThe sleep on her bed is the total sleep time minus the sleepwalker time:\n$t_s = 475$ minutes.\nSleepwalker time = 23 minutes.\nSleep on bed = $475 - 23 = 452$ minutes.\n\nAnswer: 452",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_073",
+   "type": "math",
+   "n_tokens": 288,
+   "text": "Let $E$ be Emil's current age, $D$ be his dad's current age, and $B$ be his brother's current age.\nWe are given $E = 19$.\n\nWhen Emil turns 24, his age will be $E+x = 24$, so $x=5$.\nAt that time, Emil's age is 24.\nHis dad's age will be $D+5$.\nHis brother's age will be $B+5$.\n\nThe problem states that at that time:\n1. Emil's age (24) is half his dad's age: $24 = \\frac{1}{2}(D+5) \\implies 48 = D+5 \\implies D = 43$.\n2. Emil's age (24) is twice his brother's age: $24 = 2(B+5) \\implies 12 = B+5 \\implies B = 7$.\n\nThe current ages are:\nEmil: 19\nDad: $D = 43 - 5 = 38$\nBrother: $B = 7 - 5 = 2$\n\nThe sum of their current ages is $38 + 2 = 40$.\n\nAnswer: 40",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 40 want 50",
+   "truncated": false
+  },
+  {
+   "id": "math_074",
+   "type": "math",
+   "n_tokens": 430,
+   "text": "Let $L$ be the total loan amount, $L = 4 \\times 50,000 = 200,000$.\nLet $W$ be the lost income while in school. Jim would have earned $25,000 \\times 4 = 100,000$ in lost wages.\nThe total amount to earn is $T = L + W = 200,000 + 100,000 = 300,000$.\n\nJim's income before college is $I_0 = 25,000$.\nHis income during college is $I_c = 50,000$.\nHis income after college is $I_f = 3 \\times 50,000 = 150,000$.\n\nThe problem asks for the time $t$ to earn $T$ if he had worked at $I_0$ instead of going to college.\nThe rate of earning is $I_0 = 25,000$ per year.\nThe time to earn $T$ at rate $I_0$ is $t = T / I_0 = 300,000 / 25,000 = 12$.\n\nThe question asks how long it would take to earn the money equivalent to the loans and the money lost from not working while in school *if he had had the job*. This is a comparison question, not a calculation of his actual time.\n\nThe question is: \"how long would it take to earn the money equivalent to the loans and the money lost from not working while in school.\"\nThe money equivalent is $300,000$.\nIf he had worked at $25,000$ per year, it would take $300,000 / 25,000 = 12$ years.\n\nAnswer: 12",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 12 want 4",
+   "truncated": false
+  },
+  {
+   "id": "math_075",
+   "type": "math",
+   "n_tokens": 217,
+   "text": "Here is the step-by-step solution:\n\n1.  **Calculate the cost of the roses:**\n    Jenny buys 15 roses. Roses cost $2 each, so the cost is $2 \\times 15 = $30.\n\n2.  **Determine the payment method:**\n    Jenny has five $5 bills, totaling $25. Since the roses cost $30, she must pay with the bills and then use the quarters for the remaining amount.\n\n3.  **Calculate the amount owed:**\n    $30 \\text{ (cost)} - $25 \\text{ (bills)} = $5.\n\n4.  **Determine the change:**\n    The problem states she only has quarters for change. The change is $5.\n\n5.  **Calculate the number of quarters:**\n    Since each quarter is $0.25, the number of quarters is $5 / 0.25 = 5 \\times 4 = 20$.\n\nAnswer: 20",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 20 want 16",
+   "truncated": false
+  },
+  {
+   "id": "math_076",
+   "type": "math",
+   "n_tokens": 410,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Calculate the total minutes John spends in classes per week:**\n    John has 2 extra classes per day, 5 days a week.\n    $2 \\text{ classes/day} \\times 5 \\text{ days/week} = 10 \\text{ classes/week}$\n    $10 \\text{ classes} \\times 40 \\text{ minutes/class} = 400 \\text{ minutes}$\n\n2.  **Calculate the total minutes John spends on extra learning:**\n    He spends 1/16 of his weekly minutes on Saturday and Sunday.\n    Let $M$ be the total minutes in a week.\n    $M = 7 \\text{ days} \\times 24 \\text{ hours/day} \\times 60 \\text{ minutes/hour} = 10080 \\text{ minutes}$\n    Extra learning minutes = $\\frac{1}{16} \\times 10080 = 630 \\text{ minutes}$\n\n3.  **Calculate the total minutes John spends learning:**\n    Total minutes = Class minutes + Extra learning minutes\n    $400 + 630 = 1030 \\text{ minutes}$\n\n4.  **Convert total minutes to hours:**\n    $1030 \\text{ minutes} \\div 60 \\text{ minutes/hour} = 17.1666... \\text{ hours}$\n\n5.  **Express the answer as a fraction (optional, but exact):**\n    $\\frac{1030}{60} = \\frac{103}{6} = 17 \\frac{1}{6} \\text{ hours}$\n\nAnswer: 17.166666666666668",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 166666666666668 want 30",
+   "truncated": false
+  },
+  {
+   "id": "math_077",
+   "type": "math",
+   "n_tokens": 630,
+   "text": "Let $S$ be the set of 12 sodas. Ellen shook 3 sodas up, so 3 are shaken (sh) and 9 are unshaken (u).\n\nEllen takes 1 unshaken soda. The remaining sodas are: 3 shaken, 8 unshaken.\n\nEllen's brother takes 1 shaken and 2 unshaken sodas. The remaining sodas are: 2 shaken, 6 unshaken.\n\nEllen's friend arrives. The friend gets sprayed with soda from a shaken can if the friend takes one of the 2 shaken sodas. The friend takes 3 sodas in total: 1 shaken and 2 unshaken.\n\nThe probability that the friend gets sprayed with soda from a shaken can is the probability that the friend takes a shaken soda, given the remaining sodas.\n\nThe friend chooses 3 sodas from the remaining 8: 1 shaken and 7 unshaken.\nThe number of ways to choose 3 sodas from 8 is $\\binom{8}{3} = \\frac{8 \\cdot 7 \\cdot 6}{3 \\cdot 2 \\cdot 1} = 56$.\nThe number of ways to choose 1 shaken and 2 unshaken sodas is $\\binom{2}{1} \\binom{6}{2} = 2 \\cdot 15 = 30$.\nThe probability that the friend takes 1 shaken and 2 unshaken sodas is $\\frac{30}{56} = \\frac{15}{28}$.\n\nThe question asks for the likelihood that Ellen's friend gets sprayed with soda from a shaken can. This means the friend takes at least one shaken soda. The friend takes 3 sodas, so the friend gets sprayed with soda from a shaken can if the friend takes 1, 2, or 3 shaken sodas.\n\nThe number of ways to choose $k$ shaken sodas and $3-k$ unshaken sodas is $\\binom{2}{k} \\binom{6}{3-k}$.\n$k=1$: $\\binom{2}{1} \\binom{6}{2} = 2 \\cdot 15 = 30$.\n$k=2$: $\\binom{2}{2} \\binom{6}{1} = 1 \\cdot 6 = 6$.\n$k=3$: $\\binom{2}{3} \\binom{6}{0} = 0$.\nThe total number of ways to choose 3 sodas is 56.\nThe number of ways to choose at least one shaken soda is $30+6=36$.\nThe probability is $\\frac{36}{56} = \\frac{9}{14}$.\n\nAs a percentage: $\\frac{9}{14} \\times 100 \\approx 64.2857\\%$.\n\nAnswer: 64.2857",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2857 want 25",
+   "truncated": false
+  },
+  {
+   "id": "math_078",
+   "type": "math",
+   "n_tokens": 263,
+   "text": "Let $L$ be the initial amount of unused land in square meters.\n$L = 80$\n\n**First sale:**\nAbraham sold half of the land for $50.\nLand sold: $\\frac{1}{2} \\times 80 = 40$ square meters.\nMoney earned: $50.\nRemaining land: $80 - 40 = 40$ square meters.\n\n**Second sale:**\nHe sold another $\\frac{1}{4}$ of his land for $30.\nLand sold: $\\frac{1}{4} \\times 40 = 10$ square meters.\nMoney earned: $30.\nRemaining land: $40 - 10 = 30$ square meters.\n\n**Third sale:**\nHe sold the remaining land for $3 per square meter.\nLand sold: 30 square meters.\nMoney earned: $30 \\times 3 = 90$.\n\n**Total earnings:**\nTotal money earned = (First sale) + (Second sale) + (Third sale)\nTotal money earned = $50 + 30 + 90 = 170$.\n\nAnswer: 170",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_079",
+   "type": "math",
+   "n_tokens": 229,
+   "text": "Here is the step-by-step solution:\n\n1.  **Total eggs:** Cole hid 3 dozen eggs.\n    $3 \\times 12 = 36$ eggs.\n\n2.  **Lamar's eggs:** Lamar finds 5 eggs.\n\n3.  **Stacy's eggs:** Stacy finds twice as many as Lamar.\n    $2 \\times 5 = 10$ eggs.\n\n4.  **Charlie's eggs:** Charlie finds 2 less than Stacy.\n    $10 - 2 = 8$ eggs.\n\n5.  **Mei's eggs:** Mei finds half as many as Charlie.\n    $8 \\div 2 = 4$ eggs.\n\n6.  **Total found:** Add up all the eggs found.\n    $5 + 10 + 8 + 4 = 27$ eggs.\n\n7.  **Eggs remaining:** Subtract the found eggs from the total.\n    $36 - 27 = 9$ eggs.\n\nAnswer: 9",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_080",
+   "type": "math",
+   "n_tokens": 260,
+   "text": "Let $N_1, N_2, N_3$ be the number of apartments in the three complexes.\n$N_1 = 200$\n$N_2 = 200$\n$N_3 = 200 \\times (1 + 0.60) = 200 \\times 1.6 = 320$\n\nTotal number of apartments:\n$N = N_1 + N_2 + N_3 = 200 + 200 + 320 = 720$\n\nCollections per week:\n$C = 3$ collections per week from each place, so $3 \\times 3 = 9$ collections per apartment per week.\n\nTotal collections per apartment:\n$9 \\times 720 = 6480$\n\nPayment per collection:\n$P = 0.40$\n\nTotal weekly earnings:\n$E = 6480 \\times 0.40 = 6480 \\times \\frac{4}{10} = 648 \\times 4 = 2592$\n\nAnswer: 2592",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2592 want 1248",
+   "truncated": false
+  },
+  {
+   "id": "math_081",
+   "type": "math",
+   "n_tokens": 218,
+   "text": "Let $N$ be the initial number of bills.\nThomas withdraws $1000 in 20 dollar bills, so $N = 1000 / 20 = 50$ bills.\n\nHe loses 10 bills while getting home, so he has $50 - 10 = 40$ bills remaining.\n\nHe uses half of the remaining bills to pay for a bill, so he has $40 - 20 = 20$ bills left.\n\nThomas triples his money, so he has $3 \\times 20 = 60$ bills.\n\nHe converts all his bills to 5 dollar bills. Each 20 bill is worth $20 \\times 20 = 400$ dollars.\nThe total money is $60 \\times 20 = 1200$ dollars.\nThe number of 5 dollar bills is $1200 / 5 = 240$.\n\nAnswer: 240",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_082",
+   "type": "math",
+   "n_tokens": 337,
+   "text": "Let $A_1$ and $B_1$ be the goals scored by team A and team B in the first half, respectively.\nLet $A_2$ and $B_2$ be the goals scored by team A and team B in the second half, respectively.\n\nFrom the problem statement:\n1. Team A scores 4 goals in the first half: $A_1 = 4$.\n2. Team B scores 2 goals fewer than team A: $B_1 = A_1 - 2 = 4 - 2 = 2$.\n\nIn the second half:\n3. Team A scores 1/4 of the number of goals scored by team B: $A_2 = \\frac{1}{4} B_2$.\n4. Team B scores 4 times the number of goals it scored in the first half: $B_2 = 4 B_1 = 4(2) = 8$.\n\nNow we find $A_2$:\n$A_2 = \\frac{1}{4} B_2 = \\frac{1}{4}(8) = 2$.\n\nThe total number of goals scored by each team is:\nTeam A: $A = A_1 + A_2 = 4 + 2 = 6$.\nTeam B: $B = B_1 + B_2 = 2 + 8 = 10$.\n\nThe total number of goals scored in the match is $A + B = 6 + 10 = 16$.\n\nAnswer: 16",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_083",
+   "type": "math",
+   "n_tokens": 817,
+   "text": "Let $L_n$ be the length of the chalk at the start of day $n$, and $U_n$ be the length used on day $n$. The teacher uses 20% of the chalk each day, so $U_n = 0.2 L_n$. The remaining chalk is $L_{n+1} = L_n - U_n = 0.8 L_n$.\n\nOn Monday ($n=1$), the teacher used a new piece of chalk, so $L_1 = 5$ inches. The amount used was $U_1 = 0.2 \\times 5 = 1$ inch. The remaining chalk is $L_2 = 5 - 1 = 4$ inches.\n\nThe problem states that on Monday, the teacher ended up writing more than usual, meaning $U_1 > 0.2 L_1$. This contradicts the premise that he uses 20% of the chalk each day. Let's re-read carefully: \"he tries to only use 20% of the chalk each day\" and \"he ended up writing more than usual\". This implies that on Monday, he used $U_1 > 0.2 L_1$.\n\nLet $x$ be the fraction of chalk used on Monday. The problem states he used 45% of the chalk by the end of the day, so $U_1 = 0.45 L_1$. Since $L_1=5$, $U_1 = 0.45 \\times 5 = 2.25$ inches. This is more than the usual 1 inch, so the condition is met.\n\nThe remaining chalk is $L_2 = 5 - 2.25 = 2.75$ inches.\n\nThe recycling rule: \"he recycles the chalk when it is smaller than 2 inches\". Since $L_2 = 2.75 > 2$, he does not recycle on Monday.\n\nFor days $n \\ge 2$, the teacher uses 20% of the chalk, so $U_n = 0.2 L_n$, and $L_{n+1} = 0.8 L_n$.\n\nWe want to find the number of days $k$ such that $L_{k+1} < 2$ and $L_k \\ge 2$.\n\n$L_2 = 2.75$\n$L_3 = 0.8 L_2 = 0.8 \\times 2.75 = 2.2$\n$L_4 = 0.8 L_3 = 0.8 \\times 2.2 = 1.76$\n\nSince $L_4 = 1.76 < 2$, the teacher recycles on day 4. The question asks how many days he has before he has to recycle this piece. This means the piece he recycles is the one he would have used on day 4.\n\nThe days are:\nDay 1: $L_1=5$. Used 2.25. Remaining $L_2=2.75$.\nDay 2: $L_2=2.75$. Used $0.2 \\times 2.75 = 0.55$. Remaining $L_3=2.2$.\nDay 3: $L_3=2.2$. Used $0.2 \\times 2.2 = 0.44$. Remaining $L_4=1.76$.\n\nSince $L_4 < 2$, he recycles the chalk at the end of day 3, before starting day 4. The number of days he has before recycling is 3.\n\nAnswer: 3",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 2",
+   "truncated": false
+  },
+  {
+   "id": "math_084",
+   "type": "math",
+   "n_tokens": 208,
+   "text": "Let $x$ be the number of bottles of scotch and $y$ be the number of bottles of cognac.\nLet $p_s$ be the price per bottle of scotch and $p_c$ be the price per bottle of cognac.\n\nFrom the first sentence:\n$x = 10$\n$10 p_s = 600 \\implies p_s = 60$\n\nFrom the second sentence:\n$y = 2x = 2(10) = 20$\n$p_c = p_s + 0.50 p_s = 1.5 p_s = 1.5(60) = 90$\n\nTotal cost is $10 p_s + 20 p_c = 600 + 20(90) = 600 + 1800 = 2400$.\n\nAnswer: 2400",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_085",
+   "type": "math",
+   "n_tokens": 320,
+   "text": "Let $L$, $M$, and $H$ be the daily water removal rates for the low, medium, and high settings, respectively, in liters per day.\n\nFrom the problem statement:\nThe low setting removes 1 liter per day:\n$$L = 1$$\n\nThe medium setting removes twice as much as the low setting:\n$$M = 2L = 2(1) = 2$$\n\nThe high setting removes twice as much as the medium setting:\n$$H = 2M = 2(2) = 4$$\n\nBrian ran the dehumidifier for the following durations:\n\\begin{itemize}\n    \\item 3 days on the low setting\n    \\item 3 days on the medium setting\n    \\item 5 days on the high setting\n\\end{itemize}\n\nThe total water removed is the sum of the water removed during each period:\n\\begin{itemize}\n    \\item Low setting: $3 \\text{ days} \\times 1 \\text{ liter/day} = 3$ liters\n    \\item Medium setting: $3 \\text{ days} \\times 2 \\text{ liters/day} = 6$ liters\n    \\item High setting: $5 \\text{ days} \\times 4 \\text{ liters/day} = 20$ liters\n\\end{itemize}\n\nTotal water removed = $3 + 6 + 20 = 29$ liters.\n\nAnswer: 29",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_086",
+   "type": "math",
+   "n_tokens": 226,
+   "text": "Here is the step-by-step calculation:\n\n**1. Calculate the cost of ingredients for 1 jar:**\n*   Passion fruit: $2 \\text{ lbs} \\times \\$6/\\text{lb} = \\$12$\n*   Jackfruit: $1.5 \\text{ lbs} \\times \\$8/\\text{lb} = \\$12$\n*   Honey: $2 \\text{ lbs} \\times \\$10/\\text{lb} = \\$20$\n*   Total cost per jar: $\\$12 + \\$12 + \\$20 = \\$44$\n\n**2. Calculate the profit per jar:**\n*   Selling price: $\\$50$\n*   Cost: $\\$44$\n*   Profit per jar: $\\$50 - \\$44 = \\$6$\n\n**3. Calculate the total profit for 10 jars:**\n*   Total profit: $10 \\text{ jars} \\times \\$6/\\text{jar} = \\$60$\n\nAnswer: 60",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_087",
+   "type": "math",
+   "n_tokens": 252,
+   "text": "Here is the step-by-step calculation:\n\n**Initial inventory:**\nOatmeal: 9\nChocolate chip: 4\nSugar: 5\nTotal: 18\n\n**Early day snack:**\nHe ate 1 of each flavor:\nOatmeal: $9 - 1 = 8$\nChocolate chip: $4 - 1 = 3$\nSugar: $5 - 1 = 4$\n\n**Lunch:**\nHe ate 2 oatmeal cookies:\nOatmeal: $8 - 2 = 6$\nChocolate chip: 3\nSugar: 4\n\n**Giving cookies away:**\nHe gave 2 sugar cookies to friends:\nOatmeal: 6\nChocolate chip: 3\nSugar: $4 - 2 = 2$\n\n**Dinner baking:**\nHe bakes 4 of each flavor:\nOatmeal: $6 + 4 = 10$\nChocolate chip: $3 + 4 = 7$\nSugar: $2 + 4 = 6$\n\n**Final total:**\n$10 + 7 + 6 = 23$\n\nAnswer: 23",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_088",
+   "type": "math",
+   "n_tokens": 138,
+   "text": "Let $n$ be the number of glasses Kylar buys.\nThe first glass costs $5.\nEach subsequent glass costs $0.60 \\times 5 = 3$ dollars.\n\nFor $n$ glasses, the cost is:\nCost = $5 + 3 \\times (n-1)$ for $n \\ge 1$.\n\nKylar wants to buy 16 glasses, so $n=16$.\nCost = $5 + 3 \\times (16-1) = 5 + 3 \\times 15 = 5 + 45 = 50$.\n\nAnswer: 50",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 50 want 64",
+   "truncated": false
+  },
+  {
+   "id": "math_089",
+   "type": "math",
+   "n_tokens": 168,
+   "text": "Here is the step-by-step calculation:\n\n1.  **Regular hours:** Eliza works 40 hours at $10 per hour.\n    Earnings from regular hours = $10 \\times 40 = \\$400$.\n\n2.  **Overtime hours:** Eliza worked 45 hours total, so overtime hours are $45 - 40 = 5$ hours.\n    Overtime rate = $1.2 \\times \\$10 = \\$12$ per hour.\n    Earnings from overtime hours = $12 \\times 5 = \\$60$.\n\n3.  **Total earnings:** Add regular and overtime earnings.\n    Total earnings = $\\$400 + \\$60 = \\$460$.\n\nAnswer: 460",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_090",
+   "type": "math",
+   "n_tokens": 217,
+   "text": "Let $D_1, D_2, D_3$ be the number of downloads in the first, second, and third months, respectively.\n\nMonth 1:\n$D_1 = 60$\n\nMonth 2:\n$D_2 = 3 \\times D_1 = 3 \\times 60 = 180$\n\nMonth 3:\n$D_3$ is $D_2$ reduced by 30%.\n$D_3 = D_2 \\times (1 - 0.30) = 180 \\times 0.70 = 180 \\times \\frac{7}{10} = 18 \\times 7 = 126$\n\nTotal downloads:\nTotal $= D_1 + D_2 + D_3 = 60 + 180 + 126 = 240 + 126 = 366$\n\nAnswer: 366",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_091",
+   "type": "math",
+   "n_tokens": 498,
+   "text": "Let $p$ be the number of boxes of pizza.\n\nThe cost of the chicken meal is $12.\nThe cost of the milk is $5 \\times 3 = 15$.\nThe cost of the apples is $4 \\times 1.50 = 6$.\nThe cost of the pizza is $8.50p$.\n\nThe total cost is the sum of these amounts:\n$12 + 15 + 6 + 8.50p = 50$\n\nCombine the known costs:\n$12 + 15 + 6 = 33$\n\nThe equation becomes:\n$33 + 8.50p = 50$\n\nSubtract 33 from both sides:\n$8.50p = 50 - 33$\n$8.50p = 17$\n\nSolve for $p$:\n$p = \\frac{17}{8.50}$\n\nTo simplify the division, multiply the numerator and denominator by 100:\n$p = \\frac{1700}{850}$\n\nDivide by 50:\n$p = \\frac{34}{17}$\n\nWait, let's re-read the problem carefully. The problem states \"some boxes of pizza,\" implying $p$ must be an integer. Let's re-check the arithmetic.\n\nChicken: $12\nMilk: 5 \\times 3 = 15\nApples: 4 \\times 1.50 = 6\nTotal known: $12 + 15 + 6 = 33$.\nTotal paid: $50$.\nPizza cost: $50 - 33 = 17$.\nPizza price per box: $8.50$.\nNumber of boxes: $17 / 8.50 = 170 / 85$.\n$170 / 85 = (10 \\times 17) / (5 \\times 17) = 10 / 5 = 2$.\n\nLet's check: $2 \\times 8.50 = 17$.\nTotal cost: $33 + 17 = 50$.\n\nAnswer: 2",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_092",
+   "type": "math",
+   "n_tokens": 188,
+   "text": "Let $r$ be John's running speed in miles per hour.\nThe total distance run per week is 60 miles.\nHe runs 3 days a week. Let $t_1, t_2, t_3$ be the hours run on each day.\n$t_1 = 3$ hours.\n$t_2 = t_3 = \\frac{1}{2} t_1 = \\frac{1}{2}(3) = 1.5$ hours.\nThe total time spent running per week is $3 + 1.5 + 1.5 = 6$ hours.\nThe total distance is $60 = r(3 + 1.5 + 1.5) = 6r$.\n$r = \\frac{60}{6} = 10$ mph.\n\nAnswer: 10",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_093",
+   "type": "math",
+   "n_tokens": 355,
+   "text": "Let the four schools be $S_1, S_2, S_3, S_4$.\nEach school sends a girls' team and a boys' team.\nEach team has 5 players.\nEach school sends a coach for each team.\n\nThe total number of people sent by each school is:\nGirls' team: 5 players + 1 coach = 6 people\nBoys' team: 5 players + 1 coach = 6 people\nTotal per school = 6 + 6 = 12 people.\n\nThe total number of people sent by all four schools is $4 \\times 12 = 48$.\n\nThe question asks for the number of people who have all of the schools sent. This means we need to count the people who are in the intersection of the sets of people sent by each school.\n\nThe people sent by each school are:\nSchool $S_i$ girls' team: 5 players\nSchool $S_i$ boys' team: 5 players\nSchool $S_i$ girls' coach: 1 person\nSchool $S_i$ boys' coach: 1 person\n\nThe problem does not state that any person is shared between schools. For example, it does not say that School 1's girls' team players are the same as School 2's girls' team players. In the absence of any information suggesting overlap, we must assume the sets of people sent by different schools are disjoint.\n\nIf the sets of people sent by each school are disjoint, then the intersection of all four sets is empty.\n\nThe number of people who have all of the schools sent is 0.\n\nAnswer: 0",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 48",
+   "truncated": false
+  },
+  {
+   "id": "math_094",
+   "type": "math",
+   "n_tokens": 264,
+   "text": "Let $L_1, L_2, L_3, L_4$ be the square footage of the four levels, from bottom to top.\nThe top level is $L_4 = 16$.\nEach level has half the square footage of the level below it, so $L_i = \\frac{1}{2} L_{i-1}$ for $i=2, 3, 4$.\n$L_3 = \\frac{1}{2} L_4 = \\frac{1}{2}(16) = 8$.\n$L_2 = \\frac{1}{2} L_3 = \\frac{1}{2}(8) = 4$.\n$L_1 = \\frac{1}{2} L_2 = \\frac{1}{2}(4) = 2$.\nThe square footage of the levels is $\\{2, 4, 8, 16\\}$.\n\nThe average square footage is the sum of the square footage divided by the number of levels:\nAverage $= \\frac{2 + 4 + 8 + 16}{4} = \\frac{30}{4} = 7.5$.\n\nAnswer: 7.5",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 60",
+   "truncated": false
+  },
+  {
+   "id": "math_095",
+   "type": "math",
+   "n_tokens": 317,
+   "text": "Here is the step-by-step solution:\n\n1.  **Determine the duration of the first year:** The first year is 365 days.\n2.  **Analyze the feeding schedule:**\n    *   For the first 180 days, Cecilia feeds 1 cup per day.\n    *   For the remaining days of the year, she feeds 2 cups per day.\n3.  **Calculate the cups used in the first 180 days:**\n    $$180 \\text{ days} \\times 1 \\text{ cup/day} = 180 \\text{ cups}$$\n4.  **Calculate the remaining days in the year:**\n    $$365 - 180 = 185 \\text{ days}$$\n5.  **Calculate the cups used in the remaining days:**\n    $$185 \\text{ days} \\times 2 \\text{ cups/day} = 370 \\text{ cups}$$\n6.  **Calculate the total cups used in the first year:**\n    $$180 \\text{ cups} + 370 \\text{ cups} = 550 \\text{ cups}$$\n7.  **Calculate the number of bags needed:** One bag contains 110 cups.\n    $$\\frac{550 \\text{ cups}}{110 \\text{ cups/bag}} = 5 \\text{ bags}$$\n\nAnswer: 5",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_096",
+   "type": "math",
+   "n_tokens": 198,
+   "text": "Let $n$ be the number of packages of 3 flowers and $m$ be the number of packages of 2 flowers. The total number of flowers is $3n + 2m = 18$. The cost is $2.50n + 1m$.\n\nWe consider the two options:\n\nOption 1: all packages of 3.\n$3n = 18 \\implies n = 6$.\nCost: $6 \\times 2.50 = 15.00$.\n\nOption 2: all packages of 2.\n$2m = 18 \\implies m = 9$.\nCost: $9 \\times 1 = 9.00$.\n\nThe better price is Option 2, costing $9.00.\n\nThe savings are $15.00 - 9.00 = 6.00$.\n\nAnswer: 6",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_097",
+   "type": "math",
+   "n_tokens": 183,
+   "text": "Here is the breakdown of Sadie's sleep:\n\n**Monday:** 8 hours\n\n**Tuesday and Wednesday:** 2 hours less than Monday's sleep, so $8 - 2 = 6$ hours each.\nTotal for Tuesday and Wednesday: $2 \\times 6 = 12$ hours.\n\n**Thursday through Sunday:** 1 hour more than Tuesday and Wednesday, so $6 + 1 = 7$ hours each.\nThere are 4 days in this period (Thursday, Friday, Saturday, Sunday).\nTotal for Thursday through Sunday: $4 \\times 7 = 28$ hours.\n\n**Total sleep:**\n$8 \\text{ (Mon)} + 12 \\text{ (Tue/Wed)} + 28 \\text{ (Thu-Sun)} = 48$ hours.\n\nAnswer: 48",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_098",
+   "type": "math",
+   "n_tokens": 211,
+   "text": "Here is the breakdown of the costs:\n\n1.  **Subs:** 2 subs at $7.50 each = $15.00\n2.  **Chips:** 2 bags at $1.50 each = $3.00\n3.  **Cookies:** 2 cookies at $1.00 each = $2.00\n4.  **Subtotal:** $15.00 + $3.00 + $2.00 = $20.00\n5.  **Delivery fee:** 20% of $20.00 = 0.20 \\times 20.00 = $4.00\n6.  **Tip:** $5.00\n7.  **Total cost:** $20.00 (subtotal) + $4.00 (delivery) + $5.00 (tip) = $29.00\n\nAnswer: 29",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_099",
+   "type": "math",
+   "n_tokens": 329,
+   "text": "Let $Q_1$ be the number of questions on the first test, $Q_2$ the number on the second, and $r$ the rate of 5 questions per hour.\n\nFirst test:\nMark completed 75 questions at a rate of 5 questions per hour. The time taken was $75/5 = 15$ hours.\nHe had 8 hours available. The number of questions he could have completed in 8 hours is $8 \\times 5 = 40$.\nSince he completed 75 questions, he finished the test in 15 hours, which is longer than the 8 hours he had. This implies he could not have completed the test in 8 hours at that rate. The problem states he *had* 8 hours to complete it, so we must assume he worked at the maximum rate for the time available.\nNumber of questions completed on the first test: $8 \\times 5 = 40$.\nQuestions left incomplete on the first test: $75 - 40 = 35$.\n\nSecond test:\nMark took 100 questions at the same rate of 5 questions per hour. He had 6 hours available.\nNumber of questions he could have completed in 6 hours: $6 \\times 5 = 30$.\nQuestions left incomplete on the second test: $100 - 30 = 70$.\n\nTotal questions left incomplete: $35 + 70 = 105$.\n\nAnswer: 105",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  },
+  {
+   "id": "math_100",
+   "type": "math",
+   "n_tokens": 381,
+   "text": "Let $d_S$ and $d_T$ be the distances from Steve's and Tim's houses to the school, respectively.\n$d_S = 3$ miles, $d_T = 2$ miles.\nSteve bikes at $v_S = 440$ ft/min. Tim skates at $v_T = 264$ ft/min.\n\nFirst, convert distances to feet: 1 mile = 5280 feet.\n$d_S = 3 \\times 5280 = 15840$ ft.\n$d_T = 2 \\times 5280 = 10560$ ft.\n\nSteve's time: $t_S = \\frac{15840}{440} = \\frac{1584}{44} = \\frac{396}{11} = 36$ minutes.\nTim's time: $t_T = \\frac{10560}{264} = \\frac{10560}{264} = 40$ minutes.\n\nSteve finishes first. The winner is waiting at Tim's house for $t_T - t_S = 40 - 36 = 4$ minutes.\n\nThe problem asks how long the winner is waiting at their house before the loser finishes the race. The winner is Steve, the loser is Tim. Steve finishes at $t_S = 36$ min. Tim finishes at $t_T = 40$ min.\n\nSteve is waiting at Tim's house for $t_T - t_S = 4$ minutes before Tim finishes.\n\nAnswer: 4",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": "",
+   "truncated": false
+  }
+ ]
+}

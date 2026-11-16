@@ -1,0 +1,1093 @@
+{
+ "arm": "llama",
+ "n": 120,
+ "exact": 11,
+ "subset": 11,
+ "exact_pct": 9.166666666666666,
+ "by_type": {
+  "math": 9,
+  "json": 2
+ },
+ "items": [
+  {
+   "id": "json_01",
+   "type": "json",
+   "n_tokens": 10,
+   "text": "{\"name\":\"Alice\",\"age\":29}",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "json_02",
+   "type": "json",
+   "n_tokens": 10,
+   "text": "{\"name\":\"Bob\",\"age\":42}",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "json_03",
+   "type": "json",
+   "n_tokens": 12,
+   "text": "{\"name\":\"rocm benchmarks\",\"age\":60}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'rocm benchmarks', 'age': 60} vs {'query': 'rocm benchmarks', 'limit': 20, 'offset': 60}"
+  },
+  {
+   "id": "json_04",
+   "type": "json",
+   "n_tokens": 17,
+   "text": "```json\n{\"name\":\"Mojo standard library\",\"age\":5}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Mojo standard library', 'age': 5} vs {'query': 'Mojo standard library', 'limit': 5}"
+  },
+  {
+   "id": "json_05",
+   "type": "json",
+   "n_tokens": 10,
+   "text": "{\"name\":\"background compiler\",\"age\":1}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'background compiler', 'age': 1} vs {'enabled': True}"
+  },
+  {
+   "id": "json_06",
+   "type": "json",
+   "n_tokens": 11,
+   "text": "{\"name\":\"telemetry reporting\",\"age\":0}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'telemetry reporting', 'age': 0} vs {'enabled': False}"
+  },
+  {
+   "id": "json_07",
+   "type": "json",
+   "n_tokens": 15,
+   "text": "```json\n{\"name\":\"Tokyo\",\"age\":0}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Tokyo', 'age': 0} vs {'kind': 'weather.get', 'city': 'Tokyo'}"
+  },
+  {
+   "id": "json_08",
+   "type": "json",
+   "n_tokens": 14,
+   "text": "```json\n{\"name\":\"Boston\",\"age\":0}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Boston', 'age': 0} vs {'kind': 'weather.get', 'city': 'Boston'}"
+  },
+  {
+   "id": "json_09",
+   "type": "json",
+   "n_tokens": 24,
+   "text": "```json\n{\n  \"name\": \"FRA\",\n  \"age\": 0\n}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'FRA', 'age': 0} vs {'code': 'FRA'}"
+  },
+  {
+   "id": "json_10",
+   "type": "json",
+   "n_tokens": 9,
+   "text": "{\"name\":\"build\",\"age\":7}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'build', 'age': 7} vs {'s': 'build', 'i': 7, 'n': 0.5, 'b': True, 'z': None}"
+  },
+  {
+   "id": "json_11",
+   "type": "json",
+   "n_tokens": 9,
+   "text": "{\"name\":\"a\",\"age\":3}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'a', 'age': 3} vs {'a': 3, 'b': 8, 'd': 12}"
+  },
+  {
+   "id": "json_12",
+   "type": "json",
+   "n_tokens": 16,
+   "text": "```json\n{\"name\":\"Tokyo\",\"age\":25}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Tokyo', 'age': 25} vs {'location': 'Tokyo', 'unit': 'celsius'}"
+  },
+  {
+   "id": "json_13",
+   "type": "json",
+   "n_tokens": 15,
+   "text": "```json\n{\"name\":\"Boston\",\"age\":32}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Boston', 'age': 32} vs {'location': 'Boston', 'unit': 'fahrenheit'}"
+  },
+  {
+   "id": "json_14",
+   "type": "json",
+   "n_tokens": 12,
+   "text": "{\"name\":\"hugetlbfs\",\"age\":0}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'hugetlbfs', 'age': 0} vs {'query': 'hugetlbfs'}"
+  },
+  {
+   "id": "json_15",
+   "type": "json",
+   "n_tokens": 24,
+   "text": "```json\n{\n  \"name\": \"Temperature change\",\n  \"age\": 4\n}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Temperature change', 'age': 4} vs {'delta': -4.5}"
+  },
+  {
+   "id": "json_16",
+   "type": "json",
+   "n_tokens": 16,
+   "text": "{\"name\":\"Style operation: add 16 px.\",\"age\":0}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Style operation: add 16 px.', 'age': 0} vs {'op': 'add', 'unit': 'px', 'value': 16}"
+  },
+  {
+   "id": "json_17",
+   "type": "json",
+   "n_tokens": 11,
+   "text": "{\"name\":\"John Doe\",\"age\":30}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'John Doe', 'age': 30} vs {'op': 'add', 'unit': 'rem', 'value': 2}"
+  },
+  {
+   "id": "json_18",
+   "type": "json",
+   "n_tokens": 23,
+   "text": "```json\n{\n  \"name\": \"file\",\n  \"age\": 0\n}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'file', 'age': 0} vs {'mode': 'read', 'strict': True}"
+  },
+  {
+   "id": "json_19",
+   "type": "json",
+   "n_tokens": 23,
+   "text": "```json\n{\n  \"name\": \"file\",\n  \"age\": 0\n}\n```",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'file', 'age': 0} vs {'mode': 'read_write', 'strict': False}"
+  },
+  {
+   "id": "json_20",
+   "type": "json",
+   "n_tokens": 11,
+   "text": "{\"name\":\"Metrics Report\",\"age\":85}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "parsed {'name': 'Metrics Report', 'age': 85} vs {'pct': 85, 'label': 'memory utilization'}"
+  },
+  {
+   "id": "math_001",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total number of stories written by Alani, Braylen, and Margot over the two weeks, we need to calculate the number of stories each person wrote in each week and then sum them up.\n\n**Step 1: Calculate the number of stories written in the first week.**\n*   Alani wrote 20 stories.\n*   Braylen wrote 40 stories.\n*   Margot wrote 60 stories.\n\nTotal stories in the first week = $20 + 40 + 60 = 120$ stories.\n\n**Step 2: Calculate the number of stories written in the second week.**\nThe problem states that they each doubled the number of stories they'd written in the first week.\n*   Alani wrote $20 \\times 2 = 40$ stories.\n*   Braylen wrote $40 \\times 2 = 80$ stories.\n*   Margot wrote $60 \\times 2 = 120$ stories.\n\nTotal stories in the second week = $40 + 80 + 120 = 240$ stories.\n\n**Step 3: Calculate the total number of stories written altogether.**\nTotal stories = (Total stories in the first week) + (Total stories in the second week)\nTotal stories = $120 + 240 = 360",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_002",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total cost of replacing Mike's movie collection, we need to break down the 600 movies into three categories based on the pricing rules provided.\n\n**Step 1: Calculate the number of movies in each category.**\n\n1.  **Series Movies:**\n    The problem states that a third of the movies are in various series.\n    $$ \\text{Number of series movies} = \\frac{1}{3} \\times 600 = 200 \\text{ movies} $$\n\n2.  **Remaining Movies:**\n    After removing the series movies, we calculate the remaining count.\n    $$ \\text{Remaining movies} = 600 - 200 = 400 \\text{ movies} $$\n\n3.  **Older Movies:**\n    40% of the *remaining* movies are older movies.\n    $$ \\text{Number of older movies} = 0.40 \\times 400 = 160 \\text{ movies} $$\n\n4.  **Normal Movies:**\n    The rest of the remaining movies are normal movies.\n    $$ \\text{Number of normal movies} = 400 - 160 = 240 \\text{ movies} $$\n\n**Step 2: Determine the cost per movie for each category.**\n\n*   **Normal Movie Cost:** Given as $\\$10",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 10 want 4400"
+  },
+  {
+   "id": "math_003",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total amount of money used, we need to calculate the total playing time for each person and then convert that time into the number of quarters required.\n\n**1. Determine the playing duration per quarter for each person:**\n\n*   **Jack:**\n    *   Cost: 1 quarter\n    *   Duration: 20 minutes\n    *   Rate: 20 minutes per quarter.\n\n*   **Two friends (worse than Jack):**\n    *   They can play half as long as Jack.\n    *   Duration per quarter: $20 \\text{ minutes} / 2 = 10 \\text{ minutes}$.\n    *   Rate: 10 minutes per quarter.\n\n*   **One friend (better than Jack):**\n    *   They can play 1.5 times as long as Jack.\n    *   Duration per quarter: $20 \\text{ minutes} \\times 1.5 = 30 \\text{ minutes}$.\n    *   Rate: 30 minutes per quarter.\n\n**2. Convert the total playing time into minutes:**\n\n*   Total time played: 4 hours.\n*   $4 \\text{ hours} \\times 60 \\text{ minutes/hour} = 240 \\text{ minutes}$.\n\n**3. Calculate the number of quarters needed for each person:**\n\n*   **Jack:**",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 11"
+  },
+  {
+   "id": "math_004",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much money Kelly has left in her budget, we need to calculate the total cost of the items in her cart and subtract that from her total budget.\n\n**Step 1: Calculate the cost of the bacon.**\nKelly has 5 packs of bacon that cost $10 in total.\nCost of bacon = $10.\n\n**Step 2: Calculate the cost of the chicken.**\nFirst, find the cost of a single pack of bacon.\nCost per pack of bacon = Total cost of bacon / Number of packs\nCost per pack of bacon = $10 / 5 = $2.\n\nThe problem states that each packet of chicken costs twice as much as a pack of bacon.\nCost per packet of chicken = 2 * Cost per pack of bacon\nCost per packet of chicken = 2 * $2 = $4.\n\nKelly has 6 packets of chicken.\nTotal cost of chicken = 6 * $4 = $24.\n\n**Step 3: Calculate the cost of the strawberries.**\nKelly has 3 packs of strawberries, priced at $4 each.\nTotal cost of strawberries = 3 * $4 = $12.\n\n**Step 4: Calculate the cost of the apples.**\nThe problem states that each pack of apples is priced at half the price of a pack of strawberries.\nCost per pack of apples = $4 / 2 = $2.\n\nKelly",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 5"
+  },
+  {
+   "id": "math_005",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many movies Colby can see on the last day of the month, we need to calculate his remaining budget after accounting for his previous expenditures.\n\n**Step 1: Calculate the total budget.**\nColby's parents give him $150 for the month.\nTotal Budget = $150\n\n**Step 2: Calculate the cost of previous movie tickets.**\n*   He saw 5 movies on a Friday or Saturday. The cost for these tickets is $10 each.\n    Cost = $5 \\times 10 = 50$\n*   He saw 8 movies on other days. The cost for these tickets is $7 each.\n    Cost = $8 \\times 7 = 56$\n*   Total cost for previous tickets = $50 + 56 = 106$\n\n**Step 3: Calculate the cost of previous snacks.**\n*   He had 2 tubs of popcorn. The cost is $8 each.\n    Cost = $2 \\times 8 = 16$\n*   He had 4 boxes of candy. The cost is $2 each.\n    Cost = $4 \\times 2 = 8$\n*   Total cost for previous snacks = $16 + 8 = 24$\n\n**Step 4: Calculate the total amount spent so far.**\nTotal Spent = (Cost of",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 1"
+  },
+  {
+   "id": "math_006",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many gallons of water are remaining to fill the tank, we need to calculate the total amount of water pumped by Wanda and Ms. B over the two days and subtract that from the tank's total capacity.\n\n**Step 1: Calculate the amount of water pumped on the first day.**\n\n*   **Tank Capacity:** 18,000 gallons.\n*   **Wanda's contribution (Day 1):** She filled $1/4$ of the tank's capacity.\n    $$ \\text{Wanda}_{\\text{Day1}} = \\frac{1}{4} \\times 18,000 = 4,500 \\text{ gallons} $$\n*   **Ms. B's contribution (Day 1):** She pumped $3/4$ as much water as Wanda.\n    $$ \\text{Ms. B}_{\\text{Day1}} = \\frac{3}{4} \\times \\text{Wanda}_{\\text{Day1}} = \\frac{3}{4} \\times 4,500 $$\n    $$ \\text{Ms. B}_{\\text{Day1}} = 3,375 \\text{ gallons} $$\n\n**Step 2: Calculate the amount of water pumped on the second day.**\n\n*   **Wanda's contribution (Day 2):** She pumped $2/3$ of the",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 6000"
+  },
+  {
+   "id": "math_007",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine Marcel's total earnings, we need to calculate the number of bikes sold for each type and then multiply by their respective prices.\n\n**Step 1: Determine the number of bikes sold for each type.**\n\nTotal bikes sold = 300.\n\n1.  **Trekking bikes:**\n    The problem states that half of the total bikes were Trekking bikes.\n    $$ \\text{Number of Trekking bikes} = \\frac{1}{2} \\times 300 = 150 $$\n\n2.  **BMX bikes:**\n    The problem states that 15% of the total bikes were BMX bikes.\n    $$ \\text{Number of BMX bikes} = 0.15 \\times 300 = 45 $$\n\n3.  **MTB bikes:**\n    The rest of the sold bikes were MTB type.\n    $$ \\text{Number of MTB bikes} = \\text{Total} - (\\text{Trekking} + \\text{BMX}) $$\n    $$ \\text{Number of MTB bikes} = 300 - (150 + 45) = 300 - 195 = 105 $$\n\n**Step 2: Determine the price of each bike type.**\n\n1.  **MTB price:** Given as $\\$500$.\n2.",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 131250"
+  },
+  {
+   "id": "math_008",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many toys per hour the fifth worker produces, we need to calculate the total number of toys produced by the first four workers and then determine how many toys the fifth worker must have produced to meet the remaining requirement.\n\n**Step 1: Calculate the production of the first two workers.**\nThere are 2 workers who produce 6 toys per hour.\n$$ \\text{Production}_1 = 2 \\text{ workers} \\times 6 \\text{ toys/hour} = 12 \\text{ toys/hour} $$\n\n**Step 2: Calculate the production of the next two workers.**\nThere are 2 workers who produce 4 toys per hour.\n$$ \\text{Production}_2 = 2 \\text{ workers} \\times 4 \\text{ toys/hour} = 8 \\text{ toys/hour} $$\n\n**Step 3: Calculate the total production of the first four workers.**\n$$ \\text{Total Production}_{1-4} = 12 \\text{ toys/hour} + 8 \\text{ toys/hour} = 20 \\text{ toys/hour} $$\n\n**Step 4: Calculate the total toys produced by the first four workers in a 10-hour shift.**\n$$ \\text{Total Toys}_{1-4} = 20 \\text{ toys/hour} \\times 10 \\text{ hours} = ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 10 want 18"
+  },
+  {
+   "id": "math_009",
+   "type": "math",
+   "n_tokens": 251,
+   "text": "To determine the total profit Linus earned, we need to calculate the profit per device and then multiply it by the total number of devices sold.\n\n**Step 1: Calculate the profit per device.**\n*   **Cost Price (CP):** Linus buys a mobile device for $\\$20$.\n*   **Selling Price (SP):** He sells it for twice the original price.\n    $$SP = 2 \\times 20 = \\$40$$\n*   **Profit per device:**\n    $$\\text{Profit} = SP - CP = 40 - 20 = \\$20$$\n\n**Step 2: Calculate the total number of devices sold.**\n*   Devices bought on Monday: $2$\n*   Devices bought on Tuesday: $4$\n*   **Total devices:**\n    $$2 + 4 = 6 \\text{ devices}$$\n\n**Step 3: Calculate the total profit.**\n*   Total Profit = (Profit per device) $\\times$ (Total number of devices)\n    $$\\text{Total Profit} = 20 \\times 6 = \\$120$$\n\nAnswer: 120",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_010",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how far John is from home at the end of the 4 hours, we need to calculate the total distance he traveled away from home and the total distance he traveled back towards home.\n\n**Step 1: Calculate the distance John traveled away from home.**\nJohn drives for 3 hours at a speed of 60 mph.\n$$ \\text{Distance}_{\\text{away}} = \\text{Speed} \\times \\text{Time} = 60 \\text{ mph} \\times 3 \\text{ hours} = 180 \\text{ miles} $$\nSo, John is 180 miles away from home when he turns around.\n\n**Step 2: Calculate the distance John traveled back towards home.**\nJohn attempts to return home over a period of 4 hours. We break this down into three segments:\n\n1.  **First 2 hours:** Standstill traffic.\n    $$ \\text{Speed} = 0 \\text{ mph} $$\n    $$ \\text{Time} = 2 \\text{ hours} $$\n    $$ \\text{Distance}_1 = 0 \\text{ mph} \\times 2 \\text{ hours} = 0 \\text{ miles} $$\n\n2.  **Next half-hour (0.5 hours):** Driving at 30 mph.\n    $$ \\text{Speed} = 30 \\text{ mph}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 30 want 45"
+  },
+  {
+   "id": "math_011",
+   "type": "math",
+   "n_tokens": 239,
+   "text": "To determine the profit, we need to calculate the total expenses and subtract them from the total income.\n\n**Step 1: Determine the total number of clients.**\nKim has 3 current clients and is including 5 potential clients in his calculations.\nTotal clients = $3 + 5 = 8$ clients.\n\n**Step 2: Calculate the cost of supplies per client.**\nEach client requires:\n- 2 bottles of bleach at $\\$2$ each.\n- 1 pack of cloths at $\\$5$ each.\n\nCost per client = $(2 \\times \\$2) + (1 \\times \\$5)$\nCost per client = $\\$4 + \\$5 = \\$9$\n\n**Step 3: Calculate the total expenses.**\nTotal expenses = Total clients $\\times$ Cost per client\nTotal expenses = $8 \\times \\$9 = \\$72$\n\n**Step 4: Calculate the profit.**\nProfit = Total Income - Total Expenses\nGiven that the total income is $\\$92$.\nProfit = $\\$92 - \\$72 = \\$20$\n\nAnswer: 20",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_012",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of hours Kimo spends attending classes in one semester, we need to calculate the weekly class hours and then multiply by the number of weeks.\n\n**Step 1: Calculate the class hours for each day of the week.**\n\n*   **Mondays, Wednesdays, and Fridays:**\n    *   Kimo has three 1-hour classes.\n    *   Hours per day = $3 \\times 1 = 3$ hours.\n    *   There are 3 such days in a week.\n    *   Total hours for these days = $3 \\text{ days} \\times 3 \\text{ hours/day} = 9$ hours.\n\n*   **Tuesdays and Thursdays:**\n    *   Kimo has two 2-hour classes.\n    *   Hours per day = $2 \\times 2 = 4$ hours.\n    *   There are 2 such days in a week.\n    *   Total hours for these days = $2 \\text{ days} \\times 4 \\text{ hours/day} = 8$ hours.\n\n*   **Saturdays and Sundays:**\n    *   No classes are mentioned for weekends.\n    *   Hours = 0.\n\n**Step 2: Calculate the total weekly class hours.**\n\n$$ \\text{Total weekly hours} = (\\text{Hours on Mon, Wed, Fri}) +",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 272"
+  },
+  {
+   "id": "math_013",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of fish caught by Anakin and Locsin, we need to calculate the number of each type of fish caught by each person and then sum them up.\n\n**Step 1: Calculate the number of fish caught by Anakin.**\n*   Starfish: 10\n*   Sea horses: 6\n*   Clownfish: 3\n\nTotal for Anakin = $10 + 6 + 3 = 19$ fish.\n\n**Step 2: Calculate the number of fish caught by Locsin.**\n*   **Starfish:** Locsin caught 5 fewer starfish than Anakin.\n    $$10 - 5 = 5 \\text{ starfish}$$\n*   **Sea horses:** Locsin caught 3 fewer sea horses than Anakin.\n    $$6 - 3 = 3 \\text{ sea horses}$$\n*   **Clownfish:** Locsin caught 2 more clownfish than Anakin.\n    $$3 + 2 = 5 \\text{ clownfish}$$\n\nTotal for Locsin = $5 + 3 + 5 = 13$ fish.\n\n**Step 3: Calculate the total number of fish caught by both.**\nTotal fish = (Anakin's total) + (Locsin's total)\nTotal fish = $19 + 13$\nTotal fish = $32$\n\n",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_014",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much money Zaid has left, we will calculate his expenses and donations step-by-step based on his monthly salary of $6,000.\n\n**Step 1: Calculate the amount spent on rent.**\nZaid spends $1/4$ of his salary on rent.\n$$ \\text{Rent} = \\frac{1}{4} \\times 6000 = 1500 \\text{ dollars} $$\n\n**Step 2: Calculate the amount spent on car fuel.**\nZaid spends $1/3$ of his salary on car fuel.\n$$ \\text{Fuel} = \\frac{1}{3} \\times 6000 = 2000 \\text{ dollars} $$\n\n**Step 3: Calculate the remaining amount after rent and fuel.**\n$$ \\text{Remaining}_1 = 6000 - 1500 - 2000 = 2500 \\text{ dollars} $$\n\n**Step 4: Calculate the donation to charity.**\nZaid donates half of the *remaining* amount (from Step 3) to charity.\n$$ \\text{Donation} = \\frac{1}{2} \\times 2500 = 1250 \\text{ dollars} $$\n\n**Step 5: Calculate the amount remaining after the donation.**\n$$ \\text{Remaining",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 350"
+  },
+  {
+   "id": "math_015",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the average age of Adrian, Harriet, and Zack in three years, we first need to determine their current ages based on the information provided.\n\n**Step 1: Determine the current ages.**\n\n1.  **Harriet's Age:**\n    The problem states that Harriet is 21 years old now.\n    $$H = 21$$\n\n2.  **Adrian's Age:**\n    Adrian's age is three times the age of Harriet.\n    $$A = 3 \\times H$$\n    $$A = 3 \\times 21 = 63$$\n\n3.  **Zack's Age:**\n    Harriet is half the age of Zack. This means Zack's age is twice Harriet's age.\n    $$H = \\frac{1}{2} Z \\implies Z = 2 \\times H$$\n    $$Z = 2 \\times 21 = 42$$\n\nSo, the current ages are:\n*   Adrian: 63\n*   Harriet: 21\n*   Zack: 42\n\n**Step 2: Calculate their ages in three years.**\n\nIn three years, each person will be 3 years older.\n*   Adrian's age in 3 years: $63 + 3 = 66$\n*   Harriet's age in 3 years: $21",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 21 want 45"
+  },
+  {
+   "id": "math_016",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine which job provides a higher net pay and by how much, we need to calculate the net income for both Job A and Job B.\n\n**Step 1: Calculate the net income for Job A**\n\n1.  **Gross Income**:\n    Job A pays $\\$15$ per hour for $2000$ hours a year.\n    $$ \\text{Gross Income}_A = 15 \\times 2000 = \\$30,000 $$\n\n2.  **Tax Calculation**:\n    The state has a $20\\%$ total tax rate.\n    $$ \\text{Tax}_A = 0.20 \\times 30,000 = \\$6,000 $$\n\n3.  **Net Income**:\n    $$ \\text{Net Income}_A = \\text{Gross Income}_A - \\text{Tax}_A $$\n    $$ \\text{Net Income}_A = 30,000 - 6,000 = \\$24,000 $$\n\n**Step 2: Calculate the net income for Job B**\n\n1.  **Gross Income**:\n    Job B pays $\\$42,000$ a year.\n    $$ \\text{Gross Income}_B = \\$42,000 $$\n\n2.  **Tax Calculation**:\n",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 8400"
+  },
+  {
+   "id": "math_017",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To calculate the total amount of money the company paid to the employees in May and June, we need to determine the payroll for each month separately and then sum them up.\n\n**Step 1: Calculate the payroll for May.**\n\n*   Number of employees in May: 40\n*   Hourly wage: $15\n*   Hours worked per week: 40\n*   Number of weeks in May: The problem states \"for a 40-hour workweek\". Typically, in such problems, unless specific dates are given, we assume a standard month has approximately 4 weeks, or we calculate based on the standard monthly payroll structure implied by \"workweek\". However, a more precise interpretation of \"monthly payroll\" in these types of math problems usually assumes 4 weeks per month for simplicity, or calculates the total hours. Let's look at the standard convention. A month is often treated as 4 weeks in simplified business math problems unless calendar days are specified. Let's assume 4 weeks per month.\n    *   Weekly pay per employee = $15/hour * 40 hours/week = $600/week.\n    *   Monthly pay per employee (assuming 4 weeks) = $600/week * 4 weeks = $2,400.\n    *   Total payroll for May = 40 employees * $2,400/employee = $96,0",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 168000"
+  },
+  {
+   "id": "math_018",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many apples Joanne gathered from the average trees, we will break down the problem step by step, defining variables for the number of apples gathered by each sister from each type of tree.\n\n**Step 1: Determine the number of apples Joanne gathered from the tallest and shortest trees.**\n\n*   **Tallest trees:** Joanne gathers 30 apples.\n    $$J_{tall} = 30$$\n*   **Shortest trees:** Joanne gathers half the amount from the tallest trees.\n    $$J_{short} = \\frac{30}{2} = 15$$\n*   **Average trees:** Let $x$ be the number of apples Joanne gathers from the average trees.\n    $$J_{avg} = x$$\n\nSo, the total number of apples Joanne gathered is:\n$$Total_J = 30 + 15 + x = 45 + x$$\n\n**Step 2: Determine the number of apples her sister gathered.**\n\nLet $S$ represent the sister.\n*   **Tallest trees:** The sister gathers twice as many apples as Joanne from the tallest trees.\n    $$S_{tall} = 2 \\times J_{tall} = 2 \\times 30 = 60$$\n*   **Shortest trees:** The sister gathers 3 times as many apples as Joanne from the shortest trees",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 350"
+  },
+  {
+   "id": "math_019",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find out how long it took James to do the run, we need to calculate the total time for both Jon and James, and then solve for James's running time.\n\n**Step 1: Calculate Jon's total time.**\n\n*   Swim: 40 minutes\n*   Bike: 1 hour and 20 minutes = $60 + 20 = 80$ minutes\n*   Run: 50 minutes\n\nJon's total time = $40 + 80 + 50 = 170$ minutes.\n\n**Step 2: Calculate James's swim and bike times.**\n\n*   **Swim:** James finishes the swim 10% faster than Jon.\n    *   \"10% faster\" means his time is 90% of Jon's time.\n    *   James's swim time = $40 \\times (1 - 0.10) = 40 \\times 0.90 = 36$ minutes.\n\n*   **Bike:** James takes 5 minutes longer on the bike than Jon.\n    *   James's bike time = $80 + 5 = 85$ minutes.\n\n**Step 3: Determine James's total time.**\n\nThe problem states that Jon won by 10 minutes. This means Jon's total time was 10 minutes less than James's total time.\n*",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 10 want 59"
+  },
+  {
+   "id": "math_020",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find Marcus's total bill, we need to calculate the cost of each type of item, sum them up to get the subtotal, and then apply the 10% discount.\n\n**Step 1: Calculate the cost of each item type.**\n\n1.  **Croissants:**\n    *   Quantity: 5\n    *   Price per unit: $3.00\n    *   Cost: $5 \\times 3.00 = 15.00$\n\n2.  **Cinnamon Rolls:**\n    *   Quantity: 4\n    *   Price per unit: $2.50\n    *   Cost: $4 \\times 2.50 = 10.00$\n\n3.  **Mini Quiches:**\n    *   Quantity: 3\n    *   Price per unit: $4.00\n    *   Cost: $3 \\times 4.00 = 12.00$\n\n4.  **Blueberry Muffins:**\n    *   Quantity: 13\n    *   Price per unit: $1.00\n    *   Cost: $13 \\times 1.00 = 13.00$\n\n**Step 2: Calculate the subtotal.**\n\n$$ \\text{Subtotal} = 15.00 + 10.00 + ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 45"
+  },
+  {
+   "id": "math_021",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much Jake's family will save by choosing the second amusement park over the first, we need to calculate the total cost for both parks given the family composition of 2 adults and 2 children.\n\n**Step 1: Calculate the cost for the first amusement park.**\n*   Cost per adult: $26\n*   Cost per child: $12\n*   Number of adults: 2\n*   Number of children: 2\n\nTotal cost for the first park = $(2 \\times 26) + (2 \\times 12)$\nTotal cost for the first park = $52 + 24$\nTotal cost for the first park = $76\n\n**Step 2: Calculate the cost for the second amusement park.**\n*   Cost per adult: $14\n*   Cost per child: $10\n*   Number of adults: 2\n*   Number of children: 2\n\nTotal cost for the second park = $(2 \\times 14) + (2 \\times 10)$\nTotal cost for the second park = $28 + 20$\nTotal cost for the second park = $48\n\n**Step 3: Calculate the savings.**\nSavings = Total cost for the first park - Total cost for the second park\nSavings = $76 - $48\nSavings = $28\n\nAnswer:",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_022",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of petals in the vase, we need to calculate the number of petals for each type of flower, account for the flowers that were dropped, and then sum the remaining petals.\n\n**Step 1: Calculate the initial number of petals for each group of flowers.**\n\n1.  **First group:** 3 flowers with 5 petals each.\n    $$3 \\times 5 = 15 \\text{ petals}$$\n\n2.  **Second group:** 4 flowers with 6 petals each.\n    $$4 \\times 6 = 24 \\text{ petals}$$\n\n3.  **Third group:** 5 flowers with 4 petals each.\n    $$5 \\times 4 = 20 \\text{ petals}$$\n\n4.  **Fourth group:** 6 flowers with 7 petals each.\n    $$6 \\times 7 = 42 \\text{ petals}$$\n\n**Step 2: Account for the dropped flowers.**\n\nThe problem states that she drops \"1 of each\" type of flower. This means she loses one flower from each of the four groups. We need to subtract the petal count of one flower from each group.\n\n1.  **From the first group:** Lose 1 flower with 5 petals.\n    $$15 - 5 = 10 \\text{ petals remaining}$$\n    (Alternatively: $(3-",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 79"
+  },
+  {
+   "id": "math_023",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total time it took James to cross the lake, we need to break the journey down into three parts: the first swimming segment, the rest period, and the second swimming segment.\n\n**Step 1: Calculate the time for the first swimming segment.**\n*   Total distance of the lake: 20 miles.\n*   Distance swum in the first part: 60% of 20 miles.\n    $$0.60 \\times 20 = 12 \\text{ miles}$$\n*   Swimming speed: 2 miles per hour.\n*   Time taken for the first part:\n    $$\\text{Time}_1 = \\frac{\\text{Distance}}{\\text{Speed}} = \\frac{12}{2} = 6 \\text{ hours}$$\n\n**Step 2: Calculate the rest time.**\n*   The problem states he rests for \"half as long as the swimming time.\" This refers to the time spent swimming in the first part.\n*   Rest time:\n    $$\\text{Time}_{\\text{rest}} = \\frac{1}{2} \\times \\text{Time}_1 = \\frac{1}{2} \\times 6 = 3 \\text{ hours}$$\n\n**Step 3: Calculate the time for the second swimming segment.**\n*   Remaining distance: Total distance - Distance already swum.\n",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 17"
+  },
+  {
+   "id": "math_024",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much Sunny earned over the two days, we need to calculate the number of boxes sold for each item on each day and then multiply by their respective prices.\n\n**Step 1: Determine the sales for Sunday.**\nThe problem states directly:\n*   Sunday Gingerbread: 5 more boxes than Saturday.\n*   Sunday Apple Pie: 15 boxes.\n\nLet $G_{Sat}$ be the number of gingerbread boxes sold on Saturday.\nLet $P_{Sat}$ be the number of apple pie boxes sold on Saturday.\nLet $G_{Sun}$ be the number of gingerbread boxes sold on Sunday.\nLet $P_{Sun}$ be the number of apple pie boxes sold on Sunday.\n\nFrom the problem description:\n1.  $P_{Sun} = 15$\n2.  $G_{Sun} = G_{Sat} + 5$\n\n**Step 2: Determine the sales for Saturday.**\nThe problem states:\n*   Saturday Gingerbread: 10 boxes. So, $G_{Sat} = 10$.\n*   Saturday Apple Pie: 4 fewer boxes than on Sunday. So, $P_{Sat} = P_{Sun} - 4$.\n\nUsing the values from Step 1:\n*   $G_{Sat} = 10$\n*   $P_{Sat} = 15 - 4 = 1",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1 want 540"
+  },
+  {
+   "id": "math_025",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how long Paul will wait for his train, we need to calculate the arrival time of the fourth train relative to the current moment (time $t=0$).\n\n**Step 1: Analyze the first train**\n*   **Arrival:** The first train arrives in 10 minutes. So, Arrival Time $T_{1,arr} = 10$ minutes.\n*   **Duration:** It stays in the station for 20 minutes.\n*   **Departure:** The first train leaves at $T_{1,dep} = T_{1,arr} + 20 = 10 + 20 = 30$ minutes.\n\n**Step 2: Analyze the second train**\n*   **Arrival:** The second train arrives half an hour (30 minutes) after the first train leaves.\n    *   $T_{2,arr} = T_{1,dep} + 30 = 30 + 30 = 60$ minutes.\n*   **Duration:** It stays for a quarter of the amount of time the first train stayed.\n    *   First train duration = 20 minutes.\n    *   Second train duration = $20 / 4 = 5$ minutes.\n*   **Departure:** The second train leaves at $T_{2,dep} = T_{2,arr} + 5 = 6",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 6 want 145"
+  },
+  {
+   "id": "math_026",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the cost to paint the room, we need to calculate the total surface area of the four walls, determine how many gallons of paint are required, and then calculate the total cost.\n\n**Step 1: Calculate the area of each wall.**\n\n*   **North and South Walls:**\n    The problem states these walls are $10 \\times 8$ feet.\n    Area of one wall = $10 \\text{ ft} \\times 8 \\text{ ft} = 80 \\text{ sq ft}$.\n    Since there are two such walls (North and South):\n    Total area for North and South = $2 \\times 80 \\text{ sq ft} = 160 \\text{ sq ft}$.\n\n*   **East and West Walls:**\n    The problem states these walls are $5 \\times 8$ feet.\n    Area of one wall = $5 \\text{ ft} \\times 8 \\text{ ft} = 40 \\text{ sq ft}$.\n    Since there are two such walls (East and West):\n    Total area for East and West = $2 \\times 40 \\text{ sq ft} = 80 \\text{ sq ft}$.\n\n**Step 2: Calculate the total area to be painted.**\n\nTotal Area = (Area of North and South walls) + (Area of East and West walls",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 144"
+  },
+  {
+   "id": "math_027",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the new balance on Sheila's credit card, we need to track the changes to her balance step-by-step.\n\n**Step 1: Initial Charge**\nSheila initially charged $85.00 worth of merchandise.\nCurrent Balance = $85.00\n\n**Step 2: Return of an Item**\nShe returned one item that cost $15.00. This reduces her balance.\nNew Balance = $85.00 - $15.00 = $70.00\n\n**Step 3: Purchase of the Frying Pan**\nThe frying pan was on sale for 20% off its original price of $20.00.\nFirst, calculate the discount amount:\nDiscount = 20% of $20.00 = 0.20 * $20.00 = $4.00\nNext, calculate the sale price:\nSale Price = $20.00 - $4.00 = $16.00\nShe put this purchase on her credit card, so we add this to the balance.\nNew Balance = $70.00 + $16.00 = $86.00\n\n**Step 4: Purchase of the Towels**\nThe set of towels was 10% off its original price of $30.00.\nFirst,",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 113"
+  },
+  {
+   "id": "math_028",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total amount Pauline spent on museum visits, we need to calculate the cost for the first 5 years and the next 3 years separately, then sum them up.\n\n**Step 1: Calculate the cost for the first 5 years.**\n\n*   **Frequency:** 3 visits per year.\n*   **Duration:** 5 years.\n*   **Total visits:** $3 \\text{ visits/year} \\times 5 \\text{ years} = 15 \\text{ visits}$.\n*   **Cost per visit:** $\\$2$.\n*   **Total cost for the first 5 years:** $15 \\text{ visits} \\times \\$2/\\text{visit} = \\$30$.\n\n**Step 2: Calculate the cost for the next 3 years.**\n\n*   **Price Increase:** The cost of one visit increased by 150%.\n*   **New Cost per Visit:**\n    The original cost was $\\$2$.\n    An increase of 150% means the new price is the original price plus 150% of the original price.\n    $$ \\text{Increase amount} = \\$2 \\times 1.50 = \\$3 $$\n    $$ \\text{New Cost} = \\$2 + \\$3 = \\$5 $$\n    Alternatively: $\\text{New Cost} = \\$2 \\times (1 + ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1 want 75"
+  },
+  {
+   "id": "math_029",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of candles and flashlights, we need to calculate the quantity of each item separately based on the information provided.\n\n**1. Calculate the number of flashlights:**\n*   There are 4 people in the house.\n*   There is 1 flashlight for every person.\n    *   Flashlights for people = $4 \\times 1 = 4$.\n*   There are 8 rooms in the house.\n*   There are 2 flashlights for each room.\n    *   Flashlights for rooms = $8 \\times 2 = 16$.\n*   Total flashlights = Flashlights for people + Flashlights for rooms\n    *   Total flashlights = $4 + 16 = 20$.\n\n**2. Calculate the number of candles:**\n*   There are 8 rooms in total.\n*   The rooms are divided into two halves: half have small candles, and the other half have medium candles.\n    *   Number of rooms with small candles = $8 / 2 = 4$ rooms.\n    *   Number of rooms with medium candles = $8 / 2 = 4$ rooms.\n*   For the rooms with small candles:\n    *   There are 4 small candles in each of these rooms.\n    *   Total small candles = $4 \\text{ rooms} \\times 4 \\text{ candles/",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 56"
+  },
+  {
+   "id": "math_030",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total time Charisma spends on meditation and yoga practice in 4 weeks, we need to calculate the time spent on each activity separately and then sum them up.\n\n**Step 1: Calculate the daily meditation time.**\nCharisma meditates for 15 minutes in the morning and 15 minutes in the evening.\n$$ \\text{Daily Meditation Time} = 15 \\text{ minutes} + 15 \\text{ minutes} = 30 \\text{ minutes} $$\n\n**Step 2: Calculate the weekly meditation time.**\nShe meditates every day of the week (7 days).\n$$ \\text{Weekly Meditation Time} = 30 \\text{ minutes/day} \\times 7 \\text{ days/week} = 210 \\text{ minutes/week} $$\n\n**Step 3: Calculate the total meditation time for 4 weeks.**\n$$ \\text{Total Meditation Time} = 210 \\text{ minutes/week} \\times 4 \\text{ weeks} = 840 \\text{ minutes} $$\n\n**Step 4: Calculate the weekly yoga time.**\nShe practices yoga for 1 hour, 5 days a week.\n$$ \\text{Weekly Yoga Time} = 1 \\text{ hour/day} \\times 5 \\text{ days/week} = 5 \\text{ hours/week} $$\nTo",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 34"
+  },
+  {
+   "id": "math_031",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total distance Dana travels, we need to determine her walking and running speeds, calculate the time spent on each activity, and then sum the distances covered.\n\n**Step 1: Determine Dana's speeds.**\n\nWe are given:\n1.  Skipping speed ($v_{skip}$) = 3 miles per hour.\n2.  Skipping speed is half as fast as running speed ($v_{run}$).\n    $$v_{skip} = \\frac{1}{2} v_{run}$$\n    $$3 = \\frac{1}{2} v_{run} \\implies v_{run} = 6 \\text{ miles per hour}$$\n3.  Running speed is four times faster than walking speed ($v_{walk}$).\n    $$v_{run} = 4 \\times v_{walk}$$\n    $$6 = 4 \\times v_{walk} \\implies v_{walk} = \\frac{6}{4} = 1.5 \\text{ miles per hour}$$\n\nSo, Dana's speeds are:\n*   Running: 6 mph\n*   Walking: 1.5 mph\n\n**Step 2: Determine the time spent on each activity.**\n\nTotal time ($T$) = 6 hours.\n*   Time spent running ($t_{run}$) is one-third of the total time.\n    $$t_{run} = \\frac",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 6 want 18"
+  },
+  {
+   "id": "math_032",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total amount John spent on ties, we need to calculate the cost of the blue ties and the cost of the red ties separately, then sum them up.\n\n**Step 1: Calculate the number of blue ties and their total cost.**\nWe are given that John spent $200 on blue ties and each blue tie costs $40.\n$$ \\text{Number of blue ties} = \\frac{\\text{Total cost of blue ties}}{\\text{Cost per blue tie}} = \\frac{200}{40} = 5 $$\nSo, John bought 5 blue ties.\nThe total cost for blue ties is given as **$200**.\n\n**Step 2: Calculate the number of red ties.**\nThe problem states that John buys twice as many red ties as blue ties.\n$$ \\text{Number of red ties} = 2 \\times \\text{Number of blue ties} = 2 \\times 5 = 10 $$\nSo, John bought 10 red ties.\n\n**Step 3: Calculate the cost of each red tie.**\nThe red ties cost 50% more than blue ties.\n$$ \\text{Cost per red tie} = \\text{Cost per blue tie} + 0.50 \\times \\text{Cost per blue tie} $$\n$$ \\text{Cost per red tie} = 40 + ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 40 want 800"
+  },
+  {
+   "id": "math_033",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To calculate the total amount Aleena paid for the streaming service by the end of the year, we need to break down the costs into two periods: the first half of the year and the second half of the year.\n\n**Step 1: Calculate the cost for the first half of the year.**\nThe first half of the year consists of 6 months.\nThe monthly charge is $140.\n$$ \\text{Cost}_{\\text{first half}} = 6 \\times 140 $$\n$$ \\text{Cost}_{\\text{first half}} = 840 $$\n\n**Step 2: Calculate the monthly charge for the second half of the year.**\nThe problem states that for the other half of the year, she was charged 10% less than the initial amount.\nFirst, find 10% of the initial monthly charge:\n$$ 10\\% \\text{ of } 140 = 0.10 \\times 140 = 14 $$\nNow, subtract this discount from the original price to find the new monthly rate:\n$$ \\text{New Monthly Rate} = 140 - 14 = 126 $$\n\n**Step 3: Calculate the cost for the second half of the year.**\nThe second half of the year also consists of 6 months.\n$$ \\text{Cost}_{\\text{second",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 6 want 1596"
+  },
+  {
+   "id": "math_034",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total number of doorbell rings, we need to calculate the number of rings for each of the four friends and sum them up.\n\n**Step 1: Determine the number of rings for the first friend.**\nThe problem states that the first friend pressed the doorbell 20 times.\n$$R_1 = 20$$\n\n**Step 2: Determine the number of rings for the second friend.**\nThe second friend pressed the doorbell $1/4$ times more than the first friend. This means the number of rings is the first friend's count plus one-fourth of that count.\n$$R_2 = R_1 + \\frac{1}{4} R_1$$\n$$R_2 = 20 + \\frac{1}{4}(20)$$\n$$R_2 = 20 + 5$$\n$$R_2 = 25$$\n\n**Step 3: Determine the number of rings for the fourth friend.**\nThe problem explicitly states that the fourth friend pressed the doorbell 60 times.\n$$R_4 = 60$$\n\n**Step 4: Determine the number of rings for the third friend.**\nThe third friend pressed the doorbell 10 times more than the fourth friend.\n$$R_3 = R_4 + 10$$\n$$R_3 = 60 + 10$$\n",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 10 want 175"
+  },
+  {
+   "id": "math_035",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total inner volume of the 3 boxes, we need to determine the internal dimensions of a single box and then calculate its volume. Finally, we will multiply by the number of boxes.\n\n**Step 1: Determine the internal dimensions of one box.**\n\nThe external dimensions of the box are:\n- Length ($L_{ext}$) = 5 inches\n- Width ($W_{ext}$) = 6 inches\n- Height ($H_{ext}$) = 4 inches\n\nThe walls are 1 inch thick. This means that for each dimension, we must subtract the thickness of the wall from both sides.\n- Internal Length ($L_{int}$) = $L_{ext} - 2 \\times \\text{thickness} = 5 - 2(1) = 5 - 2 = 3$ inches.\n- Internal Width ($W_{int}$) = $W_{ext} - 2 \\times \\text{thickness} = 6 - 2(1) = 6 - 2 = 4$ inches.\n- Internal Height ($H_{int}$) = $H_{ext} - 2 \\times \\text{thickness} = 4 - 2(1) = 4 - 2 = 2$ inches.\n\n**Step 2: Calculate the inner volume of one box.**\n\nThe volume ($V$) of a rectangular prism is given by the",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 72"
+  },
+  {
+   "id": "math_036",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total amount of money Dillon will spend, we need to determine the cost of each item and then calculate the total cost for the quantities purchased.\n\n**Step 1: Determine the cost of each item.**\n\n1.  **Pepper:** The problem states that each pepper costs $15.\n    $$ \\text{Cost of Pepper} = 15 $$\n\n2.  **Watermelon:** A watermelon costs three times what each pepper costs.\n    $$ \\text{Cost of Watermelon} = 3 \\times \\text{Cost of Pepper} $$\n    $$ \\text{Cost of Watermelon} = 3 \\times 15 = 45 $$\n\n3.  **Orange:** An orange costs 5 less than what a watermelon costs.\n    $$ \\text{Cost of Orange} = \\text{Cost of Watermelon} - 5 $$\n    $$ \\text{Cost of Orange} = 45 - 5 = 40 $$\n\n**Step 2: Calculate the total cost for each type of fruit/vegetable.**\n\n1.  **Watermelons:** Dillon buys 4 watermelons.\n    $$ \\text{Total Cost of Watermelons} = 4 \\times 45 $$\n    $$ 4 \\times 45 = 180 $$\n\n2.  **Peppers:** Dillon buys 20 peppers.\n",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 20 want 880"
+  },
+  {
+   "id": "math_037",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total length of the baked goods in feet, we need to calculate the total length contributed by each type of item and then sum them up. We must ensure all units are consistent (converted to feet).\n\n**1. Calculate the length of the rolls:**\n*   Quantity: 300 rolls\n*   Length per roll: 4 inches\n*   Total length in inches: $300 \\times 4 = 1200$ inches\n*   Convert to feet: Since there are 12 inches in a foot, $1200 / 12 = 100$ feet.\n\n**2. Calculate the length of the chocolate croissants:**\n*   Quantity: 120 croissants\n*   Length per croissant: 6 inches\n*   Total length in inches: $120 \\times 6 = 720$ inches\n*   Convert to feet: $720 / 12 = 60$ feet.\n\n**3. Calculate the length of the baguettes:**\n*   Quantity: 60 baguettes\n*   Length per baguette: 2 feet\n*   Total length in feet: $60 \\times 2 = 120$ feet.\n\n**4. Calculate the total length:**\n*   Total length = (Length of rolls) + (Length of croissants) +",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 280"
+  },
+  {
+   "id": "math_038",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine who runs farther and by how much, we need to calculate the total distance run by both Blake and Kelly.\n\n**1. Calculate Blake's Distance:**\n*   The field is 100 yards long.\n*   \"Back and forth\" means running the length of the field and then returning to the start. This is a distance of $100 + 100 = 200$ yards per round trip.\n*   Blake runs back and forth 15 times.\n*   Total distance for Blake = $15 \\times 200$ yards.\n*   $15 \\times 200 = 3000$ yards.\n\n**2. Calculate Kelly's Distance:**\n*   Kelly first runs back and forth once.\n    *   Distance for this part = $100 + 100 = 200$ yards.\n*   Then, she runs to the 40-yard line and back.\n    *   Running to the 40-yard line is a distance of 40 yards.\n    *   Running back to the start is another 40 yards.\n    *   Distance for one such trip = $40 + 40 = 80$ yards.\n*   She does this 34 times.\n    *   Distance for this part = $34 \\times 80$",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_039",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many times Sara must mow the lawn, we need to calculate the total cost of the items she wants to buy, subtract the money she already has and earns from babysitting, and then divide the remaining amount by the earnings per lawn mowing.\n\n**Step 1: Calculate the total cost of the items.**\n*   Cost of the jacket: $\\$30$\n*   Cost of 2 pairs of shoes: $2 \\times \\$20 = \\$40$\n*   Total cost = $\\$30 + \\$40 = \\$70$\n\n**Step 2: Calculate the money Sara has already earned or saved.**\n*   Initial savings: $\\$10$\n*   Earnings from babysitting: She babysits 4 times at $\\$5$ each time.\n    *   Babysitting earnings = $4 \\times \\$5 = \\$20$\n*   Total money currently available = Initial savings + Babysitting earnings\n    *   Total available = $\\$10 + \\$20 = \\$30$\n\n**Step 3: Calculate the remaining amount needed.**\n*   Remaining amount = Total cost - Total available\n*   Remaining amount = $\\$70 - \\$30 = \\$40$\n\n**Step 4: Calculate the number of times she must mow the lawn.**\n*   Earnings per lawn mowing: $\\$4$\n",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 10"
+  },
+  {
+   "id": "math_040",
+   "type": "math",
+   "n_tokens": 7,
+   "text": "Answer: 1200",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1200 want 5600"
+  },
+  {
+   "id": "math_041",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total amount of money Brady has in his piggy bank, we need to calculate the value of each type of currency and then sum them up.\n\n1.  **Pennies**:\n    *   Quantity: 100\n    *   Value per penny: $0.01\n    *   Total value: $100 \\times 0.01 = \\$1.00$\n\n2.  **Nickels**:\n    *   Quantity: 40\n    *   Value per nickel: $0.05\n    *   Total value: $40 \\times 0.05 = \\$2.00$\n\n3.  **Dimes**:\n    *   Quantity: 20\n    *   Value per dime: $0.10\n    *   Total value: $20 \\times 0.10 = \\$2.00$\n\n4.  **Dollar Bills**:\n    *   Quantity: 40\n    *   Value per bill: $1.00\n    *   Total value: $40 \\times 1.00 = \\$40.00$\n\n**Total Amount**:\nSumming the values from each category:\n$$ \\$1.00 + \\$2.00 + \\$2.00 + \\$40.00 = \\$45.00 $$\n\n",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 45"
+  },
+  {
+   "id": "math_042",
+   "type": "math",
+   "n_tokens": 267,
+   "text": "To find the total count of activities Darren performed over the two days, we need to calculate the number of each exercise for both days and then sum them up.\n\n**Day 1:**\n*   Pushups: 100\n*   Squats: 50\n*   Dumbbell presses: 20\n\nTotal for Day 1 = $100 + 50 + 20 = 170$\n\n**Day 2:**\n*   Pushups: 20 more than on the first day.\n    $100 + 20 = 120$\n*   Squats: 10 fewer than on the first day.\n    $50 - 10 = 40$\n*   Dumbbell presses: Doubles the number from the first day.\n    $20 \\times 2 = 40$\n\nTotal for Day 2 = $120 + 40 + 40 = 200$\n\n**Total for both days:**\nTotal = (Total for Day 1) + (Total for Day 2)\nTotal = $170 + 200 = 370$\n\nAnswer: 370",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_043",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total annual cost for John's driving service, we need to calculate the cost of the miles driven and the cost of the monthly bonuses, then sum them up.\n\n**Step 1: Calculate the total miles driven per year.**\n\n1.  **Daily distance:** John drives to work and back.\n    *   One-way distance = 30 miles.\n    *   Round-trip distance = $30 \\times 2 = 60$ miles per day.\n\n2.  **Weekly distance:** He works 5 days a week.\n    *   Weekly distance = $60 \\text{ miles/day} \\times 5 \\text{ days/week} = 300$ miles per week.\n\n3.  **Annual distance:** He works 50 weeks a year.\n    *   Annual distance = $300 \\text{ miles/week} \\times 50 \\text{ weeks/year} = 15,000$ miles per year.\n\n**Step 2: Calculate the cost based on mileage.**\n\n*   The rate is $2 per mile.\n*   Mileage cost = $15,000 \\text{ miles} \\times \\$2/\\text{mile} = \\$30,000$.\n\n**Step 3: Calculate the cost of the bonuses.**\n\n*   The bonus is $150 per month",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 150 want 31800"
+  },
+  {
+   "id": "math_044",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total amount of money the company pays to all the programmers per month, we need to determine the number of junior and senior programmers and their respective salaries.\n\n**Step 1: Determine the number of junior programmers.**\nThe problem states that the total number of employees is 100.\nThe number of junior programmers is $2/5$ of the total number of employees.\n$$ \\text{Number of Junior Programmers} = \\frac{2}{5} \\times 100 = 40 $$\n\n**Step 2: Determine the number of senior programmers.**\nThe problem implies that the employees consist of junior and senior programmers.\n$$ \\text{Number of Senior Programmers} = \\text{Total Employees} - \\text{Number of Junior Programmers} $$\n$$ \\text{Number of Senior Programmers} = 100 - 40 = 60 $$\n\n**Step 3: Determine the salary of senior programmers.**\nJunior programmers are paid $\\$2000$ per month.\nSenior programmers are paid $\\$400$ more than junior programmers.\n$$ \\text{Salary of Senior Programmer} = \\$2000 + \\$400 = \\$2400 $$\n\n**Step 4: Calculate the total monthly payment for junior programmers.**\n$$ \\text{Total Junior Pay} = \\text{Number of Junior Programmers} \\times",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 224000"
+  },
+  {
+   "id": "math_045",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total cost of the senior gifts, we need to calculate the cost for each type of item and sum them up.\n\n**1. Cost of Picture Frames**\n*   Number of seniors: 44\n*   Cost per frame: $20\n*   Base cost for frames: $44 \\times 20 = 880$ dollars.\n*   Etching cost: 20% of the frame cost per frame.\n    *   Etching cost per frame: $20 \\times 0.20 = 4$ dollars.\n    *   Total etching cost: $44 \\times 4 = 176$ dollars.\n*   Total cost for frames (including etching): $880 + 176 = 1056$ dollars.\n    *   Alternatively: $44 \\times (20 + 4) = 44 \\times 24 = 1056$ dollars.\n\n**2. Cost of Pins**\n*   Number of seniors receiving pins: 2\n*   Cost per pin: $5\n*   Total cost for pins: $2 \\times 5 = 10$ dollars.\n\n**3. Cost of Cords**\n*   Number of officers: $1/4$ of the seniors.\n    *   Number of officers: $44 \\times",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 44 want 1198"
+  },
+  {
+   "id": "math_046",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the answer, we need to determine the original prices of both pairs of jeans and then calculate the difference.\n\n**Step 1: Determine the sale price of the jogger jeans.**\nThe problem states that the tattered jeans cost $\\$28$ and the jogger jeans cost $\\$6$ less than the tattered jeans.\n$$ \\text{Sale Price}_{\\text{jogger}} = 28 - 6 = 22 $$\nSo, the sale price of the jogger jeans is $\\$22$.\n\n**Step 2: Determine the savings for each pair of jeans.**\nThe total savings is $\\$6$.\nLet $S_t$ be the savings on the tattered jeans and $S_j$ be the savings on the jogger jeans.\nWe are given:\n1. $S_t + S_j = 6$\n2. He saved $1/3$ of the total savings from the jogger jeans.\n   $$ S_j = \\frac{1}{3} \\times 6 = 2 $$\n3. The rest of the savings came from the tattered jeans.\n   $$ S_t = 6 - 2 = 4 $$\n\nSo, he saved $\\$2$ on the jogger jeans and $\\$4$ on the tattered jeans.\n\n**Step 3: Calculate the original prices.**\nThe original price is the sale price plus",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 8"
+  },
+  {
+   "id": "math_047",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the number of trips the farmer needs to make, we must first calculate the total weight of all the feed items and then divide that by the truck's capacity.\n\n**Step 1: Calculate the weight of each type of feed.**\n\n1.  **Sugar Cubes:**\n    *   Quantity: 2 boxes\n    *   Weight per box: 1 pound\n    *   Total weight = $2 \\times 1 = 2$ pounds\n\n2.  **Carrots:**\n    *   Quantity: 4 bags\n    *   Weight per bag: 12 pounds\n    *   Total weight = $4 \\times 12 = 48$ pounds\n\n3.  **Hay:**\n    *   Quantity: 42 bales\n    *   Weight per bale: 75 pounds\n    *   Total weight = $42 \\times 75$\n    *   Calculation: $42 \\times 75 = 42 \\times (3 \\times 25) = 126 \\times 25 = 3150$ pounds\n\n4.  **Oats:**\n    *   Quantity: 20 sacks\n    *   Weight per sack: 65 pounds\n    *   Total weight = $20 \\times 65$\n    *   Calculation: $20 \\times 65 = 1",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1 want 2"
+  },
+  {
+   "id": "math_048",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much more Kelly paid than Becky, we need to calculate the total cost for each person after applying their respective discounts.\n\n**Step 1: Calculate Becky's total cost.**\n*   Becky bought 20 apples.\n*   The price per apple is 45 cents ($0.45).\n*   The initial cost is $20 \\times 0.45 = 9.00$ dollars.\n*   She received a $1 discount.\n*   Becky's final cost: $9.00 - 1.00 = 8.00$ dollars.\n\n**Step 2: Calculate Kelly's total cost.**\n*   Kelly bought 20 apples.\n*   The price per apple is 50 cents ($0.50).\n*   The initial cost is $20 \\times 0.50 = 10.00$ dollars.\n*   She received a 10 percent discount.\n*   The discount amount is $10.00 \\times 0.10 = 1.00$ dollar.\n*   Kelly's final cost: $10.00 - 1.00 = 9.00$ dollars.\n\n**Step 3: Calculate the difference.**\n*   Kelly's cost: $9.00\n*   Becky's cost: $8.0",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 1"
+  },
+  {
+   "id": "math_049",
+   "type": "math",
+   "n_tokens": 5,
+   "text": "Answer: 12",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 12 want 32"
+  },
+  {
+   "id": "math_050",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the difference in Ada's weekly electric bill, we need to calculate the additional cost incurred by the new device over the course of a week.\n\n**Step 1: Determine the additional daily consumption.**\nThe new device consumes 2 kilowatts per hour.\nAda uses this device for 24 hours a day (implied by \"per hour a day\" and standard daily usage context, or simply that the rate is per hour and we are looking at daily totals).\nAdditional daily consumption = $2 \\text{ kW/h} \\times 24 \\text{ hours/day} = 48 \\text{ kWh/day}$.\n\n*Note: The problem states the device consumes \"2 kilowatts per hour a day\". This phrasing is slightly ambiguous. It could mean 2 kWh total per day, or 2 kW power draw for 24 hours. Let's re-read carefully: \"consume 2 kilowatts per hour a day\". Usually, \"kilowatts per hour\" is a misnomer for \"kilowatt-hours\" (kWh) if it's a total, but \"kilowatts\" (kW) is power. If it consumes 2 kW, and it runs for a day (24 hours), the energy is 48 kWh. If it consumes 2 kWh per day total, the energy is 2 kWh. Let's look at the units. \"12 kilowatts",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 12 want 21"
+  },
+  {
+   "id": "math_051",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total number of sofas and chairs that Ophelia and Jenna have, we will break down the problem step-by-step.\n\n**Step 1: Determine the number of chairs and sofas Ophelia has.**\nWe are given that Ophelia has 20 sofas.\nWe are also told that each person has 2 fewer sofas than chairs. This means:\n$$ \\text{Number of Sofas} = \\text{Number of Chairs} - 2 $$\nOr equivalently:\n$$ \\text{Number of Chairs} = \\text{Number of Sofas} + 2 $$\n\nFor Ophelia:\n$$ \\text{Ophelia's Chairs} = 20 + 2 = 22 $$\nSo, Ophelia has 20 sofas and 22 chairs.\n\n**Step 2: Determine the number of chairs and Jenna has.**\nWe are told that Jenna has 3 times as many chairs as Ophelia.\n$$ \\text{Jenna's Chairs} = 3 \\times \\text{Ophelia's Chairs} $$\n$$ \\text{Jenna's Chairs} = 3 \\times 22 = 66 $$\n\nNow, we use the relationship between sofas and chairs for Jenna. Jenna also has 2 fewer sofas than chairs.\n$$ \\text{Jenna's Sofas} = \\text{Jenna's Chairs} - ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 172"
+  },
+  {
+   "id": "math_052",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total number of hours Josh spent working out over the 8 weeks, we need to sum the hours for each week based on the information provided.\n\n**Step 1: Determine the baseline hours.**\nThe problem states that Josh spent 4 hours working out every week *except* on some occasions. This implies that for the weeks where no specific exception is mentioned, the duration was 4 hours.\n\n**Step 2: Identify the exceptions.**\nThe problem lists specific deviations from the 4-hour baseline:\n1.  \"At one point, he spent 5 hours each for two consecutive weeks.\"\n    *   This accounts for 2 weeks.\n    *   Hours for these weeks: $5 + 5 = 10$ hours.\n2.  \"Another time, he spent 6 hours in one week.\"\n    *   This accounts for 1 week.\n    *   Hours for this week: $6$ hours.\n\n**Step 3: Calculate the number of standard weeks.**\nTotal weeks = 8.\nWeeks with exceptions = 2 (from the 5-hour weeks) + 1 (from the 6-hour week) = 3 weeks.\nRemaining weeks = $8 - 3 = 5$ weeks.\nFor these 5 weeks, he worked out for the standard 4 hours each.\nHours for these weeks: $5 \\times 4 = ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 36"
+  },
+  {
+   "id": "math_053",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of action figures Peter will have, we need to calculate how much he spends each day and then determine how many figures he buys on those days.\n\n**Step 1: Determine the daily spending amount.**\nPeter has $\\$70$ and wishes to spend an equal amount each day for one week (7 days).\n$$ \\text{Daily spending} = \\frac{\\$70}{7 \\text{ days}} = \\$10 \\text{ per day} $$\n\n**Step 2: Calculate the number of wooden action figures bought from Sunday through Wednesday.**\nThe period from Sunday through Wednesday includes 4 days (Sunday, Monday, Tuesday, Wednesday).\nOn these days, he spends $\\$10$ per day on wooden action figures that cost $\\$5$ each.\n$$ \\text{Wooden figures per day} = \\frac{\\$10}{\\$5} = 2 \\text{ figures} $$\n$$ \\text{Total wooden figures} = 2 \\text{ figures/day} \\times 4 \\text{ days} = 8 \\text{ figures} $$\n\n**Step 3: Calculate the number of plastic action figures bought for the rest of the week.**\nThe rest of the week consists of Thursday, Friday, and Saturday, which is 3 days.\nOn these days, he spends $\\$10$ per day on plastic action figures that cost $\\$2",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 23"
+  },
+  {
+   "id": "math_054",
+   "type": "math",
+   "n_tokens": 271,
+   "text": "To determine how many roses Ford lacks to supply all the flower shops every month, we need to compare his total monthly production with the total monthly demand.\n\n**Step 1: Calculate Ford's weekly production.**\nFord grows 40 roses every week.\n\n**Step 2: Calculate the total weekly demand from the flower shops.**\n- First shop orders: 20 roses\n- Second shop orders: 15 roses\n- Third shop orders: 30 roses\n\nTotal weekly demand = $20 + 15 + 30 = 65$ roses.\n\n**Step 3: Determine the weekly shortage.**\nSince Ford produces 40 roses but needs to supply 65 roses, he is short by:\n$65 - 40 = 25$ roses per week.\n\n**Step 4: Calculate the monthly shortage.**\nThe problem asks for the shortage \"every month.\" In standard mathematical problems of this type, unless a specific number of days or weeks is given, a month is typically assumed to be 4 weeks.\n\nWeekly shortage = 25 roses.\nMonthly shortage = $25 \\text{ roses/week} \\times 4 \\text{ weeks/month} = 100$ roses.\n\nAnswer: 100",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_055",
+   "type": "math",
+   "n_tokens": 6,
+   "text": "Answer: 100",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 100 want 120"
+  },
+  {
+   "id": "math_056",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the cost per pair of contacts, we need to determine the total cost for the purchased items and divide it by the total number of pairs of contacts.\n\n**Step 1: Determine the number of pairs of contacts in one box.**\nThe problem states that a box contains 90 single-use contacts. Since contacts are used in pairs (one for each eye), we divide the total number of single contacts by 2.\n$$ \\text{Pairs per box} = \\frac{90}{2} = 45 \\text{ pairs} $$\n\n**Step 2: Calculate the discounted price of one box.**\nThe original price of one box is $\\$100.00$. There is a $10\\%$ discount.\n$$ \\text{Discount amount} = 100.00 \\times 0.10 = 10.00 $$\n$$ \\text{Discounted price per box} = 100.00 - 10.00 = 90.00 $$\n\n**Step 3: Calculate the total cost for 2 boxes.**\nPete buys 2 boxes.\n$$ \\text{Total cost} = 2 \\times 90.00 = 180.00 $$\n\n**Step 4: Calculate the total number of pairs of contacts purchased.**\nSince each box has 45 pairs,",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 45 want 2"
+  },
+  {
+   "id": "math_057",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of games Steve has after 3 years, we need to sum the games he receives from his birthday, his monthly purchases, and his Christmas gifts over the three-year period.\n\n**1. Initial Games (Birthday)**\nSteve receives a console and 5 games for his birthday.\n*   Games from Birthday: **5**\n\n**2. Year 1 Purchases**\n*   **Monthly Purchases:** He buys 1 game per month for a year.\n    *   $1 \\text{ game/month} \\times 12 \\text{ months} = 12 \\text{ games}$\n*   **Christmas Gift:** He gets 5 games for Christmas.\n    *   Christmas Games: **5**\n*   **Total for Year 1:** $12 + 5 = 17$ games\n\n**3. Year 2 Purchases**\n*   **Monthly Purchases:** He starts buying 2 games a month.\n    *   $2 \\text{ games/month} \\times 12 \\text{ months} = 24 \\text{ games}$\n*   **Christmas Gift:** He gets 5 games for Christmas.\n    *   Christmas Games: **5**\n*   **Total for Year 2:** $24 + 5 = 29$ games\n\n**4. Year 3 Purchases**\n*   **Monthly Purch",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 104"
+  },
+  {
+   "id": "math_058",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total cost of John's research, we need to break down the funding into two periods: the initial 5 months and the subsequent months.\n\n**Step 1: Analyze the initial period (Months 1-5)**\n*   Total funding for the first 5 months = $100,000.\n*   Let $C_1$ be the cost per month for the first 5 months.\n*   Since the funding is constant for these 5 months:\n    $$5 \\times C_1 = 100,000$$\n    $$C_1 = \\frac{100,000}{5} = 20,000$$\n*   So, the cost per month for the first 5 months is $20,000.\n\n**Step 2: Analyze the subsequent period**\n*   The initial research duration was 5 months.\n*   The research ended up taking 10 times that long.\n    $$\\text{Total duration} = 10 \\times 5 \\text{ months} = 50 \\text{ months}$$\n*   The number of months *after* the first 5 is:\n    $$50 - 5 = 45 \\text{ months}$$\n*   The problem states that \"every month after those first 5 took 5",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 1450000"
+  },
+  {
+   "id": "math_059",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total cost, we need to calculate the cost of the suits, the dress pants, and the dress shirts separately, and then sum them up.\n\n**Step 1: Calculate the cost of the suits.**\nJames buys 10 suits, and each suit costs $750.\n$$ \\text{Cost of suits} = 10 \\times 750 = 7500 $$\n\n**Step 2: Calculate the cost of the dress pants.**\nThe dress pants cost $1/5$ of the cost of a suit.\n$$ \\text{Cost per pair of pants} = \\frac{1}{5} \\times 750 = 150 $$\nJames buys 10 pairs of dress pants.\n$$ \\text{Cost of pants} = 10 \\times 150 = 1500 $$\n\n**Step 3: Calculate the cost of the dress shirts.**\nJames buys 3 dress shirts per suit. Since he bought 10 suits:\n$$ \\text{Total number of shirts} = 10 \\times 3 = 30 $$\nEach dress shirt costs $60.\n$$ \\text{Cost of shirts} = 30 \\times 60 = 1800 $$\n\n**Step 4: Calculate the total cost.**\n$$ \\text{Total Cost} = \\text{Cost",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 10800"
+  },
+  {
+   "id": "math_060",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the difference between the final prices paid on the two days, we need to calculate the total cost for Clara on Tuesday and the total cost for Sheila on Wednesday.\n\n**Step 1: Calculate Clara's total cost on Tuesday.**\n*   Number of pomegranates: 20\n*   Price per pomegranate: $20\n*   Subtotal: $20 \\times 20 = \\$400$\n*   Discount: $2 off\n*   Final Price (Tuesday): $\\$400 - \\$2 = \\$398$\n\n**Step 2: Calculate Sheila's total cost on Wednesday.**\n*   Number of pomegranates: 20\n*   Price per pomegranate: $30\n*   Subtotal: $20 \\times 30 = \\$600$\n*   Discount: 10% off the total cost\n*   Discount Amount: $10\\% \\text{ of } \\$600 = 0.10 \\times 600 = \\$60$\n*   Final Price (Wednesday): $\\$600 - \\$60 = \\$540$\n\n**Step 3: Calculate the difference between the two final prices.**\n*   Difference: $\\text{Wednesday Price} - \\text{Tuesday Price}$\n*   Difference: $\\$540",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 540 want 142"
+  },
+  {
+   "id": "math_061",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much James paid for the carriage, we need to calculate the total cost based on the duration of the rental and the pricing structure.\n\n**Step 1: Calculate the total duration of the rental.**\nJames hires the carriage from 5 PM to 9 PM.\n$$ \\text{Total Duration} = 9 \\text{ PM} - 5 \\text{ PM} = 4 \\text{ hours} $$\n\n**Step 2: Determine the number of paid hours.**\nThe problem states that he gets 1 hour free.\n$$ \\text{Paid Hours} = \\text{Total Duration} - \\text{Free Hours} $$\n$$ \\text{Paid Hours} = 4 - 1 = 3 \\text{ hours} $$\n\n**Step 3: Calculate the cost for each paid hour.**\nThe pricing structure is:\n- The first paid hour is $\\$15$.\n- Each hour after that is twice the cost of the previous hour.\n\nLet's break down the cost for the 3 paid hours:\n1.  **1st Paid Hour:** The cost is given as $\\$15$.\n2.  **2nd Paid Hour:** The cost is twice the cost of the first paid hour.\n    $$ 2 \\times \\$15 = \\$30 $$\n3.  **3rd Paid Hour:** The cost is twice the cost of the second paid hour",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 75"
+  },
+  {
+   "id": "math_062",
+   "type": "math",
+   "n_tokens": 8,
+   "text": "Answer: 14400",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 14400 want 5760"
+  },
+  {
+   "id": "math_063",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the price of the crate, we need to calculate the cost of each type of fruit individually and then sum them up based on the quantities provided.\n\n**Step 1: Determine the cost of each individual fruit.**\n\n*   **Apple:** The problem states that one apple costs $\\$0.5$.\n    $$ \\text{Cost per apple} = \\$0.5 $$\n\n*   **Banana:** The problem states that one banana costs twice as much as an apple.\n    $$ \\text{Cost per banana} = 2 \\times \\text{Cost per apple} = 2 \\times \\$0.5 = \\$1.0 $$\n\n*   **Orange:** The problem states that an orange costs three times as much as a banana.\n    $$ \\text{Cost per orange} = 3 \\times \\text{Cost per banana} = 3 \\times \\$1.0 = \\$3.0 $$\n\n**Step 2: Calculate the total cost for each type of fruit in the crate.**\n\nThe crate contains:\n*   5 bananas\n*   12 apples\n*   7 oranges\n\n*   **Cost of bananas:**\n    $$ 5 \\times \\$1.0 = \\$5.0 $$\n\n*   **Cost of apples:**\n    $$ 12 \\times \\$0.5 = \\$6.0 $$\n\n*   **Cost of oranges:**\n   ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 0 want 32"
+  },
+  {
+   "id": "math_064",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many points the class is missing, we need to calculate the total points collected by all four students and compare it to the required threshold of 400 points.\n\n**Step 1: Determine Adam's points.**\nAdam has collected 50 points.\n$$P_{Adam} = 50$$\n\n**Step 2: Determine Betty's points.**\nBetty collected 30% more points than Adam.\n$$P_{Betty} = P_{Adam} + 0.30 \\times P_{Adam}$$\n$$P_{Betty} = 50 + 0.30 \\times 50$$\n$$P_{Betty} = 50 + 15 = 65$$\n\n**Step 3: Determine Tom's points.**\nTom has 30 points less than Betty.\n$$P_{Tom} = P_{Betty} - 30$$\n$$P_{Tom} = 65 - 30 = 35$$\n\n**Step 4: Determine Martha's points.**\nMartha collected 3 times more points than Tom.\n$$P_{Martha} = 3 \\times P_{Tom}$$\n$$P_{Martha} = 3 \\times 35 = 105$$\n\n**Step 5: Calculate the total points collected by the class.**\n$$Total = P_{Adam",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 145"
+  },
+  {
+   "id": "math_065",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of buttons Lorraine has at the end, we need to track her trades step-by-step based on the given exchange rates.\n\n**Exchange Rates:**\n1.  1 Large Sticker = 1 Large Button\n2.  1 Large Sticker = 3 Small Buttons\n3.  1 Small Sticker = 1 Small Button\n4.  1 Large Button = 3 Small Stickers (This rate is not directly needed for the forward trades described, but good to note).\n\n**Initial Inventory:**\n*   Small Stickers: 30\n*   Large Stickers: 40\n\n**Step 1: Trade 90% of small stickers for large buttons.**\n*   Number of small stickers to trade: $30 \\times 0.90 = 27$ small stickers.\n*   Remaining small stickers: $30 - 27 = 3$ small stickers.\n*   The problem states she trades these for **large buttons**.\n*   We need to determine the exchange rate between small stickers and large buttons.\n    *   From the rules: 1 Small Sticker = 1 Small Button.\n    *   From the rules: 1 Large Button = 3 Small Stickers.\n    *   Therefore, 3 Small Stickers = 1 Large Button.\n    *   So, 1 Small Sticker = $",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1 want 89"
+  },
+  {
+   "id": "math_066",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the percentage of Tatiana's weekend spent playing soccer, we will follow these steps:\n\n1.  **Calculate the total available time for the weekend.**\n    Tatiana has 7 hours on Saturday and 5 hours on Sunday.\n    $$ \\text{Total Time} = 7 + 5 = 12 \\text{ hours} $$\n\n2.  **Subtract the time spent reading.**\n    She reads for 3 hours.\n    $$ \\text{Remaining Time} = 12 - 3 = 9 \\text{ hours} $$\n\n3.  **Calculate the time spent playing video games.**\n    She plays video games for $1/3$ of the remaining time.\n    $$ \\text{Video Game Time} = \\frac{1}{3} \\times 9 = 3 \\text{ hours} $$\n\n4.  **Calculate the time spent playing soccer.**\n    The remaining time after reading and video games is spent playing soccer.\n    $$ \\text{Soccer Time} = \\text{Remaining Time} - \\text{Video Game Time} $$\n    $$ \\text{Soccer Time} = 9 - 3 = 6 \\text{ hours} $$\n\n5.  **Calculate the percentage of the weekend spent playing soccer.**\n    $$ \\text{Percentage} = \\left( \\frac{\\text{Soccer Time}}{\\text{Total",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 50"
+  },
+  {
+   "id": "math_067",
+   "type": "math",
+   "n_tokens": 6,
+   "text": "Answer: 262",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 262 want 255"
+  },
+  {
+   "id": "math_068",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of times Chase and Rider ride their bikes in a week, we need to break down the schedule based on the information provided.\n\n**Step 1: Analyze the \"usual\" days.**\nThe problem states that they ride their bikes \"thrice a day\" (3 times per day) for 5 days.\n*   Number of usual days = 5\n*   Rides per usual day = 3\n*   Total rides on usual days = $5 \\text{ days} \\times 3 \\text{ rides/day} = 15 \\text{ rides}$\n\n**Step 2: Analyze the \"other\" days.**\nA week has 7 days. Since 5 days are \"usual\" days, the remaining days are the \"other\" days.\n*   Number of other days = $7 - 5 = 2 \\text{ days}$\n*   The problem states that on these two days, they ride \"twice the times they do on usual days.\"\n*   Rides per usual day = 3\n*   Rides per other day = $2 \\times 3 = 6 \\text{ rides/day}$\n*   Total rides on other days = $2 \\text{ days} \\times 6 \\text{ rides/day} = 12 \\text{ rides}$\n\n**Step 3: Calculate the total rides for the week.**\n*",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 54"
+  },
+  {
+   "id": "math_069",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To calculate the total amount of money the company pays to its employees after three months, we need to determine the number of employees working in each of the three months and then sum the total salaries paid for those months.\n\n**Step 1: Determine the number of employees in each month.**\n\n*   **Initial workforce:** 200 employees.\n*   **Hiring rate:** 20 new employees per month.\n\nThe problem states that the company hires 20 new employees *every month* to add to its total workforce. We need to clarify when these hires are paid. Typically, in such problems, \"after three months\" implies we are calculating the total expenditure for Month 1, Month 2, and Month 3.\n\nLet's assume the standard interpretation:\n*   **Month 1:** The company starts with the initial 200 employees. At the end of the month (or during the month, but usually counted for the next period or included in the current period depending on phrasing), 20 are hired. However, the most common interpretation for \"total amount paid... after three months\" is the sum of salaries paid in Month 1, Month 2, and Month 3.\n    *   In **Month 1**, the workforce consists of the initial 200 employees. The 20 new hires are added *to* the workforce. Do they get paid in Month 1? Usually,",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1 want 2880000"
+  },
+  {
+   "id": "math_070",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the number of additional students who joined by the end of May, we need to calculate the total number of students on campus at the end of May and subtract the initial number of students.\n\n**Step 1: Determine the number of months that have passed.**\nThe problem states that the number of students doubles at the end of every month. We are looking for the status at the end of May.\n- End of January: 1 month passed\n- End of February: 2 months passed\n- End of March: 3 months passed\n- End of April: 4 months passed\n- End of May: 5 months passed\n\nSo, the doubling process occurs 5 times.\n\n**Step 2: Calculate the total number of students at the end of May.**\nInitial number of students ($N_0$) = 10.\nThe number of students doubles each month. The formula for the number of students after $n$ months is:\n$$ N_n = N_0 \\times 2^n $$\n\nSubstituting the values:\n$$ N_5 = 10 \\times 2^5 $$\n$$ 2^5 = 32 $$\n$$ N_5 = 10 \\times 32 = 320 $$\n\nSo, there are 320 students on campus at the end of May.\n\n**Step 3: Calculate the number of additional students.**",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 310"
+  },
+  {
+   "id": "math_071",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine Amy's total score, we need to calculate the points earned from each category of questions separately and then sum them up.\n\n**1. Multiple-Choice Questions:**\n*   Total number of questions: 10\n*   Points per question: 1\n*   Percentage answered correctly: 80%\n*   Number of correct answers: $10 \\times 0.80 = 8$\n*   Points earned: $8 \\times 1 = 8$ points\n\n**2. True/False Questions:**\n*   Total number of questions: 20\n*   Points per question: 1\n*   Percentage answered correctly: 90%\n*   Number of correct answers: $20 \\times 0.90 = 18$\n*   Points earned: $18 \\times 1 = 18$ points\n\n**3. Long-Answer Questions:**\n*   Total number of questions: 5\n*   Points per question: 5\n*   Percentage answered correctly: 60%\n*   Number of correct answers: $5 \\times 0.60 = 3$\n*   Points earned: $3 \\times 5 = 15$ points\n\n**Total Score:**\nSumming the points from all categories:\n$$8 + 18 + 15 = 41$$\n\nAnswer: 4",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 41"
+  },
+  {
+   "id": "math_072",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many minutes Kim slept on her bed that day, we need to calculate the total time she was in bed and subtract the time she was awake (sleepwalking or in the bathroom).\n\n**Step 1: Determine the total time Kim was in bed.**\n*   Kim usually goes to sleep at 10:00 p.m.\n*   Kim usually wakes up at 6:00 a.m.\n*   The problem states she \"woke up 5 minutes earlier than usual to go to the bathroom.\" This implies her final wake-up time was 5 minutes before 6:00 a.m.\n    *   Final wake-up time = 6:00 a.m. - 5 minutes = 5:55 a.m.\n*   Assuming she went to bed at her usual time of 10:00 p.m. (the problem does not state she went to bed late, only that she woke up early for the bathroom), the total duration she was in bed is from 10:00 p.m. to 5:55 a.m.\n\nLet's calculate the duration from 10:00 p.m. to 5:55 a.m.:\n*   From 10:00 p.m. to 12:00 a.m. is 2 hours.\n*   From 12:00 a.m. to 5",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 452"
+  },
+  {
+   "id": "math_073",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the sum of the ages of Emil's dad and his brother now, we need to determine their current ages based on the information provided.\n\n**Step 1: Determine Emil's age in the future.**\nEmil is currently 19 years old. The problem states conditions for when he turns 24.\nSo, in the future scenario:\nEmil's age = 24.\n\n**Step 2: Determine the dad's age in the future.**\nThe problem states that when Emil is 24, he will be half the age of his dad.\nLet $D_{future}$ be the dad's age at that time.\n$$24 = \\frac{1}{2} D_{future}$$\n$$D_{future} = 24 \\times 2 = 48$$\n\n**Step 3: Determine the brother's age in the future.**\nThe problem states that when Emil is 24, he will be twice as old as his brother.\nLet $B_{future}$ be the brother's age at that time.\n$$24 = 2 \\times B_{future}$$\n$$B_{future} = \\frac{24}{2} = 12$$\n\n**Step 4: Determine the current ages of the dad and the brother.**\nThe time difference between \"now\" and \"when Emil is 24\" is:\n$$24",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 24 want 50"
+  },
+  {
+   "id": "math_074",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how long it will take Jim to earn back the money equivalent to his loans and the lost income, we need to calculate the total financial burden and the net annual income increase after college.\n\n**Step 1: Calculate the total cost of the loans.**\nJim takes out $\\$50,000$ in loans per year for 4 years.\n$$ \\text{Total Loans} = 4 \\times \\$50,000 = \\$200,000 $$\n\n**Step 2: Calculate the total lost income during college.**\nJim had a job paying $\\$25,000$ per year before college. He was in school for 4 years, so he did not earn this salary during that time.\n$$ \\text{Lost Income} = 4 \\times \\$25,000 = \\$100,000 $$\n\n**Step 3: Calculate the total amount to be recovered.**\nThis is the sum of the loans and the lost income.\n$$ \\text{Total Amount to Recover} = \\$200,000 + \\$100,000 = \\$300,000 $$\n\n**Step 4: Calculate the new income after college.**\nHis college degree tripled his income. His previous income was $\\$25,000$.\n$$ \\text{New Income} = 3",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 4"
+  },
+  {
+   "id": "math_075",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many quarters Jenny leaves with, we need to calculate the total cost of the roses, the total amount of money she paid, and then find the change in quarters.\n\n**Step 1: Calculate the cost of the roses.**\nJenny buys 15 roses.\nThe pricing structure is:\n- $2 per rose\n- $15 for a dozen (12 roses)\n\nIt is more economical to buy as many dozens as possible.\n- 1 dozen (12 roses) costs $15.\n- Remaining roses: $15 - 12 = 3$ roses.\n- Cost of the remaining 3 roses: $3 \\times \\$2 = \\$6$.\n\nTotal cost = Cost of 1 dozen + Cost of 3 individual roses\nTotal cost = $\\$15 + \\$6 = \\$21$.\n\n**Step 2: Calculate the total amount of money paid.**\nJenny arrives with five $5 bills.\nTotal money paid = $5 \\times \\$5 = \\$25$.\n\n**Step 3: Calculate the change due.**\nChange = Total money paid - Total cost\nChange = $\\$25 - \\$21 = \\$4$.\n\n**Step 4: Convert the change to quarters.**\nThe florist only has quarters for change.\n1 quarter = $\\$0.25$.\nNumber of quarters = $\\frac{\\text{Change",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 25 want 16"
+  },
+  {
+   "id": "math_076",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many hours John spends learning per week, we need to calculate the total minutes spent on classes and extra learning time, then convert that total into hours.\n\n**Step 1: Calculate the daily class time.**\nA normal student has 6 periods. John has 2 extra classes.\nTotal periods for John = $6 + 2 = 8$ periods.\nEach period is 40 minutes long.\nDaily class time = $8 \\text{ periods} \\times 40 \\text{ minutes/period} = 320$ minutes.\n\n**Step 2: Calculate the weekly class time.**\nJohn goes to class for 5 days a week.\nWeekly class time = $320 \\text{ minutes/day} \\times 5 \\text{ days} = 1600$ minutes.\n\n**Step 3: Calculate the extra learning time on weekends.**\nThe problem states he spends $1/16$ of his *weekly minutes* each on Saturday and Sunday.\nFirst, we need to interpret \"weekly minutes\". This usually refers to the total minutes spent on the primary activity (classes) calculated in Step 2, or potentially the total minutes of the week. However, in the context of \"spends 1/16 of his weekly minutes... as extra learning time\", it most logically refers to the minutes accumulated from his regular weekly schedule (the 1600",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1600 want 30"
+  },
+  {
+   "id": "math_077",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the likelihood that Ellen's friend gets sprayed with soda, we need to track the number of shaken and unshaken sodas remaining at each step of the process.\n\n**Step 1: Initial State**\nEllen starts with a case of 12 sodas.\n- Total sodas: 12\n- Shaken sodas: 3\n- Unshaken sodas: $12 - 3 = 9$\n\n**Step 2: Ellen's Action**\nEllen takes 1 unshaken soda for herself.\n- Shaken sodas remaining: 3 (unchanged)\n- Unshaken sodas remaining: $9 - 1 = 8$\n- Total sodas remaining: $3 + 8 = 11$\n\n**Step 3: Brother's Action**\nEllen's brother takes 1 shaken soda and 2 unshaken sodas.\n- Shaken sodas remaining: $3 - 1 = 2$\n- Unshaken sodas remaining: $8 - 2 = 6$\n- Total sodas remaining: $2 + 6 = 8$\n\n**Step 4: Friend's Action**\nEllen's friend comes along and presumably picks one of the remaining sodas at random. We need to find the probability that this soda is one of the shaken ones.\n\n- Number of shaken sodas available:",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 25"
+  },
+  {
+   "id": "math_078",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total amount of money Abraham will earn, we need to calculate the revenue from each of the three sales separately and then sum them up.\n\n**Step 1: Calculate the revenue from the first sale.**\nAbraham starts with 80 square meters of land.\nHe sells half of the land.\n$$ \\text{Area sold} = \\frac{1}{2} \\times 80 = 40 \\text{ square meters} $$\nThe price for this portion is given as a total of $50.\n$$ \\text{Revenue}_1 = \\$50 $$\n\n**Step 2: Calculate the revenue from the second sale.**\nAfter the first sale, the remaining land is:\n$$ 80 - 40 = 40 \\text{ square meters} $$\nHe sells another 1/4 of his *original* land (or 1/4 of the total 80 sq meters, as \"his land\" usually refers to the initial holding in such problems, but let's check the wording \"another 1/4 of his land\"). Even if it meant 1/4 of the *remaining* land, the phrasing \"another 1/4 of his land\" typically implies 1/4 of the original total. Let's assume it means 1/4 of the original 80 sq meters.\n$$ \\text{Area sold} = \\frac{",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 80 want 170"
+  },
+  {
+   "id": "math_079",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many eggs are still hidden, we need to calculate the total number of eggs found by each person and subtract that from the initial total.\n\n**Step 1: Determine the total number of eggs hidden.**\nCole hid 3 dozen eggs.\nSince 1 dozen = 12 eggs,\nTotal eggs = $3 \\times 12 = 36$ eggs.\n\n**Step 2: Calculate the number of eggs found by each person.**\n\n*   **Lamar:** Finds 5 eggs.\n*   **Stacy:** Finds twice as many as Lamar.\n    Stacy's eggs = $2 \\times 5 = 10$ eggs.\n*   **Charlie:** Finds 2 less than Stacy.\n    Charlie's eggs = $10 - 2 = 8$ eggs.\n*   **Mei:** Finds half as many as Charlie.\n    Mei's eggs = $8 / 2 = 4$ eggs.\n\n**Step 3: Calculate the total number of eggs found.**\nTotal found = Lamar + Stacy + Charlie + Mei\nTotal found = $5 + 10 + 8 + 4$\nTotal found = $27$ eggs.\n\n**Step 4: Calculate the number of eggs still hidden.**\nEggs remaining = Total hidden - Total found\nEggs remaining = $36 - 27$\nEggs remaining",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 27 want 9"
+  },
+  {
+   "id": "math_080",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much money John makes in a week, we need to calculate the total number of collections he performs and multiply that by the rate per collection.\n\n**Step 1: Determine the number of apartments in each complex.**\n\n*   **Complex 1:** 200 apartments.\n*   **Complex 2:** 200 apartments.\n*   **Complex 3:** The problem states this complex is \"60% bigger than the other two combined.\"\n    *   First, find the combined number of apartments in the first two complexes:\n        $$200 + 200 = 400 \\text{ apartments}$$\n    *   Next, calculate 60% of this combined total:\n        $$0.60 \\times 400 = 240 \\text{ apartments}$$\n    *   Finally, add this amount to the combined total to find the size of the third complex:\n        $$400 + 240 = 640 \\text{ apartments}$$\n\nSo, the number of apartments in the three complexes are:\n*   Complex 1: 200\n*   Complex 2: 200\n*   Complex 3: 640\n\n**Step 2: Calculate the total number of apartments.**\n\n$$200 + 200 + 640 = 1",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1 want 1248"
+  },
+  {
+   "id": "math_081",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the number of 5-dollar bills Thomas has, we will track the number of bills and their total value step by step.\n\n**Step 1: Initial Withdrawal**\nThomas withdraws $\\$1000$ in $\\$20$ bills.\nNumber of bills = $\\frac{1000}{20} = 50$ bills.\nTotal value = $\\$1000$.\n\n**Step 2: Losing Bills**\nHe loses 10 bills.\nRemaining bills = $50 - 10 = 40$ bills.\nSince each bill is worth $\\$20$, the remaining value is $40 \\times 20 = \\$800$.\n\n**Step 3: Paying a Bill**\nHe uses half of the remaining bills to pay for a bill.\nBills used = $\\frac{40}{2} = 20$ bills.\nRemaining bills = $40 - 20 = 20$ bills.\nRemaining value = $20 \\times 20 = \\$400$.\n\n**Step 4: Tripling His Money**\nHe triples his money. This implies the total monetary value is multiplied by 3.\nNew total value = $\\$400 \\times 3 = \\$1200$.\n(Note: The problem states he \"triples his money,\" which refers",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 1200 want 240"
+  },
+  {
+   "id": "math_082",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total number of goals scored in the match, we need to calculate the goals scored by each team in both halves of the game.\n\n**Step 1: Determine the goals scored in the first half.**\n*   Team A scores 4 goals.\n*   Team B scores 2 goals fewer than Team A.\n    $$ \\text{Team B (1st half)} = 4 - 2 = 2 \\text{ goals} $$\n\n**Step 2: Determine the goals scored in the second half.**\n*   Team B scores 4 times the number of goals it scored in the first half.\n    $$ \\text{Team B (2nd half)} = 4 \\times 2 = 8 \\text{ goals} $$\n*   Team A scores 1/4 of the number of goals scored by Team B (in the second half).\n    $$ \\text{Team A (2nd half)} = \\frac{1}{4} \\times 8 = 2 \\text{ goals} $$\n\n**Step 3: Calculate the total goals for the match.**\n*   Total goals by Team A = Goals in 1st half + Goals in 2nd half\n    $$ 4 + 2 = 6 \\text{ goals} $$\n*   Total goals by Team B = Goals in 1st half + Goals in 2nd half\n    $$ 2 +",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 16"
+  },
+  {
+   "id": "math_083",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many days the teacher has before he has to recycle the chalk, we need to track the length of the chalk remaining after each day's usage.\n\n**1. Initial State and Monday's Usage**\n*   **Initial length:** 5 inches.\n*   **Monday's usage:** The teacher used 45% of the chalk.\n    *   Amount used = $5 \\text{ inches} \\times 0.45 = 2.25 \\text{ inches}$.\n    *   Remaining length after Monday = $5 - 2.25 = 2.75 \\text{ inches}$.\n\n**2. Subsequent Days' Usage**\n*   Starting from Tuesday, the teacher uses 20% of the *current* length of the chalk each day.\n*   The teacher recycles the chalk when it is **smaller than 2 inches**. This means he can continue using it as long as the remaining length is $\\ge 2$ inches. He must stop (recycle) once the length drops below 2 inches.\n\nLet's calculate the remaining length day by day:\n\n*   **Tuesday:**\n    *   Start length: 2.75 inches.\n    *   Usage: $20\\%$ of $2.75 = 0.2 \\times 2.75 = 0.55$ inches.\n   ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 55 want 2"
+  },
+  {
+   "id": "math_084",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total amount John spends, we need to calculate the cost of the scotch and the cost of the cognac separately, then add them together.\n\n**Step 1: Calculate the cost per bottle of scotch.**\nJohn buys 10 bottles of scotch for a total of $600.\n$$ \\text{Cost per bottle of scotch} = \\frac{\\$600}{10} = \\$60 $$\n\n**Step 2: Determine the number of bottles of cognac.**\nHe buys twice as many bottles of cognac as scotch.\n$$ \\text{Number of cognac bottles} = 2 \\times 10 = 20 \\text{ bottles} $$\n\n**Step 3: Calculate the cost per bottle of cognac.**\nThe cognac costs 50% more per bottle than the scotch.\n$$ \\text{Cost per bottle of cognac} = \\$60 + (50\\% \\times \\$60) $$\n$$ \\text{Cost per bottle of cognac} = \\$60 + \\$30 = \\$90 $$\n\n**Step 4: Calculate the total cost of the cognac.**\n$$ \\text{Total cost of cognac} = 20 \\text{ bottles} \\times \\$90/\\text{bottle} = \\$1800 $$\n\n**Step 5: Calculate the",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 2400"
+  },
+  {
+   "id": "math_085",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total amount of water removed, we need to calculate the water removal rate for each setting and then multiply by the number of days the dehumidifier was run on that setting.\n\n**Step 1: Determine the water removal rate for each setting.**\n\n*   **Low setting:** The problem states that the low setting removes **1 liter** of water per day.\n*   **Medium setting:** The medium setting removes twice as much water per day as the low setting.\n    $$ \\text{Rate}_{\\text{medium}} = 2 \\times \\text{Rate}_{\\text{low}} = 2 \\times 1 \\text{ liter/day} = 2 \\text{ liters/day} $$\n*   **High setting:** The high setting removes twice as much water per day as the medium setting.\n    $$ \\text{Rate}_{\\text{high}} = 2 \\times \\text{Rate}_{\\text{medium}} = 2 \\times 2 \\text{ liters/day} = 4 \\text{ liters/day} $$\n\n**Step 2: Calculate the total water removed for each period.**\n\n*   **Period 1 (Low setting):** Brian ran the dehumidifier for 3 days on the low setting.\n    $$ \\text{Water}_{\\text{low}} = 3 \\text{ days} \\times 1 \\text{ liter/day} = 3",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 29"
+  },
+  {
+   "id": "math_086",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the profit Tim makes from selling 10 jars of the mixture, we need to calculate the total cost to produce one jar, determine the profit per jar, and then multiply by the number of jars sold.\n\n**Step 1: Calculate the cost of ingredients for one jar.**\n\n*   **Passion Fruit:**\n    *   Quantity: 2 pounds\n    *   Cost per pound: $6\n    *   Total cost for passion fruit = $2 \\times 6 = \\$12$\n\n*   **Jackfruit:**\n    *   Quantity: 1.5 pounds\n    *   Cost per pound: $8\n    *   Total cost for jackfruit = $1.5 \\times 8 = \\$12$\n\n*   **Special Honey:**\n    *   Quantity: 2 pounds\n    *   Cost per pound: $10\n    *   Total cost for honey = $2 \\times 10 = \\$20$\n\n**Step 2: Calculate the total cost to produce one jar.**\n\n$$ \\text{Total Cost per Jar} = \\text{Cost of Passion Fruit} + \\text{Cost of Jackfruit} + \\text{Cost of Honey} $$\n$$ \\text{Total Cost per Jar} = 12 + 12 + 20 = \\$44 $$\n\n**Step 3: Calculate the profit per jar.**\n\n*  ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 60"
+  },
+  {
+   "id": "math_087",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of cookies Randy has now, we will track the count for each flavor step-by-step.\n\n**Initial Counts:**\n*   Oatmeal: 9\n*   Chocolate Chip: 4\n*   Sugar: 5\n\n**Step 1: Early day snack**\nHe ate 3 cookies, one of each flavor.\n*   Oatmeal: $9 - 1 = 8$\n*   Chocolate Chip: $4 - 1 = 3$\n*   Sugar: $5 - 1 = 4$\n\n**Step 2: Lunch**\nHe ate 2 oatmeal cookies.\n*   Oatmeal: $8 - 2 = 6$\n*   Chocolate Chip: 3 (unchanged)\n*   Sugar: 4 (unchanged)\n\n**Step 3: Giving to friends**\nHe gives 2 sugar cookies to his friends.\n*   Oatmeal: 6 (unchanged)\n*   Chocolate Chip: 3 (unchanged)\n*   Sugar: $4 - 2 = 2$\n\n**Step 4: Baking for dinner**\nHe bakes 4 of each flavor.\n*   Oatmeal: $6 + 4 = 10$\n*   Chocolate Chip: $3 + 4 = 7$\n*   Sugar: $2 + 4 = ",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 23"
+  },
+  {
+   "id": "math_088",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total cost for Kylar to buy 16 glasses, we need to analyze the pricing structure and calculate the cost for each group of glasses.\n\n**1. Analyze the Pricing Structure**\n*   **Price of the first glass in a pair:** $5\n*   **Price of the second glass in a pair:** 60% of $5\n    *   Calculation: $5 \\times 0.60 = $3\n*   **Cost for a pair of glasses (1st + 2nd):** $5 + $3 = $8\n\nThe problem states that \"every second glass costs only 60% of the price.\" This implies a repeating pattern for every two glasses:\n*   Glass 1: $5\n*   Glass 2: $3\n*   Glass 3: $5\n*   Glass 4: $3\n*   ...and so on.\n\n**2. Determine the Number of Pairs**\nKylar wants to buy 16 glasses. Since the pricing pattern repeats every 2 glasses, we can divide the total number of glasses by 2 to find the number of complete pairs.\n*   Number of pairs = $16 / 2 = 8$ pairs.\n\n**3. Calculate the Total Cost**\nSince there are 8 complete pairs, and each pair costs $8, we multiply the number of pairs by the cost per",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 8 want 64"
+  },
+  {
+   "id": "math_089",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine Eliza's total earnings for the week, we need to calculate her regular pay and her overtime pay separately, then sum them up.\n\n**Step 1: Calculate Regular Pay**\nEliza's regular hourly rate is $\\$10$.\nShe works the first 40 hours at this regular rate.\n$$ \\text{Regular Pay} = 40 \\text{ hours} \\times \\$10/\\text{hour} = \\$400 $$\n\n**Step 2: Calculate Overtime Hours**\nEliza worked a total of 45 hours.\nThe number of overtime hours is the total hours worked minus the regular hours.\n$$ \\text{Overtime Hours} = 45 \\text{ hours} - 40 \\text{ hours} = 5 \\text{ hours} $$\n\n**Step 3: Calculate Overtime Rate**\nThe overtime pay is 1.2 times her regular hourly rate.\n$$ \\text{Overtime Rate} = 1.2 \\times \\$10/\\text{hour} = \\$12/\\text{hour} $$\n\n**Step 4: Calculate Overtime Pay**\n$$ \\text{Overtime Pay} = 5 \\text{ hours} \\times \\$12/\\text{hour} = \\$60 $$\n\n**Step 5: Calculate Total Earnings**\n$$ \\text{Total Earnings} = \\text",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 5 want 460"
+  },
+  {
+   "id": "math_090",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the total number of downloads over the three months, we need to calculate the downloads for each month individually and then sum them up.\n\n**Step 1: Determine the downloads in the first month.**\nThe problem states that there were 60 downloads in the first month.\n$$ \\text{Downloads}_1 = 60 $$\n\n**Step 2: Determine the downloads in the second month.**\nThe number of downloads in the second month was three times as many as the downloads in the first month.\n$$ \\text{Downloads}_2 = 3 \\times \\text{Downloads}_1 $$\n$$ \\text{Downloads}_2 = 3 \\times 60 = 180 $$\n\n**Step 3: Determine the downloads in the third month.**\nThe downloads in the third month were reduced by 30% compared to the second month. This means the third month's downloads are 70% of the second month's downloads (since $100\\% - 30\\% = 70\\%$).\n$$ \\text{Downloads}_3 = \\text{Downloads}_2 \\times (1 - 0.30) $$\n$$ \\text{Downloads}_3 = 180 \\times 0.70 $$\n$$ \\text{Downloads}_3 = 126 $$\n\n**Step 4: Calculate the total downloads over the three months.**",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 366"
+  },
+  {
+   "id": "math_091",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many boxes of pizza Marie ordered, we need to calculate the total cost of the other items and subtract that from the total amount paid. Then, we divide the remaining amount by the cost of one box of pizza.\n\n**Step 1: Calculate the cost of the chicken meal.**\nCost of chicken meal = $12\n\n**Step 2: Calculate the cost of the milk.**\nMarie bought 5 packs of milk at $3 each.\nCost of milk = $5 \\times 3 = 15$\n\n**Step 3: Calculate the cost of the apples.**\nMarie bought 4 apples at $1.50 each.\nCost of apples = $4 \\times 1.50 = 6$\n\n**Step 4: Calculate the total cost of the known items.**\nTotal cost of known items = Cost of chicken + Cost of milk + Cost of apples\nTotal cost of known items = $12 + 15 + 6 = 33$\n\n**Step 5: Determine the amount spent on pizza.**\nMarie paid a total of $50.\nAmount spent on pizza = Total paid - Total cost of known items\nAmount spent on pizza = $50 - 33 = 17$\n\n**Step 6: Calculate the number of boxes of pizza.**\nEach box of pizza costs $8.50.\nNumber of boxes = Amount spent on",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 50 want 2"
+  },
+  {
+   "id": "math_092",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find John's running speed, we need to determine his total distance and his total time, then calculate the average speed.\n\n**Step 1: Determine the total distance.**\nThe problem states that John runs a total of 60 miles per week.\nTotal Distance $D = 60$ miles.\n\n**Step 2: Determine the total time spent running.**\nJohn runs 3 days a week.\nLet $t_1$ be the time he runs on the first day.\nLet $t_2$ and $t_3$ be the times he runs on the second and third days.\n\nWe are given:\n$t_1 = 3$ hours.\nHe runs \"half as much\" the other two days. This implies that the time spent on the second and third days is half of the time spent on the first day.\n$t_2 = \\frac{1}{2} \\times t_1 = \\frac{1}{2} \\times 3 = 1.5$ hours.\n$t_3 = \\frac{1}{2} \\times t_1 = \\frac{1}{2} \\times 3 = 1.5$ hours.\n\nTotal Time $T = t_1 + t_2 + t_3$\n$T = 3 + 1.5 + 1.5 = 6$ hours.\n\n**Step 3:",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 10"
+  },
+  {
+   "id": "math_093",
+   "type": "math",
+   "n_tokens": 260,
+   "text": "To determine the total number of people sent by all four schools, we need to calculate the number of people per school and then multiply by the number of schools.\n\n**Step 1: Calculate the number of people per school.**\n\nEach school sends:\n1.  **Girls' Basketball Team:** 5 players.\n2.  **Boys' Basketball Team:** 5 players.\n3.  **Coaches:** One coach for the girls' team and one coach for the boys' team. This means there are 2 coaches per school.\n\nTotal people per school = (Girls' players) + (Boys' players) + (Coaches)\nTotal people per school = $5 + 5 + 2 = 12$ people.\n\n**Step 2: Calculate the total number of people for all schools.**\n\nThere are 4 schools competing.\nTotal people = (People per school) $\\times$ (Number of schools)\nTotal people = $12 \\times 4$\n\n**Step 3: Perform the multiplication.**\n\n$12 \\times 4 = 48$\n\n**Conclusion:**\n\nThe total number of people sent by all the schools is 48.\n\nAnswer: 48",
+   "correct_exact": true,
+   "correct_subset": true,
+   "reason": ""
+  },
+  {
+   "id": "math_094",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To find the average square footage of a level in the sandcastle, we need to determine the square footage of each of the 4 levels and then calculate their arithmetic mean.\n\n**Step 1: Determine the square footage of each level.**\n\nLet $S_n$ be the square footage of the $n$-th level, where $n=1$ is the top level and $n=4$ is the bottom level.\nThe problem states that each level has half the square footage of the level below it. This implies that the level below has twice the square footage of the level above it.\n\nGiven:\n- Top level ($n=1$): $S_1 = 16$ square feet.\n\nSince the level below has twice the area of the level above:\n- Level 2 ($n=2$): $S_2 = 2 \\times S_1 = 2 \\times 16 = 32$ square feet.\n- Level 3 ($n=3$): $S_3 = 2 \\times S_2 = 2 \\times 32 = 64$ square feet.\n- Level 4 ($n=4$): $S_4 = 2 \\times S_3 = 2 \\times 64 = 128$ square feet.\n\nSo, the square footages of the four levels are: 16, 3",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 3 want 60"
+  },
+  {
+   "id": "math_095",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many bags of dog food Cecilia will use in the first year, we need to calculate the total amount of food consumed and then divide by the capacity of one bag.\n\n**Step 1: Determine the duration of the first year.**\nA standard year has 365 days.\n\n**Step 2: Calculate the food consumption for the first 180 days.**\nThe puppy is fed 1 cup per day for the first 180 days.\n$$ \\text{Food}_{\\text{first phase}} = 180 \\text{ days} \\times 1 \\text{ cup/day} = 180 \\text{ cups} $$\n\n**Step 3: Calculate the food consumption for the remaining days of the year.**\nThe remaining days in the year are:\n$$ 365 \\text{ days} - 180 \\text{ days} = 185 \\text{ days} $$\nFor these remaining days, the puppy is fed 2 cups per day.\n$$ \\text{Food}_{\\text{second phase}} = 185 \\text{ days} \\times 2 \\text{ cups/day} = 370 \\text{ cups} $$\n\n**Step 4: Calculate the total food consumption for the year.**\n$$ \\text{Total Food} = \\text{Food}_{\\text{first phase}} + \\text",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 4 want 5"
+  },
+  {
+   "id": "math_096",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how much money Vincent saves, we need to compare the cost of buying 18 flowers using the two different package options and identify the cheaper option.\n\n**Option 1: Packages of 3 for $2.50**\n1.  Determine how many packages are needed to get 18 flowers:\n    $$18 \\text{ flowers} / 3 \\text{ flowers per package} = 6 \\text{ packages}$$\n2.  Calculate the total cost for these packages:\n    $$6 \\text{ packages} \\times \\$2.50 \\text{ per package} = \\$15.00$$\n\n**Option 2: Packages of 2 for $1.00**\n1.  Determine how many packages are needed to get 18 flowers:\n    $$18 \\text{ flowers} / 2 \\text{ flowers per package} = 9 \\text{ packages}$$\n2.  Calculate the total cost for these packages:\n    $$9 \\text{ packages} \\times \\$1.00 \\text{ per package} = \\$9.00$$\n\n**Comparison and Savings**\n*   Cost with Option 1: $\\$15.00$\n*   Cost with Option 2: $\\$9.00$\n\nThe better price is Option 2. To find the savings, subtract the lower cost from the",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 6"
+  },
+  {
+   "id": "math_097",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total number of hours Sadie slept throughout the week, we need to calculate the sleep duration for each day and sum them up. A standard week consists of 7 days.\n\n**Step 1: Determine sleep hours for Monday.**\nSadie slept 8 hours on Monday.\n$$ \\text{Monday} = 8 \\text{ hours} $$\n\n**Step 2: Determine sleep hours for the next two days (Tuesday and Wednesday).**\nThe problem states that for the next two days, she slept 2 hours less than Monday.\n$$ \\text{Tuesday} = 8 - 2 = 6 \\text{ hours} $$\n$$ \\text{Wednesday} = 8 - 2 = 6 \\text{ hours} $$\n\n**Step 3: Determine sleep hours for the rest of the week (Thursday, Friday, Saturday, and Sunday).**\nThe problem states that for the rest of the week, she slept 1 hour more than \"those two days\" (referring to the 6 hours slept on Tuesday and Wednesday).\n$$ \\text{Sleep per day for the rest of the week} = 6 + 1 = 7 \\text{ hours} $$\nThe \"rest of the week\" consists of the remaining 4 days (Thursday, Friday, Saturday, Sunday).\n$$ \\text{Thursday} = 7 \\text{ hours} $$\n$$ \\text{Friday} =",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 7 want 48"
+  },
+  {
+   "id": "math_098",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine the total cost of Rory's delivery order, we will calculate the cost of the items, apply the delivery fee, and add the tip.\n\n**Step 1: Calculate the cost of the food items.**\n*   **Subs:** 2 subs at $\\$7.50$ each.\n    $$2 \\times 7.50 = 15.00$$\n*   **Chips:** 2 bags of chips at $\\$1.50$ each.\n    $$2 \\times 1.50 = 3.00$$\n*   **Cookies:** 2 cookies at $\\$1.00$ each.\n    $$2 \\times 1.00 = 2.00$$\n\n**Total cost of items:**\n$$15.00 + 3.00 + 2.00 = 20.00$$\n\n**Step 2: Calculate the delivery fee.**\nThe delivery fee is 20% of the total cost of the items.\n$$\\text{Delivery Fee} = 20.00 \\times 0.20 = 4.00$$\n\n**Step 3: Calculate the subtotal before the tip.**\n$$\\text{Subtotal} = \\text{Total Cost of Items} + \\text{Delivery Fee}$$\n$$\\text{Subtotal} = 2",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 2 want 29"
+  },
+  {
+   "id": "math_099",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how many questions Mark left incomplete, we need to calculate the number of questions he could answer in the time allotted for each test and compare that to the total number of questions on each test.\n\n**Step 1: Analyze the first test**\n*   Total questions: 75\n*   Time allotted: 8 hours\n*   Rate of completion: 5 questions per hour\n\nFirst, calculate how many questions Mark could complete in 8 hours:\n$$ \\text{Questions completed} = \\text{Rate} \\times \\text{Time} = 5 \\text{ questions/hour} \\times 8 \\text{ hours} = 40 \\text{ questions} $$\n\nSince the test had 75 questions, the number of incomplete questions is:\n$$ \\text{Incomplete questions} = \\text{Total questions} - \\text{Completed questions} = 75 - 40 = 35 \\text{ questions} $$\n\n**Step 2: Analyze the second test**\n*   Total questions: 100\n*   Time allotted: 6 hours\n*   Rate of completion: 5 questions per hour\n\nCalculate how many questions Mark could complete in 6 hours:\n$$ \\text{Questions completed} = \\text{Rate} \\times \\text{Time} = 5 \\text{ questions/hour} \\times 6 \\text{ hours}",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 6 want 105"
+  },
+  {
+   "id": "math_100",
+   "type": "math",
+   "n_tokens": 300,
+   "text": "To determine how long the winner will be waiting, we need to calculate the time it takes for both Steve and Tim to get home from school. Then, we will find the difference between these two times.\n\n**Step 1: Convert distances to the same unit.**\nThe speeds are given in feet per minute, so we should convert the distances from miles to feet.\nWe know that 1 mile = 5,280 feet.\n\n*   **Steve's distance:**\n    $$3 \\text{ miles} \\times 5,280 \\text{ feet/mile} = 15,840 \\text{ feet}$$\n\n*   **Tim's distance:**\n    $$2 \\text{ miles} \\times 5,280 \\text{ feet/mile} = 10,560 \\text{ feet}$$\n\n**Step 2: Calculate the time for each person.**\nThe formula for time is:\n$$\\text{Time} = \\frac{\\text{Distance}}{\\text{Speed}}$$\n\n*   **Steve's time:**\n    Steve bikes at 440 feet per minute.\n    $$t_{\\text{Steve}} = \\frac{15,840 \\text{ feet}}{440 \\text{ feet/minute}}$$\n    $$t_{\\text{Steve}} = 36 \\text{ minutes",
+   "correct_exact": false,
+   "correct_subset": false,
+   "reason": "got 36 want 4"
+  }
+ ]
+}
