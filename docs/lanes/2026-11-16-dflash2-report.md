@@ -241,3 +241,6 @@ Decision for the boss: accept D2c on B1/B2 and let D3's acceptance gate carry th
 drop accepted tokens per cycle), or freeze a new reverse bar on an unforced measure (walk all-7 or overlap) and rerun the
 same job (under 1 GPU-minute). The draft's time per block is not measured yet: the host top-16 over 7 x 248,320 logits
 stands in for a GPU top-k and is D3 work.
+
+**Boss ACK (2026-11-16):** D2c accepted on B1/B2; R1 FAIL stays recorded, no new bar for D2c; D3's reverse control gets
+its bar frozen before the run; next = D3.

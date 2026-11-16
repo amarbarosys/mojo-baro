@@ -17,7 +17,7 @@ frozen before the run; smallest tests; dumps at target ngl <= 52; dflash2 is the
 | D2c host: dump reader + host walk | 1832d16 | CPU: counts equal, walk == dumped ids 26/26 |
 | D2c host: `serve/dflash.mojo` + `bench/dflash_parity.mojo --gpu` | da0c52d | B1 0.967 PASS, B2 15.29 PASS, R1 FAIL as frozen (`.work/dflash2/parity/run1.log`) |
 
-## Next: boss decision on R1 (report, "D2c result"), then D3
+## Next: D3 (boss ACK 2026-11-16: D2c accepted on B1/B2, R1 FAIL recorded, D3 reverse bar frozen before the run)
 
 D2c steps 1-3 below are done. D3 open items: GPU top-k in place of the host top-16, draft time per block, taps from
 `tap_d` in place of dumps, ring rollback on reject, `BARO_KVQ=int8` for memory.
