@@ -176,3 +176,6 @@ Open:
   the host would free that VRAM.
 - The single miss at 15k (forced index 36, `Lat` against `Int`) is not diagnosed.
 - No self-describing bake yet: `tools/bake.sh` needs a gemma4 arch entry and reference ids from this engine.
+
+## Merge gate (boss, 2026-11-16)
+- `bench/preflight.sh`: pf=0. `./run-tests.sh` under gpu-wait: PASS run-tests: all tests, rc=0.
