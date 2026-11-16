@@ -52,7 +52,7 @@ def score_one(task, text):
     return exact, subset_match(parsed, task["expected"]), "" if exact else f"parsed {parsed!r} vs {task['expected']!r}"
 
 
-EOG_STRINGS = ["<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end_of_text|>", "</s>", "<|end|>"]
+EOG_STRINGS = ["<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end_of_text|>", "</s>", "<|end|>", "<turn|>", "<end_of_turn>"]
 # 300 is the repo's cap (thinking off). QUALITY_MAX_TOKENS overrides it: lane nerkyor-vs-forge sets 16000, because at 300 a reasoning-trained
 # model truncates most tasks (A: 93 of 120 finish=length) and a truncated task is void, not wrong.
 MAX_TOKENS = int(os.environ.get("QUALITY_MAX_TOKENS", "300"))
@@ -81,6 +81,9 @@ def prep(a):
         toks = post(a.tok_url, "/tokenize", {"content": s, "add_special": False, "parse_special": True})["tokens"]
         if len(toks) == 1:
             eog.add(toks[0])
+    if not eog:
+        # an empty stop list lets every task of an engine arm run to the generation cap (lane nerkyor-vs-forge: 30 GPU minutes on Gemma, 2026-11-16)
+        sys.exit(f"FAIL prep: no end-of-turn token id found for this model (tried {EOG_STRINGS}); add its end-of-turn string to EOG_STRINGS")
     Path(a.out).mkdir(parents=True, exist_ok=True)
     (Path(a.out) / "prompts.json").write_text(json.dumps({"eog": sorted(eog), "items": items,
                                                           "chat_template_head": str(props.get("chat_template", ""))[:200]}))
