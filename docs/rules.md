@@ -200,3 +200,5 @@
 - I re-ran a lane gate script by its name alone and it died on `$1: unbound variable`, and I first wrapped it in gpu-wait although it queues itself -> before running any bench/*.sh, read its header Usage line (arguments, whether it self-queues under gpu-wait).
 - Auto TMAX first sized from a KV-only formula and OOMed on a 966 MB buffer -> size context from measured bytes per token (two probe allocations), never from a formula of one buffer.
 - Read "kv bytes/token" (one sequence slot) as the whole KV and blamed other buffers for 78% -> before attributing VRAM, read every tmax-scaled allocation in alloc_bufs (kc_d/vc_d are kv_pool_seqs() x pool).
+- A Monitor armed on a job's output dir before the job's own `rm -rf` of that dir read the previous run's files and reported its FAIL as the new run's -> clear the output dir and log BEFORE submitting, then arm the monitor; key it on `^EXIT` of a freshly truncated log.
+- A plan said "9-row verify window" for DFlash2 block_size 8; llama.cpp drafts block_size-1 tokens (anchor in the block), so the window is 8 rows -> read the reference's draft-count line before sizing any spec window.
