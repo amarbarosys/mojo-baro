@@ -203,3 +203,4 @@ about 47k dispatches under rocprofv3. With `BARO_GEN=2` and `WW_TIMEOUT=600` the
 three small kernels cannot be traced at their real launch shape on this card (wavewait skill: one workgroup lands
 on any CU and WGP 0/1 give no instruction tokens). A bench-sized launch of each would trace, but it would not be
 the engine's shape.
+- Boss re-run at 3a7ad6a: `./run-tests.sh` 3291/3297, the 6 FAIL are tokenizer-meta fixture sidecars (kq, bos, nochat) naming another gguf, same on main e2ec66e per lane, receipt `.work/run-tests-3a7ad6a.log`.
