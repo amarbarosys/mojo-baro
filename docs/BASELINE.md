@@ -416,7 +416,7 @@ Exploratory, 3 prompts, GEN 256, TMAX 16384, resident (`bench/gap-ab.sh`, receip
 | plain, launch (BARO_MEGA=0) | 39.0 | no |
 | plain, megakernel (BARO_MEGA=1) | 42.1 | yes (m=1) |
 | MTP k=2, launch window (BARO_SPEC=1, BARO_MEGA_WIN=0) | 73.3 | yes |
-| MTP k=2, window megakernel (BARO_MEGA_WIN=1) | 32.4 on main; 46.6 on lane-verify8 (848c9a5: window rows staged in LDS + weight loads up front) | no: still below the launch window; was latency-bound on global activation loads (`.work/v8/ww-megawin-g1`, matmul_skinny.mojo:466) |
+| MTP k=2, window megakernel (BARO_MEGA_WIN=1) | 32.4 on main; 59.3 on lane-verify8 (3d2191b: all window GEMV activations staged in LDS, ffn_down in 3 chunks) | no: still below the launch window; was latency-bound on global activation loads (`.work/v8/ww-megawin-g1`, matmul_skinny.mojo:466) |
 | DFlash2 (BARO_SPEC=dflash2, opt-in) | 73.6 (20 prompts, D3) | no |
 
 Launch path: GPU 82.6% busy, ~1,100 kernels/token, 3.4 us median gap (rocprofv3 kernel trace `.work/v8/kt`); host 99.2% in the HSA wait (corewait --pid). 8-row q4 GEMM: bf16 WMMA 424/399 GB/s, int8 WMMA 538/447 (not wired), turbo m=1 805/778.
