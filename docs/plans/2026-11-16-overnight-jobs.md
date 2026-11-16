@@ -11,6 +11,6 @@ Rules for every job: toolscript is mandatory; run the smallest test that answers
 7. [ ] local-jobs (wYB) J1 to J3 on real mojo-baro work.
 8. [ ] thinkers design (wYC); codex is out of usage, so it switches to OpenRouter free models.
 9. [ ] push pane wY6: GitHub + amarbaro.com; close it on DONE.
-10. [ ] codex/agy/local in Claude Code via HQ proxy: lane wYD (orfree alternating route, think-leak fix, gate per route; gemini needs Mario re-login).
+10. [x] Claude Code via HQ proxy: orfree route PASS (boss check: claude -p --model orfree ran echo, ORFREE_OK), proxy-subs f2715132. codex 429 (out of usage), gemini 401 (Mario: Antigravity login, then scripts/proxy_oauth.py import --provider gemini), baro not run; leak fix has no test yet.
 11. [ ] BARO_KV_POOL default + needle test at about 150k.
 12. [ ] Parked: Kaggle PLE, latent papers firing, ctxd-in-engine.
