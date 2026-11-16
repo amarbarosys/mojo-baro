@@ -36,7 +36,7 @@ i=0; grep '^GENERATED:' "$out/ref.log" | sed 's/^GENERATED: *//' | while read -r
 req "$out/req-spec.jsonl" true 0
 run a "$e0" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
 run a2 "$e0" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=2
-run b "$e1" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=7
+run b "$e1" "$out/req-spec.jsonl" BARO_SPEC=1 BARO_SPEC_K=${B_K:-7}
 diffn() { diff <(grep '^GENERATED' "$out/ref.log") <(grep '^GENERATED' "$out/$1.log") | grep -c '^>' || true; }
 da=$(diffn a); da2=$(diffn a2); db=$(diffn b); sa=$(med "$out/a.toks"); sa2=$(med "$out/a2.toks"); sb=$(med "$out/b.toks")
 { echo "a  ids != ref $da/$np  tok/s_gen median $sa"; echo "a2 ids != ref $da2/$np  tok/s_gen median $sa2"; echo "b  ids != ref $db/$np  tok/s_gen median $sb"; } | tee "$out/summary.txt"
