@@ -177,10 +177,11 @@ struct Model[exact: Bool = False](Movable):
         """b is a parameter matrix when not ta: its bf16 copy (tb) or bf16 transpose (not tb) feeds linalg."""
         comptime if Self.exact:
             gemm[ta, tb](ctx, a, b, c, m, n, k, acc)
-        elif ta and (get_defined_int["LAT_TGEMM_DW", 0]() == 1 or m * n < (1 << 20)):
-            # small dW (1.59M default: 256 x 688): split-K tgemm wins (10.0 vs 16.9 ms/step with linalg + transposes)
-            self.g[ta, tb](ctx, a, b, c, m, n, k, acc)
         elif ta:
+            # small dW (1.59M default: 256 x 688): split-K tgemm wins (10.0 vs 16.9 ms/step with linalg + transposes)
+            if get_defined_int["LAT_TGEMM_DW", 0]() == 1 or m * n < (1 << 20):
+                self.g[ta, tb](ctx, a, b, c, m, n, k, acc)
+                return
             # dW = a^T b, a [k, m], b [k, n] (activations): both to bf16 [m, k] / [n, k], then linalg transpose_b.
             # The split-K tgemm was right at 1.59M (tiny m x n); at 63M it ran at ~15 TFLOPS, 45% of the step.
             comptime assert not tb, "dW path expects b untransposed"
