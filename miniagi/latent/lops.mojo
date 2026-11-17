@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 7]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS
+comptime OPT = get_defined_int["LAT_OPT", 31]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset
 comptime QLDS = (OPT & 4) != 0
 
 
@@ -288,7 +288,8 @@ def attn_fwd_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, hd32: Int32
         idx += AT
 
 
-def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, hd32: Int32, r032: Int32, r132: Int32, scale: Float32):
+def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, hd32: Int32, r032: Int32, r132: Int32, scale: Float32, init: Int32):
+    """init != 0: this is the first backward segment and covers rows [0, r1): write dk/dv, no prior memset."""
     var b = Int(b32)
     var h = Int(h32)
     var hd = Int(hd32)
@@ -382,8 +383,12 @@ def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h
                 ak += rebind[Float32](ds[ii, j]) * q[unsafe_offset=(r0 + ii) * ld + base + e]
             av += rebind[Float32](ps[ii, j]) * rebind[Float32](dos[ii, e])
         var o = j * ld + base + e
-        dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak
-        dv[unsafe_offset=o] = dv[unsafe_offset=o] + av
+        if init != 0:
+            dk[unsafe_offset=o] = ak
+            dv[unsafe_offset=o] = av
+        else:
+            dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak
+            dv[unsafe_offset=o] = dv[unsafe_offset=o] + av
         idx += AT
 
 

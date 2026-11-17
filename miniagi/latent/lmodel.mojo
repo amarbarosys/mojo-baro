@@ -1,9 +1,10 @@
 from std.math import ceildiv
-from std.sys import get_defined_int
+from std.sys import get_defined_int, align_of
+from std.utils import IndexList
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload, gemm, rope_tables, swiglu_fwd_k, swiglu_bwd_k, add_k
 from lops import *
-from layout import TileTensor, row_major
+from layout import TileTensor, row_major, Coord
 from linalg.matmul import matmul as lmatmul
 from nlook import Look, EB
 
@@ -15,6 +16,8 @@ comptime FF = D * 43 // 16
 comptime L = get_defined_int["LAT_L", 2]()
 comptime NTH = 7
 comptime F16 = (OPT & 2) != 0
+comptime EPI = (OPT & 8) != 0
+comptime NOMS = (OPT & 16) != 0  # first backward segment writes dk/dv instead of memset + accumulate
 comptime DD = D * D
 comptime DF = D * FF
 comptime LAYER = 2 * D + 4 * DD + 3 * DF
@@ -193,16 +196,7 @@ struct Model[exact: Bool = False](Movable):
             if fresh:
                 ctx.enqueue_function[tr16t_k](a, a16p, Int32(k), Int32(m), grid_dim=(ceildiv(m, TT), ceildiv(k, TT)), block_dim=(TT, 8))
             ctx.enqueue_function[tr16t_k](b, b16p, Int32(k), Int32(n), grid_dim=(ceildiv(n, TT), ceildiv(k, TT)), block_dim=(TT, 8))
-            var out = self.ctmp if acc else c
-            var cbuf = DeviceBuffer[DType.float32](ctx, out, m * n, owning=False)
-            var abuf = DeviceBuffer[DType.bfloat16](ctx, a16p, m * k, owning=False)
-            var bbuf = DeviceBuffer[DType.bfloat16](ctx, b16p, n * k, owning=False)
-            var tc = TileTensor(cbuf, row_major(m, n))
-            var tA = TileTensor(abuf, row_major(m, k))
-            var tB = TileTensor(bbuf, row_major(n, k))
-            lmatmul[transpose_b=True, target="gpu"](tc, tA, tB, ctx)
-            if acc:
-                self.add(ctx, self.ctmp, c, m * n)
+            self.lin(ctx, c, a16p, b16p, m, n, k, acc)
         else:
             var off = (Int(b) - Int(p)) // 4
             var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
@@ -210,16 +204,37 @@ struct Model[exact: Bool = False](Movable):
                 ctx.enqueue_function[cast16_k](a, a16p, Int32(m * k), grid_dim=grid(m * k), block_dim=THREADS)
             var bsrc = self.w16 if tb else self.t16
             var b16p = H16(unsafe_from_address=Int(bsrc.unsafe_ptr())).unsafe_offset(off)
-            var out = self.ctmp if acc else c
-            var cbuf = DeviceBuffer[DType.float32](ctx, out, m * n, owning=False)
-            var abuf = DeviceBuffer[DType.bfloat16](ctx, a16p, m * k, owning=False)
-            var bbuf = DeviceBuffer[DType.bfloat16](ctx, b16p, n * k, owning=False)
-            var tc = TileTensor(cbuf, row_major(m, n))
-            var tA = TileTensor(abuf, row_major(m, k))
-            var tB = TileTensor(bbuf, row_major(n, k))
-            lmatmul[transpose_b=True, target="gpu"](tc, tA, tB, ctx)
+            self.lin(ctx, c, a16p, b16p, m, n, k, acc)
+
+    def lin(self, ctx: DeviceContext, c: F, a16p: H16, b16p: H16, m: Int, n: Int, k: Int, acc: Bool) raises:
+        """c (+)= A B^T, A [m, k], B [n, k] bf16. EPI: the add happens in the GEMM epilogue (no temp, no add_k)."""
+        var abuf = DeviceBuffer[DType.bfloat16](ctx, a16p, m * k, owning=False)
+        var bbuf = DeviceBuffer[DType.bfloat16](ctx, b16p, n * k, owning=False)
+        var tA = TileTensor(abuf, row_major(m, k))
+        var tB = TileTensor(bbuf, row_major(n, k))
+        comptime if EPI:
             if acc:
-                self.add(ctx, self.ctmp, c, m * n)
+                var cbuf = DeviceBuffer[DType.float32](ctx, c, m * n, owning=False)
+                var tc = TileTensor(cbuf, row_major(m, n))
+                var cp = c
+                var nn = n
+
+                @__parameter
+                @always_inline
+                @__copy_capture(cp, nn)
+                def addc[_dtype: DType, width: SIMDLength, *, alignment: Int = 1](
+                    idx: Coord, val: SIMD[_dtype, width]
+                ) capturing -> SIMD[_dtype, width]:
+                    return val + cp.unsafe_offset(Int(idx[0]) * nn + Int(idx[1])).load[width=width]().cast[_dtype]()
+
+                lmatmul[transpose_b=True, elementwise_compute_lambda_fn=addc, target="gpu"](tc, tA, tB, ctx)
+                return
+        var out = self.ctmp if acc else c
+        var cbuf = DeviceBuffer[DType.float32](ctx, out, m * n, owning=False)
+        var tc = TileTensor(cbuf, row_major(m, n))
+        lmatmul[transpose_b=True, target="gpu"](tc, tA, tB, ctx)
+        if acc:
+            self.add(ctx, self.ctmp, c, m * n)
 
     def refresh(self, ctx: DeviceContext, p: F) raises:
         """bf16 copy of all params and bf16 transposes of every matrix, from the current p."""
@@ -318,7 +333,7 @@ struct Model[exact: Bool = False](Movable):
             ctx.enqueue_function[ce_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
                 self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n), block_dim=THREADS)
 
-    def bwd_seg(self, ctx: DeviceContext, p: F, g: F, r0: Int, r1: Int) raises:
+    def bwd_seg(self, ctx: DeviceContext, p: F, g: F, r0: Int, r1: Int, first: Bool = False) raises:
         var b = self.b
         var n = (r1 - r0) * b
         var o = r0 * b * D
@@ -347,7 +362,7 @@ struct Model[exact: Bool = False](Movable):
             self.mm[False, True](ctx, p, dx, w.wo, dt, n, D, D)
             self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
             ctx.enqueue_function[attn_bwd_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
-                Float32(HD) ** -0.5, grid_dim=b * H, block_dim=AT)
+                Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
             self.rope[True](ctx, dq, n, r0)
             self.rope[True](ctx, a.dk.unsafe_offset(o), n, r0)
             self.mm[True, False](ctx, p, a.n1.unsafe_offset(o), dq, gw.wq, D, D, n, True)
@@ -393,13 +408,14 @@ struct Model[exact: Bool = False](Movable):
         if not train:
             return
         ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.dnf, S * b * D, owning=False), 0)
-        for l in range(L):
-            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.acts[l].dk, S * b * D, owning=False), 0)
-            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.acts[l].dv, S * b * D, owning=False), 0)
+        comptime if not NOMS:
+            for l in range(L):
+                ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.acts[l].dk, S * b * D, owning=False), 0)
+                ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.acts[l].dv, S * b * D, owning=False), 0)
         for i in reversed(range(len(segs) - 1)):
             var r0 = segs[i]
             var r1 = segs[i + 1]
-            self.bwd_seg(ctx, p, g, r0, r1)
+            self.bwd_seg(ctx, p, g, r0, r1, NOMS and i == len(segs) - 2)
             var nr = (r1 - r0) * b
             ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr),
                 grid_dim=(ceildiv(nr, EC), D // 256), block_dim=256)
