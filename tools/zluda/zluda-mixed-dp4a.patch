@@ -1,39 +1,280 @@
 diff --git a/ptx/src/pass/llvm/emit.rs b/ptx/src/pass/llvm/emit.rs
-index 079a801..cae1ddd 100644
+index 079a801..e4e4749 100644
 --- a/ptx/src/pass/llvm/emit.rs
 +++ b/ptx/src/pass/llvm/emit.rs
-@@ -3549,13 +3549,31 @@ impl<'a> MethodEmitContext<'a> {
-             (ast::ScalarType::U32, ast::ScalarType::U32) => c"llvm.amdgcn.udot4",
+@@ -3550,7 +3550,7 @@ impl<'a> MethodEmitContext<'a> {
              (ast::ScalarType::S32, ast::ScalarType::S32) => c"llvm.amdgcn.sdot4",
              (ast::ScalarType::U32, ast::ScalarType::S32)
--            | (ast::ScalarType::S32, ast::ScalarType::U32) => {
+             | (ast::ScalarType::S32, ast::ScalarType::U32) => {
 -                return Err(error_todo_msg("dp4a with mixed types is not yet supported"))
--            }
-+            | (ast::ScalarType::S32, ast::ScalarType::U32) => c"llvm.amdgcn.sudot4",
++                return self.emit_dp4a_mixed(data, arguments)
+             }
              _ => return Err(error_unreachable()),
          };
-         let pred = get_scalar_type(self.context, ast::ScalarType::Pred);
-         let zero = unsafe { LLVMConstInt(pred, 0, 0) };
-+        if data.atype != data.btype {
-+            let int = get_scalar_type(self.context, data.ctype());
-+            let sign = |t: ast::ScalarType| unsafe {
-+                LLVMConstInt(pred, (t == ast::ScalarType::S32) as u64, 0)
+@@ -3579,6 +3579,55 @@ impl<'a> MethodEmitContext<'a> {
+         Ok(())
+     }
+ 
++    // llvm.amdgcn.sudot4 needs dot8-insts (gfx11+), and the module is not
++    // compiled for a known arch here, so mixed signedness is open-coded.
++    fn emit_dp4a_mixed(
++        &mut self,
++        data: ast::Dp4aDetails,
++        arguments: ast::Dp4aArgs<SpirvWord>,
++    ) -> Result<(), TranslateError> {
++        let builder = self.builder;
++        let i8_type = get_scalar_type(self.context, ast::ScalarType::B8);
++        let i32_type = get_scalar_type(self.context, data.ctype());
++        let v4i8 = unsafe { LLVMVectorType(i8_type, 4) };
++        let v4i32 = unsafe { LLVMVectorType(i32_type, 4) };
++        let widen = |value: LLVMValueRef, type_: ast::ScalarType| unsafe {
++            let bytes = LLVMBuildBitCast(builder, value, v4i8, LLVM_UNNAMED.as_ptr());
++            if type_ == ast::ScalarType::S32 {
++                LLVMBuildSExt(builder, bytes, v4i32, LLVM_UNNAMED.as_ptr())
++            } else {
++                LLVMBuildZExt(builder, bytes, v4i32, LLVM_UNNAMED.as_ptr())
++            }
++        };
++        let src1 = widen(self.resolver.value(arguments.src1)?, data.atype);
++        let src2 = widen(self.resolver.value(arguments.src2)?, data.btype);
++        let mut acc = self.resolver.value(arguments.src3)?;
++        let products = unsafe { LLVMBuildMul(builder, src1, src2, LLVM_UNNAMED.as_ptr()) };
++        for i in 0..3 {
++            acc = unsafe {
++                let lane = LLVMBuildExtractElement(
++                    builder,
++                    products,
++                    LLVMConstInt(i32_type, i, 0),
++                    LLVM_UNNAMED.as_ptr(),
++                );
++                LLVMBuildAdd(builder, acc, lane, LLVM_UNNAMED.as_ptr())
 +            };
-+            self.emit_intrinsic(
-+                intrinsic,
-+                Some(arguments.dst),
-+                vec![&data.ctype().into()],
-+                vec![
-+                    (sign(data.atype), pred),
-+                    (self.resolver.value(arguments.src1)?, int),
-+                    (sign(data.btype), pred),
-+                    (self.resolver.value(arguments.src2)?, int),
-+                    (self.resolver.value(arguments.src3)?, int),
-+                    (zero, pred),
-+                ],
-+            )?;
-+            return Ok(());
 +        }
-         self.emit_intrinsic(
-             intrinsic,
-             Some(arguments.dst),
++        let last = unsafe {
++            LLVMBuildExtractElement(
++                builder,
++                products,
++                LLVMConstInt(i32_type, 3, 0),
++                LLVM_UNNAMED.as_ptr(),
++            )
++        };
++        self.resolver.with_result(arguments.dst, |dst| unsafe {
++            LLVMBuildAdd(builder, acc, last, dst)
++        });
++        Ok(())
++    }
++
+     fn emit_trap(&mut self) -> Result<(), TranslateError> {
+         self.emit_intrinsic(c"llvm.trap", None, vec![], vec![])?;
+         unsafe { LLVMBuildUnreachable(self.builder) };
+diff --git a/ptx/src/test/ll/dp4a_su.ll b/ptx/src/test/ll/dp4a_su.ll
+new file mode 100644
+index 0000000..60ebc88
+--- /dev/null
++++ b/ptx/src/test/ll/dp4a_su.ll
+@@ -0,0 +1,57 @@
++; Function Attrs: denormal_fpenv(preservesign)
++define amdgpu_kernel void @dp4a_su(ptr addrspace(4) byref(i64) %"46", ptr addrspace(4) byref(i64) %"47") #0 {
++  %"48" = alloca i64, align 8, addrspace(5)
++  %"49" = alloca i64, align 8, addrspace(5)
++  %"50" = alloca i32, align 4, addrspace(5)
++  %"51" = alloca i32, align 4, addrspace(5)
++  %"52" = alloca i32, align 4, addrspace(5)
++  %"53" = alloca i32, align 4, addrspace(5)
++  br label %1
++
++1:                                                ; preds = %0
++  br label %"45"
++
++"45":                                             ; preds = %1
++  %2 = load i64, ptr addrspace(4) %"46", align 8
++  store i64 %2, ptr addrspace(5) %"48", align 8
++  %3 = load i64, ptr addrspace(4) %"47", align 8
++  store i64 %3, ptr addrspace(5) %"49", align 8
++  %4 = load i64, ptr addrspace(5) %"48", align 8
++  %"68" = inttoptr i64 %4 to ptr
++  %5 = load i32, ptr %"68", align 4
++  store i32 %5, ptr addrspace(5) %"50", align 4
++  %6 = load i64, ptr addrspace(5) %"48", align 8
++  %"69" = inttoptr i64 %6 to ptr
++  %"42" = getelementptr inbounds i8, ptr %"69", i64 4
++  %7 = load i32, ptr %"42", align 4
++  store i32 %7, ptr addrspace(5) %"51", align 4
++  %8 = load i64, ptr addrspace(5) %"48", align 8
++  %"70" = inttoptr i64 %8 to ptr
++  %"44" = getelementptr inbounds i8, ptr %"70", i64 8
++  %9 = load i32, ptr %"44", align 4
++  store i32 %9, ptr addrspace(5) %"52", align 4
++  %10 = load i32, ptr addrspace(5) %"50", align 4
++  %11 = load i32, ptr addrspace(5) %"51", align 4
++  %12 = load i32, ptr addrspace(5) %"52", align 4
++  %13 = bitcast i32 %10 to <4 x i8>
++  %14 = sext <4 x i8> %13 to <4 x i32>
++  %15 = bitcast i32 %11 to <4 x i8>
++  %16 = zext <4 x i8> %15 to <4 x i32>
++  %17 = mul <4 x i32> %14, %16
++  %18 = extractelement <4 x i32> %17, i32 0
++  %19 = add i32 %12, %18
++  %20 = extractelement <4 x i32> %17, i32 1
++  %21 = add i32 %19, %20
++  %22 = extractelement <4 x i32> %17, i32 2
++  %23 = add i32 %21, %22
++  %24 = extractelement <4 x i32> %17, i32 3
++  %"62" = add i32 %23, %24
++  store i32 %"62", ptr addrspace(5) %"53", align 4
++  %25 = load i64, ptr addrspace(5) %"49", align 8
++  %26 = load i32, ptr addrspace(5) %"53", align 4
++  %"74" = inttoptr i64 %25 to ptr
++  store i32 %26, ptr %"74", align 4
++  ret void
++}
++
++attributes #0 = { denormal_fpenv(preservesign) "amdgpu-ieee"="false" "amdgpu-unsafe-fp-atomics"="true" "no-trapping-math"="true" "target-features"="+wavefrontsize32,-wavefrontsize64,+cumode,+precise-memory" "uniform-work-group-size"="true" }
+diff --git a/ptx/src/test/ll/dp4a_us.ll b/ptx/src/test/ll/dp4a_us.ll
+new file mode 100644
+index 0000000..b301873
+--- /dev/null
++++ b/ptx/src/test/ll/dp4a_us.ll
+@@ -0,0 +1,57 @@
++; Function Attrs: denormal_fpenv(preservesign)
++define amdgpu_kernel void @dp4a_us(ptr addrspace(4) byref(i64) %"46", ptr addrspace(4) byref(i64) %"47") #0 {
++  %"48" = alloca i64, align 8, addrspace(5)
++  %"49" = alloca i64, align 8, addrspace(5)
++  %"50" = alloca i32, align 4, addrspace(5)
++  %"51" = alloca i32, align 4, addrspace(5)
++  %"52" = alloca i32, align 4, addrspace(5)
++  %"53" = alloca i32, align 4, addrspace(5)
++  br label %1
++
++1:                                                ; preds = %0
++  br label %"45"
++
++"45":                                             ; preds = %1
++  %2 = load i64, ptr addrspace(4) %"46", align 8
++  store i64 %2, ptr addrspace(5) %"48", align 8
++  %3 = load i64, ptr addrspace(4) %"47", align 8
++  store i64 %3, ptr addrspace(5) %"49", align 8
++  %4 = load i64, ptr addrspace(5) %"48", align 8
++  %"68" = inttoptr i64 %4 to ptr
++  %5 = load i32, ptr %"68", align 4
++  store i32 %5, ptr addrspace(5) %"50", align 4
++  %6 = load i64, ptr addrspace(5) %"48", align 8
++  %"69" = inttoptr i64 %6 to ptr
++  %"42" = getelementptr inbounds i8, ptr %"69", i64 4
++  %7 = load i32, ptr %"42", align 4
++  store i32 %7, ptr addrspace(5) %"51", align 4
++  %8 = load i64, ptr addrspace(5) %"48", align 8
++  %"70" = inttoptr i64 %8 to ptr
++  %"44" = getelementptr inbounds i8, ptr %"70", i64 8
++  %9 = load i32, ptr %"44", align 4
++  store i32 %9, ptr addrspace(5) %"52", align 4
++  %10 = load i32, ptr addrspace(5) %"50", align 4
++  %11 = load i32, ptr addrspace(5) %"51", align 4
++  %12 = load i32, ptr addrspace(5) %"52", align 4
++  %13 = bitcast i32 %10 to <4 x i8>
++  %14 = zext <4 x i8> %13 to <4 x i32>
++  %15 = bitcast i32 %11 to <4 x i8>
++  %16 = sext <4 x i8> %15 to <4 x i32>
++  %17 = mul <4 x i32> %14, %16
++  %18 = extractelement <4 x i32> %17, i32 0
++  %19 = add i32 %12, %18
++  %20 = extractelement <4 x i32> %17, i32 1
++  %21 = add i32 %19, %20
++  %22 = extractelement <4 x i32> %17, i32 2
++  %23 = add i32 %21, %22
++  %24 = extractelement <4 x i32> %17, i32 3
++  %"62" = add i32 %23, %24
++  store i32 %"62", ptr addrspace(5) %"53", align 4
++  %25 = load i64, ptr addrspace(5) %"49", align 8
++  %26 = load i32, ptr addrspace(5) %"53", align 4
++  %"74" = inttoptr i64 %25 to ptr
++  store i32 %26, ptr %"74", align 4
++  ret void
++}
++
++attributes #0 = { denormal_fpenv(preservesign) "amdgpu-ieee"="false" "amdgpu-unsafe-fp-atomics"="true" "no-trapping-math"="true" "target-features"="+wavefrontsize32,-wavefrontsize64,+cumode,+precise-memory" "uniform-work-group-size"="true" }
+diff --git a/ptx/src/test/spirv_run/dp4a_su.ptx b/ptx/src/test/spirv_run/dp4a_su.ptx
+new file mode 100644
+index 0000000..acce25a
+--- /dev/null
++++ b/ptx/src/test/spirv_run/dp4a_su.ptx
+@@ -0,0 +1,26 @@
++.version 6.5
++.target sm_70
++.address_size 64
++
++.visible .entry dp4a_su(
++	.param .u64 input,
++	.param .u64 output
++)
++{
++	.reg .u64 	    in_addr;
++    .reg .u64 	    out_addr;
++    .reg .b32 	    src1;
++    .reg .b32 	    src2;
++    .reg .b32 	    src3;
++    .reg .b32 	    dst;
++
++	ld.param.u64 	in_addr, [input];
++    ld.param.u64 	out_addr, [output];
++
++    ld.b32          src1, [in_addr];
++    ld.b32          src2, [in_addr+4];
++    ld.b32          src3, [in_addr+8];
++    dp4a.s32.u32    dst, src1, src2, src3;
++    st.b32          [out_addr], dst;
++	ret;
++}
+diff --git a/ptx/src/test/spirv_run/dp4a_us.ptx b/ptx/src/test/spirv_run/dp4a_us.ptx
+new file mode 100644
+index 0000000..fd45b6b
+--- /dev/null
++++ b/ptx/src/test/spirv_run/dp4a_us.ptx
+@@ -0,0 +1,26 @@
++.version 6.5
++.target sm_70
++.address_size 64
++
++.visible .entry dp4a_us(
++	.param .u64 input,
++	.param .u64 output
++)
++{
++	.reg .u64 	    in_addr;
++    .reg .u64 	    out_addr;
++    .reg .b32 	    src1;
++    .reg .b32 	    src2;
++    .reg .b32 	    src3;
++    .reg .b32 	    dst;
++
++	ld.param.u64 	in_addr, [input];
++    ld.param.u64 	out_addr, [output];
++
++    ld.b32          src1, [in_addr];
++    ld.b32          src2, [in_addr+4];
++    ld.b32          src3, [in_addr+8];
++    dp4a.u32.s32    dst, src1, src2, src3;
++    st.b32          [out_addr], dst;
++	ret;
++}
+diff --git a/ptx/src/test/spirv_run/mod.rs b/ptx/src/test/spirv_run/mod.rs
+index c22726b..76d4129 100644
+--- a/ptx/src/test/spirv_run/mod.rs
++++ b/ptx/src/test/spirv_run/mod.rs
+@@ -493,6 +493,16 @@ test_ptx!(
+     [0x8e2da590u32, 0xedeaee14, 0x248a9f70],
+     [613065134u32]
+ );
++test_ptx!(
++    dp4a_su,
++    [0x8e2da590u32, 0xedeaee14, 0x248a9f70],
++    [613024174u32]
++);
++test_ptx!(
++    dp4a_us,
++    [0x8e2da590u32, 0xedeaee14, 0x248a9f70],
++    [613060782u32]
++);
+ test_ptx!(
+     dp2a,
+     [0x8e2da590u32, 0xedeaee14, 0x248a9f70],
