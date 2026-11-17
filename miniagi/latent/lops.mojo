@@ -212,10 +212,11 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 63]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention
+comptime OPT = get_defined_int["LAT_OPT", 127]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
-comptime AW = (OPT & 32) != 0  # WMMA attention (bf16 tiles); exact mode keeps the fp32 kernels
+comptime AW = (OPT & 32) != 0
+comptime SW16 = (OPT & 64) != 0  # swiglu kernels write the bf16 GEMM operands; bwd runs dX before dW  # WMMA attention (bf16 tiles); exact mode keeps the fp32 kernels
 
 
 def attn_fwd_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, hd32: Int32, r032: Int32, r132: Int32, scale: Float32):
@@ -644,6 +645,33 @@ def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32,
                     dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak[i2]
                     dv[unsafe_offset=o] = dv[unsafe_offset=o] + avv[i2]
         t += NW
+
+
+def swiglu_fwd16_k(a: F, b: F, y: F, y16: H16, n32: Int32):
+    """ops.swiglu_fwd_k plus the bf16 copy of y (the w2 GEMM's A operand)."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var g = a[unsafe_offset=i]
+    var y0 = g / (1 + exp(-g)) * b[unsafe_offset=i]
+    y[unsafe_offset=i] = y0
+    y16[unsafe_offset=i] = y0.cast[bf]()
+
+
+def swiglu_bwd16_k(a: F, b: F, dy: F, da: F, db: F, da16: H16, db16: H16, n32: Int32):
+    """ops.swiglu_bwd_k plus bf16 copies of da and db (the dX GEMMs' A operands)."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var g = a[unsafe_offset=i]
+    var s = 1 / (1 + exp(-g))
+    var u = dy[unsafe_offset=i]
+    var vb = u * g * s
+    var va = u * b[unsafe_offset=i] * s * (1 + g * (1 - s))
+    db[unsafe_offset=i] = vb
+    da[unsafe_offset=i] = va
+    db16[unsafe_offset=i] = vb.cast[bf]()
+    da16[unsafe_offset=i] = va.cast[bf]()
 
 
 comptime RC = 32

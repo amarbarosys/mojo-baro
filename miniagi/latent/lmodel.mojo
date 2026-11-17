@@ -177,7 +177,7 @@ struct Model[exact: Bool = False](Movable):
         self.top += n
         return p
 
-    def mm[ta: Bool, tb: Bool](self, ctx: DeviceContext, p: F, a: F, b: F, c: F, m: Int, n: Int, k: Int, acc: Bool = False, cast: Bool = True) raises:
+    def mm[ta: Bool, tb: Bool](self, ctx: DeviceContext, p: F, a: F, b: F, c: F, m: Int, n: Int, k: Int, acc: Bool = False, cast: Bool = True, asrc: Int = 0) raises:
         """b is a parameter matrix when not ta: its bf16 copy (tb) or bf16 transpose (not tb) feeds linalg.
         cast=False: a16 already holds this call's A operand (same a as the previous call, or written by rms16)."""
         var fresh = cast or (OPT & 1) == 0
@@ -199,7 +199,7 @@ struct Model[exact: Bool = False](Movable):
             self.lin(ctx, c, a16p, b16p, m, n, k, acc)
         else:
             var off = (Int(b) - Int(p)) // 4
-            var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+            var a16p = H16(unsafe_from_address=Int(self.b16.unsafe_ptr() if asrc == 1 else self.a16.unsafe_ptr()))
             if fresh:
                 ctx.enqueue_function[cast16_k](a, a16p, Int32(m * k), grid_dim=grid(m * k), block_dim=THREADS)
             var bsrc = self.w16 if tb else self.t16
@@ -322,9 +322,13 @@ struct Model[exact: Bool = False](Movable):
                 self.rms(ctx, a.h.unsafe_offset(o), w.g2, a.n2.unsafe_offset(o), a.r2.unsafe_offset(r0 * b), n)
             self.mm[False, False](ctx, p, a.n2.unsafe_offset(o), w.w1, a.a.unsafe_offset(r0 * b * FF), n, FF, D, False, not F16)
             self.mm[False, False](ctx, p, a.n2.unsafe_offset(o), w.w3, a.b.unsafe_offset(r0 * b * FF), n, FF, D, False, False)
-            ctx.enqueue_function[swiglu_fwd_k](a.a.unsafe_offset(r0 * b * FF), a.b.unsafe_offset(r0 * b * FF), a.s.unsafe_offset(r0 * b * FF),
-                Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
-            self.mm[False, False](ctx, p, a.s.unsafe_offset(r0 * b * FF), w.w2, out.unsafe_offset(o), n, D, FF)
+            comptime if SW16:
+                ctx.enqueue_function[swiglu_fwd16_k](a.a.unsafe_offset(r0 * b * FF), a.b.unsafe_offset(r0 * b * FF), a.s.unsafe_offset(r0 * b * FF),
+                    H16(unsafe_from_address=Int(self.a16.unsafe_ptr())), Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+            else:
+                ctx.enqueue_function[swiglu_fwd_k](a.a.unsafe_offset(r0 * b * FF), a.b.unsafe_offset(r0 * b * FF), a.s.unsafe_offset(r0 * b * FF),
+                    Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+            self.mm[False, False](ctx, p, a.s.unsafe_offset(r0 * b * FF), w.w2, out.unsafe_offset(o), n, D, FF, False, not SW16)
             comptime if not F16:
                 self.add(ctx, a.h.unsafe_offset(o), out.unsafe_offset(o), n * D)
         comptime if F16:
@@ -356,12 +360,22 @@ struct Model[exact: Bool = False](Movable):
             var gw = layer(g, l)
             self.mm[False, True](ctx, p, dx, w.w2, self.dff.unsafe_offset(of), n, FF, D)
             self.mm[True, False](ctx, p, a.s.unsafe_offset(of), dx, gw.w2, FF, D, n, True)
-            ctx.enqueue_function[swiglu_bwd_k](a.a.unsafe_offset(of), a.b.unsafe_offset(of), self.dff.unsafe_offset(of), self.da.unsafe_offset(of),
-                self.db.unsafe_offset(of), Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
-            self.mm[True, False](ctx, p, a.n2.unsafe_offset(o), self.da.unsafe_offset(of), gw.w1, D, FF, n, True)
-            self.mm[True, False](ctx, p, a.n2.unsafe_offset(o), self.db.unsafe_offset(of), gw.w3, D, FF, n, True, False)
-            self.mm[False, True](ctx, p, self.da.unsafe_offset(of), w.w1, dn, n, D, FF)
-            self.mm[False, True](ctx, p, self.db.unsafe_offset(of), w.w3, dn, n, D, FF, True)
+            comptime if SW16:
+                ctx.enqueue_function[swiglu_bwd16_k](a.a.unsafe_offset(of), a.b.unsafe_offset(of), self.dff.unsafe_offset(of), self.da.unsafe_offset(of),
+                    self.db.unsafe_offset(of), H16(unsafe_from_address=Int(self.a16.unsafe_ptr())), H16(unsafe_from_address=Int(self.b16.unsafe_ptr())),
+                    Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+                # dX first: a16/b16 hold da/db in bf16 until the dW transposes overwrite them
+                self.mm[False, True](ctx, p, self.da.unsafe_offset(of), w.w1, dn, n, D, FF, False, False)
+                self.mm[False, True](ctx, p, self.db.unsafe_offset(of), w.w3, dn, n, D, FF, True, False, 1)
+                self.mm[True, False](ctx, p, a.n2.unsafe_offset(o), self.da.unsafe_offset(of), gw.w1, D, FF, n, True)
+                self.mm[True, False](ctx, p, a.n2.unsafe_offset(o), self.db.unsafe_offset(of), gw.w3, D, FF, n, True, False)
+            else:
+                ctx.enqueue_function[swiglu_bwd_k](a.a.unsafe_offset(of), a.b.unsafe_offset(of), self.dff.unsafe_offset(of), self.da.unsafe_offset(of),
+                    self.db.unsafe_offset(of), Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+                self.mm[True, False](ctx, p, a.n2.unsafe_offset(o), self.da.unsafe_offset(of), gw.w1, D, FF, n, True)
+                self.mm[True, False](ctx, p, a.n2.unsafe_offset(o), self.db.unsafe_offset(of), gw.w3, D, FF, n, True, False)
+                self.mm[False, True](ctx, p, self.da.unsafe_offset(of), w.w1, dn, n, D, FF)
+                self.mm[False, True](ctx, p, self.db.unsafe_offset(of), w.w3, dn, n, D, FF, True)
             self.rms_bwd(ctx, a.h.unsafe_offset(o), w.g2, a.r2.unsafe_offset(r0 * b), dn, dx, gw.g2, n, True)
             self.mm[False, True](ctx, p, dx, w.wo, dt, n, D, D)
             self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
