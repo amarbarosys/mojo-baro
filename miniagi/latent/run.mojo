@@ -527,8 +527,6 @@ def go[exact: Bool]() raises:
         bf.weigh(ctx, kinds, b, aux, w8, rw)
         upload(ctx, bf.ib, bf.ids)
         upload(ctx, bf.tb, bf.tgt)
-        comptime if V > 32:
-            m.sort_ids(ctx, bf.ids)
         ctx.enqueue_memset(gb, 0)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
         if freeze > 0:
