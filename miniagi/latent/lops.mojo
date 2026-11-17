@@ -212,6 +212,8 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
+comptime OPT = get_defined_int["LAT_OPT", 7]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS
+comptime QLDS = (OPT & 4) != 0
 
 
 def attn_fwd_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, hd32: Int32, r032: Int32, r132: Int32, scale: Float32):
@@ -331,6 +333,14 @@ def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h
         ds[i, j] = rebind[ds.ElementType](s)
         idx += AT
     barrier()
+    comptime if QLDS:
+        # vs is dead after ds: hold q there so the dk loop reads LDS, not global memory nq times per element
+        idx = tid
+        while idx < nq * hd:
+            var j = idx // hd
+            var e = idx % hd
+            vs[j, e] = rebind[vs.ElementType](q[unsafe_offset=(r0 + j) * ld + base + e])
+            idx += AT
     var i = wid
     while i < nq:
         var p0: Float32 = 0
@@ -366,7 +376,10 @@ def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h
         var ak: Float32 = 0
         var av: Float32 = 0
         for ii in range(max(0, j - r0), nq):
-            ak += rebind[Float32](ds[ii, j]) * q[unsafe_offset=(r0 + ii) * ld + base + e]
+            comptime if QLDS:
+                ak += rebind[Float32](ds[ii, j]) * rebind[Float32](vs[ii, e])
+            else:
+                ak += rebind[Float32](ds[ii, j]) * q[unsafe_offset=(r0 + ii) * ld + base + e]
             av += rebind[Float32](ps[ii, j]) * rebind[Float32](dos[ii, e])
         var o = j * ld + base + e
         dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak
@@ -391,6 +404,29 @@ def rms_fwd_k(x: F, w: F, y: F, r: F, n32: Int32, eps: Float32):
         r[unsafe_offset=row] = rr
     comptime for t in range(DL):
         y[unsafe_offset=o + lane + 32 * t] = xv[t] * rr * w[unsafe_offset=lane + 32 * t]
+
+
+def rms_fwd16_k(x: F, hres: F, w: F, y: F, r: F, y16: H16, n32: Int32, eps: Float32, add: Int32):
+    """rms_fwd_k plus a bf16 copy of y (the next GEMM's A operand); add != 0 first does x += hres (residual)."""
+    var row = Int(block_idx.x) * NW + Int(thread_idx.x) // 32
+    var lane = Int(thread_idx.x) % 32
+    if row >= Int(n32):
+        return
+    var o = row * DM
+    var xv = SIMD[DType.float32, DL](0)
+    comptime for t in range(DL):
+        xv[t] = x[unsafe_offset=o + lane + 32 * t]
+    if add != 0:
+        comptime for t in range(DL):
+            xv[t] += hres[unsafe_offset=o + lane + 32 * t]
+            x[unsafe_offset=o + lane + 32 * t] = xv[t]
+    var rr = rsqrt(warp.sum((xv * xv).reduce_add()) / Float32(DM) + eps)
+    if lane == 0:
+        r[unsafe_offset=row] = rr
+    comptime for t in range(DL):
+        var yv = xv[t] * rr * w[unsafe_offset=lane + 32 * t]
+        y[unsafe_offset=o + lane + 32 * t] = yv
+        y16[unsafe_offset=o + lane + 32 * t] = yv.cast[DType.bfloat16]()
 
 
 def rms_dx_k(x: F, w: F, r: F, dy: F, dx: F, n32: Int32, acc: Int32):
