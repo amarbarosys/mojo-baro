@@ -222,17 +222,17 @@ struct Model[exact: Bool = False](Movable):
             var w = H16(unsafe_from_address=Int(self.w16.unsafe_ptr()))
             var t = H16(unsafe_from_address=Int(self.t16.unsafe_ptr()))
             ctx.enqueue_function[cast16_k](p, w, Int32(NP), grid_dim=grid(NP), block_dim=THREADS)
-            ctx.enqueue_function[tr16_k](p, t, Int32(V), Int32(D), grid_dim=grid(V * D), block_dim=THREADS)
+            ctx.enqueue_function[tr16t_k](p, t, Int32(V), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(V, TT)), block_dim=(TT, 8))
             for l in range(L):
                 var o = V * D + l * LAYER
                 for j in range(4):
                     var q = o + D + j * DD
-                    ctx.enqueue_function[tr16_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(D), Int32(D), grid_dim=grid(DD), block_dim=THREADS)
+                    ctx.enqueue_function[tr16t_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(D), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(D, TT)), block_dim=(TT, 8))
                 for j in range(2):
                     var q = o + 2 * D + 4 * DD + j * DF
-                    ctx.enqueue_function[tr16_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(D), Int32(FF), grid_dim=grid(DF), block_dim=THREADS)
+                    ctx.enqueue_function[tr16t_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(D), Int32(FF), grid_dim=(ceildiv(FF, TT), ceildiv(D, TT)), block_dim=(TT, 8))
                 var q = o + 2 * D + 4 * DD + 2 * DF
-                ctx.enqueue_function[tr16_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(FF), Int32(D), grid_dim=grid(DF), block_dim=THREADS)
+                ctx.enqueue_function[tr16t_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(FF), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(FF, TT)), block_dim=(TT, 8))
 
     def rms(self, ctx: DeviceContext, x: F, g: F, y: F, r: F, n: Int) raises:
         ctx.enqueue_function[rms_fwd_k](x, g, y, r, Int32(n), EPS, grid_dim=ceildiv(n, NW), block_dim=AT)
