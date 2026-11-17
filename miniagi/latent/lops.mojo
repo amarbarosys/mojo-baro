@@ -212,11 +212,12 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 127]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu
+comptime OPT = get_defined_int["LAT_OPT", 255]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
-comptime SW16 = (OPT & 64) != 0  # swiglu kernels write the bf16 GEMM operands; bwd runs dX before dW  # WMMA attention (bf16 tiles); exact mode keeps the fp32 kernels
+comptime SW16 = (OPT & 64) != 0
+comptime FQ = (OPT & 128) != 0  # q/k/v as one GEMM each way (fwd N=3D, dW N=3D scatter, dX K=3D)  # swiglu kernels write the bf16 GEMM operands; bwd runs dX before dW  # WMMA attention (bf16 tiles); exact mode keeps the fp32 kernels
 
 
 def attn_fwd_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, hd32: Int32, r032: Int32, r132: Int32, scale: Float32):
@@ -672,6 +673,28 @@ def swiglu_bwd16_k(a: F, b: F, dy: F, da: F, db: F, da16: H16, db16: H16, n32: I
     da[unsafe_offset=i] = va
     db16[unsafe_offset=i] = vb.cast[bf]()
     da16[unsafe_offset=i] = va.cast[bf]()
+
+
+def ileave_k(w: H16, y: H16, n32: Int32):
+    """y [D, 3D] bf16, row i = (wq[i, :], wk[i, :], wv[i, :]) from the three contiguous [D, D] blocks at w."""
+    var t = global_idx.x
+    if t >= Int(n32):
+        return
+    var i = t // (3 * DM)
+    var r = t % (3 * DM)
+    y[unsafe_offset=t] = w[unsafe_offset=(r // DM) * DM * DM + i * DM + r % DM]
+
+
+def cast3_k(x0: F, x1: F, x2: F, y: H16, n32: Int32):
+    """y [n, 3D] bf16, row r = (x0[r, :], x1[r, :], x2[r, :]): the A operand of the fused q/k/v dX GEMM."""
+    var t = global_idx.x
+    if t >= Int(n32) * 3 * DM:
+        return
+    var r = t // (3 * DM)
+    var c = t % (3 * DM)
+    var j = c // DM
+    var src = x0 if j == 0 else (x1 if j == 1 else x2)
+    y[unsafe_offset=t] = src[unsafe_offset=r * DM + c % DM].cast[bf]()
 
 
 comptime RC = 32

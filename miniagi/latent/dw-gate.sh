@@ -10,10 +10,11 @@ fail() { echo "FAIL $1: $2"; exit 1; }
 O=${1:?OUT}; W=$(cd "$(dirname "$0")/../.." && pwd)/.work
 mkdir -p "$O"/{init,base,new,exact}
 k="lr=3e-3 warmup=0 evaln=64"
-"$W/run_new" text 0 256 101 "$O/init" 64 $k > "$O/init.log" 2>&1 || fail run init
-"$W/run_base" text 1 256 101 "$O/base" 64 $k > "$O/base.log" 2>&1 || fail run base
-"$W/run_new" text 1 256 101 "$O/new" 64 $k > "$O/new.log" 2>&1 || fail run new
-"$W/run_new" text 1 256 101 "$O/exact" 64 $k exact=1 > "$O/exact.log" 2>&1 || fail run exact
+NEW=${NEW:-$W/run_new}; BASE=${BASE:-$W/run_base}  # override for other shapes (NEW=.work/r64oX BASE=.work/r64oY)
+"$NEW" text 0 256 101 "$O/init" 64 $k > "$O/init.log" 2>&1 || fail run init
+"$BASE" text 1 256 101 "$O/base" 64 $k > "$O/base.log" 2>&1 || fail run base
+"$NEW" text 1 256 101 "$O/new" 64 $k > "$O/new.log" 2>&1 || fail run new
+"$NEW" text 1 256 101 "$O/exact" 64 $k exact=1 > "$O/exact.log" 2>&1 || fail run exact
 for a in init base new exact; do [ -s "$O/$a/params.f32" ] || fail params "$a"; done
 f() { od -An -v -f -w4 "$1" | tr -d ' '; }
 paste <(f "$O/init/params.f32") <(f "$O/base/params.f32") <(f "$O/new/params.f32") <(f "$O/exact/params.f32") |
