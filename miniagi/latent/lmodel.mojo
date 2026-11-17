@@ -308,8 +308,12 @@ struct Model[exact: Bool = False](Movable):
             self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wv, a.v.unsafe_offset(o), n, D, D, False, False)
             self.rope[False](ctx, a.q.unsafe_offset(o), n, r0)
             self.rope[False](ctx, a.k.unsafe_offset(o), n, r0)
-            ctx.enqueue_function[attn_fwd_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
-                Float32(HD) ** -0.5, grid_dim=b * H, block_dim=AT)
+            comptime if AW and not Self.exact:
+                ctx.enqueue_function[attn_fwd_w_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(r0), Int32(r1),
+                    Float32(HD) ** -0.5, grid_dim=b * H, block_dim=AT)
+            else:
+                ctx.enqueue_function[attn_fwd_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
+                    Float32(HD) ** -0.5, grid_dim=b * H, block_dim=AT)
             self.mm[False, False](ctx, p, a.o.unsafe_offset(o), w.wo, a.h.unsafe_offset(o), n, D, D)
             comptime if F16:
                 self.rms16(ctx, a.x.unsafe_offset(o), a.h.unsafe_offset(o), w.g2, a.n2.unsafe_offset(o), a.r2.unsafe_offset(r0 * b), n, True)
@@ -361,8 +365,12 @@ struct Model[exact: Bool = False](Movable):
             self.rms_bwd(ctx, a.h.unsafe_offset(o), w.g2, a.r2.unsafe_offset(r0 * b), dn, dx, gw.g2, n, True)
             self.mm[False, True](ctx, p, dx, w.wo, dt, n, D, D)
             self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
-            ctx.enqueue_function[attn_bwd_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
-                Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
+            comptime if AW and not Self.exact:
+                ctx.enqueue_function[attn_bwd_w_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
+                    Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
+            else:
+                ctx.enqueue_function[attn_bwd_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
+                    Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
             self.rope[True](ctx, dq, n, r0)
             self.rope[True](ctx, a.dk.unsafe_offset(o), n, r0)
             self.mm[True, False](ctx, p, a.n1.unsafe_offset(o), dq, gw.wq, D, D, n, True)

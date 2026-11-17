@@ -190,7 +190,7 @@ def embed_bwd_k(idx: I, dy: F, part: F, n32: Int32):
 
 
 def rope_k[inv: Bool](x: F, cs: F, sn: F, n32: Int32, b32: Int32, r032: Int32, h32: Int32, hd32: Int32):
-    var hd = Int(hd32)
+    comptime hd = AHD  # comptime: the 64-long inner loops unroll, idx // hd becomes a shift
     var half = hd // 2
     var idx = global_idx.x
     if idx >= Int(n32) * Int(h32) * half:
@@ -212,14 +212,16 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 31]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset
+comptime OPT = get_defined_int["LAT_OPT", 63]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention
 comptime QLDS = (OPT & 4) != 0
+comptime AHD = DM // get_defined_int["LAT_H", 4]()
+comptime AW = (OPT & 32) != 0  # WMMA attention (bf16 tiles); exact mode keeps the fp32 kernels
 
 
 def attn_fwd_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, hd32: Int32, r032: Int32, r132: Int32, scale: Float32):
     var b = Int(b32)
     var h = Int(h32)
-    var hd = Int(hd32)
+    comptime hd = AHD  # comptime: the 64-long inner loops unroll, idx // hd becomes a shift
     var r0 = Int(r032)
     var r1 = Int(r132)
     var nq = r1 - r0
@@ -292,7 +294,7 @@ def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h
     """init != 0: this is the first backward segment and covers rows [0, r1): write dk/dv, no prior memset."""
     var b = Int(b32)
     var h = Int(h32)
-    var hd = Int(hd32)
+    comptime hd = AHD  # comptime: the 64-long inner loops unroll, idx // hd becomes a shift
     var r0 = Int(r032)
     var r1 = Int(r132)
     var nq = r1 - r0
@@ -390,6 +392,258 @@ def attn_bwd_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h
             dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak
             dv[unsafe_offset=o] = dv[unsafe_offset=o] + av
         idx += AT
+
+
+comptime TQ = ceildiv(SMAX, 16)  # WMMA attention: 16-row tiles over the sequence
+comptime SQ = TQ * 16
+comptime KT = AHD // 16
+comptime HW = AHD + 2  # bf16 row strides: odd word count, so 16 lanes reading 16 rows hit 16 banks
+comptime PW = SQ + 2
+
+
+@always_inline
+def _z16() -> Scalar[bf]:
+    return Float32(0).cast[bf]()
+
+
+def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32, scale: Float32):
+    """attn_fwd_k on WMMA: S = Q K^T and O = P V as 16x16 bf16 tiles (fp32 accumulate), one wave per tile; softmax in fp32."""
+    var b = Int(b32)
+    var h = Int(h32)
+    var r0 = Int(r032)
+    var r1 = Int(r132)
+    var nq = r1 - r0
+    var blk = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var lane = tid % 32
+    var wid = tid // 32
+    var hl = lane % 16
+    var half = lane // 16
+    comptime hd = AHD
+    var ld = b * h * hd
+    var base = (blk // h) * h * hd + (blk % h) * hd
+    var qs = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var ks = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var vs = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var ps = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[SQ, SQ + 1]())
+    var p16 = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, PW]())
+    var idx = tid
+    while idx < SQ * hd:
+        var j = idx // hd
+        var e = idx % hd
+        var kv: Float32 = 0
+        var vv: Float32 = 0
+        var qv: Float32 = 0
+        if j < r1:
+            kv = k[unsafe_offset=j * ld + base + e]
+            vv = v[unsafe_offset=j * ld + base + e]
+        if j < nq:
+            qv = q[unsafe_offset=(r0 + j) * ld + base + e]
+        ks[j, e] = rebind[ks.ElementType](kv.cast[bf]())
+        vs[j, e] = rebind[vs.ElementType](vv.cast[bf]())
+        qs[j, e] = rebind[qs.ElementType](qv.cast[bf]())
+        idx += AT
+    idx = tid
+    while idx < SQ * SQ:
+        p16[idx // SQ, idx % SQ] = rebind[p16.ElementType](_z16())
+        idx += AT
+    barrier()
+    var t = wid
+    while t < TQ * TQ:
+        var ti = t // TQ
+        var tj = t % TQ
+        var acc = SIMD[DType.float32, 8](0)
+        comptime for kk in range(KT):
+            var av = SIMD[bf, 16](0)
+            var bv = SIMD[bf, 16](0)
+            comptime for i in range(16):
+                av[i] = rebind[Scalar[bf]](qs[ti * 16 + hl, kk * 16 + i])
+                bv[i] = rebind[Scalar[bf]](ks[tj * 16 + hl, kk * 16 + i])
+            var dv = SIMD[DType.float32, 8](0)
+            mma(dv, av, bv, acc)
+            acc = dv
+        comptime for i in range(8):
+            var row = _acc_row(ti * 16, i, half)
+            var col = tj * 16 + hl
+            var s: Float32 = acc[i] * scale if col <= r0 + row else -3.0e38
+            ps[row, col] = rebind[ps.ElementType](s)
+        t += NW
+    barrier()
+    var i = wid
+    while i < nq:
+        var a0: Float32 = -3.0e38
+        var a1: Float32 = -3.0e38
+        if lane < r1:
+            a0 = rebind[Float32](ps[i, lane])
+        if lane + 32 < r1:
+            a1 = rebind[Float32](ps[i, lane + 32])
+        var m = warp.max(max(a0, a1))
+        var e0: Float32 = exp(a0 - m) if lane <= r0 + i else 0
+        var e1: Float32 = exp(a1 - m) if lane + 32 <= r0 + i else 0
+        var iz = 1 / warp.sum(e0 + e1)
+        var po = (blk * SMAX + r0 + i) * SMAX
+        if lane < r1:
+            p16[i, lane] = rebind[p16.ElementType]((e0 * iz).cast[bf]())
+            p[unsafe_offset=po + lane] = e0 * iz
+        if lane + 32 < r1:
+            p16[i, lane + 32] = rebind[p16.ElementType]((e1 * iz).cast[bf]())
+            p[unsafe_offset=po + lane + 32] = e1 * iz
+        i += NW
+    barrier()
+    t = wid
+    while t < TQ * KT:
+        var ti = t // KT
+        var te = t % KT
+        var acc = SIMD[DType.float32, 8](0)
+        comptime for kk in range(TQ):
+            var av = SIMD[bf, 16](0)
+            var bv = SIMD[bf, 16](0)
+            comptime for i2 in range(16):
+                av[i2] = rebind[Scalar[bf]](p16[ti * 16 + hl, kk * 16 + i2])
+                bv[i2] = rebind[Scalar[bf]](vs[kk * 16 + i2, te * 16 + hl])
+            var dv = SIMD[DType.float32, 8](0)
+            mma(dv, av, bv, acc)
+            acc = dv
+        comptime for i2 in range(8):
+            var row = _acc_row(ti * 16, i2, half)
+            if row < nq:
+                o[unsafe_offset=(r0 + row) * ld + base + te * 16 + hl] = acc[i2]
+        t += NW
+
+
+def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32,
+                 scale: Float32, init: Int32):
+    """attn_bwd_k on WMMA: dP = dO V^T, dQ = dS K, dK = dS^T Q, dV = P^T dO as 16x16 bf16 tiles; dS in fp32."""
+    var b = Int(b32)
+    var h = Int(h32)
+    var r0 = Int(r032)
+    var r1 = Int(r132)
+    var nq = r1 - r0
+    var blk = Int(block_idx.x)
+    var tid = Int(thread_idx.x)
+    var lane = tid % 32
+    var wid = tid // 32
+    var hl = lane % 16
+    var half = lane // 16
+    comptime hd = AHD
+    var ld = b * h * hd
+    var base = (blk // h) * h * hd + (blk % h) * hd
+    var qs = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var ks = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var vs = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var dos = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, HW]())
+    var ds = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[SQ, SQ + 1]())
+    var p16 = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, PW]())
+    var d16 = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[SQ, PW]())
+    var idx = tid
+    while idx < SQ * hd:
+        var j = idx // hd
+        var e = idx % hd
+        var kv: Float32 = 0
+        var vv: Float32 = 0
+        var qv: Float32 = 0
+        var dov: Float32 = 0
+        if j < r1:
+            kv = k[unsafe_offset=j * ld + base + e]
+            vv = v[unsafe_offset=j * ld + base + e]
+        if j < nq:
+            qv = q[unsafe_offset=(r0 + j) * ld + base + e]
+            dov = do[unsafe_offset=(r0 + j) * ld + base + e]
+        ks[j, e] = rebind[ks.ElementType](kv.cast[bf]())
+        vs[j, e] = rebind[vs.ElementType](vv.cast[bf]())
+        qs[j, e] = rebind[qs.ElementType](qv.cast[bf]())
+        dos[j, e] = rebind[dos.ElementType](dov.cast[bf]())
+        idx += AT
+    idx = tid
+    while idx < SQ * SQ:
+        p16[idx // SQ, idx % SQ] = rebind[p16.ElementType](_z16())
+        d16[idx // SQ, idx % SQ] = rebind[d16.ElementType](_z16())
+        idx += AT
+    barrier()
+    var t = wid
+    while t < TQ * TQ:
+        var ti = t // TQ
+        var tj = t % TQ
+        var acc = SIMD[DType.float32, 8](0)
+        comptime for kk in range(KT):
+            var av = SIMD[bf, 16](0)
+            var bv = SIMD[bf, 16](0)
+            comptime for i in range(16):
+                av[i] = rebind[Scalar[bf]](dos[ti * 16 + hl, kk * 16 + i])
+                bv[i] = rebind[Scalar[bf]](vs[tj * 16 + hl, kk * 16 + i])
+            var dd = SIMD[DType.float32, 8](0)
+            mma(dd, av, bv, acc)
+            acc = dd
+        comptime for i in range(8):
+            ds[_acc_row(ti * 16, i, half), tj * 16 + hl] = rebind[ds.ElementType](acc[i])
+        t += NW
+    barrier()
+    var i = wid
+    while i < nq:
+        var po = (blk * SMAX + r0 + i) * SMAX
+        var p0: Float32 = 0
+        var p1: Float32 = 0
+        var d0: Float32 = 0
+        var d1: Float32 = 0
+        if lane < r1 and lane <= r0 + i:
+            p0 = p[unsafe_offset=po + lane]
+            d0 = rebind[Float32](ds[i, lane])
+        if lane + 32 < r1 and lane + 32 <= r0 + i:
+            p1 = p[unsafe_offset=po + lane + 32]
+            d1 = rebind[Float32](ds[i, lane + 32])
+        var dsum = warp.sum(p0 * d0 + p1 * d1)
+        if lane < r1:
+            p16[i, lane] = rebind[p16.ElementType](p0.cast[bf]())
+            d16[i, lane] = rebind[d16.ElementType]((p0 * (d0 - dsum) * scale).cast[bf]())
+        if lane + 32 < r1:
+            p16[i, lane + 32] = rebind[p16.ElementType](p1.cast[bf]())
+            d16[i, lane + 32] = rebind[d16.ElementType]((p1 * (d1 - dsum) * scale).cast[bf]())
+        i += NW
+    barrier()
+    t = wid
+    while t < TQ * KT:
+        var ti = t // KT
+        var te = t % KT
+        var aq = SIMD[DType.float32, 8](0)
+        var ak = SIMD[DType.float32, 8](0)
+        var avv = SIMD[DType.float32, 8](0)
+        comptime for kk in range(TQ):
+            var a1 = SIMD[bf, 16](0)
+            var b1 = SIMD[bf, 16](0)
+            var a2 = SIMD[bf, 16](0)
+            var a3 = SIMD[bf, 16](0)
+            var b2 = SIMD[bf, 16](0)
+            var b3 = SIMD[bf, 16](0)
+            comptime for i2 in range(16):
+                a1[i2] = rebind[Scalar[bf]](d16[ti * 16 + hl, kk * 16 + i2])
+                b1[i2] = rebind[Scalar[bf]](ks[kk * 16 + i2, te * 16 + hl])
+                a2[i2] = rebind[Scalar[bf]](d16[kk * 16 + i2, ti * 16 + hl])
+                b2[i2] = rebind[Scalar[bf]](qs[kk * 16 + i2, te * 16 + hl])
+                a3[i2] = rebind[Scalar[bf]](p16[kk * 16 + i2, ti * 16 + hl])
+                b3[i2] = rebind[Scalar[bf]](dos[kk * 16 + i2, te * 16 + hl])
+            var d1v = SIMD[DType.float32, 8](0)
+            var d2v = SIMD[DType.float32, 8](0)
+            var d3v = SIMD[DType.float32, 8](0)
+            mma(d1v, a1, b1, aq)
+            mma(d2v, a2, b2, ak)
+            mma(d3v, a3, b3, avv)
+            aq = d1v
+            ak = d2v
+            avv = d3v
+        comptime for i2 in range(8):
+            var row = _acc_row(ti * 16, i2, half)
+            var col = te * 16 + hl
+            if row < nq:
+                dq[unsafe_offset=(r0 + row) * ld + base + col] = aq[i2]
+            if row < r1:
+                var o = row * ld + base + col
+                if init != 0:
+                    dk[unsafe_offset=o] = ak[i2]
+                    dv[unsafe_offset=o] = avv[i2]
+                else:
+                    dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak[i2]
+                    dv[unsafe_offset=o] = dv[unsafe_offset=o] + avv[i2]
+        t += NW
 
 
 comptime RC = 32
