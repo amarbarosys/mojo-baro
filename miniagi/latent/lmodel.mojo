@@ -97,6 +97,7 @@ struct Model[exact: Bool = False](Movable):
     var w16: DeviceBuffer[DType.bfloat16]
     var t16: DeviceBuffer[DType.bfloat16]
     var a16: DeviceBuffer[DType.bfloat16]
+    var b16: DeviceBuffer[DType.bfloat16]  # dW: bf16 transpose of the gradient operand
     var ctmp: F
     var sp: F
     var cs: DeviceBuffer[DType.float32]
@@ -137,6 +138,7 @@ struct Model[exact: Bool = False](Movable):
         self.w16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * FF)
+        self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * FF)
         self.sp = base
         var tab = rope_tables(SMAX, HD, 10000)
         self.cs = ctx.enqueue_create_buffer[DType.float32](len(tab[0]))
@@ -175,8 +177,27 @@ struct Model[exact: Bool = False](Movable):
         """b is a parameter matrix when not ta: its bf16 copy (tb) or bf16 transpose (not tb) feeds linalg."""
         comptime if Self.exact:
             gemm[ta, tb](ctx, a, b, c, m, n, k, acc)
-        elif ta:
+        elif ta and (get_defined_int["LAT_TGEMM_DW", 0]() == 1 or m * n < (1 << 20)):
+            # small dW (1.59M default: 256 x 688): split-K tgemm wins (10.0 vs 16.9 ms/step with linalg + transposes)
             self.g[ta, tb](ctx, a, b, c, m, n, k, acc)
+        elif ta:
+            # dW = a^T b, a [k, m], b [k, n] (activations): both to bf16 [m, k] / [n, k], then linalg transpose_b.
+            # The split-K tgemm was right at 1.59M (tiny m x n); at 63M it ran at ~15 TFLOPS, 45% of the step.
+            comptime assert not tb, "dW path expects b untransposed"
+            var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+            var b16p = H16(unsafe_from_address=Int(self.b16.unsafe_ptr()))
+            ctx.enqueue_function[tr16t_k](a, a16p, Int32(k), Int32(m), grid_dim=(ceildiv(m, TT), ceildiv(k, TT)), block_dim=(TT, 8))
+            ctx.enqueue_function[tr16t_k](b, b16p, Int32(k), Int32(n), grid_dim=(ceildiv(n, TT), ceildiv(k, TT)), block_dim=(TT, 8))
+            var out = self.ctmp if acc else c
+            var cbuf = DeviceBuffer[DType.float32](ctx, out, m * n, owning=False)
+            var abuf = DeviceBuffer[DType.bfloat16](ctx, a16p, m * k, owning=False)
+            var bbuf = DeviceBuffer[DType.bfloat16](ctx, b16p, n * k, owning=False)
+            var tc = TileTensor(cbuf, row_major(m, n))
+            var tA = TileTensor(abuf, row_major(m, k))
+            var tB = TileTensor(bbuf, row_major(n, k))
+            lmatmul[transpose_b=True, target="gpu"](tc, tA, tB, ctx)
+            if acc:
+                self.add(ctx, self.ctmp, c, m * n)
         else:
             var off = (Int(b) - Int(p)) // 4
             var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))

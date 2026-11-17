@@ -13,7 +13,7 @@ cur=$(lact cli profile get 2>/dev/null | tail -1 || true)
 sec() { "$1" text "$2" "$3" 1 - 64 lr=3e-4 2>&1 | tee -a "$O/raw.log" | awk '/^RESULT/{for(i=1;i<=NF;i++) if($i=="train_sec") print $(i+1)}'; }
 for prof in "${cur:-current}" Ultimate-AI; do
   [ "$prof" != "${cur:-current}" ] && { lact cli profile set "$prof" >/dev/null || fail profile "$prof"; sleep 5; }
-  for bin in run run64; do
+  for bin in ${BINS:-run run64}; do
     for b in $BS; do
       a=$(sec "$W/$bin" 20 "$b"); z=$(sec "$W/$bin" 70 "$b")
       [ -n "$a" ] && [ -n "$z" ] || fail run "$bin b=$b (see $O/raw.log)"

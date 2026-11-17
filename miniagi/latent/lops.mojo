@@ -483,8 +483,11 @@ def sumsq_k(g: F, part: F, n32: Int32):
     var n = Int(n32)
     if c * CH >= n:
         return
+    # grid-stride: thread c reads c, c + T, c + 2T ... (T = ceildiv(n, CH) threads), so a wave's loads coalesce.
+    # Chunked c*CH.. made neighbouring threads CH floats apart: 9.4 ms for 63M params, ~3% of bandwidth.
+    var t = (n + CH - 1) // CH
     var s: Float32 = 0
-    for i in range(c * CH, min(n, (c + 1) * CH)):
+    for i in range(c, n, t):
         var x = g[unsafe_offset=i]
         s += x * x
     part[unsafe_offset=c] = s
@@ -604,6 +607,32 @@ def cast16_k(x: F, y: H16, n32: Int32):
     var i = global_idx.x
     if i < Int(n32):
         y[unsafe_offset=i] = x[unsafe_offset=i].cast[DType.bfloat16]()
+
+
+comptime TT = 32  # tr16t_k tile; block (TT, 8): each thread moves TT / 8 elements in and out
+
+
+def tr16t_k(x: F, y: H16, rows32: Int32, cols32: Int32):
+    """y[cols, rows] = bf16(x[rows, cols]^T) through a 32 x 33 LDS tile: reads and writes both coalesce.
+    tr16_k's direct form writes rows apart (one cache line per element): 135.7 of 218 ms/step at 63M dW."""
+    var rows = Int(rows32)
+    var cols = Int(cols32)
+    var tile = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[TT, TT + 1]())
+    var tx = Int(thread_idx.x)
+    var ty = Int(thread_idx.y)
+    var c0 = Int(block_idx.x) * TT
+    var r0 = Int(block_idx.y) * TT
+    for j in range(ty, TT, 8):
+        var r = r0 + j
+        var c = c0 + tx
+        if r < rows and c < cols:
+            tile[j, tx] = rebind[tile.ElementType](x[unsafe_offset=r * cols + c])
+    barrier()
+    for j in range(ty, TT, 8):
+        var c = c0 + j
+        var r = r0 + tx
+        if c < cols and r < rows:
+            y[unsafe_offset=c * rows + r] = rebind[Scalar[DType.float32]](tile[tx, j]).cast[DType.bfloat16]()
 
 
 def tr16_k(x: F, y: H16, rows32: Int32, cols32: Int32):
