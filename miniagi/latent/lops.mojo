@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 1572863]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads, 32768 rms_dxg_k, 65536 split-K wo dwg, 131072 rope3_k q/k/v grads, 262144 bf16 w1/w3/dff GEMM outputs, 1048576 bf16 attention output + bf16 dW operands + w16-sourced refresh  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
+comptime OPT = get_defined_int["LAT_OPT", 3670015]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads, 32768 rms_dxg_k, 65536 split-K wo dwg, 131072 rope3_k q/k/v grads, 262144 bf16 w1/w3/dff GEMM outputs, 1048576 bf16 attention output + bf16 dW operands + w16-sourced refresh, 2097152 rope3 folded into attn_bwd  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -409,6 +409,7 @@ def _z16() -> Scalar[bf]:
 
 
 comptime OB16 = (OPT & 1048576) != 0 and DM * DM >= (1 << 20)  # attention output o stored bf16 (in o's bytes, bf16 index = fp32 index)
+comptime AR3 = (OPT & 2097152) != 0  # attn_bwd_w_k writes the final rope'd bf16 q/k/v-grad rows (rope3_k folded in)
 comptime RF = (OPT & 16384) != 0  # WMMA attention applies rope to q/k as it loads them (no rope_k launches forward)
 
 
@@ -542,7 +543,7 @@ def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int
 
 
 def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32,
-                 scale: Float32, init: Int32, cs: F, sn: F):
+                 scale: Float32, init: Int32, cs: F, sn: F, y16: H16):
     """attn_bwd_k on WMMA: dP = dO V^T, dQ = dS K, dK = dS^T Q, dV = P^T dO as 16x16 bf16 tiles; dS in fp32."""
     var b = Int(b32)
     var h = Int(h32)
@@ -635,6 +636,80 @@ def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32,
             p16[i, lane + 32] = rebind[p16.ElementType](p1.cast[bf]())
             d16[i, lane + 32] = rebind[d16.ElementType]((p1 * (d1 - dsum) * scale).cast[bf]())
         i += NW
+    barrier()
+    comptime if AR3:
+        # one wave per (row tile ti, column tiles te and te + KT / 2): the inverse-rope partners e and e + HD / 2 sit
+        # in the same lane of the two accumulators, so rows [r0, r1) (final after this segment: later segments ran
+        # first) are rotated here and written as the interleaved bf16 [n, 3D] q/k/v-grad rows (rope3_k's output).
+        comptime HK = KT // 2
+        comptime half_d = AHD // 2
+        var bi = blk // h
+        var hh = blk % h
+        t = wid
+        while t < TQ * HK:
+            var ti = t // HK
+            var tp = t % HK
+            var aq = Array[SIMD[DType.float32, 8], 2](fill=SIMD[DType.float32, 8](0))
+            var ak = Array[SIMD[DType.float32, 8], 2](fill=SIMD[DType.float32, 8](0))
+            var avv = Array[SIMD[DType.float32, 8], 2](fill=SIMD[DType.float32, 8](0))
+            comptime for kk in range(TQ):
+                var a1 = SIMD[bf, 16](0)
+                var a2 = SIMD[bf, 16](0)
+                var a3 = SIMD[bf, 16](0)
+                comptime for i2 in range(16):
+                    a1[i2] = rebind[Scalar[bf]](d16[ti * 16 + hl, kk * 16 + i2])
+                    a2[i2] = rebind[Scalar[bf]](d16[kk * 16 + i2, ti * 16 + hl])
+                    a3[i2] = rebind[Scalar[bf]](p16[kk * 16 + i2, ti * 16 + hl])
+                comptime for u in range(2):
+                    var te = tp + u * HK
+                    var b1 = SIMD[bf, 16](0)
+                    var b2 = SIMD[bf, 16](0)
+                    var b3 = SIMD[bf, 16](0)
+                    comptime for i2 in range(16):
+                        b1[i2] = rebind[Scalar[bf]](ks[kk * 16 + i2, te * 16 + hl])
+                        b2[i2] = rebind[Scalar[bf]](qs[kk * 16 + i2, te * 16 + hl])
+                        b3[i2] = rebind[Scalar[bf]](dos[kk * 16 + i2, te * 16 + hl])
+                    mma(aq[u], a1, b1, aq[u])
+                    mma(ak[u], a2, b2, ak[u])
+                    mma(avv[u], a3, b3, avv[u])
+            comptime for i2 in range(8):
+                var row = _acc_row(ti * 16, i2, half)
+                var e0 = tp * 16 + hl  # first half of the head dim; partner e0 + half_d
+                if row < r1:
+                    var o0 = row * ld + base + e0
+                    var k0 = ak[0][i2]
+                    var k1 = ak[1][i2]
+                    var v0 = avv[0][i2]
+                    var v1 = avv[1][i2]
+                    if init == 0:
+                        k0 += dk[unsafe_offset=o0]
+                        k1 += dk[unsafe_offset=o0 + half_d]
+                        v0 += dv[unsafe_offset=o0]
+                        v1 += dv[unsafe_offset=o0 + half_d]
+                    if row < r0:  # earlier segment's rows: keep accumulating in fp32
+                        dk[unsafe_offset=o0] = k0
+                        dk[unsafe_offset=o0 + half_d] = k1
+                        dv[unsafe_offset=o0] = v0
+                        dv[unsafe_offset=o0 + half_d] = v1
+                    else:  # final: inverse rope (rope_k[True] arithmetic), bf16, interleaved [n, 3D]
+                        var ci = (row - r0) * DM * 3 * b + (bi * 3 * DM) + hh * AHD + e0
+                        var co = cs[unsafe_offset=row * half_d + e0]
+                        var si = -sn[unsafe_offset=row * half_d + e0]
+                        y16[unsafe_offset=ci + DM] = (k0 * co - k1 * si).cast[bf]()
+                        y16[unsafe_offset=ci + DM + half_d] = (k1 * co + k0 * si).cast[bf]()
+                        y16[unsafe_offset=ci + 2 * DM] = v0.cast[bf]()
+                        y16[unsafe_offset=ci + 2 * DM + half_d] = v1.cast[bf]()
+                if row < nq:
+                    var q0 = aq[0][i2]
+                    var q1 = aq[1][i2]
+                    var pos = r0 + row
+                    var cq = row * DM * 3 * b + (bi * 3 * DM) + hh * AHD + e0
+                    var co = cs[unsafe_offset=pos * half_d + e0]
+                    var si = -sn[unsafe_offset=pos * half_d + e0]
+                    y16[unsafe_offset=cq] = (q0 * co - q1 * si).cast[bf]()
+                    y16[unsafe_offset=cq + half_d] = (q1 * co + q0 * si).cast[bf]()
+            t += NW
+        return
     barrier()
     t = wid
     while t < TQ * KT:

@@ -557,15 +557,16 @@ struct Model[exact: Bool = False](Movable):
             comptime if AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
-                    F(unsafe_from_address=Int(self.sn.unsafe_ptr())), grid_dim=b * H, block_dim=AT)
+                    F(unsafe_from_address=Int(self.sn.unsafe_ptr())), H16(unsafe_from_address=Int(self.a16.unsafe_ptr())), grid_dim=b * H, block_dim=AT)
             else:
                 ctx.enqueue_function[attn_bwd_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
             comptime if R3 and not Self.exact:
                 # rope3_k: inverse rope + bf16 [n, 3D] in one pass; q/k/v dW and dX both read it
                 var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
-                ctx.enqueue_function[rope3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
-                    F(unsafe_from_address=Int(self.sn.unsafe_ptr())), Int32(n), Int32(b), Int32(r0), grid_dim=grid(n * 3 * D), block_dim=THREADS)
+                comptime if not AR3:  # AR3: attn_bwd_w_k already wrote these rows
+                    ctx.enqueue_function[rope3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
+                        F(unsafe_from_address=Int(self.sn.unsafe_ptr())), Int32(n), Int32(b), Int32(r0), grid_dim=grid(n * 3 * D), block_dim=THREADS)
                 self.dwg[bf, bf](ctx, H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, a16p.unsafe_offset(D), a16p.unsafe_offset(2 * D),
                     gw.wq, gw.wk, gw.wv, D, D, n, 3, 1, 3 * D)
                 var iv = H16(unsafe_from_address=Int(self.i16.unsafe_ptr())).unsafe_offset(l * 3 * DD)
