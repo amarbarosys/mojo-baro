@@ -31,7 +31,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
 from lmodel import *
-from lops import CH, sumsq_k, clip_k, adamw_k, ema_k, zero_k
+from lops import CH, OPT, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -531,8 +531,12 @@ def go[exact: Bool]() raises:
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
         if freeze > 0:
             ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
-        ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
-        ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
+        comptime if (OPT & 1024) != 0:
+            ctx.enqueue_function[sumsqb_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=256)
+            ctx.enqueue_function[clip_k](part, Int32(ceildiv(npart, 256)), sc, clipn, grid_dim=1, block_dim=256)
+        else:
+            ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
+            ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
         var t = Float64(it + 1)
         var f = Float64(1)
         if warmup > 0:
@@ -542,8 +546,13 @@ def go[exact: Bool]() raises:
         var lr_now = Float64(lr) * f
         if it >= horizon and tail > 0:
             lr_now = tail
-        ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(lr_now), b1, b2, Float32(1e-8), wd,
-            Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+        comptime if (OPT & 512) != 0:
+            ctx.enqueue_function[adamw16_k](p, g, mp, vp, sc, H16(unsafe_from_address=Int(m.w16.unsafe_ptr())), Int32(NP), Float32(lr_now), b1, b2,
+                Float32(1e-8), wd, Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+            m.w16src = Int(p)
+        else:
+            ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(lr_now), b1, b2, Float32(1e-8), wd,
+                Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
         done = it + 1
         if ema > 0 and it + 1 >= emafrom:
             ctx.enqueue_function[ema_k](p, pe, Int32(NP), Float32(ema), Int32(it + 1 == emafrom), grid_dim=grid(NP), block_dim=THREADS)
@@ -567,6 +576,8 @@ def go[exact: Bool]() raises:
             ctx.synchronize()
             var e0 = perf_counter_ns()
             var r = evaluate(ctx, m, pv if it + 1 >= emafrom else p, g, bf, earm, ekinds, b, evaln, 10000 + seed)
+            if it + 1 >= emafrom:
+                m.w16src = 0  # the eval cast pv into w16
             var line = String("EVAL it ") + String(it + 1) + " stage " + String(stage) + " " + show(r)
             if ema > 0:
                 line += " | raw " + show(evaluate(ctx, m, p, g, bf, earm, ekinds, b, evaln, 10000 + seed))
@@ -602,11 +613,20 @@ def go[exact: Bool]() raises:
             upload(ctx, bf.tb, bf.tgt)
             ctx.enqueue_memset(gb, 0)
             m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), fk, len(fk), True)
-            ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
-            ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
+            comptime if (OPT & 1024) != 0:
+                ctx.enqueue_function[sumsqb_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=256)
+                ctx.enqueue_function[clip_k](part, Int32(ceildiv(npart, 256)), sc, clipn, grid_dim=1, block_dim=256)
+            else:
+                ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
+                ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
             var t = Float64(done + k + 1)
-            ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(ftlr), b1, b2, Float32(1e-8), wd,
-                Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+            comptime if (OPT & 512) != 0:
+                ctx.enqueue_function[adamw16_k](p, g, mp, vp, sc, H16(unsafe_from_address=Int(m.w16.unsafe_ptr())), Int32(NP), Float32(ftlr), b1, b2,
+                    Float32(1e-8), wd, Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+                m.w16src = Int(p)
+            else:
+                ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(ftlr), b1, b2, Float32(1e-8), wd,
+                    Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
         ctx.synchronize()
         print("FT updates", ft, "lr", ftlr, "sec", Float64(perf_counter_ns() - e1) / 1e9, "eval_excluded_before", Float64(eval_ns) / 1e9)
         m.sg = False

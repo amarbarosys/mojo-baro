@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 511]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes
+comptime OPT = get_defined_int["LAT_OPT", 4095]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -760,6 +760,29 @@ def rms_fwd16_k(x: F, hres: F, w: F, y: F, r: F, y16: H16, n32: Int32, eps: Floa
         y16[unsafe_offset=o + lane + 32 * t] = yv.cast[DType.bfloat16]()
 
 
+def rms_fwdh_k(x: F, hres: F, w: F, yk: H16, r: F, y16: H16, n32: Int32, eps: Float32, add: Int32):
+    """rms_fwd16_k with the kept y in bf16 (yk, read later only by the dW transpose) instead of fp32."""
+    var row = Int(block_idx.x) * NW + Int(thread_idx.x) // 32
+    var lane = Int(thread_idx.x) % 32
+    if row >= Int(n32):
+        return
+    var o = row * DM
+    var xv = SIMD[DType.float32, DL](0)
+    comptime for t in range(DL):
+        xv[t] = x[unsafe_offset=o + lane + 32 * t]
+    if add != 0:
+        comptime for t in range(DL):
+            xv[t] += hres[unsafe_offset=o + lane + 32 * t]
+            x[unsafe_offset=o + lane + 32 * t] = xv[t]
+    var rr = rsqrt(warp.sum((xv * xv).reduce_add()) / Float32(DM) + eps)
+    if lane == 0:
+        r[unsafe_offset=row] = rr
+    comptime for t in range(DL):
+        var yv = (xv[t] * rr * w[unsafe_offset=lane + 32 * t]).cast[DType.bfloat16]()
+        yk[unsafe_offset=o + lane + 32 * t] = yv
+        y16[unsafe_offset=o + lane + 32 * t] = yv
+
+
 def rms_dx_k(x: F, w: F, r: F, dy: F, dx: F, n32: Int32, acc: Int32):
     var row = Int(block_idx.x) * NW + Int(thread_idx.x) // 32
     var lane = Int(thread_idx.x) % 32
@@ -860,6 +883,31 @@ def sumsq_k(g: F, part: F, n32: Int32):
     part[unsafe_offset=c] = s
 
 
+def sumsqb_k(g: F, part: F, n32: Int32):
+    """sumsq_k reduced per 256-thread block: clip_k then sums ceildiv(n / CH, 256) partials, not one per thread
+    (one workgroup over 247k partials took 184 us at 63M)."""
+    var c = global_idx.x
+    var tid = Int(thread_idx.x)
+    var n = Int(n32)
+    var red = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[256]())
+    var t = (n + CH - 1) // CH
+    var s: Float32 = 0
+    if c * CH < n:
+        for i in range(c, n, t):
+            var x = g[unsafe_offset=i]
+            s += x * x
+    red[tid] = rebind[red.ElementType](s)
+    barrier()
+    var w = 128
+    while w > 0:
+        if tid < w:
+            red[tid] = red[tid] + red[tid + w]
+        barrier()
+        w //= 2
+    if tid == 0:
+        part[unsafe_offset=Int(block_idx.x)] = rebind[Float32](red[0])
+
+
 def clip_k(part: F, np32: Int32, res: F, maxn: Float32):
     var tid = Int(thread_idx.x)
     var red = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[256]())
@@ -893,6 +941,22 @@ def adamw_k(p: F, g: F, m: F, v: F, sc: F, n32: Int32, lr: Float32, b1: Float32,
     v[unsafe_offset=i] = vi
     var pi = p[unsafe_offset=i] * (1 - lr * wd)
     p[unsafe_offset=i] = pi - lr * (mi * c1) / (sqrt(vi * c2) + eps)
+
+
+def adamw16_k(p: F, g: F, m: F, v: F, sc: F, w16: H16, n32: Int32, lr: Float32, b1: Float32, b2: Float32, eps: Float32, wd: Float32, c1: Float32, c2: Float32):
+    """adamw_k plus the bf16 copy of the new p (the GEMMs' weight operand): refresh then skips its full cast."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var gi = g[unsafe_offset=i] * sc[unsafe_offset=1]
+    var mi = b1 * m[unsafe_offset=i] + (1 - b1) * gi
+    var vi = b2 * v[unsafe_offset=i] + (1 - b2) * gi * gi
+    m[unsafe_offset=i] = mi
+    v[unsafe_offset=i] = vi
+    var pi = p[unsafe_offset=i] * (1 - lr * wd)
+    var pn = pi - lr * (mi * c1) / (sqrt(vi * c2) + eps)
+    p[unsafe_offset=i] = pn
+    w16[unsafe_offset=i] = pn.cast[bf]()
 
 
 def argmax_k(z: F, ids: I, b32: Int32, v32: Int32):
