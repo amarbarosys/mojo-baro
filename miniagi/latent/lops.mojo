@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 16383]()  # 8192: async double-buffered batch upload (run.mojo)  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
+comptime OPT = get_defined_int["LAT_OPT", 32767]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -408,7 +408,25 @@ def _z16() -> Scalar[bf]:
     return Float32(0).cast[bf]()
 
 
-def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32, scale: Float32):
+comptime RF = (OPT & 16384) != 0  # WMMA attention applies rope to q/k as it loads them (no rope_k launches forward)
+
+
+@always_inline
+def _rope_ld(x: F, off: Int, e: Int, pos: Int, cs: F, sn: F) -> Float32:
+    """x[off] after rope at position pos, off = row base + e: the rope_k arithmetic on the fly."""
+    comptime half = AHD // 2
+    var i = e % half
+    var o = off - e + i
+    var x1 = x[unsafe_offset=o]
+    var x2 = x[unsafe_offset=o + half]
+    var c = cs[unsafe_offset=pos * half + i]
+    var s = sn[unsafe_offset=pos * half + i]
+    if e < half:
+        return x1 * c - x2 * s
+    return x2 * c + x1 * s
+
+
+def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32, scale: Float32, cs: F, sn: F):
     """attn_fwd_k on WMMA: S = Q K^T and O = P V as 16x16 bf16 tiles (fp32 accumulate), one wave per tile; softmax in fp32."""
     var b = Int(b32)
     var h = Int(h32)
@@ -437,10 +455,16 @@ def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int
         var vv: Float32 = 0
         var qv: Float32 = 0
         if j < r1:
-            kv = k[unsafe_offset=j * ld + base + e]
+            comptime if RF:
+                kv = _rope_ld(k, j * ld + base + e, e, j, cs, sn)
+            else:
+                kv = k[unsafe_offset=j * ld + base + e]
             vv = v[unsafe_offset=j * ld + base + e]
         if j < nq:
-            qv = q[unsafe_offset=(r0 + j) * ld + base + e]
+            comptime if RF:
+                qv = _rope_ld(q, (r0 + j) * ld + base + e, e, r0 + j, cs, sn)
+            else:
+                qv = q[unsafe_offset=(r0 + j) * ld + base + e]
         ks[j, e] = rebind[ks.ElementType](kv.cast[bf]())
         vs[j, e] = rebind[vs.ElementType](vv.cast[bf]())
         qs[j, e] = rebind[qs.ElementType](qv.cast[bf]())
@@ -514,7 +538,7 @@ def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int
 
 
 def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32,
-                 scale: Float32, init: Int32):
+                 scale: Float32, init: Int32, cs: F, sn: F):
     """attn_bwd_k on WMMA: dP = dO V^T, dQ = dS K, dK = dS^T Q, dV = P^T dO as 16x16 bf16 tiles; dS in fp32."""
     var b = Int(b32)
     var h = Int(h32)
@@ -546,10 +570,16 @@ def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32,
         var qv: Float32 = 0
         var dov: Float32 = 0
         if j < r1:
-            kv = k[unsafe_offset=j * ld + base + e]
+            comptime if RF:
+                kv = _rope_ld(k, j * ld + base + e, e, j, cs, sn)
+            else:
+                kv = k[unsafe_offset=j * ld + base + e]
             vv = v[unsafe_offset=j * ld + base + e]
         if j < nq:
-            qv = q[unsafe_offset=(r0 + j) * ld + base + e]
+            comptime if RF:
+                qv = _rope_ld(q, (r0 + j) * ld + base + e, e, r0 + j, cs, sn)
+            else:
+                qv = q[unsafe_offset=(r0 + j) * ld + base + e]
             dov = do[unsafe_offset=(r0 + j) * ld + base + e]
         ks[j, e] = rebind[ks.ElementType](kv.cast[bf]())
         vs[j, e] = rebind[vs.ElementType](vv.cast[bf]())

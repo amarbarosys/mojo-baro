@@ -366,11 +366,14 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wq, a.q.unsafe_offset(o), n, D, D, False, not F16)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wk, a.k.unsafe_offset(o), n, D, D, False, False)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wv, a.v.unsafe_offset(o), n, D, D, False, False)
-            self.rope[False](ctx, a.q.unsafe_offset(o), n, r0)
-            self.rope[False](ctx, a.k.unsafe_offset(o), n, r0)
+            comptime if not (RF and AW and not Self.exact):  # RF: attention ropes q/k on load
+                self.rope[False](ctx, a.q.unsafe_offset(o), n, r0)
+                self.rope[False](ctx, a.k.unsafe_offset(o), n, r0)
+            var csp = F(unsafe_from_address=Int(self.cs.unsafe_ptr()))
+            var snp = F(unsafe_from_address=Int(self.sn.unsafe_ptr()))
             comptime if AW and not Self.exact:
                 ctx.enqueue_function[attn_fwd_w_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(r0), Int32(r1),
-                    Float32(HD) ** -0.5, grid_dim=b * H, block_dim=AT)
+                    Float32(HD) ** -0.5, csp, snp, grid_dim=b * H, block_dim=AT)
             else:
                 ctx.enqueue_function[attn_fwd_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, grid_dim=b * H, block_dim=AT)
@@ -481,7 +484,8 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
             comptime if AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
-                    Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
+                    Float32(HD) ** -0.5, Int32(first), F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
+                    F(unsafe_from_address=Int(self.sn.unsafe_ptr())), grid_dim=b * H, block_dim=AT)
             else:
                 ctx.enqueue_function[attn_bwd_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
