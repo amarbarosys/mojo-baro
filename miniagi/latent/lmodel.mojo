@@ -264,7 +264,9 @@ struct Model[exact: Bool = False](Movable):
         """dst [m, n] bf16 = A B^T (A [m, k], B [n, k] bf16): the epilogue stores bf16 (half the output bytes)."""
         var abuf = DeviceBuffer[DType.bfloat16](ctx, a16p, m * k, owning=False)
         var bbuf = DeviceBuffer[DType.bfloat16](ctx, b16p, n * k, owning=False)
-        var cbuf = DeviceBuffer[DType.float32](ctx, self.ctmp, 1, owning=False)
+        # C view: dst's own region (bf16 dst lives in the bytes of an fp32 buffer of >= m * n floats), so the
+        # TileTensor's extent is real memory even though the store lambda replaces every write to it
+        var cbuf = DeviceBuffer[DType.float32](ctx, F(unsafe_from_address=Int(dst)), m * n, owning=False)
         var tA = TileTensor(abuf, row_major(m, k))
         var tB = TileTensor(bbuf, row_major(n, k))
         var tc = TileTensor(cbuf, row_major(m, n))
