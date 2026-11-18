@@ -188,7 +188,7 @@ struct Bufs(Movable):
     def wp(self) -> F:
         return F(unsafe_from_address=Int(self.wb.unsafe_ptr()))
 
-    def weigh(mut self, ctx: DeviceContext, kinds: List[Int], b: Int, aux: Float64, w8: Bool = False, rw: Bool = False) raises:
+    def weigh(mut self, ctx: DeviceContext, kinds: List[Int], b: Int, aux: Float64, w8: Bool = False, rw: Bool = False, up: Bool = True) raises:
         """Main rows share weight 1; rows feeding a latent row get readout targets and weight aux; each group averaged.
         w8 (text): row P0+7 also predicts c8 and the loss is (mean hop CE + row P0+7 CE + ANS CE) / 3."""
         var S = len(kinds)
@@ -206,7 +206,8 @@ struct Bufs(Movable):
                     elif r >= P0 and r < P0 + NTH and self.tgt[r * b + i] >= 0:
                         w = 1 / Float64(3 * NTH * b)
                     self.wts[r * b + i] = Float32(w)
-            upload(ctx, self.wb, self.wts)
+            if up:
+                upload(ctx, self.wb, self.wts)
             return
         if aux > 0:
             for r in range(S - 1):
@@ -216,7 +217,8 @@ struct Bufs(Movable):
         var w = row_weights(kinds, self.tgt, b, aux, rw, base(S))
         for k in range(len(w)):
             self.wts[k] = w[k]
-        upload(ctx, self.wb, self.wts)
+        if up:
+            upload(ctx, self.wb, self.wts)
 
 
 def argmax_row(z: List[Float32], o: Int) -> Int:
@@ -501,6 +503,11 @@ def go[exact: Bool]() raises:
     var hit = -1
     var hit_train = 0.0
     var eval_ns = 0
+    var nb = len(bf.ids)
+    var hid = ctx.enqueue_create_host_buffer[DType.int32](2 * nb)
+    var htg = ctx.enqueue_create_host_buffer[DType.int32](2 * nb)
+    var hwt = ctx.enqueue_create_host_buffer[DType.float32](2 * nb)
+    var evs = [ctx.create_event(), ctx.create_event()]
     ctx.synchronize()
     var t0 = perf_counter_ns()
     var done = 0
@@ -524,9 +531,25 @@ def go[exact: Bool]() raises:
         if star:
             kept += self_label(ctx, m, p, g, bf, gk, b)
             seen += b
-        bf.weigh(ctx, kinds, b, aux, w8, rw)
-        upload(ctx, bf.ib, bf.ids)
-        upload(ctx, bf.tb, bf.tgt)
+        comptime if (OPT & 8192) != 0:
+            # async batch upload from pinned slot it % 2: wait only for that slot's copies (two steps back),
+            # so the GPU never drains at the step boundary (upload() synchronized three times per step)
+            bf.weigh(ctx, kinds, b, aux, w8, rw, False)
+            var sl = it % 2
+            evs[sl].synchronize()
+            var o = sl * nb
+            for k in range(nb):
+                hid[o + k] = bf.ids[k]
+                htg[o + k] = bf.tgt[k]
+                hwt[o + k] = bf.wts[k]
+            ctx.enqueue_copy(dst_buf=bf.ib, src_ptr=hid.unsafe_ptr().unsafe_offset(o))
+            ctx.enqueue_copy(dst_buf=bf.tb, src_ptr=htg.unsafe_ptr().unsafe_offset(o))
+            ctx.enqueue_copy(dst_buf=bf.wb, src_ptr=hwt.unsafe_ptr().unsafe_offset(o))
+            ctx.stream().record_event(evs[sl])
+        else:
+            bf.weigh(ctx, kinds, b, aux, w8, rw)
+            upload(ctx, bf.ib, bf.ids)
+            upload(ctx, bf.tb, bf.tgt)
         ctx.enqueue_memset(gb, 0)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
         if freeze > 0:

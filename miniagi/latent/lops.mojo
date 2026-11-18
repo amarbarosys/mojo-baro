@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 8191]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
+comptime OPT = get_defined_int["LAT_OPT", 16383]()  # 8192: async double-buffered batch upload (run.mojo)  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
