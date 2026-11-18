@@ -555,7 +555,7 @@ struct Model[exact: Bool = False](Movable):
             else:
                 self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
             comptime if AW and not Self.exact:
-                ctx.enqueue_function[attn_bwd_w_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
+                ctx.enqueue_function[attn_bwd_w_k[AR3 and R3]](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
                     F(unsafe_from_address=Int(self.sn.unsafe_ptr())), H16(unsafe_from_address=Int(self.a16.unsafe_ptr())), grid_dim=b * H, block_dim=AT)
             else:

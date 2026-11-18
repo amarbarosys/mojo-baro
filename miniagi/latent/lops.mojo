@@ -542,7 +542,7 @@ def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int
         t += NW
 
 
-def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32,
+def attn_bwd_w_k[ar3: Bool](q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, r032: Int32, r132: Int32,
                  scale: Float32, init: Int32, cs: F, sn: F, y16: H16):
     """attn_bwd_k on WMMA: dP = dO V^T, dQ = dS K, dK = dS^T Q, dV = P^T dO as 16x16 bf16 tiles; dS in fp32."""
     var b = Int(b32)
@@ -637,7 +637,7 @@ def attn_bwd_w_k(q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, b32: Int32,
             d16[i, lane + 32] = rebind[d16.ElementType]((p1 * (d1 - dsum) * scale).cast[bf]())
         i += NW
     barrier()
-    comptime if AR3:
+    comptime if ar3:  # the caller passes AR3 and R3: it reads y16 only then
         # one wave per (row tile ti, column tiles te and te + KT / 2): the inverse-rope partners e and e + HD / 2 sit
         # in the same lane of the two accumulators, so rows [r0, r1) (final after this segment: later segments ran
         # first) are rotated here and written as the interleaved bf16 [n, 3D] q/k/v-grad rows (rope3_k's output).
