@@ -21,6 +21,11 @@ comptime FQKV = FQ and F16 and DD >= (1 << 20)  # fused only on the linalg dW pa
 comptime BT = (OPT & 256) != 0 and SW16 and DD >= (1 << 20)  # swiglu keeps bf16 only (in the fp32 buffers' bytes); dW transposes read bf16
 comptime RT = (OPT & 2048) != 0 and BT and FQKV  # rms16 keeps n1/n2 as bf16 in their buffers' bytes; dW transposes read bf16
 comptime DWG = (OPT & 4096) != 0 and RT  # dW by dwg_k straight from [tokens, features] operands: no transposes
+comptime RDG = (OPT & 32768) != 0  # rms_dxg_k: dx and the gain-gradient partials in one pass
+comptime WOS = (OPT & 65536) != 0 and DWG  # wo dW by split-K dwg_k
+comptime DW4 = get_defined_int["LAT_DW4", 0]() == 1  # dwg_k 4-wave 64 x 64 warp tiles (A/B)
+comptime R3 = (OPT & 131072) != 0 and DWG and RF  # rope3_k: inverse rope + interleaved bf16 q/k/v grads, read by dX and dwg_k
+comptime AB16 = (OPT & 262144) != 0 and BT  # w1/w3 outputs and dff stored bf16 by the GEMM epilogue
 comptime NOMS = (OPT & 16) != 0  # first backward segment writes dk/dv instead of memset + accumulate
 comptime DD = D * D
 comptime DF = D * FF
@@ -215,10 +220,10 @@ struct Model[exact: Bool = False](Movable):
             self.lin(ctx, c, a16p, b16p, m, n, k, acc)
 
     def dwg[ta: DType, tb: DType](self, ctx: DeviceContext, a: MutPointer[Scalar[ta], MutUntrackedOrigin], b0: MutPointer[Scalar[tb], MutUntrackedOrigin],
-            b1: MutPointer[Scalar[tb], MutUntrackedOrigin], b2: MutPointer[Scalar[tb], MutUntrackedOrigin], c0: F, c1: F, c2: F, m: Int, n: Int, k: Int, nz: Int) raises:
+            b1: MutPointer[Scalar[tb], MutUntrackedOrigin], b2: MutPointer[Scalar[tb], MutUntrackedOrigin], c0: F, c1: F, c2: F, m: Int, n: Int, k: Int, nz: Int, ks: Int = 1, ldb: Int = 0) raises:
         """c_z += a^T b_z for z < nz (a [k, m], b_z [k, n] row-major): dW with no transposes."""
-        ctx.enqueue_function[dwg_k[ta, tb]](a, b0, b1, b2, c0, c1, c2, Int32(m), Int32(n), Int32(k), Int32(1),
-            grid_dim=(ceildiv(n, WB), ceildiv(m, WB), nz), block_dim=WT)
+        ctx.enqueue_function[dwg_k[ta, tb, DW4]](a, b0, b1, b2, c0, c1, c2, Int32(m), Int32(n), Int32(k), Int32(1), Int32(ks), Int32(ldb),
+            grid_dim=(ceildiv(n, WB), ceildiv(m, WB), nz * ks), block_dim=128 if DW4 else 256)
 
     def wsrc(self, p: F, w: F, tb: Bool) -> H16:
         """bf16 copy (tb) or bf16 transpose of parameter matrix w, as mm's B operand."""
@@ -254,6 +259,25 @@ struct Model[exact: Bool = False](Movable):
         lmatmul[transpose_b=True, target="gpu"](tc, tA, tB, ctx)
         if acc:
             self.add(ctx, self.ctmp, c, m * n)
+
+    def lin16(self, ctx: DeviceContext, dst: H16, a16p: H16, b16p: H16, m: Int, n: Int, k: Int) raises:
+        """dst [m, n] bf16 = A B^T (A [m, k], B [n, k] bf16): the epilogue stores bf16 (half the output bytes)."""
+        var abuf = DeviceBuffer[DType.bfloat16](ctx, a16p, m * k, owning=False)
+        var bbuf = DeviceBuffer[DType.bfloat16](ctx, b16p, n * k, owning=False)
+        var cbuf = DeviceBuffer[DType.float32](ctx, self.ctmp, 1, owning=False)
+        var tA = TileTensor(abuf, row_major(m, k))
+        var tB = TileTensor(bbuf, row_major(n, k))
+        var tc = TileTensor(cbuf, row_major(m, n))
+        var dp = dst
+        var nn = n
+
+        @__parameter
+        @always_inline
+        @__copy_capture(dp, nn)
+        def st[_dtype: DType, width: SIMDLength, *, alignment: Int = 1](idx: Coord, val: SIMD[_dtype, width]) capturing -> None:
+            dp.unsafe_offset(Int(idx[0]) * nn + Int(idx[1])).store(val.cast[DType.bfloat16]())
+
+        lmatmul[transpose_b=True, elementwise_lambda_fn=st, target="gpu"](tc, tA, tB, ctx)
 
     def lin3(self, ctx: DeviceContext, d0: F, d1: F, d2: F, a16p: H16, b16p: H16, m: Int, k: Int, acc: Bool) raises:
         """C [m, 3D] = A B^T (A [m, k], B [3D, k] bf16); the epilogue scatters column block j into dj [m, D] (+= if acc)."""
@@ -317,8 +341,11 @@ struct Model[exact: Bool = False](Movable):
         ctx.enqueue_function[rms_fwd16_k](x, hres, g, y, r, y16, Int32(n), EPS, Int32(add), grid_dim=ceildiv(n, NW), block_dim=AT)
 
     def rms_bwd(self, ctx: DeviceContext, x: F, g: F, r: F, dy: F, dx: F, dg: F, n: Int, acc: Bool) raises:
-        ctx.enqueue_function[rms_dx_k](x, g, r, dy, dx, Int32(n), Int32(acc), grid_dim=ceildiv(n, NW), block_dim=AT)
-        ctx.enqueue_function[rms_dwp_k](x, r, dy, self.part, Int32(n), grid_dim=ceildiv(n, RC), block_dim=D)
+        comptime if RDG and not Self.exact:
+            ctx.enqueue_function[rms_dxg_k](x, g, r, dy, dx, self.part, Int32(n), Int32(acc), grid_dim=ceildiv(n, RC), block_dim=AT)
+        else:
+            ctx.enqueue_function[rms_dx_k](x, g, r, dy, dx, Int32(n), Int32(acc), grid_dim=ceildiv(n, NW), block_dim=AT)
+            ctx.enqueue_function[rms_dwp_k](x, r, dy, self.part, Int32(n), grid_dim=ceildiv(n, RC), block_dim=D)
         ctx.enqueue_function[colsum_k](self.part, dg, Int32(ceildiv(n, RC)), Int32(D), grid_dim=grid(D), block_dim=THREADS)
 
     def add(self, ctx: DeviceContext, x: F, y: F, n: Int) raises:
@@ -383,12 +410,21 @@ struct Model[exact: Bool = False](Movable):
             else:
                 self.add(ctx, a.x.unsafe_offset(o), a.h.unsafe_offset(o), n * D)
                 self.rms(ctx, a.h.unsafe_offset(o), w.g2, a.n2.unsafe_offset(o), a.r2.unsafe_offset(r0 * b), n)
-            self.mm[False, False](ctx, p, a.n2.unsafe_offset(o), w.w1, a.a.unsafe_offset(r0 * b * FF), n, FF, D, False, not F16)
-            self.mm[False, False](ctx, p, a.n2.unsafe_offset(o), w.w3, a.b.unsafe_offset(r0 * b * FF), n, FF, D, False, False)
+            comptime if AB16 and not Self.exact:
+                var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                self.lin16(ctx, H16(unsafe_from_address=Int(a.a.unsafe_offset(r0 * b * FF))), a16p, self.wsrc(p, w.w1, False), n, FF, D)
+                self.lin16(ctx, H16(unsafe_from_address=Int(a.b.unsafe_offset(r0 * b * FF))), a16p, self.wsrc(p, w.w3, False), n, FF, D)
+            else:
+                self.mm[False, False](ctx, p, a.n2.unsafe_offset(o), w.w1, a.a.unsafe_offset(r0 * b * FF), n, FF, D, False, not F16)
+                self.mm[False, False](ctx, p, a.n2.unsafe_offset(o), w.w3, a.b.unsafe_offset(r0 * b * FF), n, FF, D, False, False)
             comptime if BT and not Self.exact:
                 var s16 = H16(unsafe_from_address=Int(a.s.unsafe_offset(r0 * b * FF)))
-                ctx.enqueue_function[swiglu_fwdh_k](a.a.unsafe_offset(r0 * b * FF), a.b.unsafe_offset(r0 * b * FF), s16,
-                    Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+                comptime if AB16:
+                    ctx.enqueue_function[swiglu_fwdb_k](H16(unsafe_from_address=Int(a.a.unsafe_offset(r0 * b * FF))),
+                        H16(unsafe_from_address=Int(a.b.unsafe_offset(r0 * b * FF))), s16, Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+                else:
+                    ctx.enqueue_function[swiglu_fwdh_k](a.a.unsafe_offset(r0 * b * FF), a.b.unsafe_offset(r0 * b * FF), s16,
+                        Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
                 self.lin(ctx, out.unsafe_offset(o), s16, self.wsrc(p, w.w2, False), n, D, FF, False)
             elif SW16:
                 ctx.enqueue_function[swiglu_fwd16_k](a.a.unsafe_offset(r0 * b * FF), a.b.unsafe_offset(r0 * b * FF), a.s.unsafe_offset(r0 * b * FF),
@@ -427,7 +463,12 @@ struct Model[exact: Bool = False](Movable):
             var a = self.acts[l]
             var w = layer(p, l)
             var gw = layer(g, l)
-            self.mm[False, True](ctx, p, dx, w.w2, self.dff.unsafe_offset(of), n, FF, D)
+            comptime if AB16 and not Self.exact:
+                var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                ctx.enqueue_function[cast16_k](dx, a16p, Int32(n * D), grid_dim=grid(n * D), block_dim=THREADS)
+                self.lin16(ctx, H16(unsafe_from_address=Int(self.dff.unsafe_offset(of))), a16p, self.wsrc(p, w.w2, True), n, FF, D)
+            else:
+                self.mm[False, True](ctx, p, dx, w.w2, self.dff.unsafe_offset(of), n, FF, D)
             comptime if BT and not Self.exact:
                 var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
                 var b16p = H16(unsafe_from_address=Int(self.b16.unsafe_ptr()))
@@ -441,8 +482,12 @@ struct Model[exact: Bool = False](Movable):
                     ctx.enqueue_function[tr16h_k](s16, a16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
                     ctx.enqueue_function[tr16t_k](dx, b16p, Int32(n), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(n, TT)), block_dim=(TT, 8))
                     self.lin(ctx, gw.w2, a16p, b16p, FF, D, n, True)
-                ctx.enqueue_function[swiglu_bwdh_k](a.a.unsafe_offset(of), a.b.unsafe_offset(of), self.dff.unsafe_offset(of), da16, db16,
-                    Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+                comptime if AB16:
+                    ctx.enqueue_function[swiglu_bwdb_k](H16(unsafe_from_address=Int(a.a.unsafe_offset(of))), H16(unsafe_from_address=Int(a.b.unsafe_offset(of))),
+                        H16(unsafe_from_address=Int(self.dff.unsafe_offset(of))), da16, db16, Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
+                else:
+                    ctx.enqueue_function[swiglu_bwdh_k](a.a.unsafe_offset(of), a.b.unsafe_offset(of), self.dff.unsafe_offset(of), da16, db16,
+                        Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
                 self.lin(ctx, dn, da16, self.wsrc(p, w.w1, True), n, D, FF, False)
                 self.lin(ctx, dn, db16, self.wsrc(p, w.w3, True), n, D, FF, True)
                 comptime if DWG:
@@ -478,8 +523,10 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[False, True](ctx, p, self.db.unsafe_offset(of), w.w3, dn, n, D, FF, True)
             self.rms_bwd(ctx, a.h.unsafe_offset(o), w.g2, a.r2.unsafe_offset(r0 * b), dn, dx, gw.g2, n, True)
             self.mm[False, True](ctx, p, dx, w.wo, dt, n, D, D)
-            comptime if False:  # wo dW (64 blocks) stays on linalg
-                self.dwg[DType.float32, DType.float32](ctx, a.o.unsafe_offset(o), dx, dx, dx, gw.wo, gw.wo, gw.wo, D, D, n, 1)
+            comptime if WOS and not Self.exact:  # wo dW: 64 output blocks, so split K in two (128 blocks) + one add
+                ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.ctmp, DD, owning=False), 0)
+                self.dwg[DType.float32, DType.float32](ctx, a.o.unsafe_offset(o), dx, dx, dx, gw.wo, self.ctmp, gw.wo, D, D, n, 1, 2)
+                self.add(ctx, self.ctmp, gw.wo, DD)
             else:
                 self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
             comptime if AW and not Self.exact:
@@ -489,9 +536,21 @@ struct Model[exact: Bool = False](Movable):
             else:
                 ctx.enqueue_function[attn_bwd_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(HD), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
-            self.rope[True](ctx, dq, n, r0)
-            self.rope[True](ctx, a.dk.unsafe_offset(o), n, r0)
-            comptime if FQKV and not Self.exact:
+            comptime if R3 and not Self.exact:
+                # rope3_k: inverse rope + bf16 [n, 3D] in one pass; q/k/v dW and dX both read it
+                var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                ctx.enqueue_function[rope3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
+                    F(unsafe_from_address=Int(self.sn.unsafe_ptr())), Int32(n), Int32(b), Int32(r0), grid_dim=grid(n * 3 * D), block_dim=THREADS)
+                self.dwg[bf, bf](ctx, H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, a16p.unsafe_offset(D), a16p.unsafe_offset(2 * D),
+                    gw.wq, gw.wk, gw.wv, D, D, n, 3, 1, 3 * D)
+                var iv = H16(unsafe_from_address=Int(self.i16.unsafe_ptr())).unsafe_offset(l * 3 * DD)
+                self.lin(ctx, dn, a16p, iv, n, D, 3 * D, False)
+            else:
+                self.rope[True](ctx, dq, n, r0)
+                self.rope[True](ctx, a.dk.unsafe_offset(o), n, r0)
+            comptime if R3 and not Self.exact:
+                pass
+            elif FQKV and not Self.exact:
                 var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
                 var b16p = H16(unsafe_from_address=Int(self.b16.unsafe_ptr()))
                 var tg = (ceildiv(D, TT), ceildiv(n, TT))

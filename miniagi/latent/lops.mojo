@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 32767]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
+comptime OPT = get_defined_int["LAT_OPT", 524287]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads, 32768 rms_dxg_k, 65536 split-K wo dwg, 131072 rope3_k q/k/v grads, 262144 bf16 w1/w3/dff GEMM outputs  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -710,6 +710,27 @@ def swiglu_bwdh_k(a: F, b: F, dy: F, da16: H16, db16: H16, n32: Int32):
     da16[unsafe_offset=i] = (u * b[unsafe_offset=i] * s * (1 + g * (1 - s))).cast[bf]()
 
 
+def swiglu_fwdb_k(a: H16, b: H16, y16: H16, n32: Int32):
+    """swiglu_fwdh_k on bf16 a/b (the w1/w3 GEMMs store bf16): half the read bytes."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var g = a[unsafe_offset=i].cast[DType.float32]()
+    y16[unsafe_offset=i] = (g / (1 + exp(-g)) * b[unsafe_offset=i].cast[DType.float32]()).cast[bf]()
+
+
+def swiglu_bwdb_k(a: H16, b: H16, dy: H16, da16: H16, db16: H16, n32: Int32):
+    """swiglu_bwdh_k on bf16 a/b/dy."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var g = a[unsafe_offset=i].cast[DType.float32]()
+    var s = 1 / (1 + exp(-g))
+    var u = dy[unsafe_offset=i].cast[DType.float32]()
+    db16[unsafe_offset=i] = (u * g * s).cast[bf]()
+    da16[unsafe_offset=i] = (u * b[unsafe_offset=i].cast[DType.float32]() * s * (1 + g * (1 - s))).cast[bf]()
+
+
 def swiglu_bwd16_k(a: F, b: F, dy: F, da: F, db: F, da16: H16, db16: H16, n32: Int32):
     """ops.swiglu_bwd_k plus bf16 copies of da and db (the dX GEMMs' A operands)."""
     var i = global_idx.x
@@ -734,6 +755,34 @@ def ileave_k(w: H16, y: H16, n32: Int32):
     var i = t // (3 * DM)
     var r = t % (3 * DM)
     y[unsafe_offset=t] = w[unsafe_offset=(r // DM) * DM * DM + i * DM + r % DM]
+
+
+def rope3_k(x0: F, x1: F, x2: F, y: H16, cs: F, sn: F, n32: Int32, b32: Int32, r032: Int32):
+    """cast3_k with the inverse rope of rope_k[True] applied to x0 (dq) and x1 (dk) on the fly: y [n, 3D] bf16 is
+    the A operand of the fused q/k/v dX GEMM and the B operand of their dW (dwg_k, row stride 3D)."""
+    comptime half = AHD // 2
+    var t = global_idx.x
+    if t >= Int(n32) * 3 * DM:
+        return
+    var r = t // (3 * DM)
+    var c = t % (3 * DM)
+    var j = c // DM
+    var cc = c % DM
+    var src = x0 if j == 0 else (x1 if j == 1 else x2)
+    var off = r * DM + cc
+    if j == 2:
+        y[unsafe_offset=t] = src[unsafe_offset=off].cast[bf]()
+        return
+    var e = cc % AHD
+    var i = e % half
+    var o = off - e + i
+    var pos = Int(r032) + r // Int(b32)
+    var x1v = src[unsafe_offset=o]
+    var x2v = src[unsafe_offset=o + half]
+    var co = cs[unsafe_offset=pos * half + i]
+    var si = -sn[unsafe_offset=pos * half + i]
+    var v = x1v * co - x2v * si if e < half else x2v * co + x1v * si
+    y[unsafe_offset=t] = v.cast[bf]()
 
 
 def cast3_k(x0: F, x1: F, x2: F, y: H16, n32: Int32):
@@ -830,6 +879,41 @@ def rms_dx_k(x: F, w: F, r: F, dy: F, dx: F, n32: Int32, acc: Int32):
         var i = o + lane + 32 * t
         var val = rr * gv[t] - xv[t] * c
         dx[unsafe_offset=i] = dx[unsafe_offset=i] + val if acc != 0 else val
+
+
+def rms_dxg_k(x: F, w: F, r: F, dy: F, dx: F, part: F, n32: Int32, acc: Int32):
+    """rms_dx_k plus the gain-gradient partials of rms_dwp_k in the same pass over x and dy: block = RC rows
+    (each wave RC / NW of them), per-lane sums in registers, one LDS reduction over the waves, part[block, :]."""
+    var wv = Int(thread_idx.x) // 32
+    var lane = Int(thread_idx.x) % 32
+    var n = Int(n32)
+    var red = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[NW, DM]())
+    var pg = SIMD[DType.float32, DL](0)
+    for it in range(RC // NW):
+        var row = Int(block_idx.x) * RC + it * NW + wv
+        if row < n:
+            var o = row * DM
+            var rr = r[unsafe_offset=row]
+            var xv = SIMD[DType.float32, DL](0)
+            var gv = SIMD[DType.float32, DL](0)
+            comptime for t in range(DL):
+                var d = dy[unsafe_offset=o + lane + 32 * t]
+                xv[t] = x[unsafe_offset=o + lane + 32 * t]
+                gv[t] = d * w[unsafe_offset=lane + 32 * t]
+                pg[t] += d * xv[t] * rr
+            var c = rr * rr * rr * warp.sum((gv * xv).reduce_add()) / Float32(DM)
+            comptime for t in range(DL):
+                var i = o + lane + 32 * t
+                var val = rr * gv[t] - xv[t] * c
+                dx[unsafe_offset=i] = dx[unsafe_offset=i] + val if acc != 0 else val
+    comptime for t in range(DL):
+        red[wv, lane + 32 * t] = rebind[red.ElementType](pg[t])
+    barrier()
+    for j in range(Int(thread_idx.x), DM, AT):
+        var sm: Float32 = 0
+        comptime for q in range(NW):
+            sm += rebind[Float32](red[q, j])
+        part[unsafe_offset=Int(block_idx.x) * DM + j] = sm
 
 
 def rms_dwp_k(x: F, r: F, dy: F, part: F, n32: Int32):
@@ -1139,20 +1223,36 @@ def _ld8[dt: DType](p: MutPointer[Scalar[dt], MutUntrackedOrigin], off: Int, ok:
     return p.unsafe_offset(off).unsafe_load[width=8]().cast[bf]()
 
 
-def dwg_k[ta: DType, tb: DType](a: MutPointer[Scalar[ta], MutUntrackedOrigin], b0: MutPointer[Scalar[tb], MutUntrackedOrigin],
+def dwg_k[ta: DType, tb: DType, W4: Bool](a: MutPointer[Scalar[ta], MutUntrackedOrigin], b0: MutPointer[Scalar[tb], MutUntrackedOrigin],
         b1: MutPointer[Scalar[tb], MutUntrackedOrigin], b2: MutPointer[Scalar[tb], MutUntrackedOrigin], c0: F, c1: F, c2: F,
-        m32: Int32, n32: Int32, k32: Int32, acc: Int32):
+        m32: Int32, n32: Int32, k32: Int32, acc: Int32, ks: Int32, ldb32: Int32):
     """dW GEMM without transposes: c[M, N] (+)= a^T b with a [K, M] and b [K, N] row-major (activations and grads
-    as the forward/backward wrote them, fp32 or bf16; cast to bf16 at the LDS store). block_idx.z picks (b, c).
+    as the forward/backward wrote them, fp32 or bf16; cast to bf16 at the LDS store). block_idx.z picks (b, c), or
+    with ks > 1 the K slice (c_z gets that slice's partial).
+    Block 128 x 128. W4: 4 waves 2 x 2 with 64 x 64 warp tiles, K tile 32 (half the LDS fragment loads per WMMA);
+    else 8 waves 4 x 2 with 32 x 64 warp tiles, K tile 64.
     Each thread loads rows k, k+1 of two 8-wide column chunks per operand and stores them as (k, k+1) pairs into
-    [row][k] LDS tiles (lanes walk k: conflict-free; lanes walking columns put rows 8 apart on one bank, 2x slower), so the WMMA fragments are 16 contiguous k per row (the linalg transpose_b layout).
+    [row][k] LDS tiles (lanes walk k: conflict-free; lanes walking columns put rows 8 apart on one bank, 2x slower),
+    so the WMMA fragments are 16 contiguous k per row (the linalg transpose_b layout).
     The next K tile's global loads stay in registers during the current tile's WMMA. Needs M, N % 8 == 0, K % WK == 0."""
+    comptime NT = 128 if W4 else 256
+    comptime KT = 32 if W4 else 64
+    comptime KS = KT + 8
+    comptime KP = KT // 2
+    comptime TM = 4 if W4 else 2
     var M = Int(m32)
     var N = Int(n32)
     var K = Int(k32)
     var z = Int(block_idx.z)
     var b = b0 if z == 0 else (b1 if z == 1 else b2)
     var c = c0 if z == 0 else (c1 if z == 1 else c2)
+    var LB = Int(ldb32) if ldb32 > 0 else N  # b row stride (3D for the interleaved q/k/v grads)
+    var ap = a
+    if ks > 1:
+        K = K // Int(ks)
+        var kz = z * K
+        ap = a.unsafe_offset(kz * M)
+        b = b0.unsafe_offset(kz * LB)
     var tid = Int(thread_idx.x)
     var lane = tid % 32
     var wid = tid // 32
@@ -1162,53 +1262,54 @@ def dwg_k[ta: DType, tb: DType](a: MutPointer[Scalar[ta], MutUntrackedOrigin], b
     var half = lane // 16
     var m0 = Int(block_idx.y) * WB
     var n0 = Int(block_idx.x) * WB
-    var sa = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[WB, WS]()).ptr
-    var sb = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[WB, WS]()).ptr
-    var kp = 2 * (tid % 32)  # this thread's k pair: lanes walk k, so the pair stores hit 32 distinct banks
-    var cc = (tid // 32) * 8  # and its two 8-wide column chunks, cc and cc + 64
+    var sa = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[WB, KS]()).ptr
+    var sb = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[WB, KS]()).ptr
+    var kp = 2 * (tid % KP)
+    var cc = (tid // KP) * 8
     var aok = m0 + cc < M
     var bok = n0 + cc < N
     var aok2 = m0 + cc + 64 < M
     var bok2 = n0 + cc + 64 < N
-    var accv = Array[SIMD[DType.float32, 8], 8](fill=SIMD[DType.float32, 8](0))
-    var ra0 = _ld8[ta](a, kp * M + m0 + cc, aok)
-    var ra1 = _ld8[ta](a, (kp + 1) * M + m0 + cc, aok)
-    var rb0 = _ld8[tb](b, kp * N + n0 + cc, bok)
-    var rb1 = _ld8[tb](b, (kp + 1) * N + n0 + cc, bok)
-    var ra2 = _ld8[ta](a, kp * M + m0 + cc + 64, aok2)
-    var ra3 = _ld8[ta](a, (kp + 1) * M + m0 + cc + 64, aok2)
-    var rb2 = _ld8[tb](b, kp * N + n0 + cc + 64, bok2)
-    var rb3 = _ld8[tb](b, (kp + 1) * N + n0 + cc + 64, bok2)
-    var nk = K // WK
+    var accv = Array[SIMD[DType.float32, 8], TM * 4](fill=SIMD[DType.float32, 8](0))
+    var ra0 = _ld8[ta](ap, kp * M + m0 + cc, aok)
+    var ra1 = _ld8[ta](ap, (kp + 1) * M + m0 + cc, aok)
+    var rb0 = _ld8[tb](b, kp * LB + n0 + cc, bok)
+    var rb1 = _ld8[tb](b, (kp + 1) * LB + n0 + cc, bok)
+    var ra2 = _ld8[ta](ap, kp * M + m0 + cc + 64, aok2)
+    var ra3 = _ld8[ta](ap, (kp + 1) * M + m0 + cc + 64, aok2)
+    var rb2 = _ld8[tb](b, kp * LB + n0 + cc + 64, bok2)
+    var rb3 = _ld8[tb](b, (kp + 1) * LB + n0 + cc + 64, bok2)
+    var nk = K // KT
     for kt in range(nk):
         comptime for i in range(8):
-            sa.unsafe_store((cc + i) * WS + kp, SIMD[bf, 2](ra0[i], ra1[i]))
-            sb.unsafe_store((cc + i) * WS + kp, SIMD[bf, 2](rb0[i], rb1[i]))
-            sa.unsafe_store((cc + 64 + i) * WS + kp, SIMD[bf, 2](ra2[i], ra3[i]))
-            sb.unsafe_store((cc + 64 + i) * WS + kp, SIMD[bf, 2](rb2[i], rb3[i]))
+            sa.unsafe_store((cc + i) * KS + kp, SIMD[bf, 2](ra0[i], ra1[i]))
+            sb.unsafe_store((cc + i) * KS + kp, SIMD[bf, 2](rb0[i], rb1[i]))
+            sa.unsafe_store((cc + 64 + i) * KS + kp, SIMD[bf, 2](ra2[i], ra3[i]))
+            sb.unsafe_store((cc + 64 + i) * KS + kp, SIMD[bf, 2](rb2[i], rb3[i]))
         barrier()
         if kt + 1 < nk:
-            var k1 = (kt + 1) * WK + kp
-            ra0 = _ld8[ta](a, k1 * M + m0 + cc, aok)
-            ra1 = _ld8[ta](a, (k1 + 1) * M + m0 + cc, aok)
-            rb0 = _ld8[tb](b, k1 * N + n0 + cc, bok)
-            rb1 = _ld8[tb](b, (k1 + 1) * N + n0 + cc, bok)
-            ra2 = _ld8[ta](a, k1 * M + m0 + cc + 64, aok2)
-            ra3 = _ld8[ta](a, (k1 + 1) * M + m0 + cc + 64, aok2)
-            rb2 = _ld8[tb](b, k1 * N + n0 + cc + 64, bok2)
-            rb3 = _ld8[tb](b, (k1 + 1) * N + n0 + cc + 64, bok2)
-        comptime for kk in range(WK // 16):
-            var af0 = sa.unsafe_load[width=16]((wm * 32 + hl) * WS + kk * 16)
-            var af1 = sa.unsafe_load[width=16]((wm * 32 + 16 + hl) * WS + kk * 16)
+            var k1 = (kt + 1) * KT + kp
+            ra0 = _ld8[ta](ap, k1 * M + m0 + cc, aok)
+            ra1 = _ld8[ta](ap, (k1 + 1) * M + m0 + cc, aok)
+            rb0 = _ld8[tb](b, k1 * LB + n0 + cc, bok)
+            rb1 = _ld8[tb](b, (k1 + 1) * LB + n0 + cc, bok)
+            ra2 = _ld8[ta](ap, k1 * M + m0 + cc + 64, aok2)
+            ra3 = _ld8[ta](ap, (k1 + 1) * M + m0 + cc + 64, aok2)
+            rb2 = _ld8[tb](b, k1 * LB + n0 + cc + 64, bok2)
+            rb3 = _ld8[tb](b, (k1 + 1) * LB + n0 + cc + 64, bok2)
+        comptime for kk in range(KT // 16):
+            var af = Array[SIMD[bf, 16], TM](fill=SIMD[bf, 16](0))
+            comptime for tm in range(TM):
+                af[tm] = sa.unsafe_load[width=16]((wm * TM * 16 + tm * 16 + hl) * KS + kk * 16)
             comptime for tn in range(4):
-                var bfr = sb.unsafe_load[width=16]((wn * 64 + tn * 16 + hl) * WS + kk * 16)
-                mma(accv[tn], af0, bfr, accv[tn])
-                mma(accv[4 + tn], af1, bfr, accv[4 + tn])
+                var bfr = sb.unsafe_load[width=16]((wn * 64 + tn * 16 + hl) * KS + kk * 16)
+                comptime for tm in range(TM):
+                    mma(accv[tm * 4 + tn], af[tm], bfr, accv[tm * 4 + tn])
         barrier()
-    comptime for tm in range(2):
+    comptime for tm in range(TM):
         comptime for tn in range(4):
             comptime for i in range(8):
-                var row = _acc_row(m0 + wm * 32 + tm * 16, i, half)
+                var row = _acc_row(m0 + wm * TM * 16 + tm * 16, i, half)
                 var col = n0 + wn * 64 + tn * 16 + hl
                 if row < M and col < N:
                     var o = row * N + col
