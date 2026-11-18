@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 524287]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads, 32768 rms_dxg_k, 65536 split-K wo dwg, 131072 rope3_k q/k/v grads, 262144 bf16 w1/w3/dff GEMM outputs  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
+comptime OPT = get_defined_int["LAT_OPT", 1572863]()  # 8192: async double-buffered batch upload (run.mojo), 16384 rope folded into WMMA attention loads, 32768 rms_dxg_k, 65536 split-K wo dwg, 131072 rope3_k q/k/v grads, 262144 bf16 w1/w3/dff GEMM outputs, 1048576 bf16 attention output + bf16 dW operands + w16-sourced refresh  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -408,6 +408,7 @@ def _z16() -> Scalar[bf]:
     return Float32(0).cast[bf]()
 
 
+comptime OB16 = (OPT & 1048576) != 0 and DM * DM >= (1 << 20)  # attention output o stored bf16 (in o's bytes, bf16 index = fp32 index)
 comptime RF = (OPT & 16384) != 0  # WMMA attention applies rope to q/k as it loads them (no rope_k launches forward)
 
 
@@ -533,7 +534,10 @@ def attn_fwd_w_k(q: F, k: F, v: F, p: F, o: F, b32: Int32, h32: Int32, r032: Int
         comptime for i2 in range(8):
             var row = _acc_row(ti * 16, i2, half)
             if row < nq:
-                o[unsafe_offset=(r0 + row) * ld + base + te * 16 + hl] = acc[i2]
+                comptime if OB16:  # o's only readers take bf16 (wo GEMM, wo dW)
+                    H16(unsafe_from_address=Int(o))[unsafe_offset=(r0 + row) * ld + base + te * 16 + hl] = acc[i2].cast[bf]()
+                else:
+                    o[unsafe_offset=(r0 + row) * ld + base + te * 16 + hl] = acc[i2]
         t += NW
 
 
@@ -963,13 +967,24 @@ def bcast_k(src: F, dst: F, b32: Int32, d32: Int32):
 
 
 def colsum_k(src: F, dst: F, b32: Int32, d32: Int32):
+    """dst[j] += sum_i src[i, j]; loads issue 8 rows at a time (one wait per 8, not per row), adds stay in row order."""
     var j = global_idx.x
     var d = Int(d32)
     if j >= d:
         return
+    var nb = Int(b32)
     var s: Float32 = 0
-    for i in range(Int(b32)):
+    var i = 0
+    while i + 8 <= nb:
+        var v = SIMD[DType.float32, 8](0)
+        comptime for q in range(8):
+            v[q] = src[unsafe_offset=(i + q) * d + j]
+        comptime for q in range(8):
+            s += v[q]
+        i += 8
+    while i < nb:
         s += src[unsafe_offset=i * d + j]
+        i += 1
     dst[unsafe_offset=j] = dst[unsafe_offset=j] + s
 
 
