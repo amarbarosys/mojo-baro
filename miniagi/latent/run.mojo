@@ -17,6 +17,8 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
+     shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
+     gdump=PATH (raw first-update gradient, pre-clip, f32; gmut=x2|nan|zero:OFF:LEN plants a fault for the gate test),
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
      train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters).
 Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen, its own argmax fed back); the
@@ -46,9 +48,11 @@ struct Rng(Movable):
     var s: UInt64
     var task: Int
     var rules: List[Int]
+    var shuf: Bool
 
-    def __init__(out self, seed: Int) raises:
+    def __init__(out self, seed: Int, shuf: Bool = False) raises:
         self.s = UInt64(seed) * 0x9E3779B97F4A7C15 + 1
+        self.shuf = shuf
         self.task = Int(getenv("LAT_TASK", "0"))
         self.rules = List[Int]()
         for x in getenv("LAT_RULES", "").split(","):
@@ -126,9 +130,18 @@ def fill(mut rng: Rng, arm: String, kinds: List[Int], b: Int, mut ids: List[Int3
         for r in range(S):
             ids[r * b + i] = -1
             tgt[r * b + i] = -1
+        var order = List[Int](length=NSYM, fill=0)
         for s in range(NSYM):
-            ids[(2 * s) * b + i] = Int32(s)
-            ids[(2 * s + 1) * b + i] = Int32(f[s])
+            order[s] = s
+        if rng.shuf:  # table rows in random order: the key is no longer its position
+            for s in range(NSYM - 1, 0, -1):
+                var t = rng.below(s + 1)
+                var u = order[s]
+                order[s] = order[t]
+                order[t] = u
+        for s in range(NSYM):
+            ids[(2 * s) * b + i] = Int32(order[s])
+            ids[(2 * s + 1) * b + i] = Int32(f[order[s]])
         ids[(2 * NSYM) * b + i] = Int32(20 + rule) if len(rng.rules) > 0 else Q
         ids[(2 * NSYM + 1) * b + i] = Int32(x)
         if arm == "nocot":
@@ -229,9 +242,22 @@ def argmax_row(z: List[Float32], o: Int) -> Int:
     return best
 
 
-def evaluate[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, arm: String, kinds: List[Int], b: Int, n: Int, seed: Int, report: Bool = False) raises -> List[Float64]:
-    """Answer accuracy at index HOPS - 1, hop-j readout accuracy at index j. report: print miss buckets."""
-    var rng = Rng(seed)
+def check_answer(ids: List[Int32], b: Int, i: Int, rule: Int, want: Int) raises:
+    """Independent checker: walk the table tokens of sequence i (whatever their order) from x; must reach want."""
+    var f = List[Int](length=NSYM, fill=-1)
+    for s in range(NSYM):
+        f[Int(ids[(2 * s) * b + i])] = Int(ids[(2 * s + 1) * b + i])
+    var cur = Int(ids[(2 * NSYM + 1) * b + i])
+    for _ in range(HOPS):
+        cur = hop_rule(f[cur], rule)
+    if cur != want:
+        raise Error("FAIL checker: sequence " + String(i) + " table walk gives " + String(cur) + ", generator " + String(want))
+
+
+def evaluate[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, arm: String, kinds: List[Int], b: Int, n: Int, seed: Int, report: Bool = False, shuf: Bool = False) raises -> List[Float64]:
+    """Answer accuracy at index HOPS - 1, hop-j readout accuracy at index j, over exactly n cases (the last batch is
+    scored in part). report: print miss buckets. shuf: tables in random row order."""
+    var rng = Rng(seed, shuf)
     var S = len(kinds)
     var hits = List[Int](length=HOPS, fill=0)
     var bk = List[Int](length=6, fill=0)
@@ -243,7 +269,10 @@ def evaluate[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut b
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
         ctx.enqueue_copy(dst_ptr=bf.z.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.z, S * b * V, owning=False))
         ctx.synchronize()
-        for i in range(b):
+        var nb = min(b, n - total)
+        for i in range(nb):
+            if len(rng.rules) == 0:
+                check_answer(bf.ids, b, i, rng.task, bf.chain[i * HOPS + HOPS - 1])
             var ok = argmax_row(bf.z, ((S - 1) * b + i) * V) == bf.chain[i * HOPS + HOPS - 1]
             hits[HOPS - 1] += Int(ok)
             if report:
@@ -264,7 +293,7 @@ def evaluate[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut b
             if arm != "nocot":
                 for j in range(NTH):
                     hits[j] += Int(argmax_row(bf.z, ((base(S) + j) * b + i) * V) == bf.chain[i * HOPS + j])
-        total += b
+        total += nb
     if report:
         print("BUCKETS revisit n", bk[0], "miss", bk[1], "| no-revisit n", bk[2], "miss", bk[3], "| fixed-point c8==c7 n", bk[4], "miss", bk[5])
     var r = List[Float64]()
@@ -300,6 +329,31 @@ def show(r: List[Float64]) -> String:
     for j in range(NTH):
         s += " " + String(Float64(Int(r[j] * 1000 + 0.5)) / 10)
     return s
+
+
+def finite(x: Float64) -> Bool:
+    return x == x and abs(x) < 1e30
+
+
+def dump_grad(ctx: DeviceContext, gb: DeviceBuffer[DType.float32], path: String, mut_: String) raises:
+    """Raw first-update gradient (pre-clip) to PATH as f32. mut_ plants a known fault for the gate's own test:
+    x2 doubles it, nan sets element 0 to NaN, zero:OFF:LEN zeroes one block."""
+    var h = List[Float32](length=NP, fill=0)
+    ctx.enqueue_copy(dst_ptr=h.unsafe_ptr(), src_buf=gb)
+    ctx.synchronize()
+    if mut_ == "x2":
+        for i in range(NP):
+            h[i] *= 2
+    elif mut_ == "nan":
+        h[0] = Float32(0) / Float32(0)
+    elif mut_.startswith("zero:"):
+        var f = mut_.split(":")
+        for i in range(Int(String(f[1])), Int(String(f[1])) + Int(String(f[2]))):
+            h[i] = 0
+    elif mut_ != "":
+        raise Error("FAIL gmut: " + mut_)
+    with open(path, "w") as fo:
+        fo.write_bytes(Span[UInt8](unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
 
 
 def main() raises:
@@ -353,6 +407,10 @@ def go[exact: Bool]() raises:
     var emafrom = 300
     var floor = 0.0
     var tail = 0.0
+    var shuf = 0
+    var dseed = -1
+    var gdump = String("")
+    var gmut = String("")
     for i in range(7, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -424,6 +482,14 @@ def go[exact: Bool]() raises:
             horizon = Int(val)
         elif key == "tail":
             tail = Float64(val)
+        elif key == "shuf":
+            shuf = Int(val)
+        elif key == "dseed":
+            dseed = Int(val)
+        elif key == "gdump":
+            gdump = val
+        elif key == "gmut":
+            gmut = val
         else:
             raise Error("FAIL arg: " + String(a[i]))
     # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
@@ -434,17 +500,28 @@ def go[exact: Bool]() raises:
             steps += x
     if horizon == 0:
         horizon = steps
+    if dseed < 0:
+        dseed = 30000 + seed
+    if shuf < 0 or shuf > 2:
+        raise Error("FAIL shuf: 0 sorted tables, 1 shuffled everywhere, 2 sorted train/val + shuffled held-out test")
+    # shape guards: attention softmax covers SMAX <= 64 columns; dwg_k needs K = rows per segment % 64 == 0
+    if SMAX > 64:
+        raise Error("FAIL shape: LAT_S " + String(SMAX) + " > 64, attention covers 64 columns")
+    comptime if DWG:
+        if b % 64 != 0:
+            raise Error("FAIL shape: b " + String(b) + " not a multiple of 64 (dwg_k K tiles)")
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
           "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail,
-          "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H)
+          "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
-    var rng = Rng(seed)
+    var irng = Rng(seed)  # init only: the data stream (dseed) does not move when the model shape changes
+    var rng = Rng(dseed, shuf == 1)
     var init = List[Float32](length=NP, fill=0)
     for i in range(NP):
-        init[i] = Float32(0.02 * rng.normal())
+        init[i] = Float32(0.02 * irng.normal())
     for l in range(L):
         var o = V * D + l * LAYER
         for j in range(D):
@@ -496,6 +573,7 @@ def go[exact: Bool]() raises:
     if star and arm != "text":
         raise Error("FAIL star: text arm only")
     var gk = layout(arm, 0, True, feed, short, nobot)
+    var S0 = len(layout(arm, 0, False, feed, short, nobot))
     var kept = 0
     var seen = 0
     var rstage = 0
@@ -554,6 +632,8 @@ def go[exact: Bool]() raises:
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
         if freeze > 0:
             ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
+        if it == 0 and gdump != "":
+            dump_grad(ctx, gb, gdump, gmut)
         comptime if (OPT & 1024) != 0:
             ctx.enqueue_function[sumsqb_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=256)
             ctx.enqueue_function[clip_k](part, Int32(ceildiv(npart, 256)), sc, clipn, grid_dim=1, block_dim=256)
@@ -589,6 +669,8 @@ def go[exact: Bool]() raises:
             var loss: Float64 = 0
             for i in range(S * b):
                 loss += Float64(lrow[i])
+            if not finite(loss) or not finite(Float64(nrm[0])):
+                raise Error("FAIL nonfinite: it " + String(it) + " loss " + String(loss) + " gnorm " + String(nrm[0]))
             if star:
                 print(arm, "it", it, "stage", stage, "lr", lr_now, "loss", loss, "gnorm", nrm[0], "clip", nrm[1], "boundary" if boundary else "", "kept", Float64(kept) / Float64(max(seen, 1)))
             else:
@@ -598,16 +680,16 @@ def go[exact: Bool]() raises:
         if every > 0 and it + 1 >= evalfrom and ((it + 1) % every == 0 or it == steps - 1):
             ctx.synchronize()
             var e0 = perf_counter_ns()
-            var r = evaluate(ctx, m, pv if it + 1 >= emafrom else p, g, bf, earm, ekinds, b, evaln, 10000 + seed)
+            var r = evaluate(ctx, m, pv if it + 1 >= emafrom else p, g, bf, earm, ekinds, b, evaln, 10000 + seed, False, shuf == 1)
             if it + 1 >= emafrom:
                 m.w16src = 0  # the eval cast pv into w16
             var line = String("EVAL it ") + String(it + 1) + " stage " + String(stage) + " " + show(r)
             if ema > 0:
-                line += " | raw " + show(evaluate(ctx, m, p, g, bf, earm, ekinds, b, evaln, 10000 + seed))
+                line += " | raw " + show(evaluate(ctx, m, p, g, bf, earm, ekinds, b, evaln, 10000 + seed, False, shuf == 1))
             if arm == "text":
-                line += " | tf " + show(evaluate(ctx, m, p, g, bf, arm, layout(arm, 0, False, LAT, short, nobot), b, evaln, 10000 + seed))
+                line += " | tf " + show(evaluate(ctx, m, p, g, bf, arm, layout(arm, 0, False, LAT, short, nobot), b, evaln, 10000 + seed, False, shuf == 1))
             if rule > 0 and stage < NTH and rsince >= 50:
-                var pr = evaluate(ctx, m, p, g, bf, arm, layout(arm, stage, False, LAT, short, nobot), b, evaln, 10000 + seed)
+                var pr = evaluate(ctx, m, p, g, bf, arm, layout(arm, stage, False, LAT, short, nobot), b, evaln, 10000 + seed, False, shuf == 1)
                 line += " | probe hop " + String(stage) + " " + String(pr[stage])
                 if pr[stage] >= rule:
                     rstage += 1
@@ -624,8 +706,8 @@ def go[exact: Bool]() raises:
                     break
     if ft > 0:
         ctx.synchronize()
-        var pre = evaluate(ctx, m, p, g, bf, earm, ekinds, b, neval, 20000 + seed)
-        print("PRE", show(pre), "tf", show(evaluate(ctx, m, p, g, bf, "latent", layout("latent", 0, False, LAT, short, nobot), b, neval, 20000 + seed)))
+        var pre = evaluate(ctx, m, p, g, bf, earm, ekinds, b, neval, 20000 + seed, False, shuf == 1)
+        print("PRE", show(pre), "tf", show(evaluate(ctx, m, p, g, bf, "latent", layout("latent", 0, False, LAT, short, nobot), b, neval, 20000 + seed, False, shuf == 1)))
         var fk = layout("latent", NTH, False, SOFT, short, nobot)
         m.sg = True
         var e1 = perf_counter_ns()
@@ -656,12 +738,17 @@ def go[exact: Bool]() raises:
     ctx.synchronize()
     var sec = Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9
     var pf = pv if done >= emafrom else p
-    var res = evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 20000 + seed, True)
+    var res = evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 20000 + seed, True, shuf == 1)
+    if shuf == 2:  # sealed structural test: table row order never seen in training or validation
+        print("HELDOUT shuffled-tables", show(evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 40000 + seed, False, True)), "n", neval)
     var wall = Float64(perf_counter_ns() - tw) / 1e9
     var extra = String("")
     if arm == "text":
-        extra = " | tf " + show(evaluate(ctx, m, p, g, bf, arm, layout(arm, 0, False, LAT, short, nobot), b, neval, 20000 + seed))
-    print("RESULT", arm, show(res), "n", neval, "steps", done, "hit_step", hit, "hit_train_sec", hit_train, "train_sec", sec,
+        extra = " | tf " + show(evaluate(ctx, m, p, g, bf, arm, layout(arm, 0, False, LAT, short, nobot), b, neval, 20000 + seed, False, shuf == 1))
+    var sup = 0
+    for k in range(S0 * b):
+        sup += Int(bf.wts[k] > 0)
+    print("RESULT", arm, show(res), "n", neval, "S", S0, "rows_per_step", S0 * b, "supervised_rows", sup, "steps", done, "hit_step", hit, "hit_train_sec", hit_train, "train_sec", sec,
           "ms_per_step", sec * 1000 / Float64(max(done, 1)), "wall_sec", wall, extra)
     if out != "-":
         var fin = List[Float32](length=NP, fill=0)
