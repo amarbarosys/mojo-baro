@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 4095]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
+comptime OPT = get_defined_int["LAT_OPT", 8191]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes, 512 adamw writes the bf16 weight copy, 1024 per-block grad-norm partials, 2048 rms keeps n1/n2 in bf16
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -1094,3 +1094,93 @@ def tr16_k(x: F, y: H16, rows32: Int32, cols32: Int32):
     var cols = Int(cols32)
     if i < rows * cols:
         y[unsafe_offset=(i % cols) * rows + i // cols] = x[unsafe_offset=i].cast[DType.bfloat16]()
+
+
+comptime WB = 128  # dwg_k block (M and N)
+comptime WK = 64  # dwg_k K tile
+comptime WS = WK + 8  # LDS row stride (bf16): spreads fragment rows over banks
+comptime WT = 256  # dwg_k threads: 8 waves as 4 x 2, warp tile 32 x 64
+
+
+@always_inline
+def _ld8[dt: DType](p: MutPointer[Scalar[dt], MutUntrackedOrigin], off: Int, ok: Bool) -> SIMD[bf, 8]:
+    if not ok:
+        return SIMD[bf, 8](0)
+    return p.unsafe_offset(off).unsafe_load[width=8]().cast[bf]()
+
+
+def dwg_k[ta: DType, tb: DType](a: MutPointer[Scalar[ta], MutUntrackedOrigin], b0: MutPointer[Scalar[tb], MutUntrackedOrigin],
+        b1: MutPointer[Scalar[tb], MutUntrackedOrigin], b2: MutPointer[Scalar[tb], MutUntrackedOrigin], c0: F, c1: F, c2: F,
+        m32: Int32, n32: Int32, k32: Int32, acc: Int32):
+    """dW GEMM without transposes: c[M, N] (+)= a^T b with a [K, M] and b [K, N] row-major (activations and grads
+    as the forward/backward wrote them, fp32 or bf16; cast to bf16 at the LDS store). block_idx.z picks (b, c).
+    Each thread loads rows k, k+1 of two 8-wide column chunks per operand and stores them as (k, k+1) pairs into
+    [row][k] LDS tiles (lanes walk k: conflict-free; lanes walking columns put rows 8 apart on one bank, 2x slower), so the WMMA fragments are 16 contiguous k per row (the linalg transpose_b layout).
+    The next K tile's global loads stay in registers during the current tile's WMMA. Needs M, N % 8 == 0, K % WK == 0."""
+    var M = Int(m32)
+    var N = Int(n32)
+    var K = Int(k32)
+    var z = Int(block_idx.z)
+    var b = b0 if z == 0 else (b1 if z == 1 else b2)
+    var c = c0 if z == 0 else (c1 if z == 1 else c2)
+    var tid = Int(thread_idx.x)
+    var lane = tid % 32
+    var wid = tid // 32
+    var wm = wid // 2
+    var wn = wid % 2
+    var hl = lane % 16
+    var half = lane // 16
+    var m0 = Int(block_idx.y) * WB
+    var n0 = Int(block_idx.x) * WB
+    var sa = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[WB, WS]()).ptr
+    var sb = stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[WB, WS]()).ptr
+    var kp = 2 * (tid % 32)  # this thread's k pair: lanes walk k, so the pair stores hit 32 distinct banks
+    var cc = (tid // 32) * 8  # and its two 8-wide column chunks, cc and cc + 64
+    var aok = m0 + cc < M
+    var bok = n0 + cc < N
+    var aok2 = m0 + cc + 64 < M
+    var bok2 = n0 + cc + 64 < N
+    var accv = Array[SIMD[DType.float32, 8], 8](fill=SIMD[DType.float32, 8](0))
+    var ra0 = _ld8[ta](a, kp * M + m0 + cc, aok)
+    var ra1 = _ld8[ta](a, (kp + 1) * M + m0 + cc, aok)
+    var rb0 = _ld8[tb](b, kp * N + n0 + cc, bok)
+    var rb1 = _ld8[tb](b, (kp + 1) * N + n0 + cc, bok)
+    var ra2 = _ld8[ta](a, kp * M + m0 + cc + 64, aok2)
+    var ra3 = _ld8[ta](a, (kp + 1) * M + m0 + cc + 64, aok2)
+    var rb2 = _ld8[tb](b, kp * N + n0 + cc + 64, bok2)
+    var rb3 = _ld8[tb](b, (kp + 1) * N + n0 + cc + 64, bok2)
+    var nk = K // WK
+    for kt in range(nk):
+        comptime for i in range(8):
+            sa.unsafe_store((cc + i) * WS + kp, SIMD[bf, 2](ra0[i], ra1[i]))
+            sb.unsafe_store((cc + i) * WS + kp, SIMD[bf, 2](rb0[i], rb1[i]))
+            sa.unsafe_store((cc + 64 + i) * WS + kp, SIMD[bf, 2](ra2[i], ra3[i]))
+            sb.unsafe_store((cc + 64 + i) * WS + kp, SIMD[bf, 2](rb2[i], rb3[i]))
+        barrier()
+        if kt + 1 < nk:
+            var k1 = (kt + 1) * WK + kp
+            ra0 = _ld8[ta](a, k1 * M + m0 + cc, aok)
+            ra1 = _ld8[ta](a, (k1 + 1) * M + m0 + cc, aok)
+            rb0 = _ld8[tb](b, k1 * N + n0 + cc, bok)
+            rb1 = _ld8[tb](b, (k1 + 1) * N + n0 + cc, bok)
+            ra2 = _ld8[ta](a, k1 * M + m0 + cc + 64, aok2)
+            ra3 = _ld8[ta](a, (k1 + 1) * M + m0 + cc + 64, aok2)
+            rb2 = _ld8[tb](b, k1 * N + n0 + cc + 64, bok2)
+            rb3 = _ld8[tb](b, (k1 + 1) * N + n0 + cc + 64, bok2)
+        comptime for kk in range(WK // 16):
+            var af0 = sa.unsafe_load[width=16]((wm * 32 + hl) * WS + kk * 16)
+            var af1 = sa.unsafe_load[width=16]((wm * 32 + 16 + hl) * WS + kk * 16)
+            comptime for tn in range(4):
+                var bfr = sb.unsafe_load[width=16]((wn * 64 + tn * 16 + hl) * WS + kk * 16)
+                mma(accv[tn], af0, bfr, accv[tn])
+                mma(accv[4 + tn], af1, bfr, accv[4 + tn])
+        barrier()
+    comptime for tm in range(2):
+        comptime for tn in range(4):
+            comptime for i in range(8):
+                var row = _acc_row(m0 + wm * 32 + tm * 16, i, half)
+                var col = n0 + wn * 64 + tn * 16 + hl
+                if row < M and col < N:
+                    var o = row * N + col
+                    var v = accv[tm * 4 + tn][i]
+                    c[unsafe_offset=o] = c[unsafe_offset=o] + v if acc != 0 else v

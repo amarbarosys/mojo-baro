@@ -20,6 +20,7 @@ comptime EPI = (OPT & 8) != 0
 comptime FQKV = FQ and F16 and DD >= (1 << 20)  # fused only on the linalg dW path
 comptime BT = (OPT & 256) != 0 and SW16 and DD >= (1 << 20)  # swiglu keeps bf16 only (in the fp32 buffers' bytes); dW transposes read bf16
 comptime RT = (OPT & 2048) != 0 and BT and FQKV  # rms16 keeps n1/n2 as bf16 in their buffers' bytes; dW transposes read bf16
+comptime DWG = (OPT & 4096) != 0 and RT  # dW by dwg_k straight from [tokens, features] operands: no transposes
 comptime NOMS = (OPT & 16) != 0  # first backward segment writes dk/dv instead of memset + accumulate
 comptime DD = D * D
 comptime DF = D * FF
@@ -212,6 +213,12 @@ struct Model[exact: Bool = False](Movable):
             var bsrc = self.w16 if tb else self.t16
             var b16p = H16(unsafe_from_address=Int(bsrc.unsafe_ptr())).unsafe_offset(off)
             self.lin(ctx, c, a16p, b16p, m, n, k, acc)
+
+    def dwg[ta: DType, tb: DType](self, ctx: DeviceContext, a: MutPointer[Scalar[ta], MutUntrackedOrigin], b0: MutPointer[Scalar[tb], MutUntrackedOrigin],
+            b1: MutPointer[Scalar[tb], MutUntrackedOrigin], b2: MutPointer[Scalar[tb], MutUntrackedOrigin], c0: F, c1: F, c2: F, m: Int, n: Int, k: Int, nz: Int) raises:
+        """c_z += a^T b_z for z < nz (a [k, m], b_z [k, n] row-major): dW with no transposes."""
+        ctx.enqueue_function[dwg_k[ta, tb]](a, b0, b1, b2, c0, c1, c2, Int32(m), Int32(n), Int32(k), Int32(1),
+            grid_dim=(ceildiv(n, WB), ceildiv(m, WB), nz), block_dim=WT)
 
     def wsrc(self, p: F, w: F, tb: Bool) -> H16:
         """bf16 copy (tb) or bf16 transpose of parameter matrix w, as mm's B operand."""
@@ -425,21 +432,27 @@ struct Model[exact: Bool = False](Movable):
                 var da16 = H16(unsafe_from_address=Int(self.da.unsafe_offset(of)))
                 var db16 = H16(unsafe_from_address=Int(self.db.unsafe_offset(of)))
                 var tf = (ceildiv(FF, TT), ceildiv(n, TT))
-                ctx.enqueue_function[tr16h_k](s16, a16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
-                ctx.enqueue_function[tr16t_k](dx, b16p, Int32(n), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(n, TT)), block_dim=(TT, 8))
-                self.lin(ctx, gw.w2, a16p, b16p, FF, D, n, True)
+                comptime if DWG:
+                    self.dwg[bf, DType.float32](ctx, s16, dx, dx, dx, gw.w2, gw.w2, gw.w2, FF, D, n, 1)
+                else:
+                    ctx.enqueue_function[tr16h_k](s16, a16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
+                    ctx.enqueue_function[tr16t_k](dx, b16p, Int32(n), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(n, TT)), block_dim=(TT, 8))
+                    self.lin(ctx, gw.w2, a16p, b16p, FF, D, n, True)
                 ctx.enqueue_function[swiglu_bwdh_k](a.a.unsafe_offset(of), a.b.unsafe_offset(of), self.dff.unsafe_offset(of), da16, db16,
                     Int32(n * FF), grid_dim=grid(n * FF), block_dim=THREADS)
                 self.lin(ctx, dn, da16, self.wsrc(p, w.w1, True), n, D, FF, False)
                 self.lin(ctx, dn, db16, self.wsrc(p, w.w3, True), n, D, FF, True)
-                comptime if RT:
+                comptime if DWG:
+                    self.dwg[bf, bf](ctx, H16(unsafe_from_address=Int(a.n2.unsafe_offset(o))), da16, db16, db16, gw.w1, gw.w3, gw.w3, D, FF, n, 2)
+                elif RT:
                     ctx.enqueue_function[tr16h_k](H16(unsafe_from_address=Int(a.n2.unsafe_offset(o))), a16p, Int32(n), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(n, TT)), block_dim=(TT, 8))
                 else:
                     ctx.enqueue_function[tr16t_k](a.n2.unsafe_offset(o), a16p, Int32(n), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(n, TT)), block_dim=(TT, 8))
-                ctx.enqueue_function[tr16h_k](da16, b16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
-                self.lin(ctx, gw.w1, a16p, b16p, D, FF, n, True)
-                ctx.enqueue_function[tr16h_k](db16, b16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
-                self.lin(ctx, gw.w3, a16p, b16p, D, FF, n, True)
+                comptime if not DWG:
+                    ctx.enqueue_function[tr16h_k](da16, b16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
+                    self.lin(ctx, gw.w1, a16p, b16p, D, FF, n, True)
+                    ctx.enqueue_function[tr16h_k](db16, b16p, Int32(n), Int32(FF), grid_dim=tf, block_dim=(TT, 8))
+                    self.lin(ctx, gw.w3, a16p, b16p, D, FF, n, True)
             else:
                 self.mm[True, False](ctx, p, a.s.unsafe_offset(of), dx, gw.w2, FF, D, n, True)
             comptime if BT and not Self.exact:
@@ -462,7 +475,10 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[False, True](ctx, p, self.db.unsafe_offset(of), w.w3, dn, n, D, FF, True)
             self.rms_bwd(ctx, a.h.unsafe_offset(o), w.g2, a.r2.unsafe_offset(r0 * b), dn, dx, gw.g2, n, True)
             self.mm[False, True](ctx, p, dx, w.wo, dt, n, D, D)
-            self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
+            comptime if False:  # wo dW (64 blocks) stays on linalg
+                self.dwg[DType.float32, DType.float32](ctx, a.o.unsafe_offset(o), dx, dx, dx, gw.wo, gw.wo, gw.wo, D, D, n, 1)
+            else:
+                self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
             comptime if AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), grid_dim=b * H, block_dim=AT)
@@ -475,14 +491,18 @@ struct Model[exact: Bool = False](Movable):
                 var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
                 var b16p = H16(unsafe_from_address=Int(self.b16.unsafe_ptr()))
                 var tg = (ceildiv(D, TT), ceildiv(n, TT))
-                comptime if RT:
-                    ctx.enqueue_function[tr16h_k](H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                comptime if DWG:
+                    self.dwg[bf, DType.float32](ctx, H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o),
+                        gw.wq, gw.wk, gw.wv, D, D, n, 3)
                 else:
-                    ctx.enqueue_function[tr16t_k](a.n1.unsafe_offset(o), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                ctx.enqueue_function[tr16t_k](dq, b16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                ctx.enqueue_function[tr16t_k](a.dk.unsafe_offset(o), b16p.unsafe_offset(D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                ctx.enqueue_function[tr16t_k](a.dv.unsafe_offset(o), b16p.unsafe_offset(2 * D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                self.lin3(ctx, gw.wq, gw.wk, gw.wv, a16p, b16p, D, n, True)
+                    comptime if RT:
+                        ctx.enqueue_function[tr16h_k](H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                    else:
+                        ctx.enqueue_function[tr16t_k](a.n1.unsafe_offset(o), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                    ctx.enqueue_function[tr16t_k](dq, b16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                    ctx.enqueue_function[tr16t_k](a.dk.unsafe_offset(o), b16p.unsafe_offset(D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                    ctx.enqueue_function[tr16t_k](a.dv.unsafe_offset(o), b16p.unsafe_offset(2 * D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                    self.lin3(ctx, gw.wq, gw.wk, gw.wv, a16p, b16p, D, n, True)
                 ctx.enqueue_function[cast3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, Int32(n), grid_dim=grid(n * 3 * D), block_dim=THREADS)
                 var iv = H16(unsafe_from_address=Int(self.i16.unsafe_ptr())).unsafe_offset(l * 3 * DD)
                 self.lin(ctx, dn, a16p, iv, n, D, 3 * D, False)
