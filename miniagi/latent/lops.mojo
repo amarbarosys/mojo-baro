@@ -212,7 +212,7 @@ comptime AT = 256
 comptime NW = AT // 32
 comptime HP = 65
 comptime SP = SMAX + 1
-comptime OPT = get_defined_int["LAT_OPT", 255]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs
+comptime OPT = get_defined_int["LAT_OPT", 511]()  # 1 cast/transpose dedupe, 2 bf16 rms + fused residual, 4 attn bwd q in LDS, 8 GEMM acc epilogue, 16 no dk/dv memset, 32 WMMA attention, 64 bf16 swiglu, 128 fused qkv GEMMs, 256 bf16-only swiglu outputs + bf16-source dW transposes
 comptime QLDS = (OPT & 4) != 0
 comptime AHD = DM // get_defined_int["LAT_H", 4]()
 comptime AW = (OPT & 32) != 0
@@ -659,6 +659,27 @@ def swiglu_fwd16_k(a: F, b: F, y: F, y16: H16, n32: Int32):
     y16[unsafe_offset=i] = y0.cast[bf]()
 
 
+def swiglu_fwdh_k(a: F, b: F, y16: H16, n32: Int32):
+    """swiglu_fwd16_k without the fp32 y: its only other reader was the dW transpose, which now reads y16."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var g = a[unsafe_offset=i]
+    y16[unsafe_offset=i] = (g / (1 + exp(-g)) * b[unsafe_offset=i]).cast[bf]()
+
+
+def swiglu_bwdh_k(a: F, b: F, dy: F, da16: H16, db16: H16, n32: Int32):
+    """swiglu_bwd16_k without the fp32 da/db (read before only by the dW transposes)."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var g = a[unsafe_offset=i]
+    var s = 1 / (1 + exp(-g))
+    var u = dy[unsafe_offset=i]
+    db16[unsafe_offset=i] = (u * g * s).cast[bf]()
+    da16[unsafe_offset=i] = (u * b[unsafe_offset=i] * s * (1 + g * (1 - s))).cast[bf]()
+
+
 def swiglu_bwd16_k(a: F, b: F, dy: F, da: F, db: F, da16: H16, db16: H16, n32: Int32):
     """ops.swiglu_bwd_k plus bf16 copies of da and db (the dX GEMMs' A operands)."""
     var i = global_idx.x
@@ -979,6 +1000,28 @@ def tr16t_k(x: F, y: H16, rows32: Int32, cols32: Int32):
         var r = r0 + tx
         if c < cols and r < rows:
             y[unsafe_offset=c * rows + r] = rebind[Scalar[DType.float32]](tile[tx, j]).cast[DType.bfloat16]()
+
+
+def tr16h_k(x: H16, y: H16, rows32: Int32, cols32: Int32):
+    """tr16t_k for a bf16 source: half the read bytes when the producer already wrote bf16."""
+    var rows = Int(rows32)
+    var cols = Int(cols32)
+    var tile = stack_allocation[DType.bfloat16, address_space=AddressSpace.SHARED](row_major[TT, TT + 2]())
+    var tx = Int(thread_idx.x)
+    var ty = Int(thread_idx.y)
+    var c0 = Int(block_idx.x) * TT
+    var r0 = Int(block_idx.y) * TT
+    for j in range(ty, TT, 8):
+        var r = r0 + j
+        var c = c0 + tx
+        if r < rows and c < cols:
+            tile[j, tx] = rebind[tile.ElementType](x[unsafe_offset=r * cols + c])
+    barrier()
+    for j in range(ty, TT, 8):
+        var c = c0 + j
+        var r = r0 + tx
+        if c < cols and r < rows:
+            y[unsafe_offset=c * rows + r] = rebind[Scalar[DType.bfloat16]](tile[tx, j])
 
 
 def tr16_k(x: F, y: H16, rows32: Int32, cols32: Int32):
