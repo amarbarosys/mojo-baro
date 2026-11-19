@@ -5,6 +5,7 @@ tokenizes exactly as we do. bpe8k re-spelled dropped tokens greedily, which no B
                                                count order) closed under their merge parents, + 256 bytes + specials = V
     bpeq encode TOK.json CORPUS.txt OUT.u16    corpus -> uint16 ids (lines with their newline)
     bpeq decode TOK.json IN.u16 OUT.txt        ids -> bytes (round-trip gate: cmp with CORPUS)
+    bpeq vocab TOK.json OUT.vocab              the trainer's vocab file: line r = id 256 + r as "ID HEXBYTES" (bpb, decode)
 
 Ids: 0..255 the byte tokens in byte order, then kept tokens in count order, then the specials, then <|reserved_k|> up to V.
 Merges: every source merge (in source rank order) whose parts and result are all kept. Pre-tokenizer, normalizer and decoder
@@ -204,6 +205,16 @@ def main() raises:
         f.write_bytes(ids)
         f.close()
         print("bpeq encode:", n, "ids,", nb, "bytes,", Float64(nb) / Float64(n), "bytes/id")
+    elif mode == "vocab":
+        comptime H = "0123456789abcdef"
+        var f = open(String(a[3]), "w")
+        for i in range(256, len(tk.tokens)):
+            var s = tk.decode([i])
+            var hx = String()
+            for x in s.as_bytes():
+                hx += H[byte = Int(x >> 4)] + H[byte = Int(x & 15)]
+            f.write(String(i), " ", hx, "\n")
+        f.close()
     elif mode == "decode":
         var raw = open(String(a[3]), "r").read_bytes()
         var ids = List[Int]()

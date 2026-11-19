@@ -16,7 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
-     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between),
+     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between), bhl=0.3 (block-head loss weight, build -D LAT_BH=K),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
@@ -42,7 +42,7 @@ from ops import F, I, THREADS, grid, upload
 from ckpt import Blob, write_ckpt, GG_F32, GG_I32
 from lmodel import *
 from muon import Muon, mu_selftest
-from lops import CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
+from lops import BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -582,6 +582,7 @@ def go[exact: Bool]() raises:
     var cool = 0.0
     var zinit = 0
     var lpd = 1
+    var bhl = 0.3
     var shuf = 0
     var corpus = String("")
     var vocab = String("")
@@ -674,6 +675,8 @@ def go[exact: Bool]() raises:
             nsit = Int(val)
         elif key == "cool":
             cool = Float64(val)
+        elif key == "bhl":
+            bhl = Float64(val)
         elif key == "lpd":
             lpd = Int(val)
         elif key == "zinit":
@@ -733,7 +736,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "bh", BHK, "bhl", bhl, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -754,6 +757,8 @@ def go[exact: Bool]() raises:
             init[o + 2 * D + 4 * DD + 2 * DF + j] *= ps
     for j in range(D):
         init[GF + j] = 1
+    for j in range(BH0, NP):  # block heads start at W_k = 0: h_k = x, each head a copy of the main one
+        init[j] = 0
     if initp != "":
         var raw = open(initp, "r").read_bytes()
         if len(raw) != NP * 4:
@@ -786,6 +791,7 @@ def go[exact: Bool]() raises:
         mu_selftest(ctx, m, mu)
         return
     m.itemp = Float32(1 / temp)
+    m.bhl = Float32(bhl)
     var bf = Bufs(ctx, b, seq)
     var lrow = List[Float32](length=max(P0 + 1 + NTH + 2, seq) * b, fill=0)
     var stages = NTH + 1 if arm == "latent" else 1
@@ -960,6 +966,12 @@ def go[exact: Bool]() raises:
                 print(arm, "it", it, "stage", stage, "lr", lr_now, "loss", loss, "gnorm", nrm[0], "clip", nrm[1], "boundary" if boundary else "", "kept", Float64(kept) / Float64(max(seen, 1)))
             else:
                 print(arm, "it", it, "stage", stage, "lr", lr_now, "loss", loss, "gnorm", nrm[0], "clip", nrm[1], "boundary" if boundary else "")
+                if NBH > 0:  # block-head losses on the main loss scale (every BHS-th row, weight bhl)
+                    var bl = m.bh_losses(ctx, S)
+                    var t = String("bh")
+                    for k in range(len(bl)):
+                        t += " t+" + String(k + 2) + " " + String(bl[k] / Float64(bhl) * Float64(BHS))
+                    print(t)
             kept = 0
             seen = 0
         if every > 0 and it + 1 >= evalfrom and ((it + 1) % every == 0 or it == steps - 1):

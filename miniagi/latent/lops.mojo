@@ -2232,3 +2232,59 @@ def dwg_k[ta: DType, tb: DType, W4: Bool](a: MutPointer[Scalar[ta], MutUntracked
                     var o = row * N + col
                     var v = accv[tm * 4 + tn][i]
                     c[unsafe_offset=o] = c[unsafe_offset=o] + v if acc != 0 else v
+
+comptime BHK = get_defined_int["LAT_BH", 0]()  # block head: K - 1 extra heads predict t + 2 .. t + K (0 / 1: off)
+comptime BHS = get_defined_int["LAT_BHS", 8]()  # block heads train on every BHS-th position (cost / BHS)
+
+
+def bh_gather_k(nf: F, tgt: I, wr: F, x16: H16, tk: I, wk: F, nc32: Int32, b32: Int32, sn32: Int32, k32: Int32, lam: Float32):
+    """Compact row c = j b + q <- row (j BHS) b + q of nf (bf16); its target is the token k - 1 rows of positions later."""
+    var i = global_idx.x
+    if i >= Int(nc32) * DM:
+        return
+    var c = i // DM
+    var d = i % DM
+    var b = Int(b32)
+    var j = c // b
+    var row = j * BHS * b + c % b
+    x16[unsafe_offset=i] = nf[unsafe_offset=row * DM + d].cast[DType.bfloat16]()
+    if d == 0:
+        var pos = j * BHS + Int(k32) - 1
+        var tr = row + (Int(k32) - 1) * b
+        var ok = pos < Int(sn32)
+        if ok:
+            ok = tgt[unsafe_offset=tr] >= 0 and wr[unsafe_offset=tr] != 0
+        tk[unsafe_offset=c] = tgt[unsafe_offset=tr] if ok else Int32(-1)
+        wk[unsafe_offset=c] = lam * wr[unsafe_offset=tr] if ok else Float32(0)
+
+
+def bh_act_k(nf: F, u: F, h16: H16, nc32: Int32, b32: Int32):
+    """h = x + silu(u) (x the gathered nf row), bf16 for the head GEMMs."""
+    var i = global_idx.x
+    if i >= Int(nc32) * DM:
+        return
+    var c = i // DM
+    var b = Int(b32)
+    var row = (c // b) * BHS * b + c % b
+    var uu = u[unsafe_offset=i]
+    h16[unsafe_offset=i] = (nf[unsafe_offset=row * DM + i % DM] + uu / (1 + exp(-uu))).cast[DType.bfloat16]()
+
+
+def bh_du_k(u: F, dh: F, du16: H16, n32: Int32):
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var uu = u[unsafe_offset=i]
+    var s = 1 / (1 + exp(-uu))
+    du16[unsafe_offset=i] = (dh[unsafe_offset=i] * s * (1 + uu * (1 - s))).cast[DType.bfloat16]()
+
+
+def bh_scat_k(dh: F, dxu: F, dnf: F, nc32: Int32, b32: Int32):
+    """dnf[row] += dh + du W (residual and MLP paths); rows are distinct per c, no race."""
+    var i = global_idx.x
+    if i >= Int(nc32) * DM:
+        return
+    var c = i // DM
+    var b = Int(b32)
+    var row = (c // b) * BHS * b + c % b
+    dnf[unsafe_offset=row * DM + i % DM] += dh[unsafe_offset=i] + dxu[unsafe_offset=i]

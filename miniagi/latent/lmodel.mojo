@@ -33,7 +33,9 @@ comptime DF = D * FF
 comptime LAYER = 2 * D + 4 * DD + 3 * DF
 comptime GF = V * D + L * LAYER
 comptime PAUSE = GF + D
-comptime NP = PAUSE + NTH * D
+comptime BH0 = PAUSE + NTH * D  # block heads: W_k [D, D] for k = 2 .. BHK at BH0 + (k - 2) DD
+comptime NBH = BHK - 1 if BHK > 1 else 0
+comptime NP = BH0 + NBH * DD
 comptime EPS: Float32 = 1e-6
 comptime TOK = 0
 comptime LAT = 1
@@ -115,6 +117,10 @@ struct Model[exact: Bool = False](Movable):
     var a16: DeviceBuffer[DType.bfloat16]
     var esort: Int  # > 0: rows sorted by token id are in eord / estart (set_sort), embed grad by embed_srt_k
     var eord: DeviceBuffer[DType.int32]
+    var bhl: Float32  # block-head loss weight
+    var b16x: DeviceBuffer[DType.bfloat16]  # block heads: gathered x | h | du, bf16 [3][NC, D]
+    var bf32: DeviceBuffer[DType.float32]  # u | dh | dx [3][NC, D], weights [NC], losses [NBH][NC]
+    var btk: DeviceBuffer[DType.int32]
     var estart: DeviceBuffer[DType.int32]
     var c16: DeviceBuffer[DType.bfloat16]  # V > 256: bf16 logit grads [R, V]
     var f16: DeviceBuffer[DType.bfloat16]  # FLASH: per layer roped bf16 q, k and bf16 v ([3][R, D]), then bf16 dO [R, D]
@@ -135,6 +141,7 @@ struct Model[exact: Bool = False](Movable):
         self.sg = False
         self.w16src = 0
         self.itemp = 1
+        self.bhl = 0.3
         var R = SMAX * b
         comptime assert not FLASH or R3, "flash attention writes the R3 interleaved q/k/v-grad rows"
         var PS = b * H * (SMAX if FLASH else SMAX * SMAX)  # FLASH: per-row lse instead of P
@@ -167,6 +174,10 @@ struct Model[exact: Bool = False](Movable):
         self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
         self.esort = 0
         self.eord = ctx.enqueue_create_buffer[DType.int32](R)
+        var nc = ceildiv(SMAX, BHS) * b if NBH > 0 else 1
+        self.b16x = ctx.enqueue_create_buffer[DType.bfloat16](3 * nc * D)
+        self.bf32 = ctx.enqueue_create_buffer[DType.float32](3 * nc * D + nc + max(NBH, 1) * nc)
+        self.btk = ctx.enqueue_create_buffer[DType.int32](nc)
         self.estart = ctx.enqueue_create_buffer[DType.int32](V + 1)
         self.c16 = ctx.enqueue_create_buffer[DType.bfloat16](R * V if V > 256 else 1)
         self.f16 = ctx.enqueue_create_buffer[DType.bfloat16]((3 * L + 1) * R * D if FLASH else 1)
@@ -379,6 +390,59 @@ struct Model[exact: Bool = False](Movable):
                     ctx.enqueue_function[tr16h_k](w.unsafe_offset(q), t.unsafe_offset(q), Int32(FF), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(FF, TT)), block_dim=(TT, 8))
                 else:
                     ctx.enqueue_function[tr16t_k](p.unsafe_offset(q), t.unsafe_offset(q), Int32(FF), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(FF, TT)), block_dim=(TT, 8))
+            for k in range(NBH):
+                var q = BH0 + k * DD
+                ctx.enqueue_function[tr16h_k](w.unsafe_offset(q), t.unsafe_offset(q), Int32(D), Int32(D), grid_dim=(ceildiv(D, TT), ceildiv(D, TT)), block_dim=(TT, 8))
+
+    def bheads(self, ctx: DeviceContext, p: F, g: F, tgt: I, wr: F, r0: Int, r1: Int) raises:
+        """Block heads, forward and backward in one go (after the main head consumed c16): head k predicts the token
+        k - 1 positions after the main head's target from h_k = x + silu(x W_k^T) through the tied embedding, on every
+        BHS-th position; its dnf joins the main one. Losses stay in bf32 (bh_losses), apart from the main loss."""
+        var b = self.b
+        var sn = r1 - r0
+        var nc = ceildiv(sn, BHS) * b
+        var o = r0 * b * D
+        var x16 = H16(unsafe_from_address=Int(self.b16x.unsafe_ptr()))
+        var h16 = x16.unsafe_offset(nc * D)
+        var du16 = x16.unsafe_offset(2 * nc * D)
+        var u = F(unsafe_from_address=Int(self.bf32.unsafe_ptr()))
+        var dh = u.unsafe_offset(nc * D)
+        var dxu = u.unsafe_offset(2 * nc * D)
+        var wk = u.unsafe_offset(3 * nc * D)
+        var tk = I(unsafe_from_address=Int(self.btk.unsafe_ptr()))
+        var c16 = H16(unsafe_from_address=Int(self.c16.unsafe_ptr()))
+        var nf = self.nf.unsafe_offset(o)
+        for k in range(NBH):
+            var wp = p.unsafe_offset(BH0 + k * DD)
+            ctx.enqueue_function[bh_gather_k](nf, tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), x16, tk, wk, Int32(nc), Int32(b), Int32(sn), Int32(k + 2), self.bhl,
+                grid_dim=grid(nc * D), block_dim=THREADS)
+            self.lin(ctx, u, x16, self.wsrc(p, wp, True), nc, D, D, False)
+            ctx.enqueue_function[bh_act_k](nf, u, h16, Int32(nc), Int32(b), grid_dim=grid(nc * D), block_dim=THREADS)
+            self.lin(ctx, self.z, h16, self.wsrc(p, p, True), nc, V, D, False)
+            ctx.enqueue_function[ce_w_k[False]](self.z, tk, wk, u.unsafe_offset(3 * nc * D + nc + k * nc), self.dz, Int32(nc), Int32(V), c16,
+                grid_dim=grid(nc * 32), block_dim=THREADS)
+            self.lin(ctx, dh, c16, self.wsrc(p, p, False), nc, D, V, False)
+            self.dwg[bf, bf](ctx, c16, h16, h16, h16, g, g, g, V, D, nc, 1)
+            ctx.enqueue_function[bh_du_k](u, dh, du16, Int32(nc * D), grid_dim=grid(nc * D), block_dim=THREADS)
+            self.lin(ctx, dxu, du16, self.wsrc(p, wp, False), nc, D, D, False)
+            self.dwg[bf, bf](ctx, du16, x16, x16, x16, g.unsafe_offset(BH0 + k * DD), g.unsafe_offset(BH0 + k * DD), g.unsafe_offset(BH0 + k * DD), D, D, nc, 1)
+            ctx.enqueue_function[bh_scat_k](dh, dxu, self.dnf.unsafe_offset(o), Int32(nc), Int32(b), grid_dim=grid(nc * D), block_dim=THREADS)
+
+    def bh_losses(self, ctx: DeviceContext, sn: Int) raises -> List[Float64]:
+        """Per block head: summed weighted CE of the last bheads call (divide by bhl for the per-row mean)."""
+        var out = List[Float64]()
+        if NBH == 0:
+            return out^
+        var nc = ceildiv(sn, BHS) * self.b
+        var h = List[Float32](length=NBH * nc, fill=0)
+        ctx.enqueue_copy(dst_ptr=h.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, F(unsafe_from_address=Int(self.bf32.unsafe_ptr())).unsafe_offset(3 * nc * D + nc), NBH * nc, owning=False))
+        ctx.synchronize()
+        for k in range(NBH):
+            var s: Float64 = 0
+            for c in range(nc):
+                s += Float64(h[k * nc + c])
+            out.append(s)
+        return out^
 
     def rms(self, ctx: DeviceContext, x: F, g: F, y: F, r: F, n: Int) raises:
         ctx.enqueue_function[rms_fwd_k](x, g, y, r, Int32(n), EPS, grid_dim=ceildiv(n, NW), block_dim=AT)
@@ -522,7 +586,7 @@ struct Model[exact: Bool = False](Movable):
                 ctx.enqueue_function[ce_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
                     self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n), block_dim=THREADS)
 
-    def bwd_seg(self, ctx: DeviceContext, p: F, g: F, r0: Int, r1: Int, first: Bool = False) raises:
+    def bwd_seg(self, ctx: DeviceContext, p: F, g: F, r0: Int, r1: Int, tgt: I, wr: F, first: Bool = False) raises:
         var b = self.b
         var n = (r1 - r0) * b
         var o = r0 * b * D
@@ -531,6 +595,8 @@ struct Model[exact: Bool = False](Movable):
             var dz16 = H16(unsafe_from_address=Int(self.c16.unsafe_ptr()))
             self.lin(ctx, self.dnf.unsafe_offset(o), dz16, self.wsrc(p, p, False), n, D, V, True)
             self.dwg[bf, DType.float32](ctx, dz16, self.nf.unsafe_offset(o), self.nf.unsafe_offset(o), self.nf.unsafe_offset(o), g, g, g, V, D, n, 1)
+            comptime if NBH > 0:
+                self.bheads(ctx, p, g, tgt, wr, r0, r1)
         else:
             self.mm[False, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), p, self.dnf.unsafe_offset(o), n, D, V, True)
             self.mm[True, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), self.nf.unsafe_offset(o), g, V, D, n, True)
@@ -736,7 +802,7 @@ struct Model[exact: Bool = False](Movable):
         for i in reversed(range(len(segs) - 1)):
             var r0 = segs[i]
             var r1 = segs[i + 1]
-            self.bwd_seg(ctx, p, g, r0, r1, NOMS and i == len(segs) - 2)
+            self.bwd_seg(ctx, p, g, r0, r1, tgt, wr, NOMS and i == len(segs) - 2)
             var nr = (r1 - r0) * b
             if self.esort > 0 and len(segs) == 2:
                 ctx.enqueue_function[embed_srt_k](I(unsafe_from_address=Int(self.eord.unsafe_ptr())), I(unsafe_from_address=Int(self.estart.unsafe_ptr())),
