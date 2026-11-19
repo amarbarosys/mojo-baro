@@ -3165,3 +3165,18 @@ models = ["qwen35", "qwen35moe"]
 sources = ["serve/front/http.mojo"]
 summary = "baro-front debug: print input and max token counts of each Anthropic Messages request and count_tokens call."
 help = """baro-front debug: 1 prints input_tokens, requested max_tokens and stream for each Anthropic Messages request, and input_tokens for count_tokens (serve/serve_anthropic.sh sets it). Prompt text is not logged."""
+
+[[setting]]
+key = "BARO_CUDART_LIB"
+group = "engine"
+label = "BARO_CUDART_LIB"
+type = "string"
+kind = "env"
+default = "libcudart.so"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/gpu_rt.mojo"]
+summary = "CUDA builds: path or soname of the CUDA runtime library the gpu_rt host shim opens."
+help = """CUDA builds only: the gpu_rt host runtime shim dlopens this library (default libcudart.so). HIP builds ignore it."""

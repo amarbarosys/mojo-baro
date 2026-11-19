@@ -1607,3 +1607,11 @@ default = "0"
 doc = "baro-front debug: print input and max token counts of each Anthropic Messages request and count_tokens call."
 models = ["qwen35", "qwen35moe"]
 group = "serving"
+
+[settings.BARO_CUDART_LIB]
+kind = "env"
+type = "string"
+default = "libcudart.so"
+doc = "CUDA builds: path or soname of the CUDA runtime library the gpu_rt host shim opens."
+models = ["qwen35", "qwen35moe"]
+group = "engine"

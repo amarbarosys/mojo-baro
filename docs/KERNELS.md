@@ -92,7 +92,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_mega_window` | `mega.mojo` | `MR: Int, RELOAD: Bool, Q4: Bool, XL: TensorLayout, CBL: TensorLayout, ZL: TensorLayout, RBL: TensorLayout, QkvL: TensorLayout, G32mL: TensorLayout, ConvL: TensorLayout, OmL: TensorLayout, CsL: TensorLayout, SsL: TensorLayout, QfL: TensorLayout, KvfL: TensorLayout, QmL: TensorLayout, GfL: TensorLayout, PfL: TensorLayout, FbL: TensorLayout, OffL: TensorLayout, CtrL: TensorLayout, TkL: TensorLayout, DkL: TensorLayout, NL: Int, NAT: Int, KQ: Bool = False,` | mega_win_k, mega_win_q4_k | serve/registry.mojo, kernels/test_mega_block.mojo |
 | `amar_mega_moe_token` | `mega_moe.mojo` | `CsL: TensorLayout, SsL: TensorLayout, NL: Int, NAT: Int,` | mega_moe_k | serve/registry.mojo |
 | `amar_mega_moe_rows` | `mega_moe_rows.mojo` | `CsL: TensorLayout, SsL: TensorLayout, NL: Int, NAT: Int, R: Int = 1,` | mega_moe2_k | serve/registry.mojo |
-| `amar_mega_rows` | `mega_rows.mojo` | `CsL: TensorLayout, SsL: TensorLayout, NL: Int, NAT: Int, R: Int = 1,` |  | kernels/test_mega_rows.mojo |
+| `amar_mega_rows` | `mega_rows.mojo` | `CsL: TensorLayout, SsL: TensorLayout, NL: Int, NAT: Int, R: Int = 1,` |  | serve/window.mojo, kernels/test_mega_rows.mojo |
 | `amar_moe_down` | `moe.mojo` | `NSEL: Int, FFN: Int, HLayout: TensorLayout, DLayout: TensorLayout, ILayout: TensorLayout, WLayout: TensorLayout, OLayout: TensorLayout` |  | kernels/test_moe_block.mojo |
 | `amar_moe_down_q4k` | `moe.mojo` | `NSEL: Int, FFN: Int, HLayout: TensorLayout, ILayout: TensorLayout, WLayout: TensorLayout, OLayout: TensorLayout` |  | serve/window.mojo, bench/bench_moe_dot.mojo, kernels/test_moe_block.mojo, kernels/test_moe_rows.mojo |
 | `amar_moe_down_q4k_dot` | `moe.mojo` | `NSEL: Int, FFN: Int, NB: Int, ILayout: TensorLayout, WLayout: TensorLayout, OLayout: TensorLayout` |  | serve/window.mojo, bench/bench_moe_dot.mojo, kernels/test_moe_block.mojo, kernels/test_moe_rows.mojo |
@@ -193,6 +193,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 
 | test | run by | covers |
 |---|---|---|
+| `test_arch_dot.mojo` | manual | Vendor parity: arch.sdot4 / arch.sudot4 on the GPU (amdgcn sdot4/sudot4, NVIDIA idp4a) against a byte-sum reference on the host. Runs on any GPU Mojo targets. |
 | `test_attn_block.mojo` | manual | Parity: one decode token through the qwen35 gated full-attention block (docs/qwen35-ssm-notes.md §7b) vs tools/attn-ref.py. Position 7 with 7 cached tokens. Gates mirror test_ssm_block: exact-path intermediates at 1e-3, values crossing a bf16 cast at wider gates (boundary flips, documented there). Also bench/dattn-protocol.md gate 3: the generic decode attention's exact path, instantiated at the shipped HD/NQH/NKVH/f32, must be bit-identical to amar_attn_decode on this block's Q and KV cache. |
 | `test_attn_gqa.mojo` | run-tests.sh | Parity: amar_attn_decode_gqa (one block per KV head and row, the G query heads of that KV head share every K/V load) against amar_attn_decode (one block per query head and row), BIT-EXACT on every output. |
 | `test_certificate.mojo` | manual | Item 1: per-token Freivalds certificate on the 7 GEMVs of layer 3 (launch path), CPU check from (x, y) only. |
