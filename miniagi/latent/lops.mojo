@@ -1,5 +1,6 @@
 from std.math import ceildiv, exp, log, sqrt, rsqrt
-from max.gpu import block_idx, thread_idx, global_idx
+from max.gpu import block_idx, thread_idx, global_idx, MAX_THREADS_PER_BLOCK_METADATA
+from std.utils import StaticTuple
 from max.gpu.primitives import warp
 from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier
@@ -979,6 +980,7 @@ def _put_y16(y16: H16, a: Array[SIMD[DType.float32, 8], KT], row0: Int, half: In
                     y16[unsafe_offset=ci + half_d] = x1.cast[bf]()
 
 
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(FAT)))  # 128 threads: the 256-VGPR budget, no spills
 def flash_dkv_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
     """grid (b * H, ceil(S / FT)) key tiles, FAT threads: wave w owns keys k0..k0+15, loops query tiles from the
     diagonal: S^T = K Q^T, dP^T = V dO^T, P^T from lse, dS^T = P^T (dP^T - D) scale; dV += P^T dO, dK += dS^T Q."""
@@ -1054,6 +1056,7 @@ def flash_dkv_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: I
     _put_y16(y16, dv, k0, half, hl, S, b, blk, h, 2, False, cs, sn)
 
 
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(FAT)))  # 128 threads: the 256-VGPR budget, no spills
 def flash_dq_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
     """grid (b * H, ceil(S / FT)) query tiles, FAT threads: wave w owns queries q0..q0+15, loops key tiles up to the
     diagonal: S = Q K^T, dP = dO V^T, P from lse, dS = P (dP - D) scale; dQ += dS K."""
