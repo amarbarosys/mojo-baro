@@ -625,10 +625,10 @@ struct Model[exact: Bool = False](Movable):
                     var do16 = qkv.unsafe_offset(3 * (L - l) * self.SR * D)  # the slot after the last layer's
                     ctx.enqueue_function[rope16_k](self.dt, do16, csf, snf, Int32(n), Int32(b), Int32(0), grid_dim=grid(n * D // 16), block_dim=THREADS)
                     ctx.enqueue_function[dlt_k](self.dt, a.o, self.da, Int32(b), Int32(H), Int32(r1), grid_dim=grid(r1 * b * H * 32), block_dim=THREADS)
-                    ctx.enqueue_function[flash_dkv_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
-                        grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
-                    ctx.enqueue_function[flash_dq_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
-                        grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
+                    ctx.enqueue_function[flash_dkv8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                        grid_dim=(b * H, ceildiv(r1, FQR)), block_dim=F8)
+                    ctx.enqueue_function[flash_dq8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                        grid_dim=(b * H, ceildiv(r1, FQR)), block_dim=F8)
             elif AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k[AR3 and R3]](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
