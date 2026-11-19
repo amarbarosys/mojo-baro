@@ -69,6 +69,53 @@ def mu_applyf_k(p: F, x: F, w16: H16, n32: Int32, lr: Float32, wd: Float32, s: F
     w16[unsafe_offset=i] = pn.cast[DType.bfloat16]()
 
 
+def eyeb_k(a: F, y16: H16, z16: H16, r32: Int32, eps: Float32, inv: Float32):
+    """Y0 = (A + eps I) inv, Z0 = I (coupled NS for (A + eps I)^-1/2)."""
+    var i = global_idx.x
+    var r = Int(r32)
+    if i >= r * r:
+        return
+    var d = i // r == i % r
+    y16[unsafe_offset=i] = ((a[unsafe_offset=i] + (eps if d else 0)) * inv).cast[DType.bfloat16]()
+    z16[unsafe_offset=i] = Float32(1 if d else 0).cast[DType.bfloat16]()
+
+
+def ns_t_k(zy: F, t16: H16, r32: Int32):
+    """T = (3 I - Z Y) / 2."""
+    var i = global_idx.x
+    var r = Int(r32)
+    if i >= r * r:
+        return
+    t16[unsafe_offset=i] = (0.5 * (Float32(3 if i // r == i % r else 0) - zy[unsafe_offset=i])).cast[DType.bfloat16]()
+
+
+def sc16_k(x: H16, y: H16, n32: Int32, s: Float32):
+    var i = global_idx.x
+    if i < Int(n32):
+        y[unsafe_offset=i] = (x[unsafe_offset=i].cast[DType.float32]() * s).cast[DType.bfloat16]()
+
+
+def graft_k(u: F, g: F, v: F, sc: F, d: F, n32: Int32, b2: Float32, c2: Float32):
+    """v <- b2 v + (1 - b2) g^2 (g clipped), d = u / (sqrt(v c2) + 1e-8): the RMSprop step whose norm the update inherits."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var gi = g[unsafe_offset=i] * sc[unsafe_offset=1]
+    var vi = b2 * v[unsafe_offset=i] + (1 - b2) * gi * gi
+    v[unsafe_offset=i] = vi
+    d[unsafe_offset=i] = u[unsafe_offset=i] / (sqrt(vi * c2) + 1e-8)
+
+
+def mu_applyg_k(p: F, x: F, w16: H16, n32: Int32, lr: Float32, wd: Float32, gn: F, un: F):
+    """p <- p (1 - lr wd) - lr (||d|| / ||U||) U: direction from the damped polar, length from the RMSprop step."""
+    var i = global_idx.x
+    if i >= Int(n32):
+        return
+    var pn = p[unsafe_offset=i] * (1 - lr * wd) - lr * gn[unsafe_offset=0] / (un[unsafe_offset=0] + 1e-12) * x[unsafe_offset=i]
+    p[unsafe_offset=i] = pn
+    w16[unsafe_offset=i] = pn.cast[DType.bfloat16]()
+
+
 def mu_apply_k(p: F, x16: H16, w16: H16, n32: Int32, lr: Float32, wd: Float32, s: Float32):
     var i = global_idx.x
     if i >= Int(n32):
@@ -92,6 +139,12 @@ struct Muon:
     var ns: Int
     var oc: DeviceBuffer[DType.bfloat16]  # Lazy Polar Drift: cached polar factor of every matrix (lpd > 1)
     var lpd: Int
+    var leps: Float32  # v3 damping eps (2 NS steps ~ 7e-3, 3 ~ 6e-4)
+    var vb: F  # v3: AdamW's v buffer (unused for Muon matrices), the graft's second moment
+    var c2: Float32
+    var b2: Float32
+    var gt: DeviceBuffer[DType.float32]
+    var gn: DeviceBuffer[DType.float32]
     var hyb: Bool  # wo and w2 stay on AdamW (zinit-friendly): Muon on q, k, v, w1, w3 only
     var ver: Int  # 1: cache the polar factor (LPD v1); 2: cache the NS polynomial P(X X^T) and apply it to fresh momentum (v2)
     var p16: DeviceBuffer[DType.bfloat16]
@@ -113,7 +166,13 @@ struct Muon:
         self.lpd = lpd
         self.ver = ver
         self.hyb = False
-        self.oc = ctx.enqueue_create_buffer[DType.bfloat16]((L * 7 * r * r if ver == 2 else L * (4 * DD + 3 * DF)) if (lpd > 1 or ver == 2) else 1)
+        self.leps = 7e-3
+        self.c2 = 1
+        self.b2 = 0.999
+        self.gt = ctx.enqueue_create_buffer[DType.float32](DF if ver == 3 else 1)
+        self.gn = ctx.enqueue_create_buffer[DType.float32](2)
+        self.vb = F(unsafe_from_address=Int(self.gn.unsafe_ptr()))  # placeholder: run.mojo points it at AdamW's v
+        self.oc = ctx.enqueue_create_buffer[DType.bfloat16]((L * 7 * r * r if ver >= 2 else L * (4 * DD + 3 * DF)) if (lpd > 1 or ver == 2) else 1)
         self.p16 = ctx.enqueue_create_buffer[DType.bfloat16](r * r)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](r * r)
 
@@ -190,6 +249,34 @@ struct Muon:
                 ctx.enqueue_function[cast16_k](tmp, p16, Int32(r * r), grid_dim=grid(r * r), block_dim=THREADS)
         ctx.enqueue_function[cp16_k](p16, dst, Int32(r * r), grid_dim=grid(r * r), block_dim=THREADS)
 
+    def dinv[exact: Bool](self, ctx: DeviceContext, m: Model[exact], x16: H16, rows: Int, cols: Int, dst: H16) raises:
+        """dst = (A + eps I)^-1/2 (A = X X^T or X^T X of the normalised momentum, r x r) by coupled Newton-Schulz on
+        Y0 = (A + eps I) / (1 + eps) (spectrum in (eps / (1 + eps), 1], cond ~ 1 / eps): Z -> Y0^-1/2, then / sqrt(1 + eps)."""
+        var r = min(rows, cols)
+        var c = max(rows, cols)
+        var a = self.fp(self.a)
+        var tmp = self.fp(self.xf)
+        var y16 = self.hp(self.p16)
+        var z16 = self.hp(self.a16)
+        var t16 = self.hp(self.t16)
+        var w16 = self.hp(self.b16)
+        if rows > cols:
+            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, a, r * r, owning=False), 0)
+            m.dwg[DType.bfloat16, DType.bfloat16](ctx, x16, x16, x16, x16, a, a, a, r, r, c, 1)
+        else:
+            m.lin(ctx, a, x16, x16, r, r, c, False)
+        var s = 1 + self.leps
+        ctx.enqueue_function[eyeb_k](a, y16, z16, Int32(r), self.leps, Float32(1 / s), grid_dim=grid(r * r), block_dim=THREADS)
+        for _ in range(16):
+            m.lin(ctx, tmp, z16, y16, r, r, r, False)  # Z Y (symmetric, commuting)
+            ctx.enqueue_function[ns_t_k](tmp, t16, Int32(r), grid_dim=grid(r * r), block_dim=THREADS)
+            m.lin(ctx, tmp, y16, t16, r, r, r, False)
+            ctx.enqueue_function[cast16_k](tmp, w16, Int32(r * r), grid_dim=grid(r * r), block_dim=THREADS)
+            m.lin(ctx, self.fp(self.aa), t16, z16, r, r, r, False)
+            ctx.enqueue_function[cast16_k](self.fp(self.aa), z16, Int32(r * r), grid_dim=grid(r * r), block_dim=THREADS)
+            ctx.enqueue_function[cp16_k](w16, y16, Int32(r * r), grid_dim=grid(r * r), block_dim=THREADS)
+        ctx.enqueue_function[sc16_k](z16, dst, Int32(r * r), Float32(1 / sqrt(Float64(s))), grid_dim=grid(r * r), block_dim=THREADS)
+
     def papply[exact: Bool](self, ctx: DeviceContext, m: Model[exact], x16: H16, q16: H16, rows: Int, cols: Int) raises -> F:
         """U = P X (wide: dwg, P symmetric) or X P (tall: lin, X P^T = X P) into xf, original [rows, cols] layout."""
         var u = self.fp(self.xf)
@@ -214,6 +301,20 @@ struct Muon:
         var n = rows * cols
         ctx.enqueue_function[mu_nest_k](g.unsafe_offset(o), mom.unsafe_offset(o), sc, self.fp(self.u), Int32(n), beta, grid_dim=grid(n), block_dim=THREADS)
         var s = Float32(0.2 * sqrt(Float64(max(rows, cols))))
+        if self.ver == 3:  # LPD v3: damped polar on the momentum, lazy Q, RMSprop-grafted length
+            ctx.enqueue_function[graft_k](self.fp(self.u), g.unsafe_offset(o), self.vb.unsafe_offset(o), sc, self.fp(self.gt), Int32(n), self.b2, self.c2,
+                grid_dim=grid(n), block_dim=THREADS)
+            ctx.enqueue_function[sumsq_k](self.fp(self.gt), self.fp(self.part), Int32(n), grid_dim=grid(ceildiv(n, CH)), block_dim=THREADS)
+            ctx.enqueue_function[clip_k](self.fp(self.part), Int32(ceildiv(n, CH)), self.fp(self.gn), Float32(1), grid_dim=1, block_dim=256)
+            self.norm16(ctx, n)
+            var q3 = self.hp(self.oc).unsafe_offset(slot)
+            if fresh:
+                self.dinv(ctx, m, self.hp(self.x16), rows, cols, q3)
+            var u3 = self.papply(ctx, m, self.hp(self.x16), q3, rows, cols)
+            ctx.enqueue_function[sumsq_k](u3, self.fp(self.part), Int32(n), grid_dim=grid(ceildiv(n, CH)), block_dim=THREADS)
+            ctx.enqueue_function[clip_k](self.fp(self.part), Int32(ceildiv(n, CH)), self.fp(self.nrm), Float32(1), grid_dim=1, block_dim=256)
+            ctx.enqueue_function[mu_applyg_k](w, u3, w16.unsafe_offset(o), Int32(n), lr, wd, self.fp(self.gn), self.fp(self.nrm), grid_dim=grid(n), block_dim=THREADS)
+            return
         if self.ver == 2:  # LPD v2: P from the r x r polynomial on refresh steps, applied to the fresh momentum every step
             self.norm16(ctx, n)
             var q = self.hp(self.oc).unsafe_offset(slot)
@@ -246,7 +347,7 @@ struct Muon:
             var rr = min(D, FF) * min(D, FF)
             var o = l * (4 * DD + 3 * DF)
             var so = List[Int]()  # cache slot of each matrix: v1 holds the factor (its full size), v2 the r x r polynomial
-            if self.ver == 2:
+            if self.ver >= 2:
                 for j in range(7):
                     so.append(l * 7 * rr + j * rr)
             else:
@@ -326,4 +427,38 @@ def mu_selftest[exact: Bool](ctx: DeviceContext, m: Model[exact], mu: Muon) rais
         print("MUTEST v2", rows, "x", cols, "rel_frob_vs_NS", rel)
         if rel > 0.05:
             raise Error("FAIL mutest v2: " + String(rows) + "x" + String(cols) + " P X differs from NS by " + String(rel))
+    # LPD v3: Q = (A + eps I)^-1/2 must satisfy Q A Q = I - eps Q^2 (sampled 16 x 16 entries, max abs error <= 0.03)
+    ctx.enqueue_copy(dst_buf=mu.u, src_ptr=h.unsafe_ptr())
+    mu.norm16(ctx, n)
+    var q3 = H16(unsafe_from_address=Int(pq.unsafe_ptr()))
+    mu.dinv(ctx, m, mu.hp(mu.x16), D, FF, q3)
+    var qh = List[BFloat16](length=D * D, fill=0)
+    var ah = List[Float32](length=D * D, fill=0)
+    ctx.enqueue_copy(dst_ptr=qh.unsafe_ptr(), src_buf=pq)
+    ctx.enqueue_copy(dst_ptr=ah.unsafe_ptr(), src_buf=mu.a)
+    ctx.synchronize()
+    var qf = List[Float64](length=D * D, fill=0)
+    for i in range(D * D):
+        qf[i] = Float64(qh[i].cast[DType.float32]())
+    var aq = List[Float64](length=D * D, fill=0)  # A Q, needed only on sampled columns
+    var worst: Float64 = 0
+    for jj in range(16):
+        var j = jj * (D // 16)
+        for k in range(D):
+            var t: Float64 = 0
+            for l in range(D):
+                t += Float64(ah[k * D + l]) * qf[l * D + j]
+            aq[k * D + j] = t
+        for ii in range(16):
+            var i = ii * (D // 16)
+            var lhs: Float64 = 0
+            var q2: Float64 = 0
+            for k in range(D):
+                lhs += qf[i * D + k] * aq[k * D + j]
+                q2 += qf[i * D + k] * qf[k * D + j]
+            var rhs = (1.0 if i == j else 0.0) - Float64(mu.leps) * q2
+            worst = max(worst, abs(lhs - rhs))
+    print("MUTEST v3 eps", mu.leps, "max |QAQ - (I - eps Q^2)|", worst)
+    if worst > 0.03:
+        raise Error("FAIL mutest v3: damped inverse sqrt off by " + String(worst))
     print("MUTEST PASS")
