@@ -24,7 +24,9 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      warm=W (prints STEADY ms_per_step over the updates after the first W, one process: no two-run subtraction),
      gdump=PATH (raw first-update gradient, pre-clip, f32; gmut=x2|nan|zero:OFF:LEN plants a fault for the gate test),
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
-     train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters).
+     train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters),
+     ecool=F (toks/bytes with cool>0: error-annealed cooldown, in the cooldown the round(F b) sequences of an update with the highest loss
+     are replayed as the first sequences of the next batch; ECOOL log lines), ecorp=PATH emix=G (cooldown: fraction G of the fresh sequences from a second u16 corpus).
 Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen, its own argmax fed back); the
 HIT metric is latent stage 7 / text gen / nocot / pause answer accuracy on a validation stream (seed 10000+SEED);
 the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax readout at rows P0..P0+6 vs c[j].
@@ -374,6 +376,53 @@ def fill_bytes(mut rng: Rng, c: Corpus, lo: Int, hi: Int, S: Int, b: Int, nb: In
             if i < nb:
                 nbytes += c.blen[t]
     return nbytes
+
+
+def fill_win(mut rng: Rng, c: Corpus, c2: Corpus, lo: Int, hi: Int, S: Int, b: Int, mut bf: Bufs, mut offs: List[Int], top: List[Int], nmix: Int):
+    """Like fill_bytes (every sequence scored, weight 1 / (S b)), and records each window start in offs (a window of c2 as -(o + 1)).
+    Sequence i < len(top) reuses window top[i] (error-annealed cooldown); the last nmix sequences are fresh windows of c2;
+    the rest are fresh windows of [lo, hi) with the same rng draws as fill_bytes."""
+    var w = Float32(1 / Float64(S * b))
+    for i in range(b):
+        var e = 0
+        if i < len(top):
+            e = top[i]
+        elif i >= b - nmix:
+            e = -(rng.below(c2.n - S - 1) + 1)
+        else:
+            e = lo + rng.below(hi - lo - S - 1)
+        offs[i] = e
+        var o = e if e >= 0 else -e - 1
+        for r in range(S):
+            var x = c.at(o + r) if e >= 0 else c2.at(o + r)
+            var t = c.at(o + r + 1) if e >= 0 else c2.at(o + r + 1)
+            bf.ids[r * b + i] = Int32(x)
+            bf.tgt[r * b + i] = Int32(t)
+            bf.wts[r * b + i] = w
+
+
+def hardest(lrow: List[Float32], offs: List[Int], S: Int, b: Int, k: Int) -> List[Int]:
+    """Window starts of the k sequences with the highest summed row loss (lrow[r * b + i]); ties keep the lower index."""
+    var tot = List[Float64](length=b, fill=0)
+    for r in range(S):
+        for i in range(b):
+            tot[i] += Float64(lrow[r * b + i])
+    var top = List[Int]()
+    for _ in range(k):
+        var j = 0
+        for i in range(b):
+            if tot[i] > tot[j]:
+                j = i
+        top.append(offs[j])
+        tot[j] = -1.0
+    return top^
+
+
+def offs_str(offs: List[Int], n: Int) -> String:
+    var s = String("")
+    for i in range(n):
+        s += String(offs[i]) if i == 0 else "," + String(offs[i])
+    return s
 
 
 def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, c: Corpus, lo: Int, hi: Int, S: Int, b: Int, n: Int, seed: Int) raises -> Float64:
@@ -813,6 +862,9 @@ def go[exact: Bool]() raises:
     var dseed = -1
     var gdump = String("")
     var gmut = String("")
+    var ecool = 0.0
+    var ecorp = String("")
+    var emix = 0.0
     for i in range(7, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -946,6 +998,12 @@ def go[exact: Bool]() raises:
             gdump = val
         elif key == "gmut":
             gmut = val
+        elif key == "ecool":
+            ecool = Float64(val)
+        elif key == "ecorp":
+            ecorp = val
+        elif key == "emix":
+            emix = Float64(val)
         else:
             raise Error("FAIL arg: " + String(a[i]))
     # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
@@ -965,6 +1023,16 @@ def go[exact: Bool]() raises:
             raise Error("FAIL " + arm + ": needs corpus=PATH (toks: vocab=PATH), 0 < seq <= LAT_S (" + String(SMAX) + "), LAT_V >= " + String(need) + " (" + String(V) + ")")
         if nc // 200 < 4 * seq:
             raise Error("FAIL bytes: corpus " + String(nc) + " bytes too small for seq " + String(seq))
+    var cb2 = Corpus(ecorp, vocab if arm == "toks" else "")
+    var ecp = ecool > 0 or emix > 0  # error-annealed cooldown or cooldown corpus mix: the recording batch fill
+    if ecool < 0 or ecool > 1 or emix < 0 or emix > 1:
+        raise Error("FAIL ecool: ecool and emix are fractions in [0, 1] (" + String(ecool) + ", " + String(emix) + ")")
+    if ecp and not (lm and cool > 0):
+        raise Error("FAIL ecool: needs arm bytes or toks and cool > 0")
+    if (emix > 0) != (ecorp != ""):
+        raise Error("FAIL emix: ecorp=PATH and emix=G (> 0) go together")
+    if ecorp != "" and cb2.n < 4 * seq:
+        raise Error("FAIL ecorp: " + String(cb2.n) + " ids too small for seq " + String(seq))
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
@@ -979,7 +1047,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -1077,8 +1145,11 @@ def go[exact: Bool]() raises:
     var htg = ctx.enqueue_create_host_buffer[DType.int32](2 * nb)
     var hwt = ctx.enqueue_create_host_buffer[DType.float32](2 * nb)
     var evs = [ctx.create_event(), ctx.create_event()]
+    var eoffs = List[Int](length=b, fill=0)  # ecool: window start of every sequence of the current batch
+    var etop = List[Int]()  # ecool: windows replayed at the start of the next batch (hardest of the last update)
+    var elrow = List[Float32](length=seq * b, fill=0)
     ctx.synchronize()
-    var t_off = 0  # resume: Adam step counter and lr schedule continue from the checkpoint
+    var t_off = 0 # resume: Adam step counter and lr schedule continue from the checkpoint
     if resume != "" or closure != "":
         var rd = resume if resume != "" else closure
         var meta = Dict[String, String]()
@@ -1128,7 +1199,15 @@ def go[exact: Bool]() raises:
         var kinds = layout(arm, stage, False, feed, short, nobot) if not lm else List[Int](length=seq, fill=TOK)
         var S = len(kinds)
         if lm:
-            _ = fill_bytes(rng, cb, 0, nc - nc // 100, S, b, b, bf)
+            if ecp:
+                var incool = cool > 0 and Float64(it) >= Float64(steps) * (1 - cool)
+                var nmix = Int(emix * Float64(b - len(etop)) + 0.5) if incool else 0
+                fill_win(rng, cb, cb2, 0, nc - nc // 100, S, b, bf, eoffs, etop, nmix)
+                if len(etop) > 0:
+                    print("ECOOL it", it, "replay", len(etop))
+                    print("ECOOL use it", it, "offs", offs_str(eoffs, len(etop)))
+            else:
+                _ = fill_bytes(rng, cb, 0, nc - nc // 100, S, b, b, bf)
             comptime if V > 256 and not exact:
                 m.set_sort(ctx, bf.ids, S * b)
         else:
@@ -1167,6 +1246,11 @@ def go[exact: Bool]() raises:
             m.ffm = min(mats[it % len(mats)], FF)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
         m.ffm = ffm  # evals and the next update's default: the fixed width
+        if ecool > 0 and it + 1 < steps and Float64(it + 1) >= Float64(steps) * (1 - cool):  # the next batch is in the cooldown
+            ctx.enqueue_copy(dst_ptr=elrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
+            ctx.synchronize()
+            etop = hardest(elrow, eoffs, S, b, Int(ecool * Float64(b) + 0.5))
+            print("ECOOL top it", it, "offs", offs_str(etop, len(etop)))
         if freeze > 0:
             ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
         if it == 0 and gdump != "":
