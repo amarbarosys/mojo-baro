@@ -1,4 +1,4 @@
-from std.math import ceildiv
+from std.math import ceildiv, sqrt
 from std.sys import get_defined_int, align_of
 from std.utils import IndexList
 from max.gpu.host import DeviceContext, DeviceBuffer
@@ -64,6 +64,19 @@ def layer(p: F, l: Int) -> W:
     return W(b, b.unsafe_offset(D), b.unsafe_offset(D + DD), b.unsafe_offset(D + 2 * DD), b.unsafe_offset(D + 3 * DD),
              b.unsafe_offset(D + 4 * DD), b.unsafe_offset(2 * D + 4 * DD), b.unsafe_offset(2 * D + 4 * DD + DF),
              b.unsafe_offset(2 * D + 4 * DD + 2 * DF))
+
+
+def grow_dl(ctx: DeviceContext, src: F, n: Int) raises -> List[Float32]:
+    """n floats from the device to a host list (grow=: the one-time host-side seeding)."""
+    var h = List[Float32](length=n, fill=0)
+    ctx.enqueue_copy(dst_ptr=h.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, src, n, owning=False))
+    ctx.synchronize()
+    return h^
+
+
+def grow_ul(ctx: DeviceContext, dst: F, h: List[Float32]) raises:
+    ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.float32](ctx, dst, len(h), owning=False), src_ptr=h.unsafe_ptr())
+    ctx.synchronize()
 
 
 @fieldwise_init
@@ -249,6 +262,95 @@ struct Model[exact: Bool = False](Movable):
     def save_teacher(self, ctx: DeviceContext, n: Int) raises:
         """mdist: keep the logits z of the first n rows of the step just enqueued (bf16); the next step distils from them."""
         ctx.enqueue_function[cast16_k](self.z, H16(unsafe_from_address=Int(self.zt.unsafe_ptr())), Int32(n * V), grid_dim=grid(n * V), block_dim=THREADS)
+
+    def grow_ffn(mut self, ctx: DeviceContext, p: F, mp: F, vp: F, f0: Int, f1: Int, e: Float32, rows: List[Int], tgt: List[Int32], nr: Int, plant: Int) raises:
+        """grow=STEP:FROM:TO: ready the FFN neurons [f0, f1) of every layer for use. w2 rows [f0, f1) go to 0 in p and in both Adam
+        moments (function-preserving). e > 0 also seeds them from the mistakes of the forward at width f0 that just ran on this
+        batch (rows[k] = the k-th highest-CE row of [0, nr)): w1 and w3 column f0 + k = that row's FFN input n2 of the layer, scaled
+        to the mean column norm of w1[:, :f0]; w2 row f0 + k = e * the tied-embedding row of that row's target; their Adam moments 0.
+        plant >= 0 leaves w2 row `plant` of layer 0 at 0.5 (the gate's planted fault). The bf16 copy is marked stale."""
+        var nn = f1 - f0
+        var d0 = nn * D
+        for l in range(L):
+            var w = layer(p, l)
+            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, w.w2.unsafe_offset(f0 * D), d0, owning=False), 0)
+            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, layer(mp, l).w2.unsafe_offset(f0 * D), d0, owning=False), 0)
+            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, layer(vp, l).w2.unsafe_offset(f0 * D), d0, owning=False), 0)
+        ctx.synchronize()
+        self.w16src = 0
+        if e > 0:
+            comptime if not (RT and not Self.exact):
+                raise Error("FAIL grow: gseed needs the bf16 RT build (n2 kept as bf16 in its buffer)")
+            if len(rows) != nn or nr > self.SR:
+                raise Error("FAIL grow: " + String(len(rows)) + " seed rows for " + String(nn) + " new neurons")
+            var emb = grow_dl(ctx, p, V * D)
+            var w2s = List[Float32](length=d0, fill=0)
+            for k in range(nn):
+                var t = Int(tgt[rows[k]])
+                for d in range(D):
+                    w2s[k * D + d] = e * emb[t * D + d]
+            for l in range(L):
+                var w = layer(p, l)
+                var n2h = List[BFloat16](length=nr * D, fill=BFloat16(0))
+                ctx.enqueue_copy(dst_ptr=n2h.unsafe_ptr(), src_buf=DeviceBuffer[DType.bfloat16](ctx, H16(unsafe_from_address=Int(self.acts[l].n2)), nr * D, owning=False))
+                ctx.synchronize()
+                var w1 = grow_dl(ctx, w.w1, DF)
+                var w3 = grow_dl(ctx, w.w3, DF)
+                var cs = List[Float64](length=f0, fill=0)
+                for d in range(D):
+                    for j in range(f0):
+                        var x = Float64(w1[d * FF + j])
+                        cs[j] += x * x
+                var cn = Float64(0)
+                for j in range(f0):
+                    cn += sqrt(cs[j])
+                cn /= Float64(f0)
+                for k in range(nn):
+                    var r = rows[k]
+                    var s = Float64(0)
+                    for d in range(D):
+                        var x = Float64(n2h[r * D + d].cast[DType.float32]())
+                        s += x * x
+                    var sc = cn / sqrt(s) if s > 0 else Float64(0)
+                    for d in range(D):
+                        var v = Float32(Float64(n2h[r * D + d].cast[DType.float32]()) * sc)
+                        w1[d * FF + f0 + k] = v
+                        w3[d * FF + f0 + k] = v
+                grow_ul(ctx, w.w1, w1)
+                grow_ul(ctx, w.w3, w3)
+                grow_ul(ctx, w.w2.unsafe_offset(f0 * D), w2s)
+                for q in range(2):  # Adam moments m, v of the new w1 / w3 columns
+                    var mm = layer(mp, l) if q == 0 else layer(vp, l)
+                    var a1 = grow_dl(ctx, mm.w1, DF)
+                    var a3 = grow_dl(ctx, mm.w3, DF)
+                    for d in range(D):
+                        for j in range(f0, f1):
+                            a1[d * FF + j] = 0
+                            a3[d * FF + j] = 0
+                    grow_ul(ctx, mm.w1, a1)
+                    grow_ul(ctx, mm.w3, a3)
+            var emb2 = grow_dl(ctx, p, V * D)  # readback from the device: the seeded w2 rows are nonzero and equal e * E[target]
+            var worst = Float64(0)
+            var nz = 0
+            for l in range(L):
+                var back = grow_dl(ctx, layer(p, l).w2.unsafe_offset(f0 * D), d0)
+                for k in range(nn):
+                    var any = False
+                    for d in range(D):
+                        var want = e * emb2[Int(tgt[rows[k]]) * D + d]
+                        var df = Float64(back[k * D + d] - want)
+                        if df < 0:
+                            df = -df
+                        worst = max(worst, df)
+                        if back[k * D + d] != 0:
+                            any = True
+                    if any and l == 0:
+                        nz += 1
+            print("GROW w2 check layers", L, "rows nonzero", nz, "of", nn, "maxerr", worst)
+        if plant >= f0 and plant < f1:
+            grow_ul(ctx, layer(p, 0).w2.unsafe_offset(plant * D), List[Float32](length=D, fill=0.5))
+            print("GROW planted: w2 row", plant, "of layer 0 left at 0.5")
+        self.w16src = 0
 
     def take(mut self, n: Int) -> F:
         var p = F(unsafe_from_address=Int(self.mem.unsafe_ptr())).unsafe_offset(self.top)

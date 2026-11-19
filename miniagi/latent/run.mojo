@@ -27,7 +27,8 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters),
      ecool=F (toks/bytes with cool>0: error-annealed cooldown, in the cooldown the round(F b) sequences of an update with the highest loss
      are replayed as the first sequences of the next batch; ECOOL log lines), ecorp=PATH emix=G (cooldown: fraction G of the fresh sequences from a second u16 corpus),
-     mdist=L (needs mat=1, toks/bytes: every small-width update of the mat schedule trains on the batch of the full-width update before it, loss (1 - L) CE + L KL(p_full || p_small) against that update's saved bf16 logits; MDIST log lines; mdist=2: kernel self-test and exit).
+     mdist=L (needs mat=1, toks/bytes: every small-width update of the mat schedule trains on the batch of the full-width update before it, loss (1 - L) CE + L KL(p_full || p_small) against that update's saved bf16 logits; MDIST log lines; mdist=2: kernel self-test and exit),
+     grow=STEP:FROM:TO gseed=E (toks/bytes, bf16 build: FFN width FROM until update STEP, then TO; w2 rows [FROM, TO) forced 0 at the switch so the loss is unchanged; gseed=E > 0 seeds the new neurons from the switch batch's highest-CE rows: w1/w3 column = the layer's FFN input of that row, w2 row = E * tied-embedding row of its target; GROW log lines; gmut=grow:ROW plants a nonzero w2 row for the gate).
 Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen, its own argmax fed back); the
 HIT metric is latent stage 7 / text gen / nocot / pause answer accuracy on a validation stream (seed 10000+SEED);
 the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax readout at rows P0..P0+6 vs c[j].
@@ -424,6 +425,46 @@ def offs_str(offs: List[Int], n: Int) -> String:
     for i in range(n):
         s += String(offs[i]) if i == 0 else "," + String(offs[i])
     return s
+
+
+def grow_switch[exact: Bool](ctx: DeviceContext, mut m: Model[exact], p: F, g: F, mp: F, vp: F, bf: Bufs, kinds: List[Int], S: Int, f0: Int, f1: Int, e: Float32, plant: Int, it: Int) raises:
+    """grow=STEP:FROM:TO at update `it`, on the batch already uploaded: forward at width f0 (its highest-CE rows seed the new neurons
+    when e > 0), widen to f1 (Model.grow_ffn), forward again. Prints the summed row loss of both: equal when w2 rows [f0, f1) are 0."""
+    var nr = S * m.b
+    var lrow = List[Float32](length=nr, fill=0)
+    m.ffm = f0
+    m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+    ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, nr, owning=False))
+    ctx.synchronize()
+    var la = Float64(0)
+    for x in lrow:
+        la += Float64(x)
+    var rows = List[Int]()
+    if e > 0:  # the f1 - f0 rows the model gets most wrong (ties keep the lower row)
+        if f1 - f0 > nr:
+            raise Error("FAIL grow: " + String(f1 - f0) + " new neurons but " + String(nr) + " rows")
+        for _ in range(f1 - f0):
+            var j = 0
+            for i in range(nr):
+                if lrow[i] > lrow[j]:
+                    j = i
+            rows.append(j)
+            lrow[j] = -1.0
+    m.grow_ffn(ctx, p, mp, vp, f0, f1, e, rows, bf.tgt, nr, plant)
+    if len(rows) > 0:
+        var s = String("")
+        for k in range(len(rows)):
+            s += String(bf.tgt[rows[k]]) if k == 0 else "," + String(bf.tgt[rows[k]])
+        print("GROW tgt", s)
+    m.ffm = f1
+    m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+    var lb = List[Float32](length=nr, fill=0)
+    ctx.enqueue_copy(dst_ptr=lb.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, nr, owning=False))
+    ctx.synchronize()
+    var lt = Float64(0)
+    for x in lb:
+        lt += Float64(x)
+    print("GROW it", it, "from", f0, "to", f1, "gseed", e, "loss_from", la, "loss_to", lt)
 
 
 def ids_hash(ids: List[Int32], n: Int) -> Int:
@@ -1024,6 +1065,8 @@ def go[exact: Bool]() raises:
     var ecorp = String("")
     var emix = 0.0
     var mdist = 0.0
+    var grow = String("")
+    var gseed = 0.0
     for i in range(7, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -1165,6 +1208,10 @@ def go[exact: Bool]() raises:
             emix = Float64(val)
         elif key == "mdist":
             mdist = Float64(val)
+        elif key == "grow":
+            grow = val
+        elif key == "gseed":
+            gseed = Float64(val)
         else:
             raise Error("FAIL arg: " + String(a[i]))
     # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
@@ -1201,6 +1248,29 @@ def go[exact: Bool]() raises:
         raise Error("FAIL mdist: needs mat=1, arm bytes or toks, V > 256, the bf16 path, and no ecool")
     if mdl and every % 2 == 1:  # a validation eval after an even update refills bf.ids and would replace the batch the next small update reuses
         raise Error("FAIL mdist: every=" + String(every) + " must be even (the eval would overwrite the reused batch)")
+    var gstep = -1  # grow: update at which the FFN widens
+    var gfrom = 0
+    var gto = 0
+    var gplant = -1
+    if gseed < 0 or (gseed > 0 and grow == ""):
+        raise Error("FAIL gseed: a scale >= 0, and only with grow=STEP:FROM:TO (" + String(gseed) + ")")
+    if grow != "":
+        var gp = grow.split(":")
+        if len(gp) != 3:
+            raise Error("FAIL grow: STEP:FROM:TO (" + grow + ")")
+        gstep = Int(String(gp[0]))
+        gfrom = Int(String(gp[1]))
+        gto = Int(String(gp[2]))
+        if gstep < 1 or gstep >= steps or gfrom < 8 or gfrom % 8 != 0 or gto <= gfrom or gto > FF or gto % 8 != 0:
+            raise Error("FAIL grow: 1 <= STEP < steps, FROM and TO multiples of 8, 8 <= FROM < TO <= " + String(FF) + " (" + grow + ")")
+        if not (lm and not exact and mat == 0 and not mdl and ffm == FF and muon == 0 and ema == 0 and resume == "" and closure == "" and score == "" and genr == ""):
+            raise Error("FAIL grow: needs arm bytes or toks, the bf16 path, a fresh run, and no mat, mdist, ffm, muon, ema, resume, closure, score or gen")
+        ffm = gfrom
+    if gmut.startswith("grow:"):
+        var gm = gmut.split(":")
+        gplant = Int(String(gm[1]))
+        if grow == "" or gplant < gfrom or gplant >= gto:
+            raise Error("FAIL gmut: grow:ROW needs grow=STEP:FROM:TO and FROM <= ROW < TO")
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
@@ -1215,7 +1285,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "mdist", mdist, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "mdist", mdist, "grow", grow, "gseed", gseed, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -1418,6 +1488,9 @@ def go[exact: Bool]() raises:
             upload(ctx, bf.ib, bf.ids)
             upload(ctx, bf.tb, bf.tgt)
         ctx.enqueue_memset(gb, 0)
+        if it == gstep:
+            grow_switch(ctx, m, p, g, mp, vp, bf, kinds, S, gfrom, gto, Float32(gseed), gplant, it)
+            ffm = gto
         if mat != 0:
             m.ffm = min(mats[it % len(mats)], FF)
         if mdl:
