@@ -16,7 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
-     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between), bhl=0.3 (block-head loss weight, build -D LAT_BH=K), bhd=1 (detached drafter: heads learn only W_k),
+     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between; lpdv=2 caches the NS polynomial P and applies P X_t every update), bhl=0.3 (block-head loss weight, build -D LAT_BH=K), bhd=1 (detached drafter: heads learn only W_k),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
@@ -582,6 +582,7 @@ def go[exact: Bool]() raises:
     var cool = 0.0
     var zinit = 0
     var lpd = 1
+    var lpdv = 1
     var bhl = 0.3
     var bhd = 0
     var shuf = 0
@@ -680,6 +681,8 @@ def go[exact: Bool]() raises:
             bhd = Int(val)
         elif key == "bhl":
             bhl = Float64(val)
+        elif key == "lpdv":
+            lpdv = Int(val)
         elif key == "lpd":
             lpd = Int(val)
         elif key == "zinit":
@@ -739,7 +742,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -791,7 +794,7 @@ def go[exact: Bool]() raises:
     var part = F(unsafe_from_address=Int(partb.unsafe_ptr()))
     var sc = F(unsafe_from_address=Int(scb.unsafe_ptr()))
     var m = Model[exact](ctx, b)
-    var mu = Muon(ctx, nsit if muon != 0 else 0, lpd if muon != 0 else 1)
+    var mu = Muon(ctx, nsit if muon != 0 else 0, lpd if muon != 0 else 1, lpdv)
     if muon == 2:
         mu_selftest(ctx, m, mu)
         return
