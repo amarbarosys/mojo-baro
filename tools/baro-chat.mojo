@@ -4,7 +4,9 @@ from std.subprocess import run
 from grammar.json_value import JSONDoc, parse_json_bytes
 
 comptime USAGE = """usage: baro chat [--url HOST:PORT] [--max-tokens N] [--temperature T] [--top-p P] [--seed S]
-                 [--system TEXT] [--no-think] [-p PROMPT] [--tools TOOLS.json --tool-exec CMD]
+                 [--system TEXT] [--no-think] [--hide-think] [-p PROMPT] [--tools TOOLS.json --tool-exec CMD]
+The model's thinking (reasoning_content) prints dimmed before each answer and tool call; --hide-think hides it
+(--no-think asks the template not to think at all).
 --tools: an OpenAI tools array; every tool call runs `CMD NAME "$BARO_TOOL_ARGS"` (the call's JSON arguments, passed in
 the environment) and its stdout returns as the tool result, up to 8 rounds a turn (replies then arrive whole, not
 streamed). Metis: --tools miniagi/latent/metis-tools.json --tool-exec miniagi/latent/metis-tools.sh
@@ -137,12 +139,16 @@ struct Reply(Movable):
     # a stream that closes without it is a cut reply, not a finished turn.
     var finish: String
     var done: Bool
+    var think: Bool  # print reasoning_content (default on; --hide-think)
+    var thought: Bool  # thinking text printed since the last content
 
-    def __init__(out self):
+    def __init__(out self, think: Bool = True):
         self.text = ""
         self.stats = ""
         self.finish = ""
         self.done = False
+        self.think = think
+        self.thought = False
 
 
 def num(doc: JSONDoc, idx: Int) -> Float64:
@@ -165,8 +171,16 @@ def on_event(data: String, mut rep: Reply) raises -> Bool:
         var fr = doc.get_field(doc.get(ch).arr[0], "finish_reason")
         if fr >= 0 and doc.get(fr).is_string():
             rep.finish = doc.get(fr).s
-        var c = doc.get_field(doc.get_field(doc.get(ch).arr[0], "delta"), "content")
-        if c >= 0 and doc.get(c).is_string():
+        var dl = doc.get_field(doc.get(ch).arr[0], "delta")
+        var th = doc.get_field(dl, "reasoning_content")
+        if rep.think and th >= 0 and doc.get(th).is_string():  # the <think> steps, dimmed, as they arrive
+            print("\x1b[2;3m" + doc.get(th).s + "\x1b[0m", end="", flush=True)
+            rep.thought = True
+        var c = doc.get_field(dl, "content")
+        if c >= 0 and doc.get(c).is_string() and doc.get(c).s.byte_length() > 0:
+            if rep.thought:
+                print("\n", end="")
+                rep.thought = False
             var t = doc.get(c).s
             print(t, end="", flush=True)
             rep.text += t
@@ -178,7 +192,7 @@ def on_event(data: String, mut rep: Reply) raises -> Bool:
     return True
 
 
-def ask(host: String, port: Int, body: String) raises -> Reply:
+def ask(host: String, port: Int, body: String, think: Bool = True) raises -> Reply:
     var c = Conn(host, port)
     c.send("POST /v1/chat/completions HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nContent-Length: " + String(body.byte_length()) + "\r\nConnection: close\r\n\r\n" + body)
     var status = c.line()
@@ -192,7 +206,7 @@ def ask(host: String, port: Int, body: String) raises -> Reply:
             chunked = True
         if h.startswith("content-length:"):
             clen = Int(atol(String(h[byte=15:]).strip()))
-    var rep = Reply()
+    var rep = Reply(think)
     if " 200 " not in status:
         var raw = c.take(clen) if clen >= 0 else c.rest()
         c.close()
@@ -274,7 +288,7 @@ def sfield(doc: JSONDoc, idx: Int, key: String) -> String:
 
 
 def tool_turn(host: String, port: Int, mut hist: List[String], system: String, tools: String, texec: String,
-              max_tokens: Int, extra: String) raises:
+              max_tokens: Int, extra: String, think: Bool = True) raises:
     """--tools: non-streamed rounds; each tool call runs `TEXEC NAME "$BARO_TOOL_ARGS"` (args JSON in the env, never in
     the shell line) and its stdout goes back as a tool message, until the model answers without a call (8 rounds max)."""
     for _ in range(8):
@@ -296,6 +310,9 @@ def tool_turn(host: String, port: Int, mut hist: List[String], system: String, t
         var c0 = doc.get(ch).arr[0]
         var m = doc.get_field(c0, "message")
         var content = sfield(doc, m, "content")
+        var rc = sfield(doc, m, "reasoning_content")
+        if think and rc.strip().byte_length() > 0:  # the <think> step of this round, dimmed
+            print("\x1b[2;3m" + String(rc.strip()) + "\x1b[0m")
         var tcs = doc.get_field(m, "tool_calls")
         var info = stats_line(doc, r)
         var fr = sfield(doc, c0, "finish_reason")
@@ -336,7 +353,7 @@ def tool_turn(host: String, port: Int, mut hist: List[String], system: String, t
             outs.append("{\"role\":\"tool\",\"tool_call_id\":" + json_str(id) + ",\"content\":" + json_str(out) + "}")
         # the thought goes back too: a template that renders reasoning_content (metis.jinja) then shows the trained turn
         hist.append("{\"role\":\"assistant\",\"content\":" + json_str(content) + ",\"reasoning_content\":"
-            + json_str(sfield(doc, m, "reasoning_content")) + ",\"tool_calls\":" + calls + "]}")
+            + json_str(rc) + ",\"tool_calls\":" + calls + "]}")
         for o in outs:
             hist.append(o)
     raise Error("8 tool rounds without an answer")
@@ -353,6 +370,7 @@ def main():
     var system = String("")
     var tools = String("")
     var texec = String("")
+    var show_think = True
     var once = String("")
     var one = False
     var i = 0
@@ -362,6 +380,10 @@ def main():
             if k == "-h" or k == "--help":
                 print(USAGE)
                 return
+            if k == "--hide-think":
+                show_think = False
+                i += 1
+                continue
             if k == "--no-think":
                 extra += ",\"chat_template_kwargs\":{\"enable_thinking\":false}"
                 i += 1
@@ -428,7 +450,7 @@ def main():
         hist.append("{\"role\":\"user\",\"content\":" + json_str(msg) + "}")
         if tools.byte_length() > 0:
             try:
-                tool_turn(host, port, hist, system, tools, texec, max_tokens, extra)
+                tool_turn(host, port, hist, system, tools, texec, max_tokens, extra, show_think)
             except e:
                 while len(hist) > n0:
                     _ = hist.pop()
@@ -444,7 +466,7 @@ def main():
         for j in range(len(hist)):
             msgs += hist[j] + ("," if j + 1 < len(hist) else "")
         try:
-            var rep = ask(host, port, "{\"messages\":" + msgs + "],\"stream\":true,\"max_tokens\":" + String(max_tokens) + extra + "}")
+            var rep = ask(host, port, "{\"messages\":" + msgs + "],\"stream\":true,\"max_tokens\":" + String(max_tokens) + extra + "}", show_think)
             print("")
             var info = rep.stats
             if rep.finish.byte_length() > 0:
