@@ -18,6 +18,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
+     warm=W (prints STEADY ms_per_step over the updates after the first W, one process: no two-run subtraction),
      gdump=PATH (raw first-update gradient, pre-clip, f32; gmut=x2|nan|zero:OFF:LEN plants a fault for the gate test),
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
      train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters).
@@ -477,6 +478,7 @@ def go[exact: Bool]() raises:
     var shuf = 0
     var corpus = String("")
     var vocab = String("")
+    var warm = 0
     var seq = 0
     var dseed = -1
     var gdump = String("")
@@ -556,6 +558,8 @@ def go[exact: Bool]() raises:
             corpus = val
         elif key == "vocab":
             vocab = val
+        elif key == "warm":
+            warm = Int(val)
         elif key == "seq":
             seq = Int(val)
         elif key == "shuf":
@@ -676,7 +680,13 @@ def go[exact: Bool]() raises:
     var t0 = perf_counter_ns()
     var done = 0
     var prev_stage = 0
+    var tw0 = t0
+    var ev0 = 0
     for it in range(steps):
+        if it == warm and warm > 0:  # steady-state clock: restart after the warm-up updates (JIT, first touch)
+            ctx.synchronize()
+            tw0 = perf_counter_ns()
+            ev0 = eval_ns
         var stage = min(it // per, stages - 1) if arm == "latent" else 0
         if len(plan) > 0 and arm == "latent":
             var acc = 0
@@ -835,6 +845,9 @@ def go[exact: Bool]() raises:
         m.sg = False
     ctx.synchronize()
     var sec = Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9
+    if warm > 0 and done > warm:
+        print("STEADY ms_per_step", Float64(Int(perf_counter_ns() - tw0) - (eval_ns - ev0)) / 1e6 / Float64(done - warm), "over", done - warm,
+              "updates after", warm, "(eval excluded)")
     var pf = pv if done >= emafrom else p
     if lm:
         var tb = eval_bytes(ctx, m, pf, g, bf, cb, nc - nc // 200, nc, seq, b, neval, 20000 + seed)
