@@ -28,7 +28,8 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      ecool=F (toks/bytes with cool>0: error-annealed cooldown, in the cooldown the round(F b) sequences of an update with the highest loss
      are replayed as the first sequences of the next batch; ECOOL log lines), ecorp=PATH emix=G (cooldown: fraction G of the fresh sequences from a second u16 corpus),
      mdist=L (needs mat=1, toks/bytes: every small-width update of the mat schedule trains on the batch of the full-width update before it, loss (1 - L) CE + L KL(p_full || p_small) against that update's saved bf16 logits; MDIST log lines; mdist=2: kernel self-test and exit),
-     grow=STEP:FROM:TO gseed=E (toks/bytes, bf16 build: FFN width FROM until update STEP, then TO; w2 rows [FROM, TO) forced 0 at the switch so the loss is unchanged; gseed=E > 0 seeds the new neurons from the switch batch's highest-CE rows: w1/w3 column = the layer's FFN input of that row, w2 row = E * tied-embedding row of its target; GROW log lines; gmut=grow:ROW plants a nonzero w2 row for the gate).
+     grow=STEP:FROM:TO gseed=E (toks/bytes, bf16 build: FFN width FROM until update STEP, then TO; w2 rows [FROM, TO) forced 0 at the switch so the loss is unchanged; gseed=E > 0 seeds the new neurons from the switch batch's highest-CE rows: w1/w3 column = the layer's FFN input of that row, w2 row = E * tied-embedding row of its target; GROW log lines; gmut=grow:ROW plants a nonzero w2 row for the gate),
+     dgrow=STEP:L0 (toks/bytes: only the first L0 layers run (no kernels for the rest) until update STEP, then all L; wo and w2 of the inactive layers are forced 0 at the switch so the loss is unchanged; STEP = steps never switches (timing); DGROW log lines; gmut=dgrow:LAYER plants a nonzero wo for the gate).
 Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen, its own argmax fed back); the
 HIT metric is latent stage 7 / text gen / nocot / pause answer accuracy on a validation stream (seed 10000+SEED);
 the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax readout at rows P0..P0+6 vs c[j].
@@ -465,6 +466,29 @@ def grow_switch[exact: Bool](ctx: DeviceContext, mut m: Model[exact], p: F, g: F
     for x in lb:
         lt += Float64(x)
     print("GROW it", it, "from", f0, "to", f1, "gseed", e, "loss_from", la, "loss_to", lt)
+
+
+def dgrow_switch[exact: Bool](ctx: DeviceContext, mut m: Model[exact], p: F, g: F, mp: F, vp: F, bf: Bufs, kinds: List[Int], S: Int, l0: Int, plant: Int, it: Int) raises:
+    """dgrow=STEP:L0 at update `it`, on the batch already uploaded: forward with l0 layers, join the rest (Model.dgrow_zero: wo and w2
+    of the layers [l0, L) = 0), forward again with all L. Prints the summed row loss of both: equal when those layers are the identity."""
+    var nr = S * m.b
+    var lrow = List[Float32](length=nr, fill=0)
+    m.nl = l0
+    m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+    ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, nr, owning=False))
+    ctx.synchronize()
+    var la = Float64(0)
+    for x in lrow:
+        la += Float64(x)
+    m.dgrow_zero(ctx, p, mp, vp, l0, plant)
+    m.nl = L
+    m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+    ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, nr, owning=False))
+    ctx.synchronize()
+    var lt = Float64(0)
+    for x in lrow:
+        lt += Float64(x)
+    print("DGROW it", it, "layers", l0, "to", L, "loss_from", la, "loss_to", lt)
 
 
 def ids_hash(ids: List[Int32], n: Int) -> Int:
@@ -1067,6 +1091,7 @@ def go[exact: Bool]() raises:
     var mdist = 0.0
     var grow = String("")
     var gseed = 0.0
+    var dgrow = String("")
     for i in range(7, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -1212,6 +1237,8 @@ def go[exact: Bool]() raises:
             grow = val
         elif key == "gseed":
             gseed = Float64(val)
+        elif key == "dgrow":
+            dgrow = val
         else:
             raise Error("FAIL arg: " + String(a[i]))
     # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
@@ -1271,6 +1298,23 @@ def go[exact: Bool]() raises:
         gplant = Int(String(gm[1]))
         if grow == "" or gplant < gfrom or gplant >= gto:
             raise Error("FAIL gmut: grow:ROW needs grow=STEP:FROM:TO and FROM <= ROW < TO")
+    var dgstep = -1  # dgrow: update at which the inactive layers join
+    var dgl0 = L
+    var dgplant = -1
+    if dgrow != "":
+        var dp = dgrow.split(":")
+        if len(dp) != 2:
+            raise Error("FAIL dgrow: STEP:L0 (" + dgrow + ")")
+        dgstep = Int(String(dp[0]))
+        dgl0 = Int(String(dp[1]))
+        if dgstep < 1 or dgstep > steps or dgl0 < 1 or dgl0 > L:
+            raise Error("FAIL dgrow: 1 <= STEP <= steps, 1 <= L0 <= " + String(L) + " (" + dgrow + ")")
+        if not (lm and mat == 0 and grow == "" and muon == 0 and ema == 0 and resume == "" and closure == "" and score == "" and genr == ""):
+            raise Error("FAIL dgrow: needs arm bytes or toks, a fresh run, and no mat, grow, muon, ema, resume, closure, score or gen")
+    if gmut.startswith("dgrow:"):
+        dgplant = Int(String(gmut.split(":")[1]))
+        if dgrow == "" or dgplant < dgl0 or dgplant >= L:
+            raise Error("FAIL gmut: dgrow:LAYER needs dgrow=STEP:L0 and L0 <= LAYER < " + String(L))
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
@@ -1285,7 +1329,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "mdist", mdist, "grow", grow, "gseed", gseed, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "mdist", mdist, "grow", grow, "gseed", gseed, "dgrow", dgrow, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -1353,6 +1397,7 @@ def go[exact: Bool]() raises:
     if ffm % 8 != 0 or ffm < 8 or ffm > FF:
         raise Error("FAIL ffm: " + String(ffm) + " must be a multiple of 8 in [8, FF]")
     m.ffm = ffm
+    m.nl = dgl0  # dgrow: the first dgl0 layers until the switch (L when off)
     var mats = [FF, 768, FF, 1408, FF, 2048]  # Matryoshka schedule: full width every other update, nested widths between
     if mdl:
         m.teacher_alloc(ctx)
@@ -1491,6 +1536,8 @@ def go[exact: Bool]() raises:
         if it == gstep:
             grow_switch(ctx, m, p, g, mp, vp, bf, kinds, S, gfrom, gto, Float32(gseed), gplant, it)
             ffm = gto
+        if it == dgstep:
+            dgrow_switch(ctx, m, p, g, mp, vp, bf, kinds, S, dgl0, dgplant, it)
         if mat != 0:
             m.ffm = min(mats[it % len(mats)], FF)
         if mdl:

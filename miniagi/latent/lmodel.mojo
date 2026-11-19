@@ -132,6 +132,7 @@ struct Model[exact: Bool = False](Movable):
     var eord: DeviceBuffer[DType.int32]
     var bhl: Float32  # block-head loss weight
     var ffm: Int  # Matryoshka: active FFN width (prefix of every w1 / w3 output and w2 input), FF = full
+    var nl: Int  # dgrow: active layers (the first nl run, the rest are skipped: no kernels), L = all
     var bhd: Bool  # detached drafter: no head gradient into the trunk (dnf) or the shared embedding
     var dist: Float32  # mdist: > 0 makes the head loss (1 - dist) CE + dist KL(teacher || student) against zt (V > 256 only)
     var zt: DeviceBuffer[DType.bfloat16]  # mdist teacher: bf16 copy of the full-width update's logits z [R, V] (1 element until teacher_alloc)
@@ -160,6 +161,7 @@ struct Model[exact: Bool = False](Movable):
         self.itemp = 1
         self.bhl = 0.3
         self.ffm = FF
+        self.nl = L
         self.bhd = False
         self.dist = 0
         self.zt = ctx.enqueue_create_buffer[DType.bfloat16](1)
@@ -350,6 +352,23 @@ struct Model[exact: Bool = False](Movable):
         if plant >= f0 and plant < f1:
             grow_ul(ctx, layer(p, 0).w2.unsafe_offset(plant * D), List[Float32](length=D, fill=0.5))
             print("GROW planted: w2 row", plant, "of layer 0 left at 0.5")
+        self.w16src = 0
+
+    def dgrow_zero(mut self, ctx: DeviceContext, p: F, mp: F, vp: F, l0: Int, plant: Int) raises:
+        """dgrow=STEP:L0: make the layers [l0, L) the identity before they join: wo and w2 go to 0 in p and in both Adam moments
+        (a zero residual branch; no gradient reached them while inactive). plant in [l0, L) leaves row 0 of that layer's wo at 0.5
+        (the gate's planted fault). The bf16 copy is marked stale."""
+        if l0 >= L:
+            return
+        for l in range(l0, L):
+            for q in range(3):
+                var w = layer(p if q == 0 else (mp if q == 1 else vp), l)
+                ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, w.wo, DD, owning=False), 0)
+                ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, w.w2, DF, owning=False), 0)
+        ctx.synchronize()
+        if plant >= l0 and plant < L:
+            grow_ul(ctx, layer(p, plant).wo, List[Float32](length=D, fill=0.5))
+            print("DGROW planted: row 0 of wo of layer", plant, "left at 0.5")
         self.w16src = 0
 
     def take(mut self, n: Int) -> F:
@@ -637,10 +656,10 @@ struct Model[exact: Bool = False](Movable):
         var b = self.b
         var n = (r1 - r0) * b
         var o = r0 * b * D
-        for l in range(L):
+        for l in range(self.nl):
             var a = self.acts[l]
             var w = layer(p, l)
-            var out = self.acts[l + 1].x if l + 1 < L else self.xl
+            var out = self.acts[l + 1].x if l + 1 < self.nl else self.xl
             comptime if F16:
                 # l > 0: the previous layer's residual add (x += h) is fused here
                 var hp = self.acts[l - 1].h.unsafe_offset(o) if l > 0 else a.x.unsafe_offset(o)
@@ -723,7 +742,7 @@ struct Model[exact: Bool = False](Movable):
             comptime if not F16:
                 self.add(ctx, a.h.unsafe_offset(o), out.unsafe_offset(o), n * D)
         comptime if F16:
-            self.rms16(ctx, self.acts[L - 1].h.unsafe_offset(o), self.xl.unsafe_offset(o), p.unsafe_offset(GF), self.nf.unsafe_offset(o),
+            self.rms16(ctx, self.acts[self.nl - 1].h.unsafe_offset(o), self.xl.unsafe_offset(o), p.unsafe_offset(GF), self.nf.unsafe_offset(o),
                 self.rf.unsafe_offset(r0 * b), n, True)
         else:
             self.rms(ctx, self.xl.unsafe_offset(o), p.unsafe_offset(GF), self.nf.unsafe_offset(o), self.rf.unsafe_offset(r0 * b), n)
@@ -761,7 +780,7 @@ struct Model[exact: Bool = False](Movable):
         var dn = self.dn.unsafe_offset(o)
         var dt = self.dt.unsafe_offset(o)
         var dq = self.dq.unsafe_offset(o)
-        for l in reversed(range(L)):
+        for l in reversed(range(self.nl)):
             var a = self.acts[l]
             var w = layer(p, l)
             var gw = layer(g, l)
@@ -965,7 +984,7 @@ struct Model[exact: Bool = False](Movable):
             return
         ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.dnf, S * b * D, owning=False), 0)
         comptime if not NOMS:
-            for l in range(L):
+            for l in range(self.nl):
                 ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.acts[l].dk, S * b * D, owning=False), 0)
                 ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, self.acts[l].dv, S * b * D, owning=False), 0)
         for i in reversed(range(len(segs) - 1)):
