@@ -5,6 +5,7 @@
 # validation every STEPS/10 on a fixed stream, sealed HELDOUT test (shuf=2), params kept per arm.
 # Ranking is on validation only; HELDOUT is read once, for the frozen winner. Rows: OUT/rows.txt.
 #   BIN=.work/g64 PHASE=a miniagi/latent/lr-sweep.sh .work/sw 600
+#   text LM: ARM=toks B=32 TASK="corpus=C vocab=V seq=512" (val_bpb, lower is better)
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
 O=${1:?OUT}; N=${2:?STEPS}; W=$(cd "$(dirname "$0")/../.." && pwd)/.work
@@ -20,8 +21,8 @@ mkdir -p "$O"
 for arm in $ARMS; do
   for s in $SEEDS; do
     d="$O/${arm//[=,]/_}/s$s"; mkdir -p "$d"
-    "$BIN" text "$N" 256 "$s" "$d" "$EV" ${arm//,/ } $TASK every=$((N / 10)) > "$d/log" 2>&1 || fail run "$arm seed $s (see $d/log)"
-    v=$(grep '^EVAL' "$d/log" | tail -1 | awk '{print $7}')
+    "$BIN" ${ARM:-text} "$N" ${B:-256} "$s" "$d" "$EV" ${arm//,/ } $TASK every=$((N / 10)) > "$d/log" 2>&1 || fail run "$arm seed $s (see $d/log)"
+    v=$(grep '^EVAL' "$d/log" | tail -1 | awk '{for(i=1;i<NF;i++) if($i=="acc"||$i=="val_bpb") print $(i+1)}')
     echo "$arm seed=$s val_final=$v" | tee -a "$O/rows.txt"
   done
 done
