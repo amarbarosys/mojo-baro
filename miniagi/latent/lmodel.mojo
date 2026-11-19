@@ -386,7 +386,7 @@ struct Model[exact: Bool = False](Movable):
         var y16 = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
         comptime if RT and not Self.exact:
             if kb:
-                ctx.enqueue_function[rms_fwdh_k](x, hres, g, H16(unsafe_from_address=Int(y)), r, y16, Int32(n), EPS, Int32(add), grid_dim=ceildiv(n, NW), block_dim=AT)
+                ctx.enqueue_function[rms_fwdh_k[not (FQKV and AB16)]](x, hres, g, H16(unsafe_from_address=Int(y)), r, y16, Int32(n), EPS, Int32(add), grid_dim=ceildiv(n, NW), block_dim=AT)
                 return
         ctx.enqueue_function[rms_fwd16_k](x, hres, g, y, r, y16, Int32(n), EPS, Int32(add), grid_dim=ceildiv(n, NW), block_dim=AT)
 
@@ -437,8 +437,8 @@ struct Model[exact: Bool = False](Movable):
             comptime if FQKV and not Self.exact:
                 # t16 holds wq^T, wk^T, wv^T back to back: one [3D, D] B operand
                 var b16p = H16(unsafe_from_address=Int(self.t16.unsafe_ptr())).unsafe_offset((Int(w.wq) - Int(p)) // 4)
-                self.lin3(ctx, a.q.unsafe_offset(o), a.k.unsafe_offset(o), a.v.unsafe_offset(o), H16(unsafe_from_address=Int(self.a16.unsafe_ptr())),
-                    b16p, n, D, False)
+                var n1h = H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))) if AB16 else H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                self.lin3(ctx, a.q.unsafe_offset(o), a.k.unsafe_offset(o), a.v.unsafe_offset(o), n1h, b16p, n, D, False)
             else:
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wq, a.q.unsafe_offset(o), n, D, D, False, not F16)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wk, a.k.unsafe_offset(o), n, D, D, False, False)
@@ -458,7 +458,7 @@ struct Model[exact: Bool = False](Movable):
                     var qkv = self.qkv16(l)
                     comptime for t in range(3):
                         ctx.enqueue_function[rope16_k]((a.q, a.k, a.v)[t], qkv.unsafe_offset(t * self.SR * D), csp, snp, Int32(n), Int32(b),
-                            Int32(Int(t < 2)), grid_dim=grid(n * D), block_dim=THREADS)
+                            Int32(Int(t < 2)), grid_dim=grid(n * D // 16), block_dim=THREADS)
                     ctx.enqueue_function[flash_fwd_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5, csp, snp,
                         grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
             elif AW and not Self.exact:
@@ -477,7 +477,7 @@ struct Model[exact: Bool = False](Movable):
                 self.add(ctx, a.x.unsafe_offset(o), a.h.unsafe_offset(o), n * D)
                 self.rms(ctx, a.h.unsafe_offset(o), w.g2, a.n2.unsafe_offset(o), a.r2.unsafe_offset(r0 * b), n)
             comptime if AB16 and not Self.exact:
-                var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                var a16p = H16(unsafe_from_address=Int(a.n2.unsafe_offset(o))) if FQKV else H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
                 self.lin16(ctx, H16(unsafe_from_address=Int(a.a.unsafe_offset(r0 * b * FF))), a16p, self.wsrc(p, w.w1, False), n, FF, D)
                 self.lin16(ctx, H16(unsafe_from_address=Int(a.b.unsafe_offset(r0 * b * FF))), a16p, self.wsrc(p, w.w3, False), n, FF, D)
             else:
@@ -623,7 +623,7 @@ struct Model[exact: Bool = False](Movable):
                     var y16 = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
                     var qkv = self.qkv16(l)
                     var do16 = qkv.unsafe_offset(3 * (L - l) * self.SR * D)  # the slot after the last layer's
-                    ctx.enqueue_function[rope16_k](self.dt, do16, csf, snf, Int32(n), Int32(b), Int32(0), grid_dim=grid(n * D), block_dim=THREADS)
+                    ctx.enqueue_function[rope16_k](self.dt, do16, csf, snf, Int32(n), Int32(b), Int32(0), grid_dim=grid(n * D // 16), block_dim=THREADS)
                     ctx.enqueue_function[dlt_k](self.dt, a.o, self.da, Int32(b), Int32(H), Int32(r1), grid_dim=grid(r1 * b * H * 32), block_dim=THREADS)
                     ctx.enqueue_function[flash_dkv_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
                         grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)

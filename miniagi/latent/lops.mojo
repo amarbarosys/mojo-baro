@@ -870,8 +870,7 @@ def flash_fwd_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s3
         comptime for tj in range(4):
             comptime for kk in range(KT):
                 var bv = SIMD[bf, 16](0)
-                comptime for i in range(16):
-                    bv[i] = ks[(tj * 16 + hl) * FW + kk * 16 + i]
+                bv = rebind[SIMD[bf, 16]](ks.unsafe_offset((tj * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
                 mma(s[tj], qa[kk], bv, s[tj])
         var mn = m
         comptime for i in range(8):
@@ -902,9 +901,8 @@ def flash_fwd_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s3
             comptime for kk in range(4):
                 var av = SIMD[bf, 16](0)
                 var bv = SIMD[bf, 16](0)
-                comptime for i in range(16):
-                    av[i] = ps[(wid * 16 + hl) * (FT + 8) + kk * 16 + i]
-                    bv[i] = vs[(te * 16 + hl) * FTW + kk * 16 + i]
+                av = rebind[SIMD[bf, 16]](ps.unsafe_offset((wid * 16 + hl) * (FT + 8) + kk * 16).load[width=16, alignment=16]())
+                bv = rebind[SIMD[bf, 16]](vs.unsafe_offset((te * 16 + hl) * FTW + kk * 16).load[width=16, alignment=16]())
                 mma(acc[te], av, bv, acc[te])
     comptime for i in range(8):
         var row = q0 + _acc_row(0, i, half)
@@ -921,15 +919,29 @@ def flash_fwd_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s3
 
 
 def rope16_k(x: F, y: H16, cs: F, sn: F, n32: Int32, b32: Int32, rope: Int32):
-    """y = bf16(rope(x)) (rope != 0) or bf16(x) over n rows of D; row r is position r // b (flash inputs, once a layer)."""
-    var i = global_idx.x
-    if i >= Int(n32) * DM:
+    """y = bf16(rope(x)) (rope != 0) or bf16(x) over n rows of D; row r is position r // b (flash inputs, once a layer).
+    One thread per 8 rotation pairs (e, e + HD / 2) of one head: 32 B loads, 16 B bf16 stores."""
+    comptime half = AHD // 2
+    comptime G = half // 8
+    var t = global_idx.x
+    if t >= Int(n32) * (DM // AHD) * G:
         return
-    var e = i % AHD
+    var row = t // ((DM // AHD) * G)
+    var hh = (t // G) % (DM // AHD)
+    var i0 = (t % G) * 8
+    var o = row * DM + hh * AHD + i0
+    var x1 = x.unsafe_offset(o).load[width=8]()
+    var x2 = x.unsafe_offset(o + half).load[width=8]()
     if rope != 0:
-        y[unsafe_offset=i] = _rope_ld(x, i, e, (i // DM) // Int(b32), cs, sn).cast[bf]()
-    else:
-        y[unsafe_offset=i] = x[unsafe_offset=i].cast[bf]()
+        var pos = row // Int(b32)
+        var c = cs.unsafe_offset(pos * half + i0).load[width=8]()
+        var sv = sn.unsafe_offset(pos * half + i0).load[width=8]()
+        var r1 = x1 * c - x2 * sv
+        var r2 = x2 * c + x1 * sv
+        x1 = r1
+        x2 = r2
+    y.unsafe_offset(o).store(x1.cast[bf]())
+    y.unsafe_offset(o + half).store(x2.cast[bf]())
 
 
 def dlt_k(do: F, o: F, dl: F, b32: Int32, h32: Int32, s32: Int32):
@@ -1026,9 +1038,8 @@ def flash_dkv_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: I
             comptime for kk in range(KT):
                 var bq = SIMD[bf, 16](0)
                 var bd = SIMD[bf, 16](0)
-                comptime for i in range(16):
-                    bq[i] = qs[(q16 * 16 + hl) * FW + kk * 16 + i]
-                    bd[i] = dos[(q16 * 16 + hl) * FW + kk * 16 + i]
+                bq = rebind[SIMD[bf, 16]](qs.unsafe_offset((q16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                bd = rebind[SIMD[bf, 16]](dos.unsafe_offset((q16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
                 mma(st, ka[kk], bq, st)
                 mma(dpt, va[kk], bd, dpt)
             comptime for i in range(8):
@@ -1040,15 +1051,13 @@ def flash_dkv_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: I
             barrier()
             var ap = SIMD[bf, 16](0)
             var ad = SIMD[bf, 16](0)
-            comptime for i in range(16):
-                ap[i] = pt[(wid * 16 + hl) * 24 + i]
-                ad[i] = dt[(wid * 16 + hl) * 24 + i]
+            ap = rebind[SIMD[bf, 16]](pt.unsafe_offset((wid * 16 + hl) * 24).load[width=16, alignment=16]())
+            ad = rebind[SIMD[bf, 16]](dt.unsafe_offset((wid * 16 + hl) * 24).load[width=16, alignment=16]())
             comptime for te in range(KT):
                 var bd = SIMD[bf, 16](0)
                 var bq = SIMD[bf, 16](0)
-                comptime for i in range(16):
-                    bd[i] = dost[(te * 16 + hl) * FTW + q16 * 16 + i]
-                    bq[i] = qst[(te * 16 + hl) * FTW + q16 * 16 + i]
+                bd = rebind[SIMD[bf, 16]](dost.unsafe_offset((te * 16 + hl) * FTW + q16 * 16).load[width=16, alignment=16]())
+                bq = rebind[SIMD[bf, 16]](qst.unsafe_offset((te * 16 + hl) * FTW + q16 * 16).load[width=16, alignment=16]())
                 mma(dv[te], ap, bd, dv[te])
                 mma(dk[te], ad, bq, dk[te])
             barrier()
@@ -1102,9 +1111,8 @@ def flash_dq_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: In
             comptime for kk in range(KT):
                 var bk = SIMD[bf, 16](0)
                 var bv = SIMD[bf, 16](0)
-                comptime for i in range(16):
-                    bk[i] = ks[(k16 * 16 + hl) * FW + kk * 16 + i]
-                    bv[i] = vs[(k16 * 16 + hl) * FW + kk * 16 + i]
+                bk = rebind[SIMD[bf, 16]](ks.unsafe_offset((k16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                bv = rebind[SIMD[bf, 16]](vs.unsafe_offset((k16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
                 mma(s, qa[kk], bk, s)
                 mma(dp, da[kk], bv, dp)
             var key = kt * FT + k16 * 16 + hl
@@ -1114,12 +1122,10 @@ def flash_dq_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: In
                 dsw[(wid * 16 + _acc_row(0, i, half)) * 24 + hl] = (pv * (dp[i] - dq_[i]) * scale).cast[bf]()
             barrier()
             var ad = SIMD[bf, 16](0)
-            comptime for i in range(16):
-                ad[i] = dsw[(wid * 16 + hl) * 24 + i]
+            ad = rebind[SIMD[bf, 16]](dsw.unsafe_offset((wid * 16 + hl) * 24).load[width=16, alignment=16]())
             comptime for te in range(KT):
                 var bk = SIMD[bf, 16](0)
-                comptime for i in range(16):
-                    bk[i] = kst[(te * 16 + hl) * FTW + k16 * 16 + i]
+                bk = rebind[SIMD[bf, 16]](kst.unsafe_offset((te * 16 + hl) * FTW + k16 * 16).load[width=16, alignment=16]())
                 mma(dq[te], ad, bk, dq[te])
             barrier()
     _put_y16(y16, dq, q0, half, hl, S, b, blk, Int(h32), 0, True, cs, sn)
@@ -1367,7 +1373,7 @@ def rms_fwd16_k(x: F, hres: F, w: F, y: F, r: F, y16: H16, n32: Int32, eps: Floa
         y16[unsafe_offset=o + lane + 32 * t] = yv.cast[DType.bfloat16]()
 
 
-def rms_fwdh_k(x: F, hres: F, w: F, yk: H16, r: F, y16: H16, n32: Int32, eps: Float32, add: Int32):
+def rms_fwdh_k[dup: Bool](x: F, hres: F, w: F, yk: H16, r: F, y16: H16, n32: Int32, eps: Float32, add: Int32):
     """rms_fwd16_k with the kept y in bf16 (yk, read later only by the dW transpose) instead of fp32."""
     var row = Int(block_idx.x) * NW + Int(thread_idx.x) // 32
     var lane = Int(thread_idx.x) % 32
@@ -1387,7 +1393,8 @@ def rms_fwdh_k(x: F, hres: F, w: F, yk: H16, r: F, y16: H16, n32: Int32, eps: Fl
     comptime for t in range(DL):
         var yv = (xv[t] * rr * w[unsafe_offset=lane + 32 * t]).cast[DType.bfloat16]()
         yk[unsafe_offset=o + lane + 32 * t] = yv
-        y16[unsafe_offset=o + lane + 32 * t] = yv
+        comptime if dup:  # not dup: the consumers read yk (n1 / n2 bytes) directly
+            y16[unsafe_offset=o + lane + 32 * t] = yv
 
 
 def rms_dx_k(x: F, w: F, r: F, dy: F, dx: F, n32: Int32, acc: Int32):
