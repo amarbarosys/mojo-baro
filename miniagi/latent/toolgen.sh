@@ -86,8 +86,8 @@ web)
     s=$(jq -nc --arg u "$u" --arg t "$t" --arg kw "$kw" '{name: "web_fetch", key: "url", val: $u, kw: $kw, qs: ["What is \($t)? Read \($u).", "Fetch \($u) and say what it is about."],
       think: "The page \($u) has it. Fetch it."}')
     emit "$u" "$s" "$(call "$s")" '.spec.kw as $kw | [.r | split("\n")[] | select(test("^(For |This article|Find sources|Duration|Source code|Learn how|Not to be confused)") | not)
-      | select(test(" (is|are|was|were|refers to|provides|implements|contains) ")) | select(ascii_downcase | contains($kw))][0] // empty
-      | (capture("^(?<s>.*?\\.)( |$)").s) as $s | select(($s | length) > 30) | {think: "The first paragraph answers it.", answer: $s}'
+      | splits("(?<=[.!?]) +") | select(test(" (is|are|was|were|refers to|provides|implements|contains) ")) | select(ascii_downcase | contains($kw))
+      | select(length > 30)][0] // empty | {think: "The first paragraph answers it.", answer: .}'
   done ;;
 *) fail kind "js | brain | web" ;;
 esac
