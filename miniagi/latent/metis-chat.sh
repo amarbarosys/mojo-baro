@@ -32,8 +32,13 @@ else                               # models trained on the original Qwen3-style 
   TOOLS='[{"type": "function", "function": {"name": "calc", "description": "Evaluate an arithmetic expression (+ - * / parentheses, decimals).", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}]'
 fi
 LOG=$R/.work/metis-chat-server.log
-LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c "${CTX:-0}" > "$LOG" 2>&1 &
-SRV=$!
+SRV=""
+if [ -n "${BARO_PORT:-}" ]; then  # chat through a running mojo-baro baro-serve (spark engine) instead of llama-server
+  PORT=$BARO_PORT
+else
+  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c "${CTX:-0}" > "$LOG" 2>&1 &
+  SRV=$!
+fi
 HL=$HOME/iTools/.archive/py/browser-cdp/cdp-headless/cdp-headless.py
 if [ -z "${CDP_PORT:-}" ] && [ "${COMPACT:-1}" = 1 ]; then
   CDP_PORT=$(python3 "$HL" --name metis-chat 2>/dev/null | tail -1); export CDP_PORT
@@ -49,9 +54,13 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
   for _ in $(seq 8); do
     local req resp msg
     req=$(jq -n --argjson m "$MSGS" --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m, tools: $t, max_tokens: $n, temperature: $T}')
-    resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' -d "$req") || fail request "server error (see $LOG)"
+    resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' -d "$req") \
+      || { printf '%s' "$req" > "$R/.work/metis-chat-failed-req.json"; fail request "server error (request in .work/metis-chat-failed-req.json, log $LOG)"; }
     msg=$(jq '.choices[0].message | if .tool_calls then .tool_calls |= map(.function.arguments |= (if type == "string" then (fromjson? // {}) else . end)) else . end' <<< "$resp")
-    MSGS=$(jq --argjson a "$msg" '. + [$a]' <<< "$MSGS")
+    # llama-server re-renders object arguments with tojson (the trained spacing); baro-serve takes the OpenAI string as
+    # the model wrote it, which is the trained text already
+    if [ -n "${BARO_PORT:-}" ]; then MSGS=$(jq --argjson r "$resp" '. + [$r.choices[0].message | del(.tokens)]' <<< "$MSGS")
+    else MSGS=$(jq --argjson a "$msg" '. + [$a]' <<< "$MSGS"); fi
     local n; n=$(jq '.tool_calls | length // 0' <<< "$msg")
     if [ "$n" -eq 0 ]; then jq -r '.content // ""' <<< "$msg"; return; fi
     for i in $(seq 0 $((n - 1))); do
