@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-208 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+209 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -260,6 +260,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_DF_PROF` | env | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_DF_SHIFT` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_FEWROW` | build | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_LOG_PROMPTS` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 
 ## 3. Command-line flags
 
@@ -286,15 +287,18 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 
 ## 4. Gaps
 
-### Read by the code, not in `docs/settings.toml` (35)
+### Read by the code, not in `docs/settings.toml` (38)
 
 Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,
 `tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.
 
 | name | read at |
 | --- | --- |
+| `BARO_ANTHROPIC_PILOT_ADMITTED` | serve/pilot_anthropic.sh:12 |
+| `BARO_ANTHROPIC_SERVE_ADMITTED` | serve/serve_anthropic.sh:9 |
 | `BARO_BUILD_FLAGS` | tools/bake.sh:68 |
 | `BARO_CHAT_TEMPLATE_FILE` | tools/test_server.sh:37 |
+| `BARO_CUDART_LIB` | serve/gpu_rt.mojo:18 |
 | `BARO_DEVICES` | tools/baro-multi-serve:17 |
 | `BARO_EMBED_DIR` | embed/build.sh:2 |
 | `BARO_GPU_WAIT` | serve/src/audio.rs:97 |

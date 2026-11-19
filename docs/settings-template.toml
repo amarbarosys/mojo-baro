@@ -1599,3 +1599,11 @@ default = "0"
 doc = "Build flag -D BARO_FEWROW=1: Q4 window GEMMs with m > 4 run amar_fewrow_wmma D=4 (8-row window 1.53x on the 27B k=7 window; WMMA order, not bit-exact: forced agreement 0.99844 vs 1.00000 on the shipped route). Serve replays prompts with up to MROWS rows, so it also reaches no-spec runs. Default 0."
 models = ["qwen35"]
 group = "speculation"
+
+[settings.BARO_LOG_PROMPTS]
+kind = "env"
+type = "int"
+default = "0"
+doc = "baro-front debug: print input and max token counts of each Anthropic Messages request and count_tokens call."
+models = ["qwen35", "qwen35moe"]
+group = "serving"
