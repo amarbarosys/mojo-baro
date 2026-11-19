@@ -291,7 +291,7 @@ struct Model[exact: Bool = False](Movable):
                 var t = Int(tgt[rows[k]])
                 for d in range(D):
                     w2s[k * D + d] = e * emb[t * D + d]
-            for l in range(L):
+            for l in range(self.nl):  # dgrow: only active layers ran this forward (inactive ones keep zero growth: w2 rows 0)
                 var w = layer(p, l)
                 var n2h = List[BFloat16](length=nr * D, fill=BFloat16(0))
                 ctx.enqueue_copy(dst_ptr=n2h.unsafe_ptr(), src_buf=DeviceBuffer[DType.bfloat16](ctx, H16(unsafe_from_address=Int(self.acts[l].n2)), nr * D, owning=False))

@@ -1271,8 +1271,8 @@ def go[exact: Bool]() raises:
     var mdl = mdist > 0 and mdist <= 1  # in-place distillation of the small widths of the mat schedule
     if mdist < 0 or (mdist > 1 and mdist != 2):
         raise Error("FAIL mdist: a weight in (0, 1], or 2 for the kernel self-test (" + String(mdist) + ")")
-    if mdl and not (mat != 0 and lm and V > 256 and not exact and ecool == 0):
-        raise Error("FAIL mdist: needs mat=1, arm bytes or toks, V > 256, the bf16 path, and no ecool")
+    if mdl and not (mat != 0 and lm and V > 256 and not exact):
+        raise Error("FAIL mdist: needs mat=1, arm bytes or toks, V > 256 and the bf16 path")
     if mdl and every % 2 == 1:  # a validation eval after an even update refills bf.ids and would replace the batch the next small update reuses
         raise Error("FAIL mdist: every=" + String(every) + " must be even (the eval would overwrite the reused batch)")
     var gstep = -1  # grow: update at which the FFN widens
@@ -1309,8 +1309,8 @@ def go[exact: Bool]() raises:
         dgl0 = Int(String(dp[1]))
         if dgstep < 1 or dgstep > steps or dgl0 < 1 or dgl0 > L:
             raise Error("FAIL dgrow: 1 <= STEP <= steps, 1 <= L0 <= " + String(L) + " (" + dgrow + ")")
-        if not (lm and mat == 0 and grow == "" and muon == 0 and ema == 0 and resume == "" and closure == "" and score == "" and genr == ""):
-            raise Error("FAIL dgrow: needs arm bytes or toks, a fresh run, and no mat, grow, muon, ema, resume, closure, score or gen")
+        if not (lm and muon == 0 and ema == 0 and resume == "" and closure == "" and score == "" and genr == ""):
+            raise Error("FAIL dgrow: needs arm bytes or toks, a fresh run, and no muon, ema, resume, closure, score or gen")
     if gmut.startswith("dgrow:"):
         dgplant = Int(String(gmut.split(":")[1]))
         if dgrow == "" or dgplant < dgl0 or dgplant >= L:
@@ -1552,7 +1552,7 @@ def go[exact: Bool]() raises:
         if mdl and not dstep and it + 1 < steps:  # the next update distils from this full-width update's logits
             m.save_teacher(ctx, S * b)
         m.ffm = ffm  # evals and the next update's default: the fixed width
-        if ecool > 0 and it + 1 < steps and Float64(it + 1) >= Float64(steps) * (1 - cool):  # the next batch is in the cooldown
+        if ecool > 0 and (not mdl or it % 2 == 0) and it + 1 < steps and Float64(it + 1) >= Float64(steps) * (1 - cool):  # the next fresh batch is in the cooldown (with mdist: only full-width updates pick the replay; small ones reuse the batch and carry the distilled loss)
             ctx.enqueue_copy(dst_ptr=elrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
             ctx.synchronize()
             etop = hardest(elrow, eoffs, S, b, Int(ecool * Float64(b) + 0.5))
