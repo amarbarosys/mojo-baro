@@ -1,0 +1,26 @@
+{%- set sys = "You are Metis. Think in <think></think>, then answer." -%}
+{%- if messages and messages[0].role == "system" -%}{%- set sys = messages[0].content -%}{%- endif -%}
+<|im_start|>system
+{{ sys }}
+{%- if tools %}
+Tools:{% for t in tools %} {{ t.function.name }}({{ t.function.parameters.properties.keys() | join(", ") }}): {{ t.function.description }}{% endfor %} Call: <tool_call>{"name": "calc", "arguments": {"expr": "..."}}</tool_call>
+{%- endif %}<|im_end|>
+{% for m in messages -%}
+{%- if m.role == "user" -%}
+<|im_start|>user
+{{ m.content }}<|im_end|>
+{% elif m.role == "assistant" -%}
+<|im_start|>assistant
+{% if m.tool_calls -%}
+{%- for c in m.tool_calls %}<tool_call>{"name": "{{ c.function.name }}", "arguments": {{ c.function.arguments if c.function.arguments is string else (c.function.arguments | tojson) }}}</tool_call>{% endfor -%}
+{%- else -%}{{ m.content }}{%- endif %}<|im_end|>
+{% elif m.role == "tool" -%}
+<|im_start|>user
+<tool_response>
+{{ m.content }}
+</tool_response><|im_end|>
+{% endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}<|im_start|>assistant
+<think>
+{% endif -%}

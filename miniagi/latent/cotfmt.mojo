@@ -11,6 +11,7 @@ is Qwen3's verbatim: tool calls <tool_call>\n{"name": ..., "arguments": {...}}\n
 user turn holding <tool_response>\n...\n</tool_response>.
 """
 from std.sys import argv
+from std.os import getenv
 from std.collections import Set
 from json import parse
 
@@ -40,7 +41,14 @@ comptime SYS = "You are Metis, a small reasoning model. Think step by step insid
 comptime CALC = '{"type": "function", "function": {"name": "calc", "description": "Evaluate an arithmetic expression (+ - * / parentheses, decimals).", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}'
 
 
+comptime SYSC = "You are Metis. Think in <think></think>, then answer."
+comptime TOOLC = 'Tools: calc(expr): arithmetic. Call: <tool_call>{"name": "calc", "arguments": {"expr": "..."}}</tool_call>'
+
+
 def sys_turn(tools: Bool) -> String:
+    """METIS_COMPACT=1: the compact system turn that miniagi/latent/metis.jinja renders (keep both in step)."""
+    if getenv("METIS_COMPACT") == "1":
+        return String("<|im_start|>system\n") + SYSC + ("\n" + TOOLC if tools else "") + "<|im_end|>\n"
     var s = String("<|im_start|>system\n") + SYS
     if tools:
         s += ("\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures "

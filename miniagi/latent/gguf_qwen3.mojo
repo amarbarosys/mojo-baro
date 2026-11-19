@@ -13,7 +13,7 @@ from std.collections import Dict
 from json import parse
 from tokenizers import Tokenizer
 from lmodel import D, H, L, FF, V, DD, DF, LAYER, GF, NP
-from lops import QKN
+from lops import QKN, SMAX
 
 comptime HD = D // H
 comptime T_U32 = 4
@@ -152,7 +152,7 @@ def main() raises:
     w.kv_str("general.name", name)
     w.kv_u32("general.alignment", 32)
     w.kv_u32("qwen3.block_count", L)
-    w.kv_u32("qwen3.context_length", 512)
+    w.kv_u32("qwen3.context_length", SMAX)
     w.kv_u32("qwen3.embedding_length", D)
     w.kv_u32("qwen3.feed_forward_length", FF)
     w.kv_u32("qwen3.attention.head_count", H)
@@ -185,7 +185,8 @@ def main() raises:
     w.kv_u32("tokenizer.ggml.padding_token_id", idof(tk, "<|endoftext|>"))
     w.kv_u32("tokenizer.ggml.bos_token_id", idof(tk, "<|endoftext|>"))
     w.kv_bool("tokenizer.ggml.add_bos_token", False)
-    w.kv_str("tokenizer.chat_template", cfg.get("chat_template").str())
+    var tmpl = open(String(a[6]), "r").read() if len(a) > 6 else cfg.get("chat_template").str()  # optional 6th arg: metis.jinja
+    w.kv_str("tokenizer.chat_template", tmpl)
 
     var head = W()
     head.b.extend(String("GGUF").as_bytes())
