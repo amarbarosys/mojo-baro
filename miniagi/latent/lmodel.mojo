@@ -8,11 +8,11 @@ from layout import TileTensor, row_major, Coord
 from linalg.matmul import matmul as lmatmul
 from nlook import Look, EB
 
-comptime V = 32
+comptime V = get_defined_int["LAT_V", 32]()  # 256: byte-level text
 comptime D = DM
 comptime H = get_defined_int["LAT_H", 4]()
 comptime HD = D // H
-comptime FF = D * 43 // 16
+comptime FF = get_defined_int["LAT_FF", D * 43 // 16]()  # 63M: -D LAT_FF=2816 (2752 pads to 22 tiles of 128 anyway)
 comptime L = get_defined_int["LAT_L", 2]()
 comptime NTH = 7
 comptime F16 = (OPT & 2) != 0
@@ -121,14 +121,16 @@ struct Model[exact: Bool = False](Movable):
     var lk: Look
 
     def __init__(out self, ctx: DeviceContext, b: Int) raises:
-        comptime assert D % 256 == 0 and D % H == 0 and D // H <= 64 and V == 32
+        comptime assert D % 256 == 0 and D % H == 0 and D // H <= 64 and V % 32 == 0
         self.b = b
         self.lk = Look(ctx, b, 0, 0, 0, 0, 0)
         self.sg = False
         self.w16src = 0
         self.itemp = 1
         var R = SMAX * b
-        var per = 12 * R * D + 2 * R + 3 * R * FF + b * H * SMAX * SMAX
+        comptime assert not FLASH or R3, "flash attention writes the R3 interleaved q/k/v-grad rows"
+        var PS = b * H * (SMAX if FLASH else SMAX * SMAX)  # FLASH: per-row lse instead of P
+        var per = 12 * R * D + 2 * R + 3 * R * FF + PS
         var total = L * per + (L + 1) * R * D + R + 2 * R * V + R + 7 * R * D + 3 * R * FF
         self.mem = ctx.enqueue_create_buffer[DType.float32](total)
         ctx.enqueue_memset(self.mem, 0)
@@ -166,7 +168,7 @@ struct Model[exact: Bool = False](Movable):
         for _ in range(L):
             var x = self.take(R * D)
             self.acts.append(Acts(x, self.take(R * D), self.take(R), self.take(R * D), self.take(R * D), self.take(R * D),
-                self.take(b * H * SMAX * SMAX), self.take(R * D), self.take(R * D), self.take(R * D), self.take(R),
+                self.take(PS), self.take(R * D), self.take(R * D), self.take(R * D), self.take(R),
                 self.take(R * FF), self.take(R * FF), self.take(R * FF), self.take(R * D), self.take(R * D)))
         self.xl = self.take(R * D)
         self.nf = self.take(R * D)
@@ -408,12 +410,21 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wq, a.q.unsafe_offset(o), n, D, D, False, not F16)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wk, a.k.unsafe_offset(o), n, D, D, False, False)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wv, a.v.unsafe_offset(o), n, D, D, False, False)
-            comptime if not (RF and AW and not Self.exact):  # RF: attention ropes q/k on load
+            comptime if FLASH or not (RF and AW and not Self.exact):  # RF: attention ropes q/k on load; flash reads them roped
                 self.rope[False](ctx, a.q.unsafe_offset(o), n, r0)
                 self.rope[False](ctx, a.k.unsafe_offset(o), n, r0)
             var csp = F(unsafe_from_address=Int(self.cs.unsafe_ptr()))
             var snp = F(unsafe_from_address=Int(self.sn.unsafe_ptr()))
-            comptime if AW and not Self.exact:
+            comptime if FLASH:
+                if r0 != 0:
+                    raise Error("FAIL flash: one segment only (r0 " + String(r0) + ")")
+                comptime if Self.exact:
+                    ctx.enqueue_function[attn_ref_fwd_k](a.q, a.k, a.v, a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5,
+                        grid_dim=grid(r1 * b * H), block_dim=THREADS)
+                else:
+                    ctx.enqueue_function[flash_fwd_k](a.q, a.k, a.v, a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5, csp, snp,
+                        grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
+            elif AW and not Self.exact:
                 ctx.enqueue_function[attn_fwd_w_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, csp, snp, grid_dim=b * H, block_dim=AT)
             else:
@@ -554,7 +565,22 @@ struct Model[exact: Bool = False](Movable):
                 self.add(ctx, self.ctmp, gw.wo, DD)
             else:
                 self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
-            comptime if AW and not Self.exact:
+            comptime if FLASH:
+                var sc = Float32(HD) ** -0.5
+                comptime if Self.exact:
+                    comptime for part in range(3):
+                        ctx.enqueue_function[attn_ref_bwd_k](a.q, a.k, a.v, a.o, self.dt, a.p, self.da, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r1),
+                            sc, Int32(part), grid_dim=grid(r1 * b * H), block_dim=THREADS)
+                else:
+                    var csf = F(unsafe_from_address=Int(self.cs.unsafe_ptr()))
+                    var snf = F(unsafe_from_address=Int(self.sn.unsafe_ptr()))
+                    var y16 = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                    ctx.enqueue_function[dlt_k](self.dt, a.o, self.da, Int32(b), Int32(H), Int32(r1), grid_dim=grid(r1 * b * H * 32), block_dim=THREADS)
+                    ctx.enqueue_function[flash_dkv_k](a.q, a.k, a.v, self.dt, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                        grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
+                    ctx.enqueue_function[flash_dq_k](a.q, a.k, a.v, self.dt, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                        grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
+            elif AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k[AR3 and R3]](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),
                     Float32(HD) ** -0.5, Int32(first), F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
                     F(unsafe_from_address=Int(self.sn.unsafe_ptr())), H16(unsafe_from_address=Int(self.a16.unsafe_ptr())), grid_dim=b * H, block_dim=AT)
@@ -564,7 +590,7 @@ struct Model[exact: Bool = False](Movable):
             comptime if R3 and not Self.exact:
                 # rope3_k: inverse rope + bf16 [n, 3D] in one pass; q/k/v dW and dX both read it
                 var a16p = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
-                comptime if not AR3:  # AR3: attn_bwd_w_k already wrote these rows
+                comptime if not (AR3 or FLASH):  # AR3 / FLASH: the attention backward already wrote these rows
                     ctx.enqueue_function[rope3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
                         F(unsafe_from_address=Int(self.sn.unsafe_ptr())), Int32(n), Int32(b), Int32(r0), grid_dim=grid(n * 3 * D), block_dim=THREADS)
                 self.dwg[bf, bf](ctx, H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, a16p.unsafe_offset(D), a16p.unsafe_offset(2 * D),
@@ -648,8 +674,8 @@ struct Model[exact: Bool = False](Movable):
             var r1 = segs[i + 1]
             self.bwd_seg(ctx, p, g, r0, r1, NOMS and i == len(segs) - 2)
             var nr = (r1 - r0) * b
-            ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr),
-                grid_dim=(ceildiv(nr, EC), D // 256), block_dim=256)
+            ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr), Int32(V),
+                grid_dim=(ceildiv(nr, EC), D // 256, V // 32), block_dim=256)
             ctx.enqueue_function[colsum_k](self.part, g, Int32(ceildiv(nr, EC)), Int32(V * D), grid_dim=grid(V * D), block_dim=THREADS)
             var j = 0
             for r in range(S):

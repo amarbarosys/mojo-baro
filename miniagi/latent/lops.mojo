@@ -174,19 +174,23 @@ def embed_k(e: F, idx: I, y: F, n32: Int32, d32: Int32):
 comptime EC = 256
 
 
-def embed_bwd_k(idx: I, dy: F, part: F, n32: Int32):
+def embed_bwd_k(idx: I, dy: F, part: F, n32: Int32, nv32: Int32):
+    """Embedding grad partials part[c][v][d] over row chunk c; block_idx.z owns vocab ids [32 z, 32 z + 32)
+    (each block scans the chunk's ids in row order: deterministic, same sums as one 32-id block)."""
     var d = Int(block_idx.y) * 256 + Int(thread_idx.x)
     var c = Int(block_idx.x)
+    var v0 = Int(block_idx.z) * 32
+    var nv = Int(nv32)
     var acc = stack_allocation[DType.float32, address_space=AddressSpace.SHARED](row_major[32, 256]())
     var dl = Int(thread_idx.x)
     for v in range(32):
         acc[v, dl] = 0
     for t in range(c * EC, min(Int(n32), (c + 1) * EC)):
-        var v = Int(idx[unsafe_offset=t])
-        if v >= 0:
+        var v = Int(idx[unsafe_offset=t]) - v0
+        if v >= 0 and v < 32:
             acc[v, dl] = acc[v, dl] + rebind[acc.ElementType](dy[unsafe_offset=t * DM + d])
-    for v in range(32):
-        part[unsafe_offset=c * 32 * DM + v * DM + d] = rebind[Float32](acc[v, dl])
+    for v in range(min(32, nv - v0)):
+        part[unsafe_offset=c * nv * DM + (v0 + v) * DM + d] = rebind[Float32](acc[v, dl])
 
 
 def rope_k[inv: Bool](x: F, cs: F, sn: F, n32: Int32, b32: Int32, r032: Int32, h32: Int32, hd32: Int32):
@@ -755,6 +759,445 @@ def attn_bwd_w_k[ar3: Bool](q: F, k: F, v: F, p: F, do: F, dq: F, dk: F, dv: F, 
                     dk[unsafe_offset=o] = dk[unsafe_offset=o] + ak[i2]
                     dv[unsafe_offset=o] = dv[unsafe_offset=o] + avv[i2]
         t += NW
+
+
+# Flash attention (causal, one sequence segment, any S): K/V streamed through LDS in FT-row tiles with an online
+# softmax; forward keeps lse = max + log(sum) per query row instead of P. Backward is FA2 split in two kernels
+# so nothing is accumulated across blocks (bit-identical reruns): flash_dkv_k (one block per key tile, dK/dV in
+# registers over query tiles) and flash_dq_k (one block per query tile). Both recompute P from lse.
+# Layout as attn_*_w_k: element (pos j, sequence s, head h, e) at j * b * D + (s * H + h) * HD + e; rope on load.
+comptime FT = 64  # rows per flash tile: 4 waves x 16
+comptime FAT = 128
+comptime FW = AHD + 8  # bf16 LDS row stride: 36 words, 16 rows on 16 distinct banks
+comptime FLASH = (OPT & 4194304) != 0
+
+
+@always_inline
+def _frag[rope: Bool](x: F, row: Int, ld: Int, base: Int, e0: Int, ok: Bool, cs: F, sn: F) -> SIMD[bf, 16]:
+    """A operand straight from global: row `row`, head columns e0..e0+15 (roped at position row)."""
+    var f = SIMD[bf, 16](0)
+    if ok:
+        comptime for i in range(16):
+            var off = row * ld + base + e0 + i
+            comptime if rope:
+                f[i] = _rope_ld(x, off, e0 + i, row, cs, sn).cast[bf]()
+            else:
+                f[i] = x[unsafe_offset=off].cast[bf]()
+    return f
+
+
+comptime FTW = FT + 8  # transposed tile row stride (rows = head columns)
+
+
+@always_inline
+def _ld_tile[rope: Bool, tr: Bool = False](x: F, t: Shared16, r0: Int, S: Int, ld: Int, base: Int, cs: F, sn: F):
+    """FT rows from r0 into an [FT, FW] bf16 LDS tile, or with tr its transpose [HD, FTW] (a B operand that walks rows
+    then reads 16 contiguous values instead of a 16-value column gather); rows past S zero, all FAT threads."""
+    var idx = Int(thread_idx.x)
+    while idx < FT * AHD:
+        var j = idx // AHD
+        var e = idx % AHD
+        var r = r0 + j
+        var val: Float32 = 0
+        if r < S:
+            comptime if rope:
+                val = _rope_ld(x, r * ld + base + e, e, r, cs, sn)
+            else:
+                val = x[unsafe_offset=r * ld + base + e]
+        comptime if tr:
+            t[e * FTW + j] = val.cast[bf]()
+        else:
+            t[j * FW + e] = val.cast[bf]()
+        idx += FAT
+
+
+@always_inline
+def _tr_lds(src: Shared16, dst: Shared16):
+    """[FT, FW] LDS tile -> its transpose [HD, FTW] (no second global read); caller barriers before and after."""
+    var idx = Int(thread_idx.x)
+    while idx < FT * AHD:
+        var j = idx % FT
+        var e = idx // FT
+        dst[e * FTW + j] = src[j * FW + e]
+        idx += FAT
+
+
+@always_inline
+def _hsum(x: Float32) -> Float32:
+    """Sum over the 16 lanes of a half wave (WMMA accumulator rows live in one half)."""
+    var y = x + warp.shuffle_xor(x, 1)
+    y += warp.shuffle_xor(y, 2)
+    y += warp.shuffle_xor(y, 4)
+    return y + warp.shuffle_xor(y, 8)
+
+
+@always_inline
+def _hmax(x: Float32) -> Float32:
+    var y = max(x, warp.shuffle_xor(x, 1))
+    y = max(y, warp.shuffle_xor(y, 2))
+    y = max(y, warp.shuffle_xor(y, 4))
+    return max(y, warp.shuffle_xor(y, 8))
+
+
+comptime Shared16 = MutPointer[Scalar[bf], MutUntrackedOrigin, address_space=AddressSpace.SHARED]
+
+
+@always_inline
+def _shared16[n: Int]() -> Shared16:
+    return rebind[Shared16](stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[n]()).ptr)
+
+
+def flash_fwd_k(q: F, k: F, v: F, o: F, lse: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """grid (b * H, ceil(S / FT)), FAT threads; block y counts down so the longest (last) query tiles start first."""
+    var b = Int(b32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var qt = ceildiv(S, FT) - 1 - Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * Int(h32) * AHD
+    var base = blk * AHD
+    var ks = _shared16[FT * FW]()
+    var vs = _shared16[AHD * FTW]()
+    var ps = _shared16[FT * (FT + 8)]()
+    var q0 = qt * FT + wid * 16
+    var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        qa[kk] = _frag[False](q, q0 + hl, ld, base, kk * 16, q0 + hl < S, cs, sn)
+    var m = SIMD[DType.float32, 8](-3.0e38)
+    var l = SIMD[DType.float32, 8](0)
+    var acc = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    for kt in range(qt + 1):
+        barrier()
+        _ld_tile[False](k, ks, kt * FT, S, ld, base, cs, sn)
+        _ld_tile[False, True](v, vs, kt * FT, S, ld, base, cs, sn)
+        barrier()
+        var s = Array[SIMD[DType.float32, 8], 4](fill=SIMD[DType.float32, 8](0))
+        comptime for tj in range(4):
+            comptime for kk in range(KT):
+                var bv = SIMD[bf, 16](0)
+                comptime for i in range(16):
+                    bv[i] = ks[(tj * 16 + hl) * FW + kk * 16 + i]
+                mma(s[tj], qa[kk], bv, s[tj])
+        var mn = m
+        comptime for i in range(8):
+            var row = q0 + _acc_row(0, i, half)
+            var mx: Float32 = -3.0e38
+            comptime for tj in range(4):
+                var col = kt * FT + tj * 16 + hl
+                var x: Float32 = s[tj][i] * scale if col <= row and col < S else -3.0e38
+                s[tj][i] = x
+                mx = max(mx, x)
+            mn[i] = max(m[i], _hmax(mx))
+        var alpha = exp(m - mn)
+        var ls = SIMD[DType.float32, 8](0)
+        comptime for i in range(8):
+            var r = wid * 16 + _acc_row(0, i, half)
+            var t: Float32 = 0
+            comptime for tj in range(4):
+                var pv = exp(s[tj][i] - mn[i])
+                t += pv
+                ps[r * (FT + 8) + tj * 16 + hl] = pv.cast[bf]()
+            ls[i] = _hsum(t)
+        l = l * alpha + ls
+        m = mn
+        comptime for te in range(KT):
+            acc[te] = acc[te] * alpha
+        barrier()
+        comptime for te in range(KT):
+            comptime for kk in range(4):
+                var av = SIMD[bf, 16](0)
+                var bv = SIMD[bf, 16](0)
+                comptime for i in range(16):
+                    av[i] = ps[(wid * 16 + hl) * (FT + 8) + kk * 16 + i]
+                    bv[i] = vs[(te * 16 + hl) * FTW + kk * 16 + i]
+                mma(acc[te], av, bv, acc[te])
+    comptime for i in range(8):
+        var row = q0 + _acc_row(0, i, half)
+        if row < S:
+            var il = 1 / l[i]
+            comptime for te in range(KT):
+                var off = row * ld + base + te * 16 + hl
+                comptime if OB16:
+                    H16(unsafe_from_address=Int(o))[unsafe_offset=off] = (acc[te][i] * il).cast[bf]()
+                else:
+                    o[unsafe_offset=off] = acc[te][i] * il
+            if hl == 0:
+                lse[unsafe_offset=blk * SMAX + row] = m[i] + log(l[i])
+
+
+def dlt_k(do: F, o: F, dl: F, b32: Int32, h32: Int32, s32: Int32):
+    """dl[blk * SMAX + j] = sum_e dO * O (FA2's D): one wave per (position, sequence * head), lanes walk e (coalesced)."""
+    var t = global_idx.x // 32
+    var lane = Int(thread_idx.x) % 32
+    var bh = Int(b32) * Int(h32)
+    if t >= Int(s32) * bh:
+        return
+    var j = t // bh
+    var blk = t % bh
+    var off = j * bh * AHD + blk * AHD
+    var acc: Float32 = 0
+    for e in range(lane, AHD, 32):
+        comptime if OB16:
+            acc += do[unsafe_offset=off + e] * H16(unsafe_from_address=Int(o))[unsafe_offset=off + e].cast[DType.float32]()
+        else:
+            acc += do[unsafe_offset=off + e] * o[unsafe_offset=off + e]
+    acc = warp.sum(acc)
+    if lane == 0:
+        dl[unsafe_offset=blk * SMAX + j] = acc
+
+
+@always_inline
+def _put_y16(y16: H16, a: Array[SIMD[DType.float32, 8], KT], row0: Int, half: Int, hl: Int, S: Int, b: Int, blk: Int, h: Int,
+             part: Int, rope: Bool, cs: F, sn: F):
+    """Rows row0 + acc rows of a 16 x HD accumulator into the interleaved bf16 [n, 3D] q/k/v-grad rows (part 0/1/2),
+    inverse rope (rope_k[True]) when rope: partners e and e + HD / 2 are tiles te and te + KT / 2, same lane."""
+    comptime HK = KT // 2
+    comptime half_d = AHD // 2
+    var bi = blk // h
+    var hh = blk % h
+    comptime for tp in range(HK):
+        comptime for i in range(8):
+            var row = row0 + _acc_row(0, i, half)
+            if row < S:
+                var e0 = tp * 16 + hl
+                var x0 = a[tp][i]
+                var x1 = a[tp + HK][i]
+                var ci = row * DM * 3 * b + bi * 3 * DM + hh * AHD + e0 + part * DM
+                if rope:
+                    var co = cs[unsafe_offset=row * half_d + e0]
+                    var si = -sn[unsafe_offset=row * half_d + e0]
+                    y16[unsafe_offset=ci] = (x0 * co - x1 * si).cast[bf]()
+                    y16[unsafe_offset=ci + half_d] = (x1 * co + x0 * si).cast[bf]()
+                else:
+                    y16[unsafe_offset=ci] = x0.cast[bf]()
+                    y16[unsafe_offset=ci + half_d] = x1.cast[bf]()
+
+
+def flash_dkv_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """grid (b * H, ceil(S / FT)) key tiles, FAT threads: wave w owns keys k0..k0+15, loops query tiles from the
+    diagonal: S^T = K Q^T, dP^T = V dO^T, P^T from lse, dS^T = P^T (dP^T - D) scale; dV += P^T dO, dK += dS^T Q."""
+    var b = Int(b32)
+    var h = Int(h32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var kt = Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * h * AHD
+    var base = blk * AHD
+    var qs = _shared16[FT * FW]()
+    var dos = _shared16[FT * FW]()
+    var qst = _shared16[AHD * FTW]()
+    var dost = _shared16[AHD * FTW]()
+    var pt = _shared16[FT * 24]()
+    var dt = _shared16[FT * 24]()
+    var k0 = kt * FT + wid * 16
+    var ka = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    var va = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        ka[kk] = _frag[False](k, k0 + hl, ld, base, kk * 16, k0 + hl < S, cs, sn)
+        va[kk] = _frag[False](v, k0 + hl, ld, base, kk * 16, k0 + hl < S, cs, sn)
+    var dk = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    var dv = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    for qt in range(kt, ceildiv(S, FT)):
+        barrier()
+        _ld_tile[False](q, qs, qt * FT, S, ld, base, cs, sn)
+        _ld_tile[False](do, dos, qt * FT, S, ld, base, cs, sn)
+        barrier()
+        _tr_lds(qs, qst)
+        _tr_lds(dos, dost)
+        barrier()
+        comptime for q16 in range(4):
+            var qq = qt * FT + q16 * 16 + hl
+            var lq: Float32 = lse[unsafe_offset=blk * SMAX + qq] if qq < S else 0
+            var dq_: Float32 = dl[unsafe_offset=blk * SMAX + qq] if qq < S else 0
+            var st = SIMD[DType.float32, 8](0)
+            var dpt = SIMD[DType.float32, 8](0)
+            comptime for kk in range(KT):
+                var bq = SIMD[bf, 16](0)
+                var bd = SIMD[bf, 16](0)
+                comptime for i in range(16):
+                    bq[i] = qs[(q16 * 16 + hl) * FW + kk * 16 + i]
+                    bd[i] = dos[(q16 * 16 + hl) * FW + kk * 16 + i]
+                mma(st, ka[kk], bq, st)
+                mma(dpt, va[kk], bd, dpt)
+            comptime for i in range(8):
+                var key = k0 + _acc_row(0, i, half)
+                var pv: Float32 = exp(st[i] * scale - lq) if qq >= key and qq < S and key < S else 0
+                var r = wid * 16 + _acc_row(0, i, half)
+                pt[r * 24 + hl] = pv.cast[bf]()
+                dt[r * 24 + hl] = (pv * (dpt[i] - dq_) * scale).cast[bf]()
+            barrier()
+            var ap = SIMD[bf, 16](0)
+            var ad = SIMD[bf, 16](0)
+            comptime for i in range(16):
+                ap[i] = pt[(wid * 16 + hl) * 24 + i]
+                ad[i] = dt[(wid * 16 + hl) * 24 + i]
+            comptime for te in range(KT):
+                var bd = SIMD[bf, 16](0)
+                var bq = SIMD[bf, 16](0)
+                comptime for i in range(16):
+                    bd[i] = dost[(te * 16 + hl) * FTW + q16 * 16 + i]
+                    bq[i] = qst[(te * 16 + hl) * FTW + q16 * 16 + i]
+                mma(dv[te], ap, bd, dv[te])
+                mma(dk[te], ad, bq, dk[te])
+            barrier()
+    _put_y16(y16, dk, k0, half, hl, S, b, blk, h, 1, True, cs, sn)
+    _put_y16(y16, dv, k0, half, hl, S, b, blk, h, 2, False, cs, sn)
+
+
+def flash_dq_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """grid (b * H, ceil(S / FT)) query tiles, FAT threads: wave w owns queries q0..q0+15, loops key tiles up to the
+    diagonal: S = Q K^T, dP = dO V^T, P from lse, dS = P (dP - D) scale; dQ += dS K."""
+    var b = Int(b32)
+    var h = Int(h32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var qt = ceildiv(S, FT) - 1 - Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * h * AHD
+    var base = blk * AHD
+    var ks = _shared16[FT * FW]()
+    var vs = _shared16[FT * FW]()
+    var kst = _shared16[AHD * FTW]()
+    var dsw = _shared16[FT * 24]()
+    var q0 = qt * FT + wid * 16
+    var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    var da = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        qa[kk] = _frag[False](q, q0 + hl, ld, base, kk * 16, q0 + hl < S, cs, sn)
+        da[kk] = _frag[False](do, q0 + hl, ld, base, kk * 16, q0 + hl < S, cs, sn)
+    var lq = SIMD[DType.float32, 8](0)
+    var dq_ = SIMD[DType.float32, 8](0)
+    comptime for i in range(8):
+        var row = q0 + _acc_row(0, i, half)
+        if row < S:
+            lq[i] = lse[unsafe_offset=blk * SMAX + row]
+            dq_[i] = dl[unsafe_offset=blk * SMAX + row]
+    var dq = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    for kt in range(qt + 1):
+        barrier()
+        _ld_tile[False](k, ks, kt * FT, S, ld, base, cs, sn)
+        _ld_tile[False](v, vs, kt * FT, S, ld, base, cs, sn)
+        barrier()
+        _tr_lds(ks, kst)
+        barrier()
+        comptime for k16 in range(4):
+            var s = SIMD[DType.float32, 8](0)
+            var dp = SIMD[DType.float32, 8](0)
+            comptime for kk in range(KT):
+                var bk = SIMD[bf, 16](0)
+                var bv = SIMD[bf, 16](0)
+                comptime for i in range(16):
+                    bk[i] = ks[(k16 * 16 + hl) * FW + kk * 16 + i]
+                    bv[i] = vs[(k16 * 16 + hl) * FW + kk * 16 + i]
+                mma(s, qa[kk], bk, s)
+                mma(dp, da[kk], bv, dp)
+            var key = kt * FT + k16 * 16 + hl
+            comptime for i in range(8):
+                var row = q0 + _acc_row(0, i, half)
+                var pv: Float32 = exp(s[i] * scale - lq[i]) if key <= row and key < S and row < S else 0
+                dsw[(wid * 16 + _acc_row(0, i, half)) * 24 + hl] = (pv * (dp[i] - dq_[i]) * scale).cast[bf]()
+            barrier()
+            var ad = SIMD[bf, 16](0)
+            comptime for i in range(16):
+                ad[i] = dsw[(wid * 16 + hl) * 24 + i]
+            comptime for te in range(KT):
+                var bk = SIMD[bf, 16](0)
+                comptime for i in range(16):
+                    bk[i] = kst[(te * 16 + hl) * FTW + k16 * 16 + i]
+                mma(dq[te], ad, bk, dq[te])
+            barrier()
+    _put_y16(y16, dq, q0, half, hl, S, b, blk, Int(h32), 0, True, cs, sn)
+
+
+# fp32 reference attention for the exact path when SMAX > 64 (the scalar kernels hold [S, S] in LDS): one thread per
+# row, P recomputed in loops, q/k already roped (exact forward ropes them in place). Oracle only: slow by design.
+def attn_ref_fwd_k(q: F, k: F, v: F, o: F, lse: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32):
+    var t = global_idx.x
+    var bh = Int(b32) * Int(h32)
+    if t >= Int(s32) * bh:
+        return
+    var j = t // bh
+    var blk = t % bh
+    var ld = bh * AHD
+    var base = blk * AHD
+    var m: Float32 = -3.0e38
+    for c in range(j + 1):
+        var s: Float32 = 0
+        for e in range(AHD):
+            s += q[unsafe_offset=j * ld + base + e] * k[unsafe_offset=c * ld + base + e]
+        m = max(m, s * scale)
+    var acc = SIMD[DType.float32, AHD](0)
+    var l: Float32 = 0
+    for c in range(j + 1):
+        var s: Float32 = 0
+        for e in range(AHD):
+            s += q[unsafe_offset=j * ld + base + e] * k[unsafe_offset=c * ld + base + e]
+        var pv = exp(s * scale - m)
+        l += pv
+        for e in range(AHD):
+            acc[e] += pv * v[unsafe_offset=c * ld + base + e]
+    for e in range(AHD):
+        o[unsafe_offset=j * ld + base + e] = acc[e] / l
+    lse[unsafe_offset=blk * SMAX + j] = m + log(l)
+
+
+@always_inline
+def _ref_p_ds(q: F, k: F, v: F, do: F, lse: F, dl: F, i: Int, c: Int, ld: Int, base: Int, blk: Int, scale: Float32) -> SIMD[DType.float32, 2]:
+    """(P[i, c], dS[i, c]) of query i and key c, recomputed in fp32."""
+    var s: Float32 = 0
+    var dp: Float32 = 0
+    for e in range(AHD):
+        s += q[unsafe_offset=i * ld + base + e] * k[unsafe_offset=c * ld + base + e]
+        dp += do[unsafe_offset=i * ld + base + e] * v[unsafe_offset=c * ld + base + e]
+    var pv = exp(s * scale - lse[unsafe_offset=blk * SMAX + i])
+    return SIMD[DType.float32, 2](pv, pv * (dp - dl[unsafe_offset=blk * SMAX + i]) * scale)
+
+
+def attn_ref_bwd_k(q: F, k: F, v: F, o: F, do: F, lse: F, dl: F, dq: F, dk: F, dv: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32, part: Int32):
+    """part 0: D = rowsum(dO O) per row; part 1: dQ row j; part 2: dK, dV row j (keys). One thread per row."""
+    var t = global_idx.x
+    var bh = Int(b32) * Int(h32)
+    var S = Int(s32)
+    if t >= S * bh:
+        return
+    var j = t // bh
+    var blk = t % bh
+    var ld = bh * AHD
+    var base = blk * AHD
+    if part == 0:
+        var acc: Float32 = 0
+        for e in range(AHD):
+            acc += do[unsafe_offset=j * ld + base + e] * o[unsafe_offset=j * ld + base + e]
+        dl[unsafe_offset=blk * SMAX + j] = acc
+        return
+    var a1 = SIMD[DType.float32, AHD](0)
+    var a2 = SIMD[DType.float32, AHD](0)
+    if part == 1:
+        for c in range(j + 1):
+            var pd = _ref_p_ds(q, k, v, do, lse, dl, j, c, ld, base, blk, scale)
+            for e in range(AHD):
+                a1[e] += pd[1] * k[unsafe_offset=c * ld + base + e]
+        for e in range(AHD):
+            dq[unsafe_offset=j * ld + base + e] = a1[e]
+        return
+    for i in range(j, S):
+        var pd = _ref_p_ds(q, k, v, do, lse, dl, i, j, ld, base, blk, scale)
+        for e in range(AHD):
+            a1[e] += pd[1] * q[unsafe_offset=i * ld + base + e]
+            a2[e] += pd[0] * do[unsafe_offset=i * ld + base + e]
+    for e in range(AHD):
+        dk[unsafe_offset=j * ld + base + e] = a1[e]
+        dv[unsafe_offset=j * ld + base + e] = a2[e]
 
 
 def swiglu_fwd16_k(a: F, b: F, y: F, y16: H16, n32: Int32):
