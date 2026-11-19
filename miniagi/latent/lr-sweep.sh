@@ -11,10 +11,12 @@ fail() { echo "FAIL $1: $2"; exit 1; }
 O=${1:?OUT}; N=${2:?STEPS}; W=$(cd "$(dirname "$0")/../.." && pwd)/.work
 BIN=${BIN:-$W/g64}; SEEDS=${SEEDS:-1 2 3}; TASK=${TASK:-shuf=2}; EV=${EV:-1024}
 [ -x "$BIN" ] || fail bin "$BIN missing"
+[ -n "${ARMS:-}" ] && PHASE=x  # ARMS="lr=6e-4 lr=1e-3": explicit arms
 case ${PHASE:-a} in
   a) ARMS="lr=3e-5 lr=1e-4 lr=3e-4" ;;
   b) L=${LR:?LR=winner of phase a}; w=$((N / 20))
      ARMS="lr=$L,warmup=0 lr=$L,warmup=$w lr=$L,decay=1 lr=$L,warmup=$w,decay=1" ;;
+  x) ;;
   *) fail phase "a or b" ;;
 esac
 mkdir -p "$O"
