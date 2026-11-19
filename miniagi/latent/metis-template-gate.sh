@@ -18,7 +18,10 @@ LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja --chat-template-file "$H/
 SRV=$!; trap 'kill $SRV 2>/dev/null || true' EXIT
 for _ in $(seq 60); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && break; sleep 0.5; done
 curl -sf "localhost:$PORT/health" > /dev/null || fail server "llama-server did not come up ($W/server.log)"
-SYS='You are Metis. Think in <think></think>, then answer.'
+SYS=$(sed -n '1s/.*set sys = "\(.*\)" -%}$/\1/p' "$H/metis.jinja")  # the template's own default: one source
+[ -n "$SYS" ] || fail sys "no default system prompt on line 1 of $H/metis.jinja"
+CSYS=$(sed -n "s/^  SYS=\${METIS_SYS:-'\(.*\)'}\$/\1/p" "$H/metis-chat.sh")
+[ "$CSYS" = "$SYS" ] || fail chat-sys "metis-chat.sh SYS differs from metis.jinja's default"
 TOOLS=$(jq -c . "$H/metis-tools.json")
 n=0; pass=0
 while IFS= read -r row; do
