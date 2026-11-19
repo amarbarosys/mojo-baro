@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
 # metis-chat: chat harness for a Metis GGUF through llama-server (CPU by default), with the training system prompt and the
-# calc tool loop. The system prompt and the calc tool schema are the ones cotfmt.mojo trained on: change them together.
+# tool loop. COMPACT=1 (default): the compact system turn and the four tools in metis-tools.json (calc, brain_ask,
+# web_fetch, run_js), run by metis-tools.sh, the same executor the training data came from; change cotfmt.mojo TOOLC,
+# metis.jinja and metis-tools.json together (metis-template-gate.sh checks they render the same bytes).
 #   metis-chat MODEL.gguf                      interactive (empty line quits)
 #   metis-chat MODEL.gguf --ask "QUESTION"     one question, prints the final answer (and every tool call on stderr)
-# Env: PORT (8791), NGL (0 = CPU; GPU only with a free card), MAXTOK (256), TEMP (0 = greedy), LLAMA_BIN.
+# Env: PORT (8791), NGL (0 = CPU; GPU only with a free card), MAXTOK (16000), TEMP (0 = greedy), LLAMA_BIN, TEMPLATE (a jinja
+# file in place of the GGUF's own), CDP_PORT (web_fetch browser; unset = a throwaway cdp-headless, stopped on exit).
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 M=${1:?MODEL.gguf}; shift
-R=$(cd "$(dirname "$0")/../.." && pwd)
-LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}; CALC=$R/.work/calc
-PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-256}; TEMP=${TEMP:-0}
-[ -x "$CALC" ] || fail calc "$CALC missing (mojo build miniagi/latent/calccli.mojo -I miniagi/latent -o .work/calc)"
+H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../.." && pwd)
+LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}
+PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-16000}; TEMP=${TEMP:-0}
+[ -x "$R/.work/calc" ] || fail calc "$R/.work/calc missing (mojo build miniagi/latent/calccli.mojo -I miniagi/latent -o .work/calc)"
 if [ "${COMPACT:-1}" = 1 ]; then  # models trained with METIS_COMPACT=1 cotfmt data and exported with metis.jinja
   SYS='You are Metis. Think in <think></think>, then answer.'
-  TOOLS='[{"type": "function", "function": {"name": "calc", "description": "arithmetic.", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}]'
-else                               # models trained on the original Qwen3-style system turn
+  TOOLS=$(jq -c . "$H/metis-tools.json")
+else                               # models trained on the original Qwen3-style system turn (calc only)
   SYS='You are Metis, a small reasoning model. Think step by step inside <think></think>, then give the final answer.'
   TOOLS='[{"type": "function", "function": {"name": "calc", "description": "Evaluate an arithmetic expression (+ - * / parentheses, decimals).", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}]'
 fi
 LOG=$R/.work/metis-chat-server.log
-LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja -ngl "$NGL" --port "$PORT" -c 0 > "$LOG" 2>&1 &
+LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c 0 > "$LOG" 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null || true' EXIT
+HL=$HOME/iTools/.archive/py/browser-cdp/cdp-headless/cdp-headless.py
+if [ -z "${CDP_PORT:-}" ] && [ "${COMPACT:-1}" = 1 ]; then
+  CDP_PORT=$(python3 "$HL" --name metis-chat 2>/dev/null | tail -1); export CDP_PORT
+fi
+trap 'kill $SRV 2>/dev/null || true; [ -n "${HLP:-}" ] && python3 "$HL" --kill "$HLP" > /dev/null 2>&1 || true' EXIT
+HLP=${CDP_PORT:-}; [ "$HLP" = 9333 ] && HLP=
 for _ in $(seq 60); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && break; sleep 0.5; done
 curl -sf "localhost:$PORT/health" > /dev/null || fail server "llama-server did not come up (see $LOG)"
 
@@ -32,20 +40,31 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
     local req resp msg
     req=$(jq -n --argjson m "$MSGS" --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m, tools: $t, max_tokens: $n, temperature: $T}')
     resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' -d "$req") || fail request "server error (see $LOG)"
-    msg=$(jq '.choices[0].message' <<< "$resp")
+    msg=$(jq '.choices[0].message | if .tool_calls then .tool_calls |= map(.function.arguments |= (if type == "string" then (fromjson? // {}) else . end)) else . end' <<< "$resp")
     MSGS=$(jq --argjson a "$msg" '. + [$a]' <<< "$MSGS")
     local n; n=$(jq '.tool_calls | length // 0' <<< "$msg")
     if [ "$n" -eq 0 ]; then jq -r '.content // ""' <<< "$msg"; return; fi
     for i in $(seq 0 $((n - 1))); do
-      local id expr val
+      local id name args val
       id=$(jq -r ".tool_calls[$i].id // \"call$i\"" <<< "$msg")
-      expr=$(jq -r ".tool_calls[$i].function.arguments | (if type == \"string\" then (fromjson? // {expr: .}) else . end) | (.expr? // \"\") | tostring" <<< "$msg")
-      val=$("$CALC" "$expr" 2>/dev/null || echo error)
-      echo "[calc] $expr = $val" >&2
+      name=$(jq -r ".tool_calls[$i].function.name" <<< "$msg")
+      args=$(jq -c ".tool_calls[$i].function.arguments" <<< "$msg")
+      val=$("$H/metis-tools.sh" "$name" "$args" 2>&1) || val="error: ${val#FAIL }"
+      echo "[$name] $args -> ${val:0:200}" >&2
+      CALLS=$(jq -c --arg n "$name" --argjson a "$args" --arg v "$val" '. + [{name: $n, args: $a, result: $v}]' <<< "$CALLS")
       MSGS=$(jq --arg id "$id" --arg v "$val" '. + [{role: "tool", tool_call_id: $id, content: $v}]' <<< "$MSGS")
     done
   done
   echo "(stopped after 8 tool calls)"
 }
+CALLS='[]'
 if [ "${1:-}" = "--ask" ]; then turn "${2:?QUESTION}"; exit 0; fi
+if [ "${1:-}" = "--batch" ]; then  # --batch QFILE OUT.jsonl: one fresh conversation per line, {q, calls, answer} per line
+  S0=$MSGS; : > "${3:?OUT.jsonl}"
+  while IFS= read -r q; do
+    MSGS=$S0; CALLS='[]'; turn "$q" > "$R/.work/metis-chat.ans" 2> /dev/null; a=$(cat "$R/.work/metis-chat.ans")
+    jq -nc --arg q "$q" --argjson c "$CALLS" --arg a "$a" '{q: $q, calls: $c, answer: $a}' >> "$3"
+  done < "${2:?QFILE}"
+  exit 0
+fi
 while IFS= read -r -p "you> " q; do [ -z "$q" ] && break; echo "metis> $(turn "$q")"; done

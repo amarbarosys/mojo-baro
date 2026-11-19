@@ -5,6 +5,7 @@
     cotfmt metamath MetaMathQA-395K.json GSM8K_TEST.jsonl OUT.txt   (drops items whose original question is a test question)
     cotfmt gsm GSM8K.jsonl OUT.txt                                   (<<calc>> annotations stripped, answer after ####)
     cotfmt gsmtool GSM8K.jsonl OUT.txt                               (each <<expr=val>> becomes a calc tool call + response)
+    cotfmt toolj REAL.jsonl OUT.txt                                  (toolgen.sh rows: real brain_ask / web_fetch / run_js calls)
 
 Every example opens with the fixed system turn SYS (tools variant: SYS + the Qwen3 tools block), so the chat template
 is Qwen3's verbatim: tool calls <tool_call>\n{"name": ..., "arguments": {...}}\n</tool_call>, results come back as a
@@ -42,7 +43,47 @@ comptime CALC = '{"type": "function", "function": {"name": "calc", "description"
 
 
 comptime SYSC = "You are Metis. Think in <think></think>, then answer."
-comptime TOOLC = 'Tools: calc(expr): arithmetic. Call: <tool_call>{"name": "calc", "arguments": {"expr": "..."}}</tool_call>'
+comptime TOOLC = (
+    "Tools: calc(expr): arithmetic. brain_ask(query): search our notes. web_fetch(url): read a web page. run_js(code): JS"
+    + ' with tools.read, tools.grep, tools.glob. Call: <tool_call>{"name": "...", "arguments": {...}}</tool_call>'
+)
+
+
+def jstr(s: String) -> String:
+    """JSON string literal, as json.dumps(ensure_ascii=False) writes it."""
+    var o = String('"')
+    for c in s.codepoint_slices():
+        if c == '"':
+            o += '\\"'
+        elif c == "\\":
+            o += "\\\\"
+        elif c == "\n":
+            o += "\\n"
+        elif c == "\t":
+            o += "\\t"
+        elif c == "\r":
+            o += "\\r"
+        else:
+            o += c
+    return o + '"'
+
+
+def call(name: String, key: String, val: String) -> String:
+    return '<tool_call>\n{"name": "' + name + '", "arguments": {"' + key + '": ' + jstr(val) + "}}\n</tool_call>"
+
+
+def tool_json(line: String) raises -> String:
+    """One toolgen.sh row {q, steps: [{think, name, key, val, result}], think, answer} -> one example (real tool results)."""
+    var j = parse(line)
+    var o = sys_turn(True) + "<|im_start|>user\n" + j.get("q").str() + "<|im_end|>\n"
+    var st = j.get("steps")
+    for i in range(st.len()):
+        var s = st.at(i)
+        o += ("<|im_start|>assistant\n<think>\n" + s.get("think").str() + "\n</think>\n"
+              + call(s.get("name").str(), s.get("key").str(), s.get("val").str()) + "<|im_end|>\n"
+              + "<|im_start|>user\n<tool_response>\n" + s.get("result").str() + "\n</tool_response><|im_end|>\n")
+    return (o + "<|im_start|>assistant\n<think>\n" + j.get("think").str() + "\n</think>\n" + j.get("answer").str()
+            + "<|im_end|>\n<|endoftext|>\n")
 
 
 def sys_turn(tools: Bool) -> String:
@@ -69,8 +110,8 @@ def gsm_tool(q: String, raw: String, ans: String) -> String:
         var e = raw.find(">>", i)
         var body = String(raw[byte = i + 2 : e])
         var eq = body.rfind("=")
-        o += ("<|im_start|>assistant\n<think>\n" + String(String(raw[byte=start:i]).strip()) + "\n</think>\n<tool_call>\n"
-              + '{"name": "calc", "arguments": {"expr": "' + String(body[byte=0:eq]) + '"}}\n</tool_call><|im_end|>\n'
+        o += ("<|im_start|>assistant\n<think>\n" + String(String(raw[byte=start:i]).strip()) + "\n</think>\n"
+              + call("calc", "expr", String(body[byte=0:eq])) + "<|im_end|>\n"
               + "<|im_start|>user\n<tool_response>\n" + String(body[byte = eq + 1 :]) + "\n</tool_response><|im_end|>\n")
         start = e + 2
     return (o + "<|im_start|>assistant\n<think>\n" + String(String(raw[byte=start:]).strip()) + "\n</think>\n" + ans
@@ -110,6 +151,12 @@ def main() raises:
         for r in gsm_rows(String(a[2])):
             o += gsm_tool(r[0], r[1], r[2])
             n += 1
+        dst = String(a[3])
+    elif mode == "toolj":
+        for line in open(String(a[2]), "r").read().split("\n"):
+            if line.byte_length() > 0:
+                o += tool_json(String(line))
+                n += 1
         dst = String(a[3])
     elif mode == "metamath":
         var test = Set[String]()
