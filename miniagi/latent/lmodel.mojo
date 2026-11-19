@@ -159,9 +159,9 @@ struct Model[exact: Bool = False](Movable):
         self.ctmp = base
         self.w16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
-        self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
+        self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D, V))  # V: the head GEMMs stage [rows, V] logit grads here
         self.f16 = ctx.enqueue_create_buffer[DType.bfloat16]((3 * L + 1) * R * D if FLASH else 1)
-        self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
+        self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D, V))  # V: the head GEMMs stage [rows, V] logit grads here
         self.i16 = ctx.enqueue_create_buffer[DType.bfloat16](L * 3 * DD if FQKV else 1)
         self.sp = base
         var tab = rope_tables(SMAX, HD, 10000)
@@ -483,8 +483,12 @@ struct Model[exact: Bool = False](Movable):
             self.rms(ctx, self.xl.unsafe_offset(o), p.unsafe_offset(GF), self.nf.unsafe_offset(o), self.rf.unsafe_offset(r0 * b), n)
         if head:
             self.mm[False, True](ctx, p, self.nf.unsafe_offset(o), p, self.z.unsafe_offset(r0 * b * V), n, V, D, False, not F16)
-            ctx.enqueue_function[ce_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
-                self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n), block_dim=THREADS)
+            comptime if V > 256:  # one wave per row; small V keeps the thread-per-row kernel (bit-identical builds)
+                ctx.enqueue_function[ce_w_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
+                    self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n * 32), block_dim=THREADS)
+            else:
+                ctx.enqueue_function[ce_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
+                    self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n), block_dim=THREADS)
 
     def bwd_seg(self, ctx: DeviceContext, p: F, g: F, r0: Int, r1: Int, first: Bool = False) raises:
         var b = self.b

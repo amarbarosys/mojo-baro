@@ -324,36 +324,59 @@ def self_label[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     return kept
 
 
-def load_corpus(path: String) raises -> List[UInt8]:
-    var raw = open(path, "r").read_bytes()
-    var cb = List[UInt8](capacity=len(raw))
-    for x in raw:
-        cb.append(x)
-    return cb^
+struct Corpus(Movable):
+    """Training text as ids: bytes (w 1) or bpe8k uint16 ids (w 2, little endian); blen[id] = bytes the id spells."""
+    var raw: List[UInt8]
+    var w: Int
+    var n: Int
+    var blen: List[Int]
+
+    def __init__(out self, path: String, vocab: String) raises:
+        self.raw = open(path, "r").read_bytes() if path != "" else List[UInt8]()
+        self.w = 2 if vocab != "" else 1
+        self.n = len(self.raw) // self.w
+        self.blen = List[Int](length=256, fill=1)
+        if vocab != "":
+            for line in open(vocab, "r").read().split("\n"):
+                var f = String(line).split(" ")
+                if len(f) >= 2:
+                    self.blen.append(String(f[1]).byte_length() // 2)
+
+    @always_inline
+    def at(self, i: Int) -> Int:
+        if self.w == 1:
+            return Int(self.raw[i])
+        return Int(self.raw[2 * i]) + 256 * Int(self.raw[2 * i + 1])
 
 
-def fill_bytes(mut rng: Rng, cb: List[UInt8], lo: Int, hi: Int, S: Int, b: Int, nb: Int, mut bf: Bufs):
-    """b windows of cb[lo, hi): ids = bytes[o, o + S), tgt = bytes[o + 1, o + S]; every row of the first nb
-    sequences weighs 1 / (S nb) (mean CE), the rest 0."""
+def fill_bytes(mut rng: Rng, c: Corpus, lo: Int, hi: Int, S: Int, b: Int, nb: Int, mut bf: Bufs) -> Int:
+    """b windows of ids [lo, hi): ids = c[o, o + S), tgt = c[o + 1, o + S]; every row of the first nb sequences
+    weighs 1 / (S nb) (mean CE), the rest 0. Returns the bytes the scored targets spell."""
     var w = Float32(1 / Float64(S * nb))
+    var nbytes = 0
     for i in range(b):
         var o = lo + rng.below(hi - lo - S - 1)
         for r in range(S):
-            bf.ids[r * b + i] = Int32(cb[o + r])
-            bf.tgt[r * b + i] = Int32(cb[o + r + 1])
+            var t = c.at(o + r + 1)
+            bf.ids[r * b + i] = Int32(c.at(o + r))
+            bf.tgt[r * b + i] = Int32(t)
             bf.wts[r * b + i] = w if i < nb else 0
+            if i < nb:
+                nbytes += c.blen[t]
+    return nbytes
 
 
-def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, cb: List[UInt8], lo: Int, hi: Int, S: Int, b: Int, n: Int, seed: Int) raises -> Float64:
-    """Mean CE in bits per byte over exactly n fixed windows of cb[lo, hi) (stream seed)."""
+def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, c: Corpus, lo: Int, hi: Int, S: Int, b: Int, n: Int, seed: Int) raises -> Float64:
+    """Bits per byte over exactly n fixed windows of ids [lo, hi) (stream seed): summed CE in bits / bytes spelled."""
     var rng = Rng(seed)
     var kinds = List[Int](length=S, fill=TOK)
     var lrow = List[Float32](length=S * b, fill=0)
     var tot: Float64 = 0
+    var nbytes = 0
     var done = 0
     while done < n:
         var nb = min(b, n - done)
-        fill_bytes(rng, cb, lo, hi, S, b, nb, bf)
+        nbytes += fill_bytes(rng, c, lo, hi, S, b, nb, bf)
         upload(ctx, bf.ib, bf.ids)
         upload(ctx, bf.tb, bf.tgt)
         upload(ctx, bf.wb, bf.wts)
@@ -363,9 +386,9 @@ def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
         var sb: Float64 = 0
         for x in lrow:
             sb += Float64(x)
-        tot += sb * Float64(nb)
+        tot += sb * Float64(S * nb)  # sb is the mean CE per row of the nb scored sequences
         done += nb
-    return tot / Float64(n) / log(2.0)
+    return tot / log(2.0) / Float64(nbytes)
 
 
 def show(r: List[Float64]) -> String:
@@ -417,7 +440,7 @@ def go[exact: Bool]() raises:
     var seed = Int(String(a[4])) if len(a) > 4 else 1
     var out = String(a[5]) if len(a) > 5 else "-"
     var neval = Int(String(a[6])) if len(a) > 6 else 4096
-    if arm != "nocot" and arm != "text" and arm != "latent" and arm != "pause" and arm != "bytes":
+    if arm != "nocot" and arm != "text" and arm != "latent" and arm != "pause" and arm != "bytes" and arm != "toks":
         raise Error("FAIL arm: " + arm)
     var lr: Float32 = 3e-4
     var wd: Float32 = 0.01
@@ -453,6 +476,7 @@ def go[exact: Bool]() raises:
     var tail = 0.0
     var shuf = 0
     var corpus = String("")
+    var vocab = String("")
     var seq = 0
     var dseed = -1
     var gdump = String("")
@@ -530,6 +554,8 @@ def go[exact: Bool]() raises:
             tail = Float64(val)
         elif key == "corpus":
             corpus = val
+        elif key == "vocab":
+            vocab = val
         elif key == "seq":
             seq = Int(val)
         elif key == "shuf":
@@ -550,13 +576,13 @@ def go[exact: Bool]() raises:
             steps += x
     if horizon == 0:
         horizon = steps
-    var cb = List[UInt8]()
-    var nc = 0
-    if arm == "bytes":  # byte-level text: train on [0, 99%), validation [99%, 99.5%), test [99.5%, 100%)
-        if corpus == "" or seq <= 0 or seq > SMAX or V < 256:
-            raise Error("FAIL bytes: needs corpus=PATH, 0 < seq <= LAT_S (" + String(SMAX) + "), LAT_V >= 256 (" + String(V) + ")")
-        cb = load_corpus(corpus)
-        nc = len(cb)
+    var lm = arm == "bytes" or arm == "toks"
+    var cb = Corpus(corpus if lm else "", vocab if arm == "toks" else "")
+    var nc = cb.n
+    if lm:  # text: train on ids [0, 99%), validation [99%, 99.5%), test [99.5%, 100%)
+        var need = 256 if arm == "bytes" else len(cb.blen)
+        if corpus == "" or seq <= 0 or seq > SMAX or V < need or (arm == "toks" and vocab == ""):
+            raise Error("FAIL " + arm + ": needs corpus=PATH (toks: vocab=PATH), 0 < seq <= LAT_S (" + String(SMAX) + "), LAT_V >= " + String(need) + " (" + String(V) + ")")
         if nc // 200 < 4 * seq:
             raise Error("FAIL bytes: corpus " + String(nc) + " bytes too small for seq " + String(seq))
     if dseed < 0:
@@ -567,7 +593,7 @@ def go[exact: Bool]() raises:
     if SMAX > 64 and not FLASH:
         raise Error("FAIL shape: LAT_S " + String(SMAX) + " > 64 needs flash attention (LAT_OPT bit 4194304)")
     comptime if DWG:
-        var nrow = seq * b if arm == "bytes" else b
+        var nrow = seq * b if lm else b
         if nrow % 64 != 0:
             raise Error("FAIL shape: " + String(nrow) + " rows per segment not a multiple of 64 (dwg_k K tiles)")
     var b1: Float32 = 0.9
@@ -663,10 +689,10 @@ def go[exact: Bool]() raises:
         if rule > 0:
             stage = rstage
         rsince += 1
-        var kinds = layout(arm, stage, False, feed, short, nobot) if arm != "bytes" else List[Int](length=seq, fill=TOK)
+        var kinds = layout(arm, stage, False, feed, short, nobot) if not lm else List[Int](length=seq, fill=TOK)
         var S = len(kinds)
-        if arm == "bytes":
-            fill_bytes(rng, cb, 0, nc - nc // 100, S, b, b, bf)
+        if lm:
+            _ = fill_bytes(rng, cb, 0, nc - nc // 100, S, b, b, bf)
         else:
             fill(rng, arm, kinds, b, bf.ids, bf.tgt, bf.chain)
         if star:
@@ -675,7 +701,7 @@ def go[exact: Bool]() raises:
         comptime if (OPT & 8192) != 0:
             # async batch upload from pinned slot it % 2: wait only for that slot's copies (two steps back),
             # so the GPU never drains at the step boundary (upload() synchronized three times per step)
-            if arm != "bytes":
+            if not lm:
                 bf.weigh(ctx, kinds, b, aux, w8, rw, False)
             var sl = it % 2
             evs[sl].synchronize()
@@ -689,7 +715,7 @@ def go[exact: Bool]() raises:
             ctx.enqueue_copy(dst_buf=bf.wb, src_ptr=hwt.unsafe_ptr().unsafe_offset(o))
             ctx.stream().record_event(evs[sl])
         else:
-            if arm != "bytes":
+            if not lm:
                 bf.weigh(ctx, kinds, b, aux, w8, rw)
             else:
                 upload(ctx, bf.wb, bf.wts)
@@ -747,7 +773,7 @@ def go[exact: Bool]() raises:
         if every > 0 and it + 1 >= evalfrom and ((it + 1) % every == 0 or it == steps - 1):
             ctx.synchronize()
             var e0 = perf_counter_ns()
-            if arm == "bytes":
+            if lm:
                 var bpb = eval_bytes(ctx, m, pv if it + 1 >= emafrom else p, g, bf, cb, nc - nc // 100, nc - nc // 200, seq, b, evaln, 10000 + seed)
                 eval_ns += Int(perf_counter_ns() - e0)
                 print("EVAL it", it + 1, "val_bpb", bpb, "train_sec", Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9)
@@ -810,9 +836,9 @@ def go[exact: Bool]() raises:
     ctx.synchronize()
     var sec = Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9
     var pf = pv if done >= emafrom else p
-    if arm == "bytes":
+    if lm:
         var tb = eval_bytes(ctx, m, pf, g, bf, cb, nc - nc // 200, nc, seq, b, neval, 20000 + seed)
-        print("RESULT bytes test_bpb", tb, "n", neval, "S", seq, "rows_per_step", seq * b, "supervised_rows", seq * b, "steps", done,
+        print("RESULT", arm, "test_bpb", tb, "n", neval, "S", seq, "rows_per_step", seq * b, "supervised_rows", seq * b, "steps", done,
               "train_sec", sec, "ms_per_step", sec * 1000 / Float64(max(done, 1)), "corpus_bytes", nc)
         if out != "-":
             var fin = List[Float32](length=NP, fill=0)

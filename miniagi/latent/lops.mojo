@@ -171,7 +171,7 @@ def embed_k(e: F, idx: I, y: F, n32: Int32, d32: Int32):
     y[unsafe_offset=k] = e[unsafe_offset=t * d + k % d] if t >= 0 else 0
 
 
-comptime EC = 256
+comptime EC = get_defined_int["LAT_EC", 256]()  # embed_bwd_k rows per chunk; large V: 2048 keeps the partials (R / EC x V x D) small
 
 
 def embed_bwd_k(idx: I, dy: F, part: F, n32: Int32, nv32: Int32):
@@ -1472,6 +1472,38 @@ def ce_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
     for j in range(v):
         var pj = exp(z[unsafe_offset=t * v + j] - m) / s
         dz[unsafe_offset=t * v + j] = (pj - Float32(Int(j == y))) * w
+
+
+def ce_w_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
+    """ce_k with one wave per row (large V): lanes stride the logits, max and sum by warp reductions."""
+    var t = global_idx.x // 32
+    var lane = Int(thread_idx.x) % 32
+    var v = Int(v32)
+    if t >= Int(n32):
+        return
+    var y = Int(tgt[unsafe_offset=t])
+    var w = wr[unsafe_offset=t]
+    var zr = z.unsafe_offset(t * v)
+    var dr = dz.unsafe_offset(t * v)
+    if y < 0 or w == 0:
+        for j in range(lane, v, 32):
+            dr[j] = 0
+        if lane == 0:
+            loss[unsafe_offset=t] = 0
+        return
+    var m: Float32 = -3.0e38
+    for j in range(lane, v, 32):
+        m = max(m, zr[j])
+    m = warp.max(m)
+    var s: Float32 = 0
+    for j in range(lane, v, 32):
+        s += exp(zr[j] - m)
+    s = warp.sum(s)
+    var inv = 1 / s
+    for j in range(lane, v, 32):
+        dr[j] = (exp(zr[j] - m) * inv - Float32(Int(j == y))) * w
+    if lane == 0:
+        loss[unsafe_offset=t] = (log(s) + m - zr[y]) * w
 
 
 def copy_k(src: F, dst: F, n32: Int32, acc: Int32):
