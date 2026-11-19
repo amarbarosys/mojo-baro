@@ -5,7 +5,11 @@
 # metis.jinja and metis-tools.json together (metis-template-gate.sh checks they render the same bytes).
 #   metis-chat MODEL.gguf                      interactive (empty line quits)
 #   metis-chat MODEL.gguf --ask "QUESTION"     one question, prints the final answer (and every tool call on stderr)
-# Env: PORT (8791), NGL (0 = CPU; GPU only with a free card), MAXTOK (16000), TEMP (0 = greedy), CTX (0 = the GGUF's), LLAMA_BIN, TEMPLATE (a jinja
+# Speed standard (llama-bench 2026-11-19, metis-63m-proto, .work/metis-speed/out.txt): chat = Q8_0 on CPU (decode 1,909 tok/s,
+# 74 MiB; the 5-layer GPU step is launch-bound at 1,403); gates = the trained F32 weights, Q8=0 NGL=99 under
+# `gpu-wait run --shared --vram 2` (1,330 tok/s against 221 on CPU F32). metis-toolgate.sh sets the gate side.
+# Env: Q8 (1 = serve MODEL quantized to MODEL.q8_0.gguf, made once, remade when MODEL is newer), PORT (8791), NGL (0 = CPU),
+# MAXTOK (16000), TEMP (0 = greedy), CTX (0 = the GGUF's), LLAMA_BIN, TEMPLATE (a jinja
 # file in place of the GGUF's own), CDP_PORT (web_fetch browser; unset = a throwaway cdp-headless, stopped on exit).
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
@@ -13,6 +17,11 @@ M=${1:?MODEL.gguf}; shift
 H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../.." && pwd)
 LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}
 PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-16000}; TEMP=${TEMP:-0}
+if [ "${Q8:-1}" = 1 ] && [[ "$M" != *q8_0.gguf ]]; then
+  Q=${M%.gguf}.q8_0.gguf
+  [ "$Q" -nt "$M" ] || LD_LIBRARY_PATH=$LB "$LB/llama-quantize" "$M" "$Q" Q8_0 > "${Q%.gguf}.log" 2>&1 || fail quant "llama-quantize (see ${Q%.gguf}.log)"
+  M=$Q
+fi
 [ -x "$R/.work/calc" ] || fail calc "$R/.work/calc missing (mojo build miniagi/latent/calccli.mojo -I miniagi/latent -o .work/calc)"
 if [ "${COMPACT:-1}" = 1 ]; then  # models trained with METIS_COMPACT=1 cotfmt data and exported with metis.jinja
   SYS='You are Metis. Think in <think></think>, then answer.'

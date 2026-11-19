@@ -4,8 +4,10 @@
 #   called = the expected tool was called; valid = that call ran without "error"; used = the final answer shares a word
 #   (>= 4 chars, or a number) with that call's real result. Score = used. Bars are frozen in the prereg before a run.
 #   metis-toolgate.sh MODEL.gguf HELDOUT_DIR OUT_DIR [NJS NBRAIN NWEB]    (defaults 30 20 10; env TEMPLATE, COMPACT as metis-chat)
+# Standard: the trained F32 weights on the GPU (Q8=0, NGL=99, PORT 8795), so run it inside `gpu-wait run --shared --vram 2`.
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
+export Q8=${Q8:-0} NGL=${NGL:-99} PORT=${PORT:-8795}
 H=$(cd "$(dirname "$0")" && pwd)
 M=${1:?MODEL.gguf}; D=${2:?HELDOUT_DIR}; O=${3:?OUT_DIR}; mkdir -p "$O"
 : > "$O/q.txt"; : > "$O/want.txt"
