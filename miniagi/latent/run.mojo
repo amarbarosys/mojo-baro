@@ -21,6 +21,10 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
      Adam moments, step, rng, a closure set; resume=DIR / closure=DIR take a `ckpt extract` directory),
+     save=N (text arms: rewrite ckpt every N updates, atomically; with ckpt=PATH), stopat=K (stop after update K and
+     write ckpt: an interruption). Resume = the SAME command plus resume=DIR: the loop continues at the saved update and
+     the result is byte-identical to an uninterrupted run (miniagi/latent/resume-gate.sh; miniagi/latent/train-resume.sh),
+
      warm=W (prints STEADY ms_per_step over the updates after the first W, one process: no two-run subtraction),
      gdump=PATH (raw first-update gradient, pre-clip, f32; gmut=x2|nan|zero:OFF:LEN plants a fault for the gate test),
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
@@ -39,6 +43,7 @@ from std.sys import argv
 from std.os import getenv
 from std.os.path import exists
 from std.os import remove
+from std.ffi import external_call
 from std.collections import Dict
 from std.math import log, sqrt, cos, ceildiv, exp
 from std.time import perf_counter_ns
@@ -925,9 +930,14 @@ def _f32_bytes(ctx: DeviceContext, src: DeviceBuffer[DType.float32]) raises -> L
 
 def write_self[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, c: Corpus, pb: DeviceBuffer[DType.float32],
                             mb: DeviceBuffer[DType.float32], vb: DeviceBuffer[DType.float32], path: String, corpus: String, vocab: String,
-                            S: Int, b: Int, seed: Int, dseed: Int, step: Int, rngs: UInt64, lr: Float32, nc: Int) raises:
+                            S: Int, b: Int, seed: Int, dseed: Int, step: Int, rngs: UInt64, lr: Float32, nc: Int, total: Int) raises:
     """Self-describing checkpoint: sources, build line, vocab, provenance, resume state, weights, Adam moments and a
-    closure set (min(b, 64) test windows, their bpb computed now by this binary)."""
+    closure set (min(b, 64) test windows, their bpb computed now by this binary). Written to PATH.tmp, then renamed over
+    PATH, so an interrupted save never leaves a torn checkpoint; `total` is the run's step count (resume checks it)."""
+    var tmp = path + ".tmp"
+    var av = String()
+    for i in range(len(argv())):
+        av += (" " if i > 0 else "") + String(argv()[i])
     var nw = min(b, 64)
     var crng = Rng(30000 + seed)
     var cl = List[Int32]()
@@ -956,7 +966,8 @@ def write_self[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
         vals.append(open(vocab, "r").read())
     var meta = [("np", String(NP)), ("step", String(step)), ("rng", String(Int(rngs))), ("seed", String(seed)), ("dseed", String(dseed)),
                 ("lr", String(lr)), ("seq", String(S)), ("b", String(b)), ("corpus", corpus), ("corpus_ids", String(nc)),
-                ("split", "train [0, 99%) val [99%, 99.5%) test [99.5%, 100%) of ids"), ("closure_bpb", String(cbpb)), ("opt", String(OPT))]
+                ("split", "train [0, 99%) val [99%, 99.5%) test [99.5%, 100%) of ids"), ("closure_bpb", String(cbpb)), ("opt", String(OPT)),
+                ("steps", String(total)), ("argv", av)]
     for kv in meta:
         keys.append(String("baro.meta.") + kv[0])
         vals.append(kv[1])
@@ -966,9 +977,12 @@ def write_self[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     blobs.append(Blob("adam_v", _f32_bytes(ctx, vb), NP, GG_F32))
     var cb8 = List[UInt8](Span[UInt8](unsafe_ptr=cl.unsafe_ptr().unsafe_bitcast[UInt8](), length=len(cl) * 4))
     blobs.append(Blob("closure_ids", cb8^, len(cl), GG_I32))
-    write_ckpt(path, keys, vals, blobs)
+    write_ckpt(tmp, keys, vals, blobs)
     remove(cpath)
-    print("CKPT", path, "step", step, "closure_bpb", cbpb, "sources", len(keys) - len(meta) - 2)
+    var z = path
+    if external_call["rename", Int32](tmp.as_c_string_slice().unsafe_ptr(), z.as_c_string_slice().unsafe_ptr()) != 0:
+        raise Error("FAIL ckpt: rename " + tmp + " -> " + path)
+    print("CKPT", path, "step", step, "of", total, "closure_bpb", cbpb, "sources", len(keys) - len(meta) - 2)
 
 
 def show(r: List[Float64]) -> String:
@@ -1080,6 +1094,8 @@ def go[exact: Bool]() raises:
     var warm = 0
     var ckpt = String("")
     var resume = String("")
+    var save = 0  # save=N: checkpoint (ckpt=PATH) every N updates; resume with the same command plus resume=DIR
+    var stopat = 0  # stopat=K: stop after update K and write the checkpoint (an interruption, for the resume gate)
     var closure = String("")
     var seq = 0
     var dseed = -1
@@ -1213,6 +1229,10 @@ def go[exact: Bool]() raises:
             ckpt = val
         elif key == "resume":
             resume = val
+        elif key == "save":
+            save = Int(val)
+        elif key == "stopat":
+            stopat = Int(val)
         elif key == "closure":
             closure = val
         elif key == "seq":
@@ -1453,7 +1473,13 @@ def go[exact: Bool]() raises:
             upload_raw(ctx, vb, rd + "/adam_v.bin")
             t_off = Int(meta["baro.meta.step"])
             rng.s = UInt64(Int(meta["baro.meta.rng"]))
-            print("RESUME from", rd, "step", t_off)
+            # resume = the same command plus resume=DIR: the loop continues at the saved update, so warmup, decay, cool
+            # and the Adam step counter see the global step, as in an uninterrupted run
+            if "baro.meta.steps" in meta and Int(meta["baro.meta.steps"]) != steps:
+                raise Error("FAIL resume: checkpoint was saved by a " + meta["baro.meta.steps"] + "-step run; pass the same steps (" + String(steps) + " given)")
+            if t_off >= steps:
+                raise Error("FAIL resume: checkpoint is at step " + String(t_off) + ", nothing left of " + String(steps))
+            print("RESUME from", rd, "step", t_off, "of", steps)
         if closure != "":
             var want = meta["baro.meta.closure_bpb"]
             var got = eval_fixed(ctx, m, p, g, bf, rd + "/closure_ids.bin", seq, b, cb)
@@ -1467,8 +1493,12 @@ def go[exact: Bool]() raises:
     var tw0 = t0
     var wait_ns = 0  # host time blocked on the GPU (slot event) after warm: ~0 means the host, not the GPU, sets the pace
     var ev0 = 0
-    for it in range(steps):
-        if it == warm and warm > 0:  # steady-state clock: restart after the warm-up updates (JIT, first touch)
+    if (save > 0 or stopat > 0) and ckpt == "":
+        raise Error("FAIL save: save= and stopat= need ckpt=PATH")
+    if (save > 0 or stopat > 0 or resume != "") and (ema > 0 or (muon != 0 and lpd > 1)):
+        raise Error("FAIL resume: ema and Muon's cached polar factor (lpd > 1) are not in the checkpoint, so the run cannot continue exactly")
+    for it in range(t_off, steps):
+        if it - t_off == warm and warm > 0:  # steady-state clock: restart after the warm-up updates (JIT, first touch)
             ctx.synchronize()
             tw0 = perf_counter_ns()
             ev0 = eval_ns
@@ -1567,7 +1597,7 @@ def go[exact: Bool]() raises:
         else:
             ctx.enqueue_function[sumsq_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=THREADS)
             ctx.enqueue_function[clip_k](part, Int32(npg), sc, clipn, grid_dim=1, block_dim=256)
-        var t = Float64(it + 1 + t_off)
+        var t = Float64(it + 1)
         var f = Float64(1)
         if warmup > 0:
             f = min(f, t / Float64(warmup))
@@ -1667,6 +1697,11 @@ def go[exact: Bool]() raises:
                 print("HIT", arm, "step", hit, "train_sec", hit_train, "wall_sec", Float64(perf_counter_ns() - tw) / 1e9)
                 if stop != 0:
                     break
+        if lm and save > 0 and (it + 1) % save == 0 and it + 1 < steps and it + 1 != stopat:
+            write_self(ctx, m, p, g, bf, cb, pb, mb, vb, ckpt, corpus, vocab, seq, b, seed, dseed, it + 1, rng.s, lr, nc, steps)
+        if stopat > 0 and it + 1 == stopat:
+            print("STOPAT", stopat, "of", steps, ": checkpoint", ckpt)
+            break
     if ft > 0:
         ctx.synchronize()
         var pre = evaluate(ctx, m, p, g, bf, earm, ekinds, b, neval, 20000 + seed, False, shuf == 1)
@@ -1700,15 +1735,16 @@ def go[exact: Bool]() raises:
         m.sg = False
     ctx.synchronize()
     var sec = Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9
-    if warm > 0 and done > warm:
-        print("STEADY ms_per_step", Float64(Int(perf_counter_ns() - tw0) - (eval_ns - ev0)) / 1e6 / Float64(done - warm), "over", done - warm,
+    var ran = done - t_off  # updates this process ran (a resumed run starts at t_off)
+    if warm > 0 and ran > warm:
+        print("STEADY ms_per_step", Float64(Int(perf_counter_ns() - tw0) - (eval_ns - ev0)) / 1e6 / Float64(ran - warm), "over", ran - warm,
               "updates after", warm, "(eval excluded)")
-        print("HOSTWAIT ms_per_step", Float64(wait_ns) / 1e6 / Float64(done - warm))
+        print("HOSTWAIT ms_per_step", Float64(wait_ns) / 1e6 / Float64(ran - warm))
     var pf = pv if done >= emafrom else p
     if lm:
         var tb = eval_bytes(ctx, m, pf, g, bf, cb, nc - nc // 200, nc, seq, b, neval, 20000 + seed)
         print("RESULT", arm, "test_bpb", tb, "n", neval, "S", seq, "rows_per_step", seq * b, "supervised_rows", seq * b, "steps", done,
-              "train_sec", sec, "ms_per_step", sec * 1000 / Float64(max(done, 1)), "corpus_bytes", nc)
+              "train_sec", sec, "ms_per_step", sec * 1000 / Float64(max(ran, 1)), "corpus_bytes", nc)
         if out != "-":
             var fin = List[Float32](length=NP, fill=0)
             ctx.enqueue_copy(dst_ptr=fin.unsafe_ptr(), src_buf=pb)
@@ -1716,7 +1752,7 @@ def go[exact: Bool]() raises:
             with open(out + "/params.f32", "w") as fo:
                 fo.write_bytes(Span[UInt8](unsafe_ptr=fin.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
         if ckpt != "":
-            write_self(ctx, m, p, g, bf, cb, pb, mb, vb, ckpt, corpus, vocab, seq, b, seed, dseed, done + t_off, rng.s, lr, nc)
+            write_self(ctx, m, p, g, bf, cb, pb, mb, vb, ckpt, corpus, vocab, seq, b, seed, dseed, done, rng.s, lr, nc, steps)
         _ = (pb.unsafe_ptr(), gb.unsafe_ptr(), mb.unsafe_ptr(), vb.unsafe_ptr(), partb.unsafe_ptr(), scb.unsafe_ptr(), eb.unsafe_ptr())
         return
     var res = evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 20000 + seed, True, shuf == 1)
@@ -1730,7 +1766,7 @@ def go[exact: Bool]() raises:
     for k in range(S0 * b):
         sup += Int(bf.wts[k] > 0)
     print("RESULT", arm, show(res), "n", neval, "S", S0, "rows_per_step", S0 * b, "supervised_rows", sup, "steps", done, "hit_step", hit, "hit_train_sec", hit_train, "train_sec", sec,
-          "ms_per_step", sec * 1000 / Float64(max(done, 1)), "wall_sec", wall, extra)
+          "ms_per_step", sec * 1000 / Float64(max(ran, 1)), "wall_sec", wall, extra)
     if out != "-":
         var fin = List[Float32](length=NP, fill=0)
         ctx.enqueue_copy(dst_ptr=fin.unsafe_ptr(), src_buf=eb if ema > 0 and done >= emafrom else pb)

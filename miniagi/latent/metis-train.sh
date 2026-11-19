@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# metis-train: the standard Metis training run, interruptible at any point and resumable at any point.
+#   metis-train.sh RUN_DIR CORPUS.u16 [STEPS]      (STEPS 2400)
+# First call trains from zero; every later call with the same RUN_DIR continues from RUN_DIR/ckpt.gguf (saved every SAVE
+# updates, atomically), byte-identical to an uninterrupted run (miniagi/latent/resume-gate.sh). Stop it any time with
+# `gpu-wait cancel JOB` (or Ctrl-C); at most SAVE updates are lost (SAVE 200 = ~34 s at S=4096 b=4).
+# Recipe = the best measured on this trainer (~/Brain/LocalTraining/methods-63m.md): AdamW lr 3e-4, warmup 30, WSD cool
+# 0.2, zinit=1 (WIN -0.053 bpb); QK-norm on (the qwen3 export needs it); Muon family closed (LOSS). Env overrides:
+# BIN (.work/latent63m/q4096r: run.mojo with save/resume, -D LAT_S=4096 LAT_QKN=1 LAT_D=1024 LAT_H=16 LAT_L=5 LAT_FF=2816
+# LAT_V=8192 LAT_EC=2048 LAT_OPT=7864319), SEQ (4096), B (16384 / SEQ), SAVE (200), VOCAB (.work/tokq/q.vocab), TIMEOUT (7200 s).
+set -euo pipefail
+fail() { echo "FAIL $1: $2"; exit 1; }
+cd "$(dirname "$0")/../.."
+D=${1:?RUN_DIR}; C=${2:?CORPUS.u16}; N=${3:-2400}
+BIN=${BIN:-.work/latent63m/q4096r}; SEQ=${SEQ:-4096}; B=${B:-$((16384 / SEQ))}; SAVE=${SAVE:-200}
+VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}
+[ -x "$BIN" ] && [ -s "$C" ] && [ -s "$VOCAB" ] || fail input "need BIN $BIN, corpus $C, vocab $VOCAB"
+[ -x .work/ckpt ] || ./.venv/bin/mojo build miniagi/latent/ckpt.mojo -I miniagi/latent -o .work/ckpt > /dev/null || fail build ckpt
+mkdir -p "$D/m"
+R=""
+if [ -s "$D/ckpt.gguf" ]; then
+  rm -rf "$D/resume"; .work/ckpt extract "$D/ckpt.gguf" "$D/resume" > /dev/null || fail extract "$D/ckpt.gguf"
+  s=$(awk -F'\t' '$1 == "baro.meta.step" {print $2}' "$D/resume/meta.txt")
+  [ "$s" -lt "$N" ] || { echo "DONE already: $D/ckpt.gguf is at step $s of $N"; exit 0; }
+  R="resume=$D/resume"; echo "resume $D at step $s of $N"
+else
+  echo "fresh run $D, $N steps"
+fi
+ARGS="toks $N $B 1 $D/m 256 corpus=$C vocab=$VOCAB seq=$SEQ lr=3e-4 warmup=30 cool=0.2 zinit=1 warm=20 ckpt=$D/ckpt.gguf save=$SAVE $R"
+echo "$ARGS" > "$D/args.txt"
+gpu-wait run --vram 22 --mem 16 --timeout "$TIMEOUT" -- bash -c "cd $PWD && $BIN $ARGS >> $D/train.log 2>&1" \
+  || fail train "see $D/train.log (rerun the same command to resume from the last save)"
+grep -E '^(params|RESUME|STEADY|RESULT|CKPT)' "$D/train.log" | tail -4
