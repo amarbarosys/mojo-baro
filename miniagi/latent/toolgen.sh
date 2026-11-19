@@ -2,7 +2,7 @@
 # toolgen: real read-only tool calls -> step-by-step tool rows for `cotfmt toolj` (question, think, tool call, the real
 # result from metis-tools.sh, answer taken from that result). Every row's call ran; rows whose call errored or whose result
 # does not hold the answer are dropped. Subjects with cksum % 10 == 0 go to heldout.jsonl (the tool-use gate), never train.
-#   toolgen.sh OUT_DIR KIND [N]     KIND = js | brain | web   (N subjects: js 600, brain 500, web 150)
+#   toolgen.sh OUT_DIR KIND [N]     KIND = js | brain | web | calc   (N subjects: js 600, brain 500, web 150, calc 800)
 # web runs in a throwaway cdp-headless browser, never the user's.
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
@@ -89,6 +89,26 @@ web)
       | splits("(?<=[.!?]) +") | select(test(" (is|are|was|were|refers to|provides|implements|contains) ")) | select(ascii_downcase | contains($kw))
       | select(length > 30)][0] // empty | {think: "The first paragraph answers it.", answer: .}'
   done ;;
-*) fail kind "js | brain | web" ;;
+calc)
+  N=${3:-800}
+  # A op B with seeded operands; two phrasings per call; the answer is the real calc result
+  mapfile -t P < <(awk -v n="$N" 'BEGIN { srand(7); for (i = 0; i < n; i++) {
+      a = int(rand() * (i % 3 == 0 ? 1000 : 100)) + 2; b = int(rand() * (i % 3 == 1 ? 1000 : 50)) + 2; o = i % 5
+      if (o == 3) a = a * b
+      print a, b, o } }')
+  for line in "${P[@]}"; do
+    read -r a b o <<< "$line"
+    case $o in
+      0) op='*'; w=times; q1="What is $a times $b?"; q2="Multiply $a by $b." ;;
+      1) op='+'; w=plus; q1="What is $a plus $b?"; q2="Add $a and $b." ;;
+      2) op='-'; w=minus; q1="What is $a minus $b?"; q2="Subtract $b from $a." ;;
+      3) op='/'; w="divided by"; q1="What is $a divided by $b?"; q2="Divide $a by $b." ;;
+      4) op='*'; w=times; q1="$a boxes hold $b items each. How many items are there?"; q2="How many items are in $a boxes of $b?" ;;
+    esac
+    s=$(jq -nc --arg e "$a $op $b" --arg q1 "$q1" --arg q2 "$q2" --arg w "$a $w $b" '{name: "calc", key: "expr", val: $e, w: $w, qs: [$q1, $q2],
+      think: "Compute \($e) with the calculator."}')
+    emit "$a$op$b" "$s" "$(call "$s")" 'select(.r | test("^-?[0-9]+(\\.[0-9]+)?$")) | {think: "The calculator returned \(.r).", answer: "\(.spec.w) is \(.r)."}'
+  done ;;
+*) fail kind "js | brain | web | calc" ;;
 esac
 echo "toolgen $K train $(wc -l < "$O/$K.train.jsonl") heldout $(wc -l < "$O/$K.heldout.jsonl") -> $O"
