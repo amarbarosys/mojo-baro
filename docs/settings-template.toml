@@ -236,6 +236,13 @@ type = "int"
 default = "4"
 doc = "Spark engine: split-K factor of the QKV GEMV (-D BARO_SP_QKV_S=N); the engine prints it on the 'spark knobs:' line."
 models = ["spark"]
+
+[settings.BARO_QKN_MUTANT]
+kind = "build"
+type = "int"
+default = "0"
+doc = "Spark engine, gate mutant only: -D BARO_QKN_MUTANT=1 skips the qwen3 per-head q/k RMS-norm and keeps the pack layout (docs/plans/2026-11-19-spark-qwen3-prereg.md); never for serving."
+models = ["spark"]
 group = "build"
 
 [settings.BARO_SP_O_S]

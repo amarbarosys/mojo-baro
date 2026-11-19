@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-210 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+211 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -75,6 +75,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_TRACE_SUM` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_ACT_BF16` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SP_QKV_S` | build | `4` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_QKN_MUTANT` | build | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SP_O_S` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SP_DOWN_S` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SP_HEAD_S` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |

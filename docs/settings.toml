@@ -362,6 +362,21 @@ summary = "Spark engine: split-K factor of the QKV GEMV (-D BARO_SP_QKV_S=N); th
 help = """Spark engine: split-K factor of the QKV GEMV (-D BARO_SP_QKV_S=N); the engine prints it on the 'spark knobs:' line."""
 
 [[setting]]
+key = "BARO_QKN_MUTANT"
+group = "engine"
+label = "BARO_QKN_MUTANT"
+type = "int"
+kind = "build"
+default = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "Spark engine, gate mutant only: -D BARO_QKN_MUTANT=1 skips the qwen3 q/k norm and keeps the pack layout; never for serving."
+help = """Spark engine, gate mutant only: -D BARO_QKN_MUTANT=1 skips the qwen3 per-head q/k RMS-norm and keeps the pack layout, so the agreement gate can prove it sees a missing norm (docs/plans/2026-11-19-spark-qwen3-prereg.md: mean 43.6% against 99.8%). Never for serving."""
+
+[[setting]]
 key = "BARO_SP_O_S"
 group = "engine"
 label = "BARO_SP_O_S"

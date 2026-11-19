@@ -23,7 +23,7 @@ from grammar.automaton import Bitset
 from grammar.matcher import Matcher
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
 from q4x_kernels import UP
-from prefill_rows import pf_dequant_kq, pf_dequant_q8, pf_cast16, pf_qkv_split, pf_add, pf_act_mul
+from prefill_rows import pf_dequant_kq, pf_dequant_q8, pf_cast16, pf_qkv_split, pf_add, pf_act_mul, pf_head_rms
 from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, amar_gemv_kq_splitk, GT_Q4K, GT_Q6K
 from moe import Q4K_BYTES, Q6K_BYTES
 from spark_kernels import (
@@ -32,7 +32,7 @@ from spark_kernels import (
 )
 from profile import (
     H, FFN, VOCAB, N_LAYERS, NQH, NKVH, HD, NORM_EPS, NROT_FULL, BASE_FULL, NROT_SWA, BASE_SWA,
-    SWA_WIN, SWA_PERIOD, SWA_FULL_PHASE, ROPE_NEOX, QKV_BIAS, HAS_GATE, ATTN_SCALE,
+    SWA_WIN, SWA_PERIOD, SWA_FULL_PHASE, ROPE_NEOX, QKV_BIAS, HAS_GATE, QK_NORM, ATTN_SCALE,
     ACTIVATION_GELU, TMAX, ROPE_FREQS,
 )
 from gguf_reader import GGUFModel
@@ -115,7 +115,10 @@ comptime OFF_FFN_NORM = OFF_O + 1
 comptime OFF_FFN_GATE = OFF_O + 2
 comptime OFF_FFN_UP = OFF_O + 3
 comptime OFF_DOWN = OFF_O + 4
-comptime LSTRIDE = OFF_O + 5
+comptime OFF_QN = OFF_O + 5 if QK_NORM else -1  # qwen3 attn_q_norm / attn_k_norm gains [HD], last in the layer
+comptime OFF_KN = OFF_O + 6 if QK_NORM else -1
+comptime LSTRIDE = OFF_O + 5 + (2 if QK_NORM else 0)
+comptime QKN_MUTANT = get_defined_int["BARO_QKN_MUTANT", 0]() == 1  # gate mutant: skip the q/k norm, keep the layout
 # -D BARO_TRACE_SUM=1 (diagnostic build, bench/p4-trace-soak.sh): one FNV checksum per
 # (position, layer, stage) written on the device with no host sync, dumped per request to
 # BARO_TRACE_SUM_DIR. Stages per layer: 0 = QKV after bias, 1 = residual after attention,
@@ -438,6 +441,16 @@ def rope_ff(wbuf: DeviceBuffer[DType.uint8], off: List[Int]) -> P:
     return P(unsafe_from_address=Int(wbuf.unsafe_ptr()))
 
 
+def qk_norm(ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], e: Int, q: Int, k: Int, rows: Int) raises:
+    """qwen3: RMS-norm each q and k head (rows tokens) in place after the QKV split, before rope. No-op elsewhere."""
+    comptime if QK_NORM and not QKN_MUTANT:
+        var w = Int(wbuf.unsafe_ptr())
+        ctx.enqueue_function[pf_head_rms[HD]](P(unsafe_from_address=q), P(unsafe_from_address=w + off[e + OFF_QN]), NORM_EPS,
+            Int32(rows * NQH), grid_dim=ceildiv(rows * NQH, 64), block_dim=64)
+        ctx.enqueue_function[pf_head_rms[HD]](P(unsafe_from_address=k), P(unsafe_from_address=w + off[e + OFF_KN]), NORM_EPS,
+            Int32(rows * NKVH), grid_dim=ceildiv(rows * NKVH, 64), block_dim=64)
+
+
 def pf_t32[L: TensorLayout](ctx: DeviceContext, a: Int, l: L) -> TileTensor[f32, L, MutAnyOrigin]:
     var b = DeviceBuffer[f32](ctx, P(unsafe_from_address=a), l.size(), owning=False)
     return rebind[TileTensor[f32, L, MutAnyOrigin]](TileTensor(b, l))
@@ -491,6 +504,7 @@ def prefill_rows(
             var bias = P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[e + OFF_QKV_BIAS]) if QKV_BIAS else P(unsafe_from_address=tmp)
             ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
                 P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(T), grid_dim=ceildiv(T * QKV, 256), block_dim=256)
+            qk_norm(ctx, wbuf, off, e, qp, kp, T)
             if swa:
                 ctx.enqueue_function[k_rope_swa_p](Qp, Int32(c0), Int32(NQH), BASE_SWA, ffp, grid_dim=(NQH, T), block_dim=NROT_SWA // 2)
                 ctx.enqueue_function[k_kv_swa_p](Kc, Vc, Kp, Vp, tp, Int32(c0), BASE_SWA, Int32(i), ffp, grid_dim=(NKVH, 2, T), block_dim=HD)
@@ -545,6 +559,7 @@ def slens_pass[MG: Int](
         var bias = P(unsafe_from_address=Int(wbuf.unsafe_ptr()) + off[e + OFF_QKV_BIAS]) if QKV_BIAS else P(unsafe_from_address=tmp)
         ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
             P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(R), grid_dim=ceildiv(R * QKV, 256), block_dim=256)
+        qk_norm(ctx, wbuf, off, e, qp, kp, R)
         ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=qp), Int32(T), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, R), block_dim=NROT_FULL // 2)
         ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=kp), Int32(T), Int32(NKVH), BASE_FULL, ffp, grid_dim=(NKVH, R), block_dim=NROT_FULL // 2)
         ctx.enqueue_function[amar_attn_micro[HD, NQH, NKVH, ADT]](P(unsafe_from_address=qp), P(unsafe_from_address=kp), P(unsafe_from_address=vp), aop,
@@ -1336,6 +1351,7 @@ def main() raises:
                 comptime if QKV_BIAS:
                     var QkvBias = wf(ctx, wbuf, off[e + OFF_QKV_BIAS], QKV, qkv1_l)
                     ctx.enqueue_function[k_bias](Qkv1, QkvBias, Int32(QKV), grid_dim=ceildiv(QKV, 256), block_dim=256)
+                qk_norm(ctx, wbuf, off, e, Int(qkv_d.unsafe_ptr()), Int(qkv_d.unsafe_ptr()) + QDIM * 4, 1)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](qkv_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(QKV), Int32(pos * TRACE_STRIDE + 3 * i), grid_dim=1, block_dim=1)
                 if swa:

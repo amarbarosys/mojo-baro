@@ -24,5 +24,15 @@ The model's context is 4096; the 16K floor cannot apply to this model (profile T
 3. Decode tok/s (spark, GPU): above llama.cpp's GPU F32 tg128 1,330 tok/s (llama-bench, 2026-11-19), since spark's pack
    is q8 (0.10 GiB) and decode is launch-bound at 5 layers; below 3,000.
 
-## Results
-(empty until the run)
+## Results (2026-11-19, one gpu-wait job, arm then mutant; receipts `exchange/receipts/spark-qwen3/`)
+| | predicted | measured | verdict |
+|---|---|---|---|
+| agreement, q/k norm on | mean >= 98%, min >= 90%, >= 15 exercised | mean 99.8%, min 96.9% (p02 63/64, p16 62/64), 20/20 exercised | met |
+| mutant `BARO_QKN_MUTANT=1` | mean < 50% | mean 43.6%, min 17.2%, 17 of 20 below 90% | met: the gate sees a missing q/k norm |
+| decode tok/s (spark, BARO_GEN=64, no spec) | 1,330 < x < 3,000 | median 1,478 over 20 prompts (p04 281, an outlier; max 1,812) | met |
+
+Arm identity: engine built by `bench/dense-run.sh` with `DEFS="-D WMMA_TB=1 -D WMMA_C_F16=0"` (mutant adds
+`-D BARO_QKN_MUTANT=1`), profile `.work/spark-metis/src/profile.mojo` (QK_NORM True, HD 64, ROPE_NEOX True, TMAX 16384),
+pack `.work/spark-metis/pack` (engine-pack.py --dense, 0.10 GiB, 5 attn_q_norm entries). Reference: llama-server CPU f32 KV.
+The tok/s comparison is not one protocol: llama.cpp's 1,330 is llama-bench tg128 on the F32 GGUF, ours 64 generated
+tokens on the q8 pack, and neither is a wavewait/corewait number; llama.cpp Q8_0 on CPU (1,909) stays faster.
