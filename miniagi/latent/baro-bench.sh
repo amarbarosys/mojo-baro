@@ -15,3 +15,13 @@ A="toks 0 32 1 - 32 corpus=$TOK/wiki6g.q.u16 vocab=$TOK/q.vocab seq=$S score=$O/
 "$R/.work/benchprep" report "$O/b.req" "$O/model.scores" > "$O/model.txt"
 awk '/arc_easy/{if ($5 < 0.22 || $5 > 0.28) bad=1} /piqa/{if ($5 < 0.47 || $5 > 0.53) bad=1} END{exit bad}' "$O/rand.txt" || fail control "untrained init is off chance: $(cat "$O/rand.txt")"
 echo "== control (untrained)"; cat "$O/rand.txt"; echo "== model $P"; cat "$O/model.txt"
+# part 2 (GSM=1): GSM8K test greedy generation, plain and with the calc tool loop (chat template + system turn)
+if [ "${GSM:-0}" = 1 ]; then
+  G=$BENCH/../cot/gsm8k/test.jsonl; [ -s "$G" ] || G=$HOME/Models/datasets/cot/gsm8k/test.jsonl
+  "$R/.work/benchprep" gtest "$G" > "$O/gtest.txt" || fail gtest "$(cat "$O/gtest.txt")"
+  for t in 0 1; do [ -s "$O/gsm$t.greq" ] || "$R/.work/benchprep" gbuild "$TOK/tokenizer.json" "$G" $t "$O/gsm$t.greq"; done
+  GA="toks 0 32 1 - 32 corpus=$TOK/wiki6g.q.u16 vocab=$TOK/q.vocab seq=$S init=$P gmax=${GMAX:-320}"
+  (cd "$R" && gpu-wait run --vram 22 --mem 16 --timeout 3600 -- bash -c "$BIN $GA gen=$O/gsm0.greq gout=$O/gsm0.out gtools=0 && $BIN $GA gen=$O/gsm1.greq gout=$O/gsm1.out gtools=1") >> "$O/run.log" 2>&1 || fail gen "see $O/run.log"
+  echo "== gsm8k plain"; "$R/.work/benchprep" greport "$G" "$O/gsm0.out"
+  echo "== gsm8k calc tool"; "$R/.work/benchprep" greport "$G" "$O/gsm1.out"
+fi

@@ -2,6 +2,10 @@
 
     benchprep build TOK.json BENCHDIR S OUT.req    ARC-Easy, ARC-Challenge (test), PIQA (valid), LAMBADA (openai test)
     benchprep report OUT.req SCORES                per task: acc, acc_norm (log p / continuation bytes); LAMBADA acc + ppl
+    benchprep gbuild TOK.json GSM8K_TEST.jsonl TOOLS OUT.greq   part 2 prompts (chat template, system turn, calc tool if TOOLS=1)
+    benchprep greport GSM8K_TEST.jsonl GEN.out    GSM8K exact match (answer after the last </think>), tool-call validity
+    benchprep gtest GSM8K_TEST.jsonl              gates: calc reproduces the test set's <<expr=val>> notes; extraction of
+                                                  gold-formatted outputs scores 1.0
 
 Formats: ARC "Question: Q\\nAnswer:" + " CHOICE"; PIQA "Question: GOAL\\nAnswer:" + " SOL"; LAMBADA text up to the last space
 + " LASTWORD" (one candidate, acc = every word token is the argmax). Context keeps its last tokens when ctx + cont > S + 1.
@@ -12,6 +16,8 @@ from std.sys import argv
 from std.math import exp
 from json import parse
 from tokenizers import Tokenizer
+from cotfmt import sys_turn, gsm_rows
+from calc import calc, same_number
 
 comptime TASKS = 4
 
@@ -158,11 +164,108 @@ def report(scores: String) raises:
     print("lambada n", lam_n, "acc", Float64(lam_ok) / Float64(max(lam_n, 1)), "ppl_per_token", exp(-lam_lp / Float64(max(lam_tok, 1))))
 
 
+def answer_of(text: String) -> String:
+    var k = text.rfind("</think>\n")
+    var s = String(text[byte = k + 9 :]) if k >= 0 else text
+    var e = s.find("<|im_end|>")
+    var t = String(s[byte=0:e]) if e >= 0 else s
+    return String(t.strip())
+
+
+def gbuild(tokp: String, test: String, tools: Bool, dst: String) raises:
+    var tk = Tokenizer(tokp)
+    var q = List[Int32]()
+    var rows = gsm_rows(test)
+    q.append(Int32(len(rows)))
+    for s in ["<|im_end|>", "<tool_call>", "</tool_call>"]:
+        q.append(Int32(tk.encode(s)[0]))
+    for s in ["\n<|im_start|>user\n<tool_response>\n", "\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n"]:
+        var ids = tk.encode(s)
+        q.append(Int32(len(ids)))
+        for i in ids:
+            q.append(Int32(i))
+    for i in range(len(rows)):
+        var ids = tk.encode(sys_turn(tools) + "<|im_start|>user\n" + rows[i][0] + "<|im_end|>\n<|im_start|>assistant\n<think>\n")
+        q.append(Int32(i))
+        q.append(Int32(len(ids)))
+        for x in ids:
+            q.append(Int32(x))
+    var f = open(dst, "w")
+    f.write_bytes(le32(q))
+    f.close()
+    print("benchprep gbuild:", len(rows), "prompts, tools", tools, "->", dst)
+
+
+def unhex(h: String) -> String:
+    var o = List[UInt8]()
+    var b = h.as_bytes()
+    for i in range(0, len(b) - 1, 2):
+        var x = 0
+        for k in range(2):
+            var c = Int(b[i + k])
+            x = x * 16 + (c - 48 if c <= 57 else c - 87)
+        o.append(UInt8(x))
+    return String(unsafe_from_utf8=Span(o))
+
+
+def greport(test: String, gen: String) raises:
+    var rows = gsm_rows(test)
+    var n = 0
+    var em = 0
+    var calls = 0
+    var good = 0
+    for l in lines(gen):
+        var f = l.split(" ")
+        var it = Int(String(f[0]))
+        calls += Int(String(f[1]))
+        good += Int(String(f[2]))
+        var txt = unhex(String(f[3])) if len(f) > 3 else String("")
+        if same_number(answer_of(txt), rows[it][2]):
+            em += 1
+        n += 1
+    print("gsm8k n", n, "exact_match", Float64(em) / Float64(max(n, 1)), "tool_calls", calls, "valid", Float64(good) / Float64(max(calls, 1)))
+
+
+def gtest(test: String) raises:
+    var rows = gsm_rows(test)
+    var notes = 0
+    var hit = 0
+    var em = 0
+    for r in rows:
+        var s = r[1]
+        var at = 0
+        while True:
+            var i = s.find("<<", at)
+            if i < 0:
+                break
+            var e = s.find(">>", i)
+            var body = String(s[byte = i + 2 : e])
+            var eq = body.rfind("=")
+            var c = calc(String(body[byte=0:eq]))
+            notes += 1
+            if c[0] and same_number(String(body[byte = eq + 1 :]), String(c[1])):
+                hit += 1
+            at = e + 2
+        if same_number(answer_of("steps\n</think>\n" + r[2] + "<|im_end|>"), r[2]):
+            em += 1
+    var cr = Float64(hit) / Float64(notes)
+    print("gtest calc", hit, "of", notes, cr, "extraction", em, "of", len(rows))
+    if cr < 0.98 or em != len(rows):
+        raise Error("FAIL gtest: calc " + String(cr) + " extraction " + String(em) + "/" + String(len(rows)))
+    print("PASS gtest")
+
+
 def main() raises:
     var a = argv()
     if String(a[1]) == "build":
         build(String(a[2]), String(a[3]), Int(String(a[4])), String(a[5]))
     elif String(a[1]) == "report":
         report(String(a[3]))
+    elif String(a[1]) == "gbuild":
+        gbuild(String(a[2]), String(a[3]), Int(String(a[4])) != 0, String(a[5]))
+    elif String(a[1]) == "greport":
+        greport(String(a[2]), String(a[3]))
+    elif String(a[1]) == "gtest":
+        gtest(String(a[2]))
     else:
         raise Error("FAIL mode: build | report")
