@@ -4,7 +4,7 @@
 # A per-tensor gate: a global norm hides a wrong small tensor, and an Adam-update gate hides magnitude (u ~ g/|g|).
 # PASS: every value finite and every tensor ||g - g_exact|| / ||g_exact|| <= TOL (default 0.05, the bf16 floor here).
 # Self-test first (SELF=0 skips): planted faults x2, nan and one zeroed tensor must each FAIL.
-#   BIN=.work/g256 miniagi/latent/grad-gate.sh OUT
+#   BIN=.work/g256 miniagi/latent/grad-gate.sh OUT   (ARM=bytes EXTRA="corpus=F seq=S" for the byte arm)
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
 O=${1:?OUT}; W=$(cd "$(dirname "$0")/../.." && pwd)/.work
@@ -12,7 +12,7 @@ BIN=${BIN:-$W/run_new2}; TOL=${TOL:-0.05}; B=${B:-256}
 [ -x "$BIN" ] || fail bin "$BIN missing"
 mkdir -p "$O"
 k="lr=3e-3 warmup=0"
-run() { "$BIN" text 1 "$B" 101 - 64 $k gdump="$O/$1.f32" "${@:2}" > "$O/$1.log" 2>&1 || fail run "$1 (see $O/$1.log)"; [ -s "$O/$1.f32" ] || fail dump "$1"; }
+run() { "$BIN" ${ARM:-text} 1 "$B" 101 - 64 $k ${EXTRA:-} gdump="$O/$1.f32" "${@:2}" > "$O/$1.log" 2>&1 || fail run "$1 (see $O/$1.log)"; [ -s "$O/$1.f32" ] || fail dump "$1"; }
 run exact exact=1
 run bf16
 shape=$(grep -m1 '^params' "$O/bf16.log")

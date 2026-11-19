@@ -1,6 +1,6 @@
 """Latent-thought pointer chasing: run ARM STEPS [B=256] [SEED=1] [OUT=-] [EVAL=4096] [k=v ...].
 
-ARM: nocot | text | latent | pause (torch pilot exchange/receipts/latent_pointer.py, run 2: 8 hops, 2 layers).
+ARM: nocot | text | latent | pause | bytes (byte-level text: corpus=PATH seq=S, LAT_V=256; val/test bpb on the last 1%) (torch pilot exchange/receipts/latent_pointer.py, run 2: 8 hops, 2 layers).
 Task: random f over 16 symbols as a 32-token (key, f(key)) table, start x, answer f^8(x).
 latent: Coconut curriculum, stage s = it // (STEPS // 8) puts thoughts 0..s-1 in latent rows; eval at s = 7.
 OUT: writes OUT/params.f32 and OUT/result.json when not '-'.
@@ -33,7 +33,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
 from lmodel import *
-from lops import CH, OPT, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
+from lops import CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -180,8 +180,8 @@ struct Bufs(Movable):
     var chain: List[Int]
     var z: List[Float32]
 
-    def __init__(out self, ctx: DeviceContext, b: Int) raises:
-        var SM = P0 + 1 + NTH + 2
+    def __init__(out self, ctx: DeviceContext, b: Int, smax: Int = 0) raises:
+        var SM = max(P0 + 1 + NTH + 2, smax)
         self.ib = ctx.enqueue_create_buffer[DType.int32](SM * b)
         self.tb = ctx.enqueue_create_buffer[DType.int32](SM * b)
         self.wb = ctx.enqueue_create_buffer[DType.float32](SM * b)
@@ -324,6 +324,50 @@ def self_label[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     return kept
 
 
+def load_corpus(path: String) raises -> List[UInt8]:
+    var raw = open(path, "r").read_bytes()
+    var cb = List[UInt8](capacity=len(raw))
+    for x in raw:
+        cb.append(x)
+    return cb^
+
+
+def fill_bytes(mut rng: Rng, cb: List[UInt8], lo: Int, hi: Int, S: Int, b: Int, nb: Int, mut bf: Bufs):
+    """b windows of cb[lo, hi): ids = bytes[o, o + S), tgt = bytes[o + 1, o + S]; every row of the first nb
+    sequences weighs 1 / (S nb) (mean CE), the rest 0."""
+    var w = Float32(1 / Float64(S * nb))
+    for i in range(b):
+        var o = lo + rng.below(hi - lo - S - 1)
+        for r in range(S):
+            bf.ids[r * b + i] = Int32(cb[o + r])
+            bf.tgt[r * b + i] = Int32(cb[o + r + 1])
+            bf.wts[r * b + i] = w if i < nb else 0
+
+
+def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, cb: List[UInt8], lo: Int, hi: Int, S: Int, b: Int, n: Int, seed: Int) raises -> Float64:
+    """Mean CE in bits per byte over exactly n fixed windows of cb[lo, hi) (stream seed)."""
+    var rng = Rng(seed)
+    var kinds = List[Int](length=S, fill=TOK)
+    var lrow = List[Float32](length=S * b, fill=0)
+    var tot: Float64 = 0
+    var done = 0
+    while done < n:
+        var nb = min(b, n - done)
+        fill_bytes(rng, cb, lo, hi, S, b, nb, bf)
+        upload(ctx, bf.ib, bf.ids)
+        upload(ctx, bf.tb, bf.tgt)
+        upload(ctx, bf.wb, bf.wts)
+        m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+        ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
+        ctx.synchronize()
+        var sb: Float64 = 0
+        for x in lrow:
+            sb += Float64(x)
+        tot += sb * Float64(nb)
+        done += nb
+    return tot / Float64(n) / log(2.0)
+
+
 def show(r: List[Float64]) -> String:
     var s = String("acc ") + String(r[HOPS - 1]) + " hops"
     for j in range(NTH):
@@ -373,7 +417,7 @@ def go[exact: Bool]() raises:
     var seed = Int(String(a[4])) if len(a) > 4 else 1
     var out = String(a[5]) if len(a) > 5 else "-"
     var neval = Int(String(a[6])) if len(a) > 6 else 4096
-    if arm != "nocot" and arm != "text" and arm != "latent" and arm != "pause":
+    if arm != "nocot" and arm != "text" and arm != "latent" and arm != "pause" and arm != "bytes":
         raise Error("FAIL arm: " + arm)
     var lr: Float32 = 3e-4
     var wd: Float32 = 0.01
@@ -408,6 +452,8 @@ def go[exact: Bool]() raises:
     var floor = 0.0
     var tail = 0.0
     var shuf = 0
+    var corpus = String("")
+    var seq = 0
     var dseed = -1
     var gdump = String("")
     var gmut = String("")
@@ -482,6 +528,10 @@ def go[exact: Bool]() raises:
             horizon = Int(val)
         elif key == "tail":
             tail = Float64(val)
+        elif key == "corpus":
+            corpus = val
+        elif key == "seq":
+            seq = Int(val)
         elif key == "shuf":
             shuf = Int(val)
         elif key == "dseed":
@@ -500,16 +550,26 @@ def go[exact: Bool]() raises:
             steps += x
     if horizon == 0:
         horizon = steps
+    var cb = List[UInt8]()
+    var nc = 0
+    if arm == "bytes":  # byte-level text: train on [0, 99%), validation [99%, 99.5%), test [99.5%, 100%)
+        if corpus == "" or seq <= 0 or seq > SMAX or V < 256:
+            raise Error("FAIL bytes: needs corpus=PATH, 0 < seq <= LAT_S (" + String(SMAX) + "), LAT_V >= 256 (" + String(V) + ")")
+        cb = load_corpus(corpus)
+        nc = len(cb)
+        if nc // 200 < 4 * seq:
+            raise Error("FAIL bytes: corpus " + String(nc) + " bytes too small for seq " + String(seq))
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
         raise Error("FAIL shuf: 0 sorted tables, 1 shuffled everywhere, 2 sorted train/val + shuffled held-out test")
     # shape guards: attention softmax covers SMAX <= 64 columns; dwg_k needs K = rows per segment % 64 == 0
-    if SMAX > 64:
-        raise Error("FAIL shape: LAT_S " + String(SMAX) + " > 64, attention covers 64 columns")
+    if SMAX > 64 and not FLASH:
+        raise Error("FAIL shape: LAT_S " + String(SMAX) + " > 64 needs flash attention (LAT_OPT bit 4194304)")
     comptime if DWG:
-        if b % 64 != 0:
-            raise Error("FAIL shape: b " + String(b) + " not a multiple of 64 (dwg_k K tiles)")
+        var nrow = seq * b if arm == "bytes" else b
+        if nrow % 64 != 0:
+            raise Error("FAIL shape: " + String(nrow) + " rows per segment not a multiple of 64 (dwg_k K tiles)")
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
@@ -561,8 +621,8 @@ def go[exact: Bool]() raises:
     var sc = F(unsafe_from_address=Int(scb.unsafe_ptr()))
     var m = Model[exact](ctx, b)
     m.itemp = Float32(1 / temp)
-    var bf = Bufs(ctx, b)
-    var lrow = List[Float32](length=(P0 + 1 + NTH + 2) * b, fill=0)
+    var bf = Bufs(ctx, b, seq)
+    var lrow = List[Float32](length=max(P0 + 1 + NTH + 2, seq) * b, fill=0)
     var stages = NTH + 1 if arm == "latent" else 1
     var per = max(1, steps // stages)
     var ekinds = layout(arm, NTH if arm == "latent" else 0, arm == "text", feed, short, nobot)
@@ -603,16 +663,20 @@ def go[exact: Bool]() raises:
         if rule > 0:
             stage = rstage
         rsince += 1
-        var kinds = layout(arm, stage, False, feed, short, nobot)
+        var kinds = layout(arm, stage, False, feed, short, nobot) if arm != "bytes" else List[Int](length=seq, fill=TOK)
         var S = len(kinds)
-        fill(rng, arm, kinds, b, bf.ids, bf.tgt, bf.chain)
+        if arm == "bytes":
+            fill_bytes(rng, cb, 0, nc - nc // 100, S, b, b, bf)
+        else:
+            fill(rng, arm, kinds, b, bf.ids, bf.tgt, bf.chain)
         if star:
             kept += self_label(ctx, m, p, g, bf, gk, b)
             seen += b
         comptime if (OPT & 8192) != 0:
             # async batch upload from pinned slot it % 2: wait only for that slot's copies (two steps back),
             # so the GPU never drains at the step boundary (upload() synchronized three times per step)
-            bf.weigh(ctx, kinds, b, aux, w8, rw, False)
+            if arm != "bytes":
+                bf.weigh(ctx, kinds, b, aux, w8, rw, False)
             var sl = it % 2
             evs[sl].synchronize()
             var o = sl * nb
@@ -625,7 +689,10 @@ def go[exact: Bool]() raises:
             ctx.enqueue_copy(dst_buf=bf.wb, src_ptr=hwt.unsafe_ptr().unsafe_offset(o))
             ctx.stream().record_event(evs[sl])
         else:
-            bf.weigh(ctx, kinds, b, aux, w8, rw)
+            if arm != "bytes":
+                bf.weigh(ctx, kinds, b, aux, w8, rw)
+            else:
+                upload(ctx, bf.wb, bf.wts)
             upload(ctx, bf.ib, bf.ids)
             upload(ctx, bf.tb, bf.tgt)
         ctx.enqueue_memset(gb, 0)
@@ -680,6 +747,11 @@ def go[exact: Bool]() raises:
         if every > 0 and it + 1 >= evalfrom and ((it + 1) % every == 0 or it == steps - 1):
             ctx.synchronize()
             var e0 = perf_counter_ns()
+            if arm == "bytes":
+                var bpb = eval_bytes(ctx, m, pv if it + 1 >= emafrom else p, g, bf, cb, nc - nc // 100, nc - nc // 200, seq, b, evaln, 10000 + seed)
+                eval_ns += Int(perf_counter_ns() - e0)
+                print("EVAL it", it + 1, "val_bpb", bpb, "train_sec", Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9)
+                continue
             var r = evaluate(ctx, m, pv if it + 1 >= emafrom else p, g, bf, earm, ekinds, b, evaln, 10000 + seed, False, shuf == 1)
             if it + 1 >= emafrom:
                 m.w16src = 0  # the eval cast pv into w16
@@ -738,6 +810,18 @@ def go[exact: Bool]() raises:
     ctx.synchronize()
     var sec = Float64(Int(perf_counter_ns() - t0) - eval_ns) / 1e9
     var pf = pv if done >= emafrom else p
+    if arm == "bytes":
+        var tb = eval_bytes(ctx, m, pf, g, bf, cb, nc - nc // 200, nc, seq, b, neval, 20000 + seed)
+        print("RESULT bytes test_bpb", tb, "n", neval, "S", seq, "rows_per_step", seq * b, "supervised_rows", seq * b, "steps", done,
+              "train_sec", sec, "ms_per_step", sec * 1000 / Float64(max(done, 1)), "corpus_bytes", nc)
+        if out != "-":
+            var fin = List[Float32](length=NP, fill=0)
+            ctx.enqueue_copy(dst_ptr=fin.unsafe_ptr(), src_buf=pb)
+            ctx.synchronize()
+            with open(out + "/params.f32", "w") as fo:
+                fo.write_bytes(Span[UInt8](unsafe_ptr=fin.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
+        _ = (pb.unsafe_ptr(), gb.unsafe_ptr(), mb.unsafe_ptr(), vb.unsafe_ptr(), partb.unsafe_ptr(), scb.unsafe_ptr(), eb.unsafe_ptr())
+        return
     var res = evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 20000 + seed, True, shuf == 1)
     if shuf == 2:  # sealed structural test: table row order never seen in training or validation
         print("HELDOUT shuffled-tables", show(evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 40000 + seed, False, True)), "n", neval)
