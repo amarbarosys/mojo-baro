@@ -16,7 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
-     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0),
+     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
@@ -581,6 +581,7 @@ def go[exact: Bool]() raises:
     var nsit = 5
     var cool = 0.0
     var zinit = 0
+    var lpd = 1
     var shuf = 0
     var corpus = String("")
     var vocab = String("")
@@ -673,6 +674,8 @@ def go[exact: Bool]() raises:
             nsit = Int(val)
         elif key == "cool":
             cool = Float64(val)
+        elif key == "lpd":
+            lpd = Int(val)
         elif key == "zinit":
             zinit = Int(val)
         elif key == "corpus":
@@ -730,7 +733,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -778,7 +781,7 @@ def go[exact: Bool]() raises:
     var part = F(unsafe_from_address=Int(partb.unsafe_ptr()))
     var sc = F(unsafe_from_address=Int(scb.unsafe_ptr()))
     var m = Model[exact](ctx, b)
-    var mu = Muon(ctx, nsit if muon != 0 else 0)
+    var mu = Muon(ctx, nsit if muon != 0 else 0, lpd if muon != 0 else 1)
     if muon == 2:
         mu_selftest(ctx, m, mu)
         return
@@ -930,7 +933,7 @@ def go[exact: Bool]() raises:
                     ctx.enqueue_function[adamw16_k](p.unsafe_offset(o), g.unsafe_offset(o), mp.unsafe_offset(o), vp.unsafe_offset(o), sc, w16.unsafe_offset(o),
                         Int32(rn[j]), Float32(lr_now), b1, b2, Float32(1e-8), wd, c1, c2, grid_dim=grid(rn[j]), block_dim=THREADS)
                 var mr = (mlr if mlr > 0 else Float64(lr)) * lr_now / Float64(lr)
-                mu.step(ctx, m, p, g, mp, sc, w16, Float32(mr), wd, Float32(mbeta))
+                mu.step(ctx, m, p, g, mp, sc, w16, Float32(mr), wd, Float32(mbeta), it)
             else:
                 ctx.enqueue_function[adamw16_k](p, g, mp, vp, sc, w16, Int32(NP), Float32(lr_now), b1, b2,
                     Float32(1e-8), wd, c1, c2, grid_dim=grid(NP), block_dim=THREADS)

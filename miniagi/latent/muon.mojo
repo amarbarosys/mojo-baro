@@ -42,6 +42,12 @@ def ns_ax_k(x16: H16, xf: F, n32: Int32):
         xf[unsafe_offset=i] = NA * x16[unsafe_offset=i].cast[DType.float32]()
 
 
+def cp16_k(x: H16, y: H16, n32: Int32):
+    var i = global_idx.x
+    if i < Int(n32):
+        y[unsafe_offset=i] = x[unsafe_offset=i]
+
+
 def mu_apply_k(p: F, x16: H16, w16: H16, n32: Int32, lr: Float32, wd: Float32, s: Float32):
     var i = global_idx.x
     if i >= Int(n32):
@@ -63,8 +69,10 @@ struct Muon:
     var part: DeviceBuffer[DType.float32]
     var nrm: DeviceBuffer[DType.float32]
     var ns: Int
+    var oc: DeviceBuffer[DType.bfloat16]  # Lazy Polar Drift: cached polar factor of every matrix (lpd > 1)
+    var lpd: Int
 
-    def __init__(out self, ctx: DeviceContext, ns: Int) raises:
+    def __init__(out self, ctx: DeviceContext, ns: Int, lpd: Int = 1) raises:
         var r = min(D, FF)
         self.u = ctx.enqueue_create_buffer[DType.float32](DF)
         self.xf = ctx.enqueue_create_buffer[DType.float32](DF)
@@ -77,6 +85,8 @@ struct Muon:
         self.part = ctx.enqueue_create_buffer[DType.float32](ceildiv(DF, CH))
         self.nrm = ctx.enqueue_create_buffer[DType.float32](2)
         self.ns = ns
+        self.lpd = lpd
+        self.oc = ctx.enqueue_create_buffer[DType.bfloat16](L * (4 * DD + 3 * DF) if lpd > 1 else 1)
 
     def fp(self, b: DeviceBuffer[DType.float32]) -> F:
         return F(unsafe_from_address=Int(b.unsafe_ptr()))
@@ -116,25 +126,34 @@ struct Muon:
         return x16
 
     def one[exact: Bool](self, ctx: DeviceContext, m: Model[exact], p: F, w: F, g: F, mom: F, sc: F, w16: H16, rows: Int, cols: Int,
-                         lr: Float32, wd: Float32, beta: Float32) raises:
+                         lr: Float32, wd: Float32, beta: Float32, slot: Int, fresh: Bool) raises:
         var o = (Int(w) - Int(p)) // 4
         var n = rows * cols
         ctx.enqueue_function[mu_nest_k](g.unsafe_offset(o), mom.unsafe_offset(o), sc, self.fp(self.u), Int32(n), beta, grid_dim=grid(n), block_dim=THREADS)
-        var xo = self.orth(ctx, m, rows, cols)
+        var xo: H16
+        if self.lpd > 1:  # Lazy Polar Drift: NS only on refresh steps, the cached factor between them
+            var c = self.hp(self.oc).unsafe_offset(slot)
+            if fresh:
+                ctx.enqueue_function[cp16_k](self.orth(ctx, m, rows, cols), c, Int32(n), grid_dim=grid(n), block_dim=THREADS)
+            xo = c
+        else:
+            xo = self.orth(ctx, m, rows, cols)
         var s = Float32(0.2 * sqrt(Float64(max(rows, cols))))
         ctx.enqueue_function[mu_apply_k](w, xo, w16.unsafe_offset(o), Int32(n), lr, wd, s, grid_dim=grid(n), block_dim=THREADS)
 
-    def step[exact: Bool](self, ctx: DeviceContext, m: Model[exact], p: F, g: F, mom: F, sc: F, w16: H16, lr: Float32, wd: Float32, beta: Float32) raises:
+    def step[exact: Bool](self, ctx: DeviceContext, m: Model[exact], p: F, g: F, mom: F, sc: F, w16: H16, lr: Float32, wd: Float32, beta: Float32, it: Int = 0) raises:
         """Muon update of every layer's 7 matrices (the AdamW ranges are the caller's)."""
+        var fresh = self.lpd <= 1 or it % self.lpd == 0
         for l in range(L):
             var w = layer(p, l)
-            self.one(ctx, m, p, w.wq, g, mom, sc, w16, D, D, lr, wd, beta)
-            self.one(ctx, m, p, w.wk, g, mom, sc, w16, D, D, lr, wd, beta)
-            self.one(ctx, m, p, w.wv, g, mom, sc, w16, D, D, lr, wd, beta)
-            self.one(ctx, m, p, w.wo, g, mom, sc, w16, D, D, lr, wd, beta)
-            self.one(ctx, m, p, w.w1, g, mom, sc, w16, FF, D, lr, wd, beta)
-            self.one(ctx, m, p, w.w3, g, mom, sc, w16, FF, D, lr, wd, beta)
-            self.one(ctx, m, p, w.w2, g, mom, sc, w16, D, FF, lr, wd, beta)
+            var o = l * (4 * DD + 3 * DF)
+            self.one(ctx, m, p, w.wq, g, mom, sc, w16, D, D, lr, wd, beta, o, fresh)
+            self.one(ctx, m, p, w.wk, g, mom, sc, w16, D, D, lr, wd, beta, o + DD, fresh)
+            self.one(ctx, m, p, w.wv, g, mom, sc, w16, D, D, lr, wd, beta, o + 2 * DD, fresh)
+            self.one(ctx, m, p, w.wo, g, mom, sc, w16, D, D, lr, wd, beta, o + 3 * DD, fresh)
+            self.one(ctx, m, p, w.w1, g, mom, sc, w16, FF, D, lr, wd, beta, o + 4 * DD, fresh)
+            self.one(ctx, m, p, w.w3, g, mom, sc, w16, FF, D, lr, wd, beta, o + 4 * DD + DF, fresh)
+            self.one(ctx, m, p, w.w2, g, mom, sc, w16, D, FF, lr, wd, beta, o + 4 * DD + 2 * DF, fresh)
 
 
 def mu_selftest[exact: Bool](ctx: DeviceContext, m: Model[exact], mu: Muon) raises:
