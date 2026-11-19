@@ -2233,6 +2233,17 @@ def dwg_k[ta: DType, tb: DType, W4: Bool](a: MutPointer[Scalar[ta], MutUntracked
                     var v = accv[tm * 4 + tn][i]
                     c[unsafe_offset=o] = c[unsafe_offset=o] + v if acc != 0 else v
 
+def tradd_k(src: F, dst: F, m32: Int32):
+    """dst[:, :m] += src^T: src [m, DM] (a dW^T from dwg), dst a [DM, FF] weight gradient (Matryoshka prefix columns)."""
+    comptime FFW = get_defined_int["LAT_FF", DM * 43 // 16]()
+    var t = global_idx.x
+    if t >= Int(m32) * DM:
+        return
+    var j = t // DM
+    var i = t % DM
+    dst[unsafe_offset=i * FFW + j] += src[unsafe_offset=t]
+
+
 comptime BHK = get_defined_int["LAT_BH", 0]()  # block head: K - 1 extra heads predict t + 2 .. t + K (0 / 1: off)
 comptime BHS = get_defined_int["LAT_BHS", 8]()  # block heads train on every BHS-th position (cost / BHS)
 

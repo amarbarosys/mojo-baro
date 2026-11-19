@@ -16,7 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
-     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between; lpdv=2 caches the NS polynomial P and applies P X_t every update), bhl=0.3 (block-head loss weight, build -D LAT_BH=K), bhd=1 (detached drafter: heads learn only W_k), score=REQ sout=OUT (baro-bench: score benchprep candidates with init= params, then exit), gen=REQ gout=OUT gmax=320 gtools=1 (baro-bench part 2: greedy generation with the calc tool loop),
+     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between; lpdv=2 caches the NS polynomial P and applies P X_t every update), bhl=0.3 (block-head loss weight, build -D LAT_BH=K), bhd=1 (detached drafter: heads learn only W_k), mat=1 (Matryoshka FFN: widths FF,768,FF,1408,FF,2048 by update), ffm=M (fixed FFN width, also for score / gen / eval), score=REQ sout=OUT (baro-bench: score benchprep candidates with init= params, then exit), gen=REQ gout=OUT gmax=320 gtools=1 (baro-bench part 2: greedy generation with the calc tool loop),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
@@ -792,6 +792,8 @@ def go[exact: Bool]() raises:
     var lpdv = 1
     var mhyb = 0
     var leps = 7e-3
+    var mat = 0
+    var ffm = FF
     var score = String("")
     var genr = String("")
     var gout = String("")
@@ -908,6 +910,10 @@ def go[exact: Bool]() raises:
             score = val
         elif key == "sout":
             sout = val
+        elif key == "mat":
+            mat = Int(val)
+        elif key == "ffm":
+            ffm = Int(val)
         elif key == "leps":
             leps = Float64(val)
         elif key == "mhyb":
@@ -973,7 +979,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -1035,6 +1041,10 @@ def go[exact: Bool]() raises:
         return
     m.itemp = Float32(1 / temp)
     m.bhl = Float32(bhl)
+    if ffm % 8 != 0 or ffm < 8 or ffm > FF:
+        raise Error("FAIL ffm: " + String(ffm) + " must be a multiple of 8 in [8, FF]")
+    m.ffm = ffm
+    var mats = [FF, 768, FF, 1408, FF, 2048]  # Matryoshka schedule: full width every other update, nested widths between
     m.bhd = bhd != 0
     var bf = Bufs(ctx, b, seq)
     if score != "":
@@ -1153,7 +1163,10 @@ def go[exact: Bool]() raises:
             upload(ctx, bf.ib, bf.ids)
             upload(ctx, bf.tb, bf.tgt)
         ctx.enqueue_memset(gb, 0)
+        if mat != 0:
+            m.ffm = min(mats[it % len(mats)], FF)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
+        m.ffm = ffm  # evals and the next update's default: the fixed width
         if freeze > 0:
             ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
         if it == 0 and gdump != "":
