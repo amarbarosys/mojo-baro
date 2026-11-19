@@ -118,6 +118,7 @@ struct Model[exact: Bool = False](Movable):
     var esort: Int  # > 0: rows sorted by token id are in eord / estart (set_sort), embed grad by embed_srt_k
     var eord: DeviceBuffer[DType.int32]
     var bhl: Float32  # block-head loss weight
+    var bhd: Bool  # detached drafter: no head gradient into the trunk (dnf) or the shared embedding
     var b16x: DeviceBuffer[DType.bfloat16]  # block heads: gathered x | h | du, bf16 [3][NC, D]
     var bf32: DeviceBuffer[DType.float32]  # u | dh | dx [3][NC, D], weights [NC], losses [NBH][NC]
     var btk: DeviceBuffer[DType.int32]
@@ -142,6 +143,7 @@ struct Model[exact: Bool = False](Movable):
         self.w16src = 0
         self.itemp = 1
         self.bhl = 0.3
+        self.bhd = False
         var R = SMAX * b
         comptime assert not FLASH or R3, "flash attention writes the R3 interleaved q/k/v-grad rows"
         var PS = b * H * (SMAX if FLASH else SMAX * SMAX)  # FLASH: per-row lse instead of P
@@ -422,11 +424,13 @@ struct Model[exact: Bool = False](Movable):
             ctx.enqueue_function[ce_w_k[False]](self.z, tk, wk, u.unsafe_offset(3 * nc * D + nc + k * nc), self.dz, Int32(nc), Int32(V), c16,
                 grid_dim=grid(nc * 32), block_dim=THREADS)
             self.lin(ctx, dh, c16, self.wsrc(p, p, False), nc, D, V, False)
-            self.dwg[bf, bf](ctx, c16, h16, h16, h16, g, g, g, V, D, nc, 1)
+            if not self.bhd:
+                self.dwg[bf, bf](ctx, c16, h16, h16, h16, g, g, g, V, D, nc, 1)
             ctx.enqueue_function[bh_du_k](u, dh, du16, Int32(nc * D), grid_dim=grid(nc * D), block_dim=THREADS)
             self.lin(ctx, dxu, du16, self.wsrc(p, wp, False), nc, D, D, False)
             self.dwg[bf, bf](ctx, du16, x16, x16, x16, g.unsafe_offset(BH0 + k * DD), g.unsafe_offset(BH0 + k * DD), g.unsafe_offset(BH0 + k * DD), D, D, nc, 1)
-            ctx.enqueue_function[bh_scat_k](dh, dxu, self.dnf.unsafe_offset(o), Int32(nc), Int32(b), grid_dim=grid(nc * D), block_dim=THREADS)
+            if not self.bhd:
+                ctx.enqueue_function[bh_scat_k](dh, dxu, self.dnf.unsafe_offset(o), Int32(nc), Int32(b), grid_dim=grid(nc * D), block_dim=THREADS)
 
     def bh_losses(self, ctx: DeviceContext, sn: Int) raises -> List[Float64]:
         """Per block head: summed weighted CE of the last bheads call (divide by bhl for the per-row mean)."""
