@@ -12,8 +12,9 @@ M=${1:?MODEL.gguf}; D=${2:?HELDOUT_DIR}; O=${3:?OUT_DIR}; mkdir -p "$O"
 for k in js:${4:-30}:run_js brain:${5:-20}:brain_ask web:${6:-10}:web_fetch; do
   IFS=: read -r kind n tool <<< "$k"
   [ -s "$D/$kind.heldout.jsonl" ] || fail data "$D/$kind.heldout.jsonl missing"
-  awk 'NR % 2' "$D/$kind.heldout.jsonl" | head -n "$n" | jq -r .q >> "$O/q.txt"
-  awk 'NR % 2' "$D/$kind.heldout.jsonl" | head -n "$n" | jq -r --arg t "$tool" --arg k "$kind" '"\($k) \($t)"' >> "$O/want.txt"
+  awk -v n="$n" 'NR % 2 && ++c <= n' "$D/$kind.heldout.jsonl" > "$O/$kind.q.jsonl"  # no head: SIGPIPE under pipefail
+  jq -r .q "$O/$kind.q.jsonl" >> "$O/q.txt"
+  jq -r --arg t "$tool" --arg k "$kind" '"\($k) \($t)"' "$O/$kind.q.jsonl" >> "$O/want.txt"
 done
 "$H/metis-chat.sh" "$M" --batch "$O/q.txt" "$O/out.jsonl" || fail harness "metis-chat --batch"
 [ "$(wc -l < "$O/out.jsonl")" -eq "$(wc -l < "$O/q.txt")" ] || fail count "$(wc -l < "$O/out.jsonl") answers for $(wc -l < "$O/q.txt") questions"

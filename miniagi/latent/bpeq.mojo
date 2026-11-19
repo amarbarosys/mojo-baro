@@ -194,8 +194,11 @@ def main() raises:
         var ids = List[UInt8]()
         var nb = 0
         var n = 0
-        for line in open(String(a[3]), "r").read().split("\n"):
-            var s = String(line) + "\n"
+        var pieces = open(String(a[3]), "r").read().split("\n")
+        for k in range(len(pieces)):  # every piece but the last had a newline; the last is empty when the file ends in one
+            var s = String(pieces[k]) + ("\n" if k + 1 < len(pieces) else "")
+            if s.byte_length() == 0:
+                continue
             nb += s.byte_length()
             for i in tk.encode(s):
                 ids.append(UInt8(i & 255))
