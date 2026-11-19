@@ -1090,6 +1090,7 @@ def go[exact: Bool]() raises:
     var done = 0
     var prev_stage = 0
     var tw0 = t0
+    var wait_ns = 0  # host time blocked on the GPU (slot event) after warm: ~0 means the host, not the GPU, sets the pace
     var ev0 = 0
     for it in range(steps):
         if it == warm and warm > 0:  # steady-state clock: restart after the warm-up updates (JIT, first touch)
@@ -1125,7 +1126,10 @@ def go[exact: Bool]() raises:
             if not lm:
                 bf.weigh(ctx, kinds, b, aux, w8, rw, False)
             var sl = it % 2
+            var wq0 = perf_counter_ns()
             evs[sl].synchronize()
+            if it >= warm:
+                wait_ns += Int(perf_counter_ns() - wq0)
             var o = sl * nb
             for k in range(nb):
                 hid[o + k] = bf.ids[k]
@@ -1289,6 +1293,7 @@ def go[exact: Bool]() raises:
     if warm > 0 and done > warm:
         print("STEADY ms_per_step", Float64(Int(perf_counter_ns() - tw0) - (eval_ns - ev0)) / 1e6 / Float64(done - warm), "over", done - warm,
               "updates after", warm, "(eval excluded)")
+        print("HOSTWAIT ms_per_step", Float64(wait_ns) / 1e6 / Float64(done - warm))
     var pf = pv if done >= emafrom else p
     if lm:
         var tb = eval_bytes(ctx, m, pf, g, bf, cb, nc - nc // 200, nc, seq, b, neval, 20000 + seed)
