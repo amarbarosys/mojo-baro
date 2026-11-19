@@ -1,4 +1,4 @@
-from std.math import ceildiv, exp, log, sqrt, rsqrt
+from std.math import ceildiv, exp, log, sqrt, rsqrt, tanh
 from max.gpu import block_idx, thread_idx, global_idx, MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
 from max.gpu.primitives import warp
@@ -1179,6 +1179,54 @@ def flash_dkv8_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: 
     _put_y16(y16, dv, k0, half, hl, S, b, blk, h, 2, False, cs, sn)
 
 
+comptime QKN = get_defined_int["LAT_QKN", 0]() == 1  # parameter-free per-head RMS norm of q and k (before rope)
+
+
+def qkn_k(x: F, r: F, n32: Int32):
+    """x [n, D] in place: each head's AHD slice / its RMS; r [n, H] keeps that RMS. One wave per (row, head)."""
+    var t = global_idx.x // 32
+    var lane = Int(thread_idx.x) % 32
+    if t >= Int(n32) * (DM // AHD):
+        return
+    var row = x.unsafe_offset(t * AHD)  # heads are contiguous AHD slices, rows contiguous D: slice t starts at t * AHD
+    var s: Float32 = 0
+    for j in range(lane, AHD, 32):
+        s += row[j] * row[j]
+    s = warp.sum(s)
+    var rms = sqrt(s / Float32(AHD) + 1e-6)
+    for j in range(lane, AHD, 32):
+        row[j] = row[j] / rms
+    if lane == 0:
+        r[unsafe_offset=t] = rms
+
+
+def qknb_k[G16: Bool](g: F, g16: H16, gs32: Int32, xh: F, r: F, n32: Int32):
+    """Norm backward in place: g <- (g - xh mean(g xh)) / r per (row, head); xh = the normalised x in g's frame.
+    G16: g is bf16 with row stride gs (the flash backward's interleaved [n, 3D] rows), else fp32 stride D."""
+    comptime NH = DM // AHD
+    var t = global_idx.x // 32
+    var lane = Int(thread_idx.x) % 32
+    if t >= Int(n32) * NH:
+        return
+    var rw = t // NH
+    var hh = t % NH
+    var xr = xh.unsafe_offset(t * AHD)
+    var go = rw * Int(gs32) + hh * AHD
+    var d: Float32 = 0
+    for j in range(lane, AHD, 32):
+        comptime if G16:
+            d += g16[unsafe_offset=go + j].cast[DType.float32]() * xr[j]
+        else:
+            d += g[unsafe_offset=go + j] * xr[j]
+    d = warp.sum(d) / Float32(AHD)
+    var iv = 1 / r[unsafe_offset=t]
+    for j in range(lane, AHD, 32):
+        comptime if G16:
+            g16[unsafe_offset=go + j] = ((g16[unsafe_offset=go + j].cast[DType.float32]() - xr[j] * d) * iv).cast[bf]()
+        else:
+            g[unsafe_offset=go + j] = (g[unsafe_offset=go + j] - xr[j] * d) * iv
+
+
 def rope16_k(x: F, y: H16, cs: F, sn: F, n32: Int32, b32: Int32, rope: Int32):
     """y = bf16(rope(x)) (rope != 0) or bf16(x) over n rows of D; row r is position r // b (flash inputs, once a layer).
     One thread per 8 rotation pairs (e, e + HD / 2) of one head: 32 B loads, 16 B bf16 stores."""
@@ -1760,6 +1808,9 @@ def embed_srt_k(order: I, start: I, dy: F, g: F):
     g[unsafe_offset=v * DM + d] = g[unsafe_offset=v * DM + d] + acc
 
 
+comptime CAP = get_defined_int["LAT_CAP", 0]()  # >0: logits soft-capped to CAP tanh(z / CAP) in ce_w_k (loss and dz)
+
+
 def ce_w_k[f32: Bool](z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32, dz16: H16):
     """ce_k with one wave per row (large V), lanes stride the logits. f32: fp32 dz for the exact path, else bf16 dz16."""
     var t = global_idx.x // 32
@@ -1779,6 +1830,9 @@ def ce_w_k[f32: Bool](z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int3
         if lane == 0:
             loss[unsafe_offset=t] = 0
         return
+    comptime if CAP > 0:  # z <- CAP tanh(z / CAP) in place; dz below gets the (1 - tanh^2) factor
+        for j in range(lane, v, 32):
+            zr[j] = Float32(CAP) * tanh(zr[j] / Float32(CAP))
     var m: Float32 = -3.0e38
     for j in range(lane, v, 32):
         m = max(m, zr[j])
@@ -1790,6 +1844,9 @@ def ce_w_k[f32: Bool](z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int3
     var inv = 1 / s
     for j in range(lane, v, 32):  # bf16 only: both head GEMMs read bf16 (no cast16 / transpose of [rows, V])
         var gj = (exp(zr[j] - m) * inv - Float32(Int(j == y))) * w
+        comptime if CAP > 0:
+            var th = zr[j] / Float32(CAP)
+            gj *= 1 - th * th
         comptime if f32:
             dz[unsafe_offset=t * v + j] = gj
         else:

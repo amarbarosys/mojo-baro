@@ -123,6 +123,7 @@ struct Model[exact: Bool = False](Movable):
     var ctmp: F
     var sp: F
     var cs: DeviceBuffer[DType.float32]
+    var qr: DeviceBuffer[DType.float32]  # QKN: per layer the q and k head RMS [2][R, H]
     var sn: DeviceBuffer[DType.float32]
     var lk: Look
 
@@ -172,6 +173,7 @@ struct Model[exact: Bool = False](Movable):
         self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
         self.i16 = ctx.enqueue_create_buffer[DType.bfloat16](L * 3 * DD if FQKV else 1)
         self.sp = base
+        self.qr = ctx.enqueue_create_buffer[DType.float32](L * 2 * R * H if QKN else 1)
         var tab = rope_tables(SMAX, HD, 10000)
         self.cs = ctx.enqueue_create_buffer[DType.float32](len(tab[0]))
         self.sn = ctx.enqueue_create_buffer[DType.float32](len(tab[1]))
@@ -443,6 +445,10 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wq, a.q.unsafe_offset(o), n, D, D, False, not F16)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wk, a.k.unsafe_offset(o), n, D, D, False, False)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wv, a.v.unsafe_offset(o), n, D, D, False, False)
+            comptime if QKN:
+                var qrp = F(unsafe_from_address=Int(self.qr.unsafe_ptr())).unsafe_offset(l * 2 * self.SR * H + r0 * b * H)
+                ctx.enqueue_function[qkn_k](a.q.unsafe_offset(o), qrp, Int32(n), grid_dim=grid(n * H * 32), block_dim=THREADS)
+                ctx.enqueue_function[qkn_k](a.k.unsafe_offset(o), qrp.unsafe_offset(self.SR * H), Int32(n), grid_dim=grid(n * H * 32), block_dim=THREADS)
             comptime if not (RF and AW and not Self.exact) or (FLASH and Self.exact):  # RF: attention ropes q/k on load
                 self.rope[False](ctx, a.q.unsafe_offset(o), n, r0)
                 self.rope[False](ctx, a.k.unsafe_offset(o), n, r0)
@@ -642,11 +648,20 @@ struct Model[exact: Bool = False](Movable):
                 comptime if not (AR3 or FLASH):  # AR3 / FLASH: the attention backward already wrote these rows
                     ctx.enqueue_function[rope3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, F(unsafe_from_address=Int(self.cs.unsafe_ptr())),
                         F(unsafe_from_address=Int(self.sn.unsafe_ptr())), Int32(n), Int32(b), Int32(r0), grid_dim=grid(n * 3 * D), block_dim=THREADS)
+                comptime if QKN:  # a16p rows hold inverse-roped dq | dk | dv; a.q / a.k hold the unroped normalised q / k
+                    var qrp = F(unsafe_from_address=Int(self.qr.unsafe_ptr())).unsafe_offset(l * 2 * self.SR * H + r0 * b * H)
+                    ctx.enqueue_function[qknb_k[True]](dq, a16p, Int32(3 * D), a.q.unsafe_offset(o), qrp, Int32(n), grid_dim=grid(n * H * 32), block_dim=THREADS)
+                    ctx.enqueue_function[qknb_k[True]](dq, a16p.unsafe_offset(D), Int32(3 * D), a.k.unsafe_offset(o), qrp.unsafe_offset(self.SR * H), Int32(n), grid_dim=grid(n * H * 32), block_dim=THREADS)
                 self.dwg[bf, bf](ctx, H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, a16p.unsafe_offset(D), a16p.unsafe_offset(2 * D),
                     gw.wq, gw.wk, gw.wv, D, D, n, 3, 1, 3 * D)
                 var iv = H16(unsafe_from_address=Int(self.i16.unsafe_ptr())).unsafe_offset(l * 3 * DD)
                 self.lin(ctx, dn, a16p, iv, n, D, 3 * D, False)
             else:
+                comptime if QKN:  # dq / dk and a.q / a.k are both in the roped frame here (rope ran in place)
+                    var qrp = F(unsafe_from_address=Int(self.qr.unsafe_ptr())).unsafe_offset(l * 2 * self.SR * H + r0 * b * H)
+                    var nh = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                    ctx.enqueue_function[qknb_k[False]](dq, nh, Int32(D), a.q.unsafe_offset(o), qrp, Int32(n), grid_dim=grid(n * H * 32), block_dim=THREADS)
+                    ctx.enqueue_function[qknb_k[False]](a.dk.unsafe_offset(o), nh, Int32(D), a.k.unsafe_offset(o), qrp.unsafe_offset(self.SR * H), Int32(n), grid_dim=grid(n * H * 32), block_dim=THREADS)
                 self.rope[True](ctx, dq, n, r0)
                 self.rope[True](ctx, a.dk.unsafe_offset(o), n, r0)
             comptime if R3 and not Self.exact:
