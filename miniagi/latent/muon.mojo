@@ -218,7 +218,13 @@ struct Muon:
             if fresh:
                 self.poly(ctx, m, self.hp(self.x16), rows, cols, q)
             var uo = self.papply(ctx, m, self.hp(self.x16), q, rows, cols)
-            ctx.enqueue_function[mu_applyf_k](w, uo, w16.unsafe_offset(o), Int32(n), lr, wd, s, grid_dim=grid(n), block_dim=THREADS)
+            # a stale P amplifies directions that were small at refresh: renormalise U to an NS output's Frobenius
+            # norm (singular values ~0.9, so ||O||_F ~ sqrt(0.8 r)); without it gnorm reached 1e17 at lpd=4
+            ctx.enqueue_function[sumsq_k](uo, self.fp(self.part), Int32(n), grid_dim=grid(ceildiv(n, CH)), block_dim=THREADS)
+            ctx.enqueue_function[clip_k](self.fp(self.part), Int32(ceildiv(n, CH)), self.fp(self.nrm), Float32(1), grid_dim=1, block_dim=256)
+            ctx.enqueue_function[mu_scale_k](uo, self.fp(self.nrm), Int32(n), grid_dim=grid(n), block_dim=THREADS)
+            var fs = Float32(sqrt(0.8 * Float64(min(rows, cols))))
+            ctx.enqueue_function[mu_applyf_k](w, uo, w16.unsafe_offset(o), Int32(n), lr, wd, s * fs, grid_dim=grid(n), block_dim=THREADS)
             return
         var xo: H16
         if self.lpd > 1:  # Lazy Polar Drift: NS only on refresh steps, the cached factor between them
