@@ -918,6 +918,111 @@ def flash_fwd_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s3
                 lse[unsafe_offset=blk * SMAX + row] = m[i] + log(l[i])
 
 
+comptime FQR = 128  # flash_fwd8_k: query rows per block (8 waves x 16), sharing each FT-key K/V tile
+comptime F8 = 256
+
+
+@always_inline
+def _kv_regs(x: H16, r0: Int, S: Int, ld: Int, base: Int) -> Array[SIMD[bf, 8], 2]:
+    """This thread's 2 x 8 values of the FT-row tile at r0 (rows past S zero): 16 B global loads, held in registers
+    while the previous tile computes."""
+    var out = Array[SIMD[bf, 8], 2](fill=SIMD[bf, 8](0))
+    comptime for p in range(2):
+        var idx = (Int(thread_idx.x) + p * F8) * 8
+        var r = r0 + idx // AHD
+        if r < S:
+            out[p] = rebind[SIMD[bf, 8]](x.unsafe_offset(r * ld + base + idx % AHD).load[width=8]())
+    return out^
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(F8)))
+def flash_fwd8_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """flash_fwd_k with 8 waves (FQR query rows) per block: grid (b * H, ceil(S / FQR)), F8 threads, longest tiles first.
+    K/V tiles prefetched into registers during the previous tile; V transposed as it is stored; P rows wave-private."""
+    var b = Int(b32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var qt = ceildiv(S, FQR) - 1 - Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * Int(h32) * AHD
+    var base = blk * AHD
+    var ks = _shared16[FT * FW]()
+    var vs = _shared16[AHD * FTW]()
+    var ps = _shared16[FQR * (FT + 8)]()
+    var q0 = qt * FQR + wid * 16
+    var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        qa[kk] = _frag(q, q0 + hl, ld, base, kk * 16, q0 + hl < S)
+    var m = SIMD[DType.float32, 8](-3.0e38)
+    var l = SIMD[DType.float32, 8](0)
+    var acc = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    var nk = min(ceildiv(S, FT), (qt * FQR + FQR - 1) // FT + 1)
+    var kr = _kv_regs(k, 0, S, ld, base)
+    var vr = _kv_regs(v, 0, S, ld, base)
+    for kt in range(nk):
+        barrier()
+        comptime for p in range(2):
+            var idx = (Int(thread_idx.x) + p * F8) * 8
+            var j = idx // AHD
+            var e = idx % AHD
+            ks.unsafe_offset(j * FW + e).store(kr[p])
+            comptime for u in range(8):
+                vs[(e + u) * FTW + j] = vr[p][u]
+        barrier()
+        if kt + 1 < nk:
+            kr = _kv_regs(k, (kt + 1) * FT, S, ld, base)
+            vr = _kv_regs(v, (kt + 1) * FT, S, ld, base)
+        var s = Array[SIMD[DType.float32, 8], 4](fill=SIMD[DType.float32, 8](0))
+        comptime for tj in range(4):
+            comptime for kk in range(KT):
+                var bv = rebind[SIMD[bf, 16]](ks.unsafe_offset((tj * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                mma(s[tj], qa[kk], bv, s[tj])
+        var mn = m
+        comptime for i in range(8):
+            var row = q0 + _acc_row(0, i, half)
+            var mx: Float32 = -3.0e38
+            comptime for tj in range(4):
+                var col = kt * FT + tj * 16 + hl
+                var x: Float32 = s[tj][i] * scale if col <= row and col < S else -3.0e38
+                s[tj][i] = x
+                mx = max(mx, x)
+            mn[i] = max(m[i], _hmax(mx))
+        var alpha = exp(m - mn)
+        var ls = SIMD[DType.float32, 8](0)
+        comptime for i in range(8):
+            var r = wid * 16 + _acc_row(0, i, half)
+            var t: Float32 = 0
+            comptime for tj in range(4):
+                var pv = exp(s[tj][i] - mn[i])
+                t += pv
+                ps[r * (FT + 8) + tj * 16 + hl] = pv.cast[bf]()
+            ls[i] = _hsum(t)
+        l = l * alpha + ls
+        m = mn
+        comptime for te in range(KT):
+            acc[te] = acc[te] * alpha
+        comptime for te in range(KT):
+            comptime for kk in range(4):
+                var av = rebind[SIMD[bf, 16]](ps.unsafe_offset((wid * 16 + hl) * (FT + 8) + kk * 16).load[width=16, alignment=16]())
+                var bv = rebind[SIMD[bf, 16]](vs.unsafe_offset((te * 16 + hl) * FTW + kk * 16).load[width=16, alignment=16]())
+                mma(acc[te], av, bv, acc[te])
+    comptime for i in range(8):
+        var row = q0 + _acc_row(0, i, half)
+        if row < S:
+            var il = 1 / l[i]
+            comptime for te in range(KT):
+                var off = row * ld + base + te * 16 + hl
+                comptime if OB16:
+                    H16(unsafe_from_address=Int(o))[unsafe_offset=off] = (acc[te][i] * il).cast[bf]()
+                else:
+                    o[unsafe_offset=off] = acc[te][i] * il
+            if hl == 0:
+                lse[unsafe_offset=blk * SMAX + row] = m[i] + log(l[i])
+
+
 def rope16_k(x: F, y: H16, cs: F, sn: F, n32: Int32, b32: Int32, rope: Int32):
     """y = bf16(rope(x)) (rope != 0) or bf16(x) over n rows of D; row r is position r // b (flash inputs, once a layer).
     One thread per 8 rotation pairs (e, e + HD / 2) of one head: 32 B loads, 16 B bf16 stores."""
