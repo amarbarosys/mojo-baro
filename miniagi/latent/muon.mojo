@@ -92,6 +92,7 @@ struct Muon:
     var ns: Int
     var oc: DeviceBuffer[DType.bfloat16]  # Lazy Polar Drift: cached polar factor of every matrix (lpd > 1)
     var lpd: Int
+    var hyb: Bool  # wo and w2 stay on AdamW (zinit-friendly): Muon on q, k, v, w1, w3 only
     var ver: Int  # 1: cache the polar factor (LPD v1); 2: cache the NS polynomial P(X X^T) and apply it to fresh momentum (v2)
     var p16: DeviceBuffer[DType.bfloat16]
     var t16: DeviceBuffer[DType.bfloat16]
@@ -111,6 +112,7 @@ struct Muon:
         self.ns = ns
         self.lpd = lpd
         self.ver = ver
+        self.hyb = False
         self.oc = ctx.enqueue_create_buffer[DType.bfloat16]((L * 7 * r * r if ver == 2 else L * (4 * DD + 3 * DF)) if (lpd > 1 or ver == 2) else 1)
         self.p16 = ctx.enqueue_create_buffer[DType.bfloat16](r * r)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](r * r)
@@ -252,10 +254,12 @@ struct Muon:
             self.one(ctx, m, p, w.wq, g, mom, sc, w16, D, D, lr, wd, beta, so[0], fresh)
             self.one(ctx, m, p, w.wk, g, mom, sc, w16, D, D, lr, wd, beta, so[1], fresh)
             self.one(ctx, m, p, w.wv, g, mom, sc, w16, D, D, lr, wd, beta, so[2], fresh)
-            self.one(ctx, m, p, w.wo, g, mom, sc, w16, D, D, lr, wd, beta, so[3], fresh)
+            if not self.hyb:
+                self.one(ctx, m, p, w.wo, g, mom, sc, w16, D, D, lr, wd, beta, so[3], fresh)
             self.one(ctx, m, p, w.w1, g, mom, sc, w16, FF, D, lr, wd, beta, so[4], fresh)
             self.one(ctx, m, p, w.w3, g, mom, sc, w16, FF, D, lr, wd, beta, so[5], fresh)
-            self.one(ctx, m, p, w.w2, g, mom, sc, w16, D, FF, lr, wd, beta, so[6], fresh)
+            if not self.hyb:
+                self.one(ctx, m, p, w.w2, g, mom, sc, w16, D, FF, lr, wd, beta, so[6], fresh)
 
 
 def mu_selftest[exact: Bool](ctx: DeviceContext, m: Model[exact], mu: Muon) raises:

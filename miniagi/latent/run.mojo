@@ -583,6 +583,7 @@ def go[exact: Bool]() raises:
     var zinit = 0
     var lpd = 1
     var lpdv = 1
+    var mhyb = 0
     var bhl = 0.3
     var bhd = 0
     var shuf = 0
@@ -681,6 +682,8 @@ def go[exact: Bool]() raises:
             bhd = Int(val)
         elif key == "bhl":
             bhl = Float64(val)
+        elif key == "mhyb":
+            mhyb = Int(val)
         elif key == "lpdv":
             lpdv = Int(val)
         elif key == "lpd":
@@ -742,7 +745,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -795,6 +798,7 @@ def go[exact: Bool]() raises:
     var sc = F(unsafe_from_address=Int(scb.unsafe_ptr()))
     var m = Model[exact](ctx, b)
     var mu = Muon(ctx, nsit if muon != 0 else 0, lpd if muon != 0 else 1, lpdv)
+    mu.hyb = mhyb != 0
     if muon == 2:
         mu_selftest(ctx, m, mu)
         return
@@ -942,6 +946,9 @@ def go[exact: Bool]() raises:
                     var o = V * D + l * LAYER
                     rs.append(o); rn.append(D)
                     rs.append(o + D + 4 * DD); rn.append(D)
+                    if mhyb != 0:  # wo and w2 on AdamW
+                        rs.append(o + D + 3 * DD); rn.append(DD)
+                        rs.append(o + 2 * D + 4 * DD + 2 * DF); rn.append(DF)
                 rs.append(V * D + L * LAYER); rn.append(NP - V * D - L * LAYER)
                 for j in range(len(rs)):
                     var o = rs[j]
