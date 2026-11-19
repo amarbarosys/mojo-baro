@@ -703,6 +703,8 @@ def go[exact: Bool]() raises:
         var S = len(kinds)
         if lm:
             _ = fill_bytes(rng, cb, 0, nc - nc // 100, S, b, b, bf)
+            comptime if V > 256 and not exact:
+                m.set_sort(ctx, bf.ids, S * b)
         else:
             fill(rng, arm, kinds, b, bf.ids, bf.tgt, bf.chain)
         if star:

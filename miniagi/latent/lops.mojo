@@ -1474,6 +1474,21 @@ def ce_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
         dz[unsafe_offset=t * v + j] = (pj - Float32(Int(j == y))) * w
 
 
+def embed_srt_k(order: I, start: I, dy: F, g: F):
+    """Embedding grad from rows sorted by token id (host counting sort, stable): block x = vocab id v, block y the
+    256-column chunk; g[v] += sum of dy rows order[start[v]..start[v+1]) in row order. Deterministic, no partials."""
+    var v = Int(block_idx.x)
+    var d = Int(block_idx.y) * 256 + Int(thread_idx.x)
+    var a = Int(start[unsafe_offset=v])
+    var z = Int(start[unsafe_offset=v + 1])
+    if a == z:
+        return
+    var acc: Float32 = 0
+    for r in range(a, z):
+        acc += dy[unsafe_offset=Int(order[unsafe_offset=r]) * DM + d]
+    g[unsafe_offset=v * DM + d] = g[unsafe_offset=v * DM + d] + acc
+
+
 def ce_w_k[f32: Bool](z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32, dz16: H16):
     """ce_k with one wave per row (large V), lanes stride the logits. f32: fp32 dz for the exact path, else bf16 dz16."""
     var t = global_idx.x // 32

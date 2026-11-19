@@ -113,6 +113,9 @@ struct Model[exact: Bool = False](Movable):
     var w16src: Int  # address of the p that adamw16_k last wrote w16 from (0: stale); refresh skips the cast on a match
     var t16: DeviceBuffer[DType.bfloat16]
     var a16: DeviceBuffer[DType.bfloat16]
+    var esort: Int  # > 0: rows sorted by token id are in eord / estart (set_sort), embed grad by embed_srt_k
+    var eord: DeviceBuffer[DType.int32]
+    var estart: DeviceBuffer[DType.int32]
     var c16: DeviceBuffer[DType.bfloat16]  # V > 256: bf16 logit grads [R, V]
     var f16: DeviceBuffer[DType.bfloat16]  # FLASH: per layer roped bf16 q, k and bf16 v ([3][R, D]), then bf16 dO [R, D]
     var b16: DeviceBuffer[DType.bfloat16]  # dW: bf16 transpose of the gradient operand
@@ -161,6 +164,9 @@ struct Model[exact: Bool = False](Movable):
         self.w16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
+        self.esort = 0
+        self.eord = ctx.enqueue_create_buffer[DType.int32](R)
+        self.estart = ctx.enqueue_create_buffer[DType.int32](V + 1)
         self.c16 = ctx.enqueue_create_buffer[DType.bfloat16](R * V if V > 256 else 1)
         self.f16 = ctx.enqueue_create_buffer[DType.bfloat16]((3 * L + 1) * R * D if FLASH else 1)
         self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
@@ -196,6 +202,24 @@ struct Model[exact: Bool = False](Movable):
 
     def qkv16(self, l: Int) -> H16:
         return H16(unsafe_from_address=Int(self.f16.unsafe_ptr())).unsafe_offset(3 * l * self.SR * D)
+
+    def set_sort(mut self, ctx: DeviceContext, ids: List[Int32], n: Int) raises:
+        """Stable counting sort of the n row ids (one segment) for embed_srt_k; ids < 0 are skipped."""
+        var cnt = List[Int32](length=V + 1, fill=0)
+        for i in range(n):
+            if ids[i] >= 0:
+                cnt[Int(ids[i]) + 1] += 1
+        for v in range(V):
+            cnt[v + 1] += cnt[v]
+        var pos = cnt.copy()
+        var order = List[Int32](length=n, fill=0)
+        for i in range(n):
+            if ids[i] >= 0:
+                order[Int(pos[Int(ids[i])])] = Int32(i)
+                pos[Int(ids[i])] += 1
+        upload(ctx, self.eord, order)
+        upload(ctx, self.estart, cnt)
+        self.esort = 1
 
     def take(mut self, n: Int) -> F:
         var p = F(unsafe_from_address=Int(self.mem.unsafe_ptr())).unsafe_offset(self.top)
@@ -699,9 +723,13 @@ struct Model[exact: Bool = False](Movable):
             var r1 = segs[i + 1]
             self.bwd_seg(ctx, p, g, r0, r1, NOMS and i == len(segs) - 2)
             var nr = (r1 - r0) * b
-            ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr), Int32(V),
-                grid_dim=(ceildiv(nr, EC), D // 256, V // 32), block_dim=256)
-            ctx.enqueue_function[colsum_k](self.part, g, Int32(ceildiv(nr, EC)), Int32(V * D), grid_dim=grid(V * D), block_dim=THREADS)
+            if self.esort > 0 and len(segs) == 2:
+                ctx.enqueue_function[embed_srt_k](I(unsafe_from_address=Int(self.eord.unsafe_ptr())), I(unsafe_from_address=Int(self.estart.unsafe_ptr())),
+                    self.dx, g, grid_dim=(V, D // 256), block_dim=256)
+            else:
+                ctx.enqueue_function[embed_bwd_k](ids.unsafe_offset(r0 * b), self.dx.unsafe_offset(r0 * b * D), self.part, Int32(nr), Int32(V),
+                    grid_dim=(ceildiv(nr, EC), D // 256, V // 32), block_dim=256)
+                ctx.enqueue_function[colsum_k](self.part, g, Int32(ceildiv(nr, EC)), Int32(V * D), grid_dim=grid(V * D), block_dim=THREADS)
             var j = 0
             for r in range(S):
                 if kinds[r] == PSE:
