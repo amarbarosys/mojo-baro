@@ -16,6 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
+     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
@@ -40,6 +41,7 @@ from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
 from ckpt import Blob, write_ckpt, GG_F32, GG_I32
 from lmodel import *
+from muon import Muon, mu_selftest
 from lops import CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
@@ -573,6 +575,11 @@ def go[exact: Bool]() raises:
     var emafrom = 300
     var floor = 0.0
     var tail = 0.0
+    var muon = 0
+    var mlr = -1.0
+    var mbeta = 0.95
+    var nsit = 5
+    var cool = 0.0
     var shuf = 0
     var corpus = String("")
     var vocab = String("")
@@ -655,6 +662,16 @@ def go[exact: Bool]() raises:
             horizon = Int(val)
         elif key == "tail":
             tail = Float64(val)
+        elif key == "muon":
+            muon = Int(val)
+        elif key == "mlr":
+            mlr = Float64(val)
+        elif key == "mbeta":
+            mbeta = Float64(val)
+        elif key == "ns":
+            nsit = Int(val)
+        elif key == "cool":
+            cool = Float64(val)
         elif key == "corpus":
             corpus = val
         elif key == "vocab":
@@ -710,7 +727,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -757,6 +774,10 @@ def go[exact: Bool]() raises:
     var part = F(unsafe_from_address=Int(partb.unsafe_ptr()))
     var sc = F(unsafe_from_address=Int(scb.unsafe_ptr()))
     var m = Model[exact](ctx, b)
+    var mu = Muon(ctx, nsit if muon != 0 else 0)
+    if muon == 2:
+        mu_selftest(ctx, m, mu)
+        return
     m.itemp = Float32(1 / temp)
     var bf = Bufs(ctx, b, seq)
     var lrow = List[Float32](length=max(P0 + 1 + NTH + 2, seq) * b, fill=0)
@@ -885,9 +906,30 @@ def go[exact: Bool]() raises:
         var lr_now = Float64(lr) * f
         if it >= horizon and tail > 0:
             lr_now = tail
+        if cool > 0 and Float64(it) >= Float64(steps) * (1 - cool):
+            lr_now *= max(0.0, Float64(steps - it) / (Float64(steps) * cool))
         comptime if (OPT & 512) != 0:
-            ctx.enqueue_function[adamw16_k](p, g, mp, vp, sc, H16(unsafe_from_address=Int(m.w16.unsafe_ptr())), Int32(NP), Float32(lr_now), b1, b2,
-                Float32(1e-8), wd, Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+            var w16 = H16(unsafe_from_address=Int(m.w16.unsafe_ptr()))
+            var c1 = Float32(1 / (1 - Float64(b1) ** t))
+            var c2 = Float32(1 / (1 - Float64(b2) ** t))
+            if muon != 0:  # AdamW on embedding, gains and the tail; Muon on the matrices
+                var rs = List[Int]()
+                var rn = List[Int]()
+                rs.append(0); rn.append(V * D)
+                for l in range(L):
+                    var o = V * D + l * LAYER
+                    rs.append(o); rn.append(D)
+                    rs.append(o + D + 4 * DD); rn.append(D)
+                rs.append(V * D + L * LAYER); rn.append(NP - V * D - L * LAYER)
+                for j in range(len(rs)):
+                    var o = rs[j]
+                    ctx.enqueue_function[adamw16_k](p.unsafe_offset(o), g.unsafe_offset(o), mp.unsafe_offset(o), vp.unsafe_offset(o), sc, w16.unsafe_offset(o),
+                        Int32(rn[j]), Float32(lr_now), b1, b2, Float32(1e-8), wd, c1, c2, grid_dim=grid(rn[j]), block_dim=THREADS)
+                var mr = (mlr if mlr > 0 else Float64(lr)) * lr_now / Float64(lr)
+                mu.step(ctx, m, p, g, mp, sc, w16, Float32(mr), wd, Float32(mbeta))
+            else:
+                ctx.enqueue_function[adamw16_k](p, g, mp, vp, sc, w16, Int32(NP), Float32(lr_now), b1, b2,
+                    Float32(1e-8), wd, c1, c2, grid_dim=grid(NP), block_dim=THREADS)
             m.w16src = Int(p)
         else:
             ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(lr_now), b1, b2, Float32(1e-8), wd,
