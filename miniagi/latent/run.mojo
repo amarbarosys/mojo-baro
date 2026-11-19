@@ -774,6 +774,8 @@ def go[exact: Bool]() raises:
     var mb = ctx.enqueue_create_buffer[DType.float32](NP)
     var vb = ctx.enqueue_create_buffer[DType.float32](NP)
     var npart = ceildiv(NP, CH)
+    var ng = BH0 if bhd != 0 else NP  # bhd: the clip norm skips the detached heads (they must not scale the trunk update)
+    var npg = ceildiv(ng, CH)
     var partb = ctx.enqueue_create_buffer[DType.float32](npart)
     var scb = ctx.enqueue_create_buffer[DType.float32](2)
     upload(ctx, pb, init)
@@ -909,11 +911,11 @@ def go[exact: Bool]() raises:
         if it == 0 and gdump != "":
             dump_grad(ctx, gb, gdump, gmut)
         comptime if (OPT & 1024) != 0:
-            ctx.enqueue_function[sumsqb_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=256)
-            ctx.enqueue_function[clip_k](part, Int32(ceildiv(npart, 256)), sc, clipn, grid_dim=1, block_dim=256)
+            ctx.enqueue_function[sumsqb_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=256)
+            ctx.enqueue_function[clip_k](part, Int32(ceildiv(npg, 256)), sc, clipn, grid_dim=1, block_dim=256)
         else:
-            ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
-            ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
+            ctx.enqueue_function[sumsq_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=THREADS)
+            ctx.enqueue_function[clip_k](part, Int32(npg), sc, clipn, grid_dim=1, block_dim=256)
         var t = Float64(it + 1 + t_off)
         var f = Float64(1)
         if warmup > 0:
