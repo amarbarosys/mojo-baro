@@ -1,0 +1,129 @@
+"""cotfmt: chain-of-thought sets -> one text stream in the chat layout bpeq knows (specials are single ids):
+
+    <|im_start|>user\\nQUESTION<|im_end|>\\n<|im_start|>assistant\\n<think>\\nSTEPS\\n</think>\\nANSWER<|im_end|>\\n<|endoftext|>\\n
+
+    cotfmt metamath MetaMathQA-395K.json GSM8K_TEST.jsonl OUT.txt   (drops items whose original question is a test question)
+    cotfmt gsm GSM8K.jsonl OUT.txt                                   (<<calc>> annotations stripped, answer after ####)
+    cotfmt gsmtool GSM8K.jsonl OUT.txt                               (each <<expr=val>> becomes a calc tool call + response)
+
+Every example opens with the fixed system turn SYS (tools variant: SYS + the Qwen3 tools block), so the chat template
+is Qwen3's verbatim: tool calls <tool_call>\n{"name": ..., "arguments": {...}}\n</tool_call>, results come back as a
+user turn holding <tool_response>\n...\n</tool_response>.
+"""
+from std.sys import argv
+from std.collections import Set
+from json import parse
+
+
+def strip_calc(s: String) -> String:
+    """GSM8K '<<48/2=24>>' calculator notes out."""
+    var o = String()
+    var i = 0
+    var b = s.as_bytes()
+    var n = len(b)
+    var start = 0
+    while i < n - 1:
+        if Int(b[i]) == ord("<") and Int(b[i + 1]) == ord("<"):
+            var e = s.find(">>", i + 2)
+            if e < 0:
+                break
+            o += String(s[byte=start:i])
+            i = e + 2
+            start = i
+        else:
+            i += 1
+    o += String(s[byte=start:])
+    return o^
+
+
+comptime SYS = "You are Metis, a small reasoning model. Think step by step inside <think></think>, then give the final answer."
+comptime CALC = '{"type": "function", "function": {"name": "calc", "description": "Evaluate an arithmetic expression (+ - * / parentheses, decimals).", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}'
+
+
+def sys_turn(tools: Bool) -> String:
+    var s = String("<|im_start|>system\n") + SYS
+    if tools:
+        s += ("\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures "
+              + "within <tools></tools> XML tags:\n<tools>\n" + CALC + "\n</tools>\n\nFor each function call, return a json object with "
+              + "function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, "
+              + "\"arguments\": <args-json-object>}\n</tool_call>")
+    return s + "<|im_end|>\n"
+
+
+def gsm_tool(q: String, raw: String, ans: String) -> String:
+    """Split GSM8K steps at each <<expr=val>>: assistant thinks up to it, calls calc(expr), the tool answers val."""
+    var o = sys_turn(True) + "<|im_start|>user\n" + q + "<|im_end|>\n"
+    var start = 0
+    while True:
+        var i = raw.find("<<", start)
+        if i < 0:
+            break
+        var e = raw.find(">>", i)
+        var body = String(raw[byte = i + 2 : e])
+        var eq = body.rfind("=")
+        o += ("<|im_start|>assistant\n<think>\n" + String(String(raw[byte=start:i]).strip()) + "\n</think>\n<tool_call>\n"
+              + '{"name": "calc", "arguments": {"expr": "' + String(body[byte=0:eq]) + '"}}\n</tool_call><|im_end|>\n'
+              + "<|im_start|>user\n<tool_response>\n" + String(body[byte = eq + 1 :]) + "\n</tool_response><|im_end|>\n")
+        start = e + 2
+    return (o + "<|im_start|>assistant\n<think>\n" + String(String(raw[byte=start:]).strip()) + "\n</think>\n" + ans
+            + "<|im_end|>\n<|endoftext|>\n")
+
+
+def one(q: String, steps: String, ans: String) -> String:
+    return (sys_turn(False) + "<|im_start|>user\n" + q + "<|im_end|>\n<|im_start|>assistant\n<think>\n" + steps + "\n</think>\n" + ans
+            + "<|im_end|>\n<|endoftext|>\n")
+
+
+def gsm_rows(path: String) raises -> List[Tuple[String, String, String]]:
+    var out = List[Tuple[String, String, String]]()
+    for line in open(path, "r").read().split("\n"):
+        if line.byte_length() == 0:
+            continue
+        var j = parse(String(line))
+        var a = j.get("answer").str()
+        var k = a.find("####")
+        out.append((j.get("question").str(), String(String(a[byte=0:k]).rstrip()), String(String(a[byte = k + 4 :]).strip())))
+    return out^
+
+
+def main() raises:
+    var a = argv()
+    var mode = String(a[1])
+    var o = String()
+    var n = 0
+    var dropped = 0
+    var dst: String
+    if mode == "gsm":
+        for r in gsm_rows(String(a[2])):
+            o += one(r[0], strip_calc(r[1]), r[2])
+            n += 1
+        dst = String(a[3])
+    elif mode == "gsmtool":
+        for r in gsm_rows(String(a[2])):
+            o += gsm_tool(r[0], r[1], r[2])
+            n += 1
+        dst = String(a[3])
+    elif mode == "metamath":
+        var test = Set[String]()
+        for r in gsm_rows(String(a[3])):
+            test.add(String(r[0].strip()))
+        var j = parse(open(String(a[2]), "r").read())
+        for i in range(j.len()):
+            var e = j.at(i)
+            if String(e.get("original_question").str().strip()) in test or String(e.get("query").str().strip()) in test:
+                dropped += 1
+                continue
+            var r = e.get("response").str()
+            var k = r.find("The answer is:")
+            if k < 0:
+                dropped += 1
+                continue
+            o += one(e.get("query").str(), String(String(r[byte=0:k]).rstrip()), String(String(r[byte = k + 14 :]).strip()))
+            n += 1
+        dst = String(a[4])
+    else:
+        raise Error("FAIL mode: metamath | gsm")
+    var f = open(dst, "w")
+    f.write(o)
+    f.close()
+    print("cotfmt", mode, "examples", n, "dropped", dropped, "bytes", o.byte_length(), "->", dst)

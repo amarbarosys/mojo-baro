@@ -14,11 +14,12 @@ from std.sys import argv
 from std.collections import Dict
 from tokenizers import Tokenizer
 
-comptime NSP = 5
+comptime NSP = 9
+comptime RESV = 16  # <|reserved_k|> slots kept free for later specials
 
 
 def specials() -> List[String]:
-    return ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<think>", "</think>"]
+    return ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<think>", "</think>", "<tool_call>", "</tool_call>", "<tool_response>", "</tool_response>"]
 
 
 def esc(s: String) -> String:
@@ -90,7 +91,7 @@ def cut(src: String, order: String, V: Int, dst: String) raises:
     for line in open(order, "r").read().split("\n"):
         if line.byte_length() > 0:
             cand.append(Int(String(line.split(" ")[0])))
-    var room = V - 256 - NSP
+    var room = V - 256 - NSP - RESV
 
     def closure(k: Int, cand: List[Int], par: Dict[Int, Int], isbyte: List[Bool], nt: Int) raises -> List[Int]:
         var inn = List[Bool](length=nt, fill=False)
