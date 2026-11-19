@@ -87,6 +87,7 @@ struct Acts(ImplicitlyCopyable):
 struct Model[exact: Bool = False](Movable):
     """Position-major batch: row r*b + i is position r of sequence i. Segments are row ranges [r0, r1)."""
     var b: Int
+    var SR: Int  # SMAX * b rows
     var sg: Bool
     var itemp: Float32
     var mem: DeviceBuffer[DType.float32]
@@ -112,6 +113,7 @@ struct Model[exact: Bool = False](Movable):
     var w16src: Int  # address of the p that adamw16_k last wrote w16 from (0: stale); refresh skips the cast on a match
     var t16: DeviceBuffer[DType.bfloat16]
     var a16: DeviceBuffer[DType.bfloat16]
+    var f16: DeviceBuffer[DType.bfloat16]  # FLASH: per layer roped bf16 q, k and bf16 v ([3][R, D]), then bf16 dO [R, D]
     var b16: DeviceBuffer[DType.bfloat16]  # dW: bf16 transpose of the gradient operand
     var i16: DeviceBuffer[DType.bfloat16]  # per layer [D, 3D]: wq|wk|wv rows side by side (fused q/k/v dX)
     var ctmp: F
@@ -123,6 +125,7 @@ struct Model[exact: Bool = False](Movable):
     def __init__(out self, ctx: DeviceContext, b: Int) raises:
         comptime assert D % 256 == 0 and D % H == 0 and D // H <= 64 and V % 32 == 0
         self.b = b
+        self.SR = SMAX * b
         self.lk = Look(ctx, b, 0, 0, 0, 0, 0)
         self.sg = False
         self.w16src = 0
@@ -157,6 +160,7 @@ struct Model[exact: Bool = False](Movable):
         self.w16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
+        self.f16 = ctx.enqueue_create_buffer[DType.bfloat16]((3 * L + 1) * R * D if FLASH else 1)
         self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
         self.i16 = ctx.enqueue_create_buffer[DType.bfloat16](L * 3 * DD if FQKV else 1)
         self.sp = base
@@ -187,6 +191,9 @@ struct Model[exact: Bool = False](Movable):
         self.part = self.take(max(ceildiv(R, RC) * D, ceildiv(R, EC) * V * D))
         self.sp = self.take(b * V)
         self.ctmp = self.take(R * D)
+
+    def qkv16(self, l: Int) -> H16:
+        return H16(unsafe_from_address=Int(self.f16.unsafe_ptr())).unsafe_offset(3 * l * self.SR * D)
 
     def take(mut self, n: Int) -> F:
         var p = F(unsafe_from_address=Int(self.mem.unsafe_ptr())).unsafe_offset(self.top)
@@ -410,7 +417,7 @@ struct Model[exact: Bool = False](Movable):
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wq, a.q.unsafe_offset(o), n, D, D, False, not F16)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wk, a.k.unsafe_offset(o), n, D, D, False, False)
                 self.mm[False, False](ctx, p, a.n1.unsafe_offset(o), w.wv, a.v.unsafe_offset(o), n, D, D, False, False)
-            comptime if FLASH or not (RF and AW and not Self.exact):  # RF: attention ropes q/k on load; flash reads them roped
+            comptime if not (RF and AW and not Self.exact) or (FLASH and Self.exact):  # RF: attention ropes q/k on load
                 self.rope[False](ctx, a.q.unsafe_offset(o), n, r0)
                 self.rope[False](ctx, a.k.unsafe_offset(o), n, r0)
             var csp = F(unsafe_from_address=Int(self.cs.unsafe_ptr()))
@@ -422,7 +429,11 @@ struct Model[exact: Bool = False](Movable):
                     ctx.enqueue_function[attn_ref_fwd_k](a.q, a.k, a.v, a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5,
                         grid_dim=grid(r1 * b * H), block_dim=THREADS)
                 else:
-                    ctx.enqueue_function[flash_fwd_k](a.q, a.k, a.v, a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5, csp, snp,
+                    var qkv = self.qkv16(l)
+                    comptime for t in range(3):
+                        ctx.enqueue_function[rope16_k]((a.q, a.k, a.v)[t], qkv.unsafe_offset(t * self.SR * D), csp, snp, Int32(n), Int32(b),
+                            Int32(Int(t < 2)), grid_dim=grid(n * D), block_dim=THREADS)
+                    ctx.enqueue_function[flash_fwd_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5, csp, snp,
                         grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
             elif AW and not Self.exact:
                 ctx.enqueue_function[attn_fwd_w_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(r0), Int32(r1),
@@ -575,10 +586,13 @@ struct Model[exact: Bool = False](Movable):
                     var csf = F(unsafe_from_address=Int(self.cs.unsafe_ptr()))
                     var snf = F(unsafe_from_address=Int(self.sn.unsafe_ptr()))
                     var y16 = H16(unsafe_from_address=Int(self.a16.unsafe_ptr()))
+                    var qkv = self.qkv16(l)
+                    var do16 = qkv.unsafe_offset(3 * (L - l) * self.SR * D)  # the slot after the last layer's
+                    ctx.enqueue_function[rope16_k](self.dt, do16, csf, snf, Int32(n), Int32(b), Int32(0), grid_dim=grid(n * D), block_dim=THREADS)
                     ctx.enqueue_function[dlt_k](self.dt, a.o, self.da, Int32(b), Int32(H), Int32(r1), grid_dim=grid(r1 * b * H * 32), block_dim=THREADS)
-                    ctx.enqueue_function[flash_dkv_k](a.q, a.k, a.v, self.dt, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                    ctx.enqueue_function[flash_dkv_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
                         grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
-                    ctx.enqueue_function[flash_dq_k](a.q, a.k, a.v, self.dt, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                    ctx.enqueue_function[flash_dq_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
                         grid_dim=(b * H, ceildiv(r1, FT)), block_dim=FAT)
             elif AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k[AR3 and R3]](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),

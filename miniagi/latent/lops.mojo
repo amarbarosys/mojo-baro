@@ -773,42 +773,30 @@ comptime FLASH = (OPT & 4194304) != 0
 
 
 @always_inline
-def _frag[rope: Bool](x: F, row: Int, ld: Int, base: Int, e0: Int, ok: Bool, cs: F, sn: F) -> SIMD[bf, 16]:
-    """A operand straight from global: row `row`, head columns e0..e0+15 (roped at position row)."""
-    var f = SIMD[bf, 16](0)
-    if ok:
-        comptime for i in range(16):
-            var off = row * ld + base + e0 + i
-            comptime if rope:
-                f[i] = _rope_ld(x, off, e0 + i, row, cs, sn).cast[bf]()
-            else:
-                f[i] = x[unsafe_offset=off].cast[bf]()
-    return f
+def _frag(x: H16, row: Int, ld: Int, base: Int, e0: Int, ok: Bool) -> SIMD[bf, 16]:
+    """A operand straight from global bf16: row `row`, head columns e0..e0+15 (one 32 B load)."""
+    if not ok:
+        return SIMD[bf, 16](0)
+    return rebind[SIMD[bf, 16]](x.unsafe_offset(row * ld + base + e0).load[width=16]())
 
 
 comptime FTW = FT + 8  # transposed tile row stride (rows = head columns)
 
 
 @always_inline
-def _ld_tile[rope: Bool, tr: Bool = False](x: F, t: Shared16, r0: Int, S: Int, ld: Int, base: Int, cs: F, sn: F):
-    """FT rows from r0 into an [FT, FW] bf16 LDS tile, or with tr its transpose [HD, FTW] (a B operand that walks rows
-    then reads 16 contiguous values instead of a 16-value column gather); rows past S zero, all FAT threads."""
-    var idx = Int(thread_idx.x)
+def _ld_tile(x: H16, t: Shared16, r0: Int, S: Int, ld: Int, base: Int):
+    """FT rows from r0 of a bf16 [n, D] tensor into an [FT, FW] LDS tile, 8 values (16 B) per thread per pass;
+    rows past S zero, all FAT threads."""
+    var idx = Int(thread_idx.x) * 8
     while idx < FT * AHD:
         var j = idx // AHD
         var e = idx % AHD
         var r = r0 + j
-        var val: Float32 = 0
+        var val = SIMD[bf, 8](0)
         if r < S:
-            comptime if rope:
-                val = _rope_ld(x, r * ld + base + e, e, r, cs, sn)
-            else:
-                val = x[unsafe_offset=r * ld + base + e]
-        comptime if tr:
-            t[e * FTW + j] = val.cast[bf]()
-        else:
-            t[j * FW + e] = val.cast[bf]()
-        idx += FAT
+            val = rebind[SIMD[bf, 8]](x.unsafe_offset(r * ld + base + e).load[width=8]())
+        t.unsafe_offset(j * FW + e).store(val)
+        idx += FAT * 8
 
 
 @always_inline
@@ -847,7 +835,7 @@ def _shared16[n: Int]() -> Shared16:
     return rebind[Shared16](stack_allocation[bf, address_space=AddressSpace.SHARED](row_major[n]()).ptr)
 
 
-def flash_fwd_k(q: F, k: F, v: F, o: F, lse: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+def flash_fwd_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
     """grid (b * H, ceil(S / FT)), FAT threads; block y counts down so the longest (last) query tiles start first."""
     var b = Int(b32)
     var S = Int(s32)
@@ -861,18 +849,21 @@ def flash_fwd_k(q: F, k: F, v: F, o: F, lse: F, b32: Int32, h32: Int32, s32: Int
     var base = blk * AHD
     var ks = _shared16[FT * FW]()
     var vs = _shared16[AHD * FTW]()
+    var vn = _shared16[FT * FW]()
     var ps = _shared16[FT * (FT + 8)]()
     var q0 = qt * FT + wid * 16
     var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
     comptime for kk in range(KT):
-        qa[kk] = _frag[False](q, q0 + hl, ld, base, kk * 16, q0 + hl < S, cs, sn)
+        qa[kk] = _frag(q, q0 + hl, ld, base, kk * 16, q0 + hl < S)
     var m = SIMD[DType.float32, 8](-3.0e38)
     var l = SIMD[DType.float32, 8](0)
     var acc = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
     for kt in range(qt + 1):
         barrier()
-        _ld_tile[False](k, ks, kt * FT, S, ld, base, cs, sn)
-        _ld_tile[False, True](v, vs, kt * FT, S, ld, base, cs, sn)
+        _ld_tile(k, ks, kt * FT, S, ld, base)
+        _ld_tile(v, vn, kt * FT, S, ld, base)
+        barrier()
+        _tr_lds(vn, vs)
         barrier()
         var s = Array[SIMD[DType.float32, 8], 4](fill=SIMD[DType.float32, 8](0))
         comptime for tj in range(4):
@@ -928,6 +919,18 @@ def flash_fwd_k(q: F, k: F, v: F, o: F, lse: F, b32: Int32, h32: Int32, s32: Int
                 lse[unsafe_offset=blk * SMAX + row] = m[i] + log(l[i])
 
 
+def rope16_k(x: F, y: H16, cs: F, sn: F, n32: Int32, b32: Int32, rope: Int32):
+    """y = bf16(rope(x)) (rope != 0) or bf16(x) over n rows of D; row r is position r // b (flash inputs, once a layer)."""
+    var i = global_idx.x
+    if i >= Int(n32) * DM:
+        return
+    var e = i % AHD
+    if rope != 0:
+        y[unsafe_offset=i] = _rope_ld(x, i, e, (i // DM) // Int(b32), cs, sn).cast[bf]()
+    else:
+        y[unsafe_offset=i] = x[unsafe_offset=i].cast[bf]()
+
+
 def dlt_k(do: F, o: F, dl: F, b32: Int32, h32: Int32, s32: Int32):
     """dl[blk * SMAX + j] = sum_e dO * O (FA2's D): one wave per (position, sequence * head), lanes walk e (coalesced)."""
     var t = global_idx.x // 32
@@ -976,7 +979,7 @@ def _put_y16(y16: H16, a: Array[SIMD[DType.float32, 8], KT], row0: Int, half: In
                     y16[unsafe_offset=ci + half_d] = x1.cast[bf]()
 
 
-def flash_dkv_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+def flash_dkv_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
     """grid (b * H, ceil(S / FT)) key tiles, FAT threads: wave w owns keys k0..k0+15, loops query tiles from the
     diagonal: S^T = K Q^T, dP^T = V dO^T, P^T from lse, dS^T = P^T (dP^T - D) scale; dV += P^T dO, dK += dS^T Q."""
     var b = Int(b32)
@@ -1000,14 +1003,14 @@ def flash_dkv_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h3
     var ka = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
     var va = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
     comptime for kk in range(KT):
-        ka[kk] = _frag[False](k, k0 + hl, ld, base, kk * 16, k0 + hl < S, cs, sn)
-        va[kk] = _frag[False](v, k0 + hl, ld, base, kk * 16, k0 + hl < S, cs, sn)
+        ka[kk] = _frag(k, k0 + hl, ld, base, kk * 16, k0 + hl < S)
+        va[kk] = _frag(v, k0 + hl, ld, base, kk * 16, k0 + hl < S)
     var dk = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
     var dv = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
     for qt in range(kt, ceildiv(S, FT)):
         barrier()
-        _ld_tile[False](q, qs, qt * FT, S, ld, base, cs, sn)
-        _ld_tile[False](do, dos, qt * FT, S, ld, base, cs, sn)
+        _ld_tile(q, qs, qt * FT, S, ld, base)
+        _ld_tile(do, dos, qt * FT, S, ld, base)
         barrier()
         _tr_lds(qs, qst)
         _tr_lds(dos, dost)
@@ -1051,7 +1054,7 @@ def flash_dkv_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h3
     _put_y16(y16, dv, k0, half, hl, S, b, blk, h, 2, False, cs, sn)
 
 
-def flash_dq_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+def flash_dq_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
     """grid (b * H, ceil(S / FT)) query tiles, FAT threads: wave w owns queries q0..q0+15, loops key tiles up to the
     diagonal: S = Q K^T, dP = dO V^T, P from lse, dS = P (dP - D) scale; dQ += dS K."""
     var b = Int(b32)
@@ -1073,8 +1076,8 @@ def flash_dq_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h32
     var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
     var da = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
     comptime for kk in range(KT):
-        qa[kk] = _frag[False](q, q0 + hl, ld, base, kk * 16, q0 + hl < S, cs, sn)
-        da[kk] = _frag[False](do, q0 + hl, ld, base, kk * 16, q0 + hl < S, cs, sn)
+        qa[kk] = _frag(q, q0 + hl, ld, base, kk * 16, q0 + hl < S)
+        da[kk] = _frag(do, q0 + hl, ld, base, kk * 16, q0 + hl < S)
     var lq = SIMD[DType.float32, 8](0)
     var dq_ = SIMD[DType.float32, 8](0)
     comptime for i in range(8):
@@ -1085,8 +1088,8 @@ def flash_dq_k(q: F, k: F, v: F, do: F, lse: F, dl: F, y16: H16, b32: Int32, h32
     var dq = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
     for kt in range(qt + 1):
         barrier()
-        _ld_tile[False](k, ks, kt * FT, S, ld, base, cs, sn)
-        _ld_tile[False](v, vs, kt * FT, S, ld, base, cs, sn)
+        _ld_tile(k, ks, kt * FT, S, ld, base)
+        _ld_tile(v, vs, kt * FT, S, ld, base)
         barrier()
         _tr_lds(ks, kst)
         barrier()
