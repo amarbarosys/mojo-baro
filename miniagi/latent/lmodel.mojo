@@ -113,6 +113,7 @@ struct Model[exact: Bool = False](Movable):
     var w16src: Int  # address of the p that adamw16_k last wrote w16 from (0: stale); refresh skips the cast on a match
     var t16: DeviceBuffer[DType.bfloat16]
     var a16: DeviceBuffer[DType.bfloat16]
+    var c16: DeviceBuffer[DType.bfloat16]  # V > 256: bf16 logit grads [R, V]
     var f16: DeviceBuffer[DType.bfloat16]  # FLASH: per layer roped bf16 q, k and bf16 v ([3][R, D]), then bf16 dO [R, D]
     var b16: DeviceBuffer[DType.bfloat16]  # dW: bf16 transpose of the gradient operand
     var i16: DeviceBuffer[DType.bfloat16]  # per layer [D, 3D]: wq|wk|wv rows side by side (fused q/k/v dX)
@@ -159,9 +160,10 @@ struct Model[exact: Bool = False](Movable):
         self.ctmp = base
         self.w16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
         self.t16 = ctx.enqueue_create_buffer[DType.bfloat16](NP)
-        self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D, V))  # V: the head GEMMs stage [rows, V] logit grads here
+        self.a16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
+        self.c16 = ctx.enqueue_create_buffer[DType.bfloat16](R * V if V > 256 else 1)
         self.f16 = ctx.enqueue_create_buffer[DType.bfloat16]((3 * L + 1) * R * D if FLASH else 1)
-        self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D, V))  # V: the head GEMMs stage [rows, V] logit grads here
+        self.b16 = ctx.enqueue_create_buffer[DType.bfloat16](R * max(FF, 3 * D))
         self.i16 = ctx.enqueue_create_buffer[DType.bfloat16](L * 3 * DD if FQKV else 1)
         self.sp = base
         var tab = rope_tables(SMAX, HD, 10000)
@@ -484,8 +486,8 @@ struct Model[exact: Bool = False](Movable):
         if head:
             self.mm[False, True](ctx, p, self.nf.unsafe_offset(o), p, self.z.unsafe_offset(r0 * b * V), n, V, D, False, not F16)
             comptime if V > 256:  # one wave per row; small V keeps the thread-per-row kernel (bit-identical builds)
-                ctx.enqueue_function[ce_w_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
-                    self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n * 32), block_dim=THREADS)
+                ctx.enqueue_function[ce_w_k[Self.exact]](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
+                    self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), H16(unsafe_from_address=Int(self.c16.unsafe_ptr())), grid_dim=grid(n * 32), block_dim=THREADS)
             else:
                 ctx.enqueue_function[ce_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
                     self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n), block_dim=THREADS)
@@ -495,8 +497,13 @@ struct Model[exact: Bool = False](Movable):
         var n = (r1 - r0) * b
         var o = r0 * b * D
         var of = r0 * b * FF
-        self.mm[False, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), p, self.dnf.unsafe_offset(o), n, D, V, True)
-        self.mm[True, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), self.nf.unsafe_offset(o), g, V, D, n, True)
+        comptime if V > 256 and not Self.exact:  # ce_w_k left bf16 dz in c16: dX by linalg, dE by dwg_k, no [rows, V] cast/transpose
+            var dz16 = H16(unsafe_from_address=Int(self.c16.unsafe_ptr()))
+            self.lin(ctx, self.dnf.unsafe_offset(o), dz16, self.wsrc(p, p, False), n, D, V, True)
+            self.dwg[bf, DType.float32](ctx, dz16, self.nf.unsafe_offset(o), self.nf.unsafe_offset(o), self.nf.unsafe_offset(o), g, g, g, V, D, n, 1)
+        else:
+            self.mm[False, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), p, self.dnf.unsafe_offset(o), n, D, V, True)
+            self.mm[True, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), self.nf.unsafe_offset(o), g, V, D, n, True)
         self.rms_bwd(ctx, self.xl.unsafe_offset(o), p.unsafe_offset(GF), self.rf.unsafe_offset(r0 * b), self.dnf.unsafe_offset(o),
             self.dx.unsafe_offset(o), g.unsafe_offset(GF), n, False)
         var dx = self.dx.unsafe_offset(o)

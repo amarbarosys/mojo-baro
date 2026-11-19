@@ -1474,8 +1474,8 @@ def ce_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
         dz[unsafe_offset=t * v + j] = (pj - Float32(Int(j == y))) * w
 
 
-def ce_w_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
-    """ce_k with one wave per row (large V): lanes stride the logits, max and sum by warp reductions."""
+def ce_w_k[f32: Bool](z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32, dz16: H16):
+    """ce_k with one wave per row (large V), lanes stride the logits. f32: fp32 dz for the exact path, else bf16 dz16."""
     var t = global_idx.x // 32
     var lane = Int(thread_idx.x) % 32
     var v = Int(v32)
@@ -1484,10 +1484,12 @@ def ce_w_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
     var y = Int(tgt[unsafe_offset=t])
     var w = wr[unsafe_offset=t]
     var zr = z.unsafe_offset(t * v)
-    var dr = dz.unsafe_offset(t * v)
     if y < 0 or w == 0:
         for j in range(lane, v, 32):
-            dr[j] = 0
+            comptime if f32:
+                dz[unsafe_offset=t * v + j] = 0
+            else:
+                dz16[unsafe_offset=t * v + j] = Float32(0).cast[bf]()
         if lane == 0:
             loss[unsafe_offset=t] = 0
         return
@@ -1500,8 +1502,12 @@ def ce_w_k(z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32):
         s += exp(zr[j] - m)
     s = warp.sum(s)
     var inv = 1 / s
-    for j in range(lane, v, 32):
-        dr[j] = (exp(zr[j] - m) * inv - Float32(Int(j == y))) * w
+    for j in range(lane, v, 32):  # bf16 only: both head GEMMs read bf16 (no cast16 / transpose of [rows, V])
+        var gj = (exp(zr[j] - m) * inv - Float32(Int(j == y))) * w
+        comptime if f32:
+            dz[unsafe_offset=t * v + j] = gj
+        else:
+            dz16[unsafe_offset=t * v + j] = gj.cast[bf]()
     if lane == 0:
         loss[unsafe_offset=t] = (log(s) + m - zr[y]) * w
 
