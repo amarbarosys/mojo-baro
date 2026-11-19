@@ -1149,7 +1149,7 @@ def go[exact: Bool]() raises:
     var etop = List[Int]()  # ecool: windows replayed at the start of the next batch (hardest of the last update)
     var elrow = List[Float32](length=seq * b, fill=0)
     ctx.synchronize()
-    var t_off = 0 # resume: Adam step counter and lr schedule continue from the checkpoint
+    var t_off = 0  # resume: Adam step counter and lr schedule continue from the checkpoint
     if resume != "" or closure != "":
         var rd = resume if resume != "" else closure
         var meta = Dict[String, String]()
