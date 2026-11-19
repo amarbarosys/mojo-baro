@@ -120,6 +120,8 @@ struct Model[exact: Bool = False](Movable):
     var bhl: Float32  # block-head loss weight
     var ffm: Int  # Matryoshka: active FFN width (prefix of every w1 / w3 output and w2 input), FF = full
     var bhd: Bool  # detached drafter: no head gradient into the trunk (dnf) or the shared embedding
+    var dist: Float32  # mdist: > 0 makes the head loss (1 - dist) CE + dist KL(teacher || student) against zt (V > 256 only)
+    var zt: DeviceBuffer[DType.bfloat16]  # mdist teacher: bf16 copy of the full-width update's logits z [R, V] (1 element until teacher_alloc)
     var b16x: DeviceBuffer[DType.bfloat16]  # block heads: gathered x | h | du, bf16 [3][NC, D]
     var bf32: DeviceBuffer[DType.float32]  # u | dh | dx [3][NC, D], weights [NC], losses [NBH][NC]
     var btk: DeviceBuffer[DType.int32]
@@ -146,6 +148,8 @@ struct Model[exact: Bool = False](Movable):
         self.bhl = 0.3
         self.ffm = FF
         self.bhd = False
+        self.dist = 0
+        self.zt = ctx.enqueue_create_buffer[DType.bfloat16](1)
         var R = SMAX * b
         comptime assert not FLASH or R3, "flash attention writes the R3 interleaved q/k/v-grad rows"
         var PS = b * H * (SMAX if FLASH else SMAX * SMAX)  # FLASH: per-row lse instead of P
@@ -237,6 +241,14 @@ struct Model[exact: Bool = False](Movable):
         upload(ctx, self.eord, order)
         upload(ctx, self.estart, cnt)
         self.esort = 1
+
+    def teacher_alloc(mut self, ctx: DeviceContext) raises:
+        """mdist: room for the teacher logits, [SMAX * b, V] bf16 (256 MB at S512 b32 V8192)."""
+        self.zt = ctx.enqueue_create_buffer[DType.bfloat16](self.SR * V)
+
+    def save_teacher(self, ctx: DeviceContext, n: Int) raises:
+        """mdist: keep the logits z of the first n rows of the step just enqueued (bf16); the next step distils from them."""
+        ctx.enqueue_function[cast16_k](self.z, H16(unsafe_from_address=Int(self.zt.unsafe_ptr())), Int32(n * V), grid_dim=grid(n * V), block_dim=THREADS)
 
     def take(mut self, n: Int) -> F:
         var p = F(unsafe_from_address=Int(self.mem.unsafe_ptr())).unsafe_offset(self.top)
@@ -616,8 +628,13 @@ struct Model[exact: Bool = False](Movable):
         if head:
             self.mm[False, True](ctx, p, self.nf.unsafe_offset(o), p, self.z.unsafe_offset(r0 * b * V), n, V, D, False, not F16)
             comptime if V > 256:  # one wave per row; small V keeps the thread-per-row kernel (bit-identical builds)
-                ctx.enqueue_function[ce_w_k[Self.exact]](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
-                    self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), H16(unsafe_from_address=Int(self.c16.unsafe_ptr())), grid_dim=grid(n * 32), block_dim=THREADS)
+                if self.dist > 0:  # mdist: the same row loss plus in-place distillation from the saved full-width logits
+                    ctx.enqueue_function[ce_kd_k[Self.exact]](self.z.unsafe_offset(r0 * b * V), H16(unsafe_from_address=Int(self.zt.unsafe_ptr())).unsafe_offset(r0 * b * V),
+                        tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b), self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V),
+                        H16(unsafe_from_address=Int(self.c16.unsafe_ptr())), self.dist, grid_dim=grid(n * 32), block_dim=THREADS)
+                else:
+                    ctx.enqueue_function[ce_w_k[Self.exact]](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
+                        self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), H16(unsafe_from_address=Int(self.c16.unsafe_ptr())), grid_dim=grid(n * 32), block_dim=THREADS)
             else:
                 ctx.enqueue_function[ce_k](self.z.unsafe_offset(r0 * b * V), tgt.unsafe_offset(r0 * b), wr.unsafe_offset(r0 * b), self.lrow.unsafe_offset(r0 * b),
                     self.dz.unsafe_offset(r0 * b * V), Int32(n), Int32(V), grid_dim=grid(n), block_dim=THREADS)

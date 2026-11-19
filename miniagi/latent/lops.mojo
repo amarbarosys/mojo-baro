@@ -1855,6 +1855,67 @@ def ce_w_k[f32: Bool](z: F, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int3
         loss[unsafe_offset=t] = (log(s) + m - zr[y]) * w
 
 
+def ce_kd_k[f32: Bool](z: F, zt: H16, tgt: I, wr: F, loss: F, dz: F, n32: Int32, v32: Int32, dz16: H16, lam: Float32):
+    """ce_w_k plus in-place distillation (mdist=L): row loss w ((1 - L) CE + L KL(q || p)), q = softmax of the saved full-width
+    logits zt (bf16, same [rows, V] layout, already soft-capped when CAP > 0), dz = w (p - (1 - L) onehot - L q). One wave per row."""
+    var t = global_idx.x // 32
+    var lane = Int(thread_idx.x) % 32
+    var v = Int(v32)
+    if t >= Int(n32):
+        return
+    var y = Int(tgt[unsafe_offset=t])
+    var w = wr[unsafe_offset=t]
+    var zr = z.unsafe_offset(t * v)
+    var qr = zt.unsafe_offset(t * v)
+    if y < 0 or w == 0:
+        for j in range(lane, v, 32):
+            comptime if f32:
+                dz[unsafe_offset=t * v + j] = 0
+            else:
+                dz16[unsafe_offset=t * v + j] = Float32(0).cast[bf]()
+        if lane == 0:
+            loss[unsafe_offset=t] = 0
+        return
+    comptime if CAP > 0:
+        for j in range(lane, v, 32):
+            zr[j] = Float32(CAP) * tanh(zr[j] / Float32(CAP))
+    var m: Float32 = -3.0e38
+    var mq: Float32 = -3.0e38
+    for j in range(lane, v, 32):
+        m = max(m, zr[j])
+        mq = max(mq, qr[j].cast[DType.float32]())
+    m = warp.max(m)
+    mq = warp.max(mq)
+    var s: Float32 = 0
+    var sq: Float32 = 0
+    for j in range(lane, v, 32):
+        s += exp(zr[j] - m)
+        sq += exp(qr[j].cast[DType.float32]() - mq)
+    s = warp.sum(s)
+    sq = warp.sum(sq)
+    var inv = 1 / s
+    var iq = 1 / sq
+    var ls = log(s) + m  # log-sum-exp of the student row
+    var lq = log(sq) + mq  # and of the teacher row
+    var kl: Float32 = 0
+    for j in range(lane, v, 32):
+        var lqj = qr[j].cast[DType.float32]() - lq
+        kl += exp(lqj) * (lqj - (zr[j] - ls))
+    kl = warp.sum(kl)
+    for j in range(lane, v, 32):
+        var qj = exp(qr[j].cast[DType.float32]() - mq) * iq
+        var gj = (exp(zr[j] - m) * inv - (1 - lam) * Float32(Int(j == y)) - lam * qj) * w
+        comptime if CAP > 0:
+            var th = zr[j] / Float32(CAP)
+            gj *= 1 - th * th
+        comptime if f32:
+            dz[unsafe_offset=t * v + j] = gj
+        else:
+            dz16[unsafe_offset=t * v + j] = gj.cast[bf]()
+    if lane == 0:
+        loss[unsafe_offset=t] = ((1 - lam) * (ls - zr[y]) + lam * kl) * w
+
+
 def copy_k(src: F, dst: F, n32: Int32, acc: Int32):
     var i = global_idx.x
     if i < Int(n32):

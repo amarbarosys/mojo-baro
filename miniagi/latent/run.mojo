@@ -26,7 +26,8 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
      train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters),
      ecool=F (toks/bytes with cool>0: error-annealed cooldown, in the cooldown the round(F b) sequences of an update with the highest loss
-     are replayed as the first sequences of the next batch; ECOOL log lines), ecorp=PATH emix=G (cooldown: fraction G of the fresh sequences from a second u16 corpus).
+     are replayed as the first sequences of the next batch; ECOOL log lines), ecorp=PATH emix=G (cooldown: fraction G of the fresh sequences from a second u16 corpus),
+     mdist=L (needs mat=1, toks/bytes: every small-width update of the mat schedule trains on the batch of the full-width update before it, loss (1 - L) CE + L KL(p_full || p_small) against that update's saved bf16 logits; MDIST log lines; mdist=2: kernel self-test and exit).
 Eval: latent at stage 7, text both teacher-forced (tf) and generated chain (gen, its own argmax fed back); the
 HIT metric is latent stage 7 / text gen / nocot / pause answer accuracy on a validation stream (seed 10000+SEED);
 the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax readout at rows P0..P0+6 vs c[j].
@@ -37,7 +38,7 @@ from std.os import getenv
 from std.os.path import exists
 from std.os import remove
 from std.collections import Dict
-from std.math import log, sqrt, cos, ceildiv
+from std.math import log, sqrt, cos, ceildiv, exp
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
@@ -45,7 +46,7 @@ from ckpt import Blob, write_ckpt, GG_F32, GG_I32
 from lmodel import *
 from muon import Muon, mu_selftest
 from calc import calc, fmt
-from lops import argmax_k, BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
+from lops import argmax_k, ce_kd_k, BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -423,6 +424,163 @@ def offs_str(offs: List[Int], n: Int) -> String:
     for i in range(n):
         s += String(offs[i]) if i == 0 else "," + String(offs[i])
     return s
+
+
+def ids_hash(ids: List[Int32], n: Int) -> Int:
+    """Order-sensitive checksum of the first n token ids (the MDIST log lines prove a small update saw the previous batch)."""
+    var h = 7
+    for k in range(n):
+        h = (h * 1000003 + Int(ids[k]) + 1) % 2147483629
+    return h
+
+
+def kd_ref(zh: List[Float32], qh: List[Float32], tg: List[Int32], wr: List[Float32], n: Int, lam: Float64, mut loss: List[Float64], mut dz: List[Float64]):
+    """float64 host reference of ce_kd_k: row loss w ((1 - lam) CE + lam KL(q || p)), dz = w (p - (1 - lam) onehot - lam q)."""
+    for t in range(n):
+        var o = t * V
+        var y = Int(tg[t])
+        var w = Float64(wr[t])
+        if y < 0 or w == 0:
+            loss[t] = 0
+            for j in range(V):
+                dz[o + j] = 0
+            continue
+        var m = Float64(zh[o])
+        var mq = Float64(qh[o])
+        for j in range(V):
+            m = max(m, Float64(zh[o + j]))
+            mq = max(mq, Float64(qh[o + j]))
+        var s = Float64(0)
+        var sq = Float64(0)
+        for j in range(V):
+            s += exp(Float64(zh[o + j]) - m)
+            sq += exp(Float64(qh[o + j]) - mq)
+        var ls = log(s) + m
+        var lq = log(sq) + mq
+        var kl = Float64(0)
+        for j in range(V):
+            var lqj = Float64(qh[o + j]) - lq
+            kl += exp(lqj) * (lqj - (Float64(zh[o + j]) - ls))
+            var pj = exp(Float64(zh[o + j]) - ls)
+            dz[o + j] = w * (pj - (1 - lam) * Float64(Int(j == y)) - lam * exp(lqj))
+        loss[t] = w * ((1 - lam) * (ls - Float64(zh[o + y])) + lam * kl)
+
+
+def kd_run(ctx: DeviceContext, zh: List[Float32], zb: DeviceBuffer[DType.float32], qd: DeviceBuffer[DType.bfloat16], tb: DeviceBuffer[DType.int32],
+           wb: DeviceBuffer[DType.float32], lb: DeviceBuffer[DType.float32], db: DeviceBuffer[DType.float32], d16: DeviceBuffer[DType.bfloat16],
+           n: Int, lam: Float64, mut loss: List[Float32], mut dz: List[Float32]) raises:
+    """Upload the student logits zh, run ce_kd_k (fp32 dz) on n rows, bring loss [n] and dz [n, V] back."""
+    upload(ctx, zb, zh)
+    ctx.enqueue_function[ce_kd_k[True]](F(unsafe_from_address=Int(zb.unsafe_ptr())), H16(unsafe_from_address=Int(qd.unsafe_ptr())),
+        I(unsafe_from_address=Int(tb.unsafe_ptr())), F(unsafe_from_address=Int(wb.unsafe_ptr())), F(unsafe_from_address=Int(lb.unsafe_ptr())),
+        F(unsafe_from_address=Int(db.unsafe_ptr())), Int32(n), Int32(V), H16(unsafe_from_address=Int(d16.unsafe_ptr())), Float32(lam),
+        grid_dim=grid(n * 32), block_dim=THREADS)
+    ctx.enqueue_copy(dst_ptr=loss.unsafe_ptr(), src_buf=lb)
+    ctx.enqueue_copy(dst_ptr=dz.unsafe_ptr(), src_buf=db)
+    ctx.synchronize()
+
+
+def mdist_selftest(ctx: DeviceContext) raises:
+    """mdist=2: ce_kd_k (fp32 dz) on 16 rows (the last one masked), then exit. Checks (FAIL mdist ... on any miss):
+    (1) loss and dz against the float64 host reference at L = 0, 0.5, 1 (rel 1e-4); (2) the directional derivative of the summed loss
+    along dz (central difference of the kernel's own loss, step 0.05 on the unit direction dz / |dz|) equals |dz| (rel 0.05) at L = 0.5, 1;
+    (3) teacher = student (bf16-exact logits) at L = 1: dz is 0 (max |dz| < 1e-2 of the L = 0 maximum); (4) planted: an unrelated teacher
+    at L = 1 gives dz well above that bound, so check (3) can fail."""
+    comptime if CAP > 0:
+        raise Error("FAIL mdist: the self-test needs LAT_CAP=0")
+    var n = 16
+    var nv = n * V
+    var rng = Rng(7)
+    var zh = List[Float32](length=nv, fill=0)
+    var qh = List[Float32](length=nv, fill=0)
+    var qb = List[Scalar[DType.bfloat16]](length=nv, fill=Scalar[DType.bfloat16](0))
+    var tg = List[Int32](length=n, fill=0)
+    var wr = List[Float32](length=n, fill=Float32(1 / Float64(n)))
+    for i in range(nv):
+        zh[i] = Float32(2 * rng.normal())
+        var qv = Float32(2 * rng.normal()).cast[DType.bfloat16]()
+        qb[i] = qv
+        qh[i] = qv.cast[DType.float32]()
+    for t in range(n):
+        tg[t] = Int32(rng.below(V))
+    tg[n - 1] = -1
+    var zb = ctx.enqueue_create_buffer[DType.float32](nv)
+    var qd = ctx.enqueue_create_buffer[DType.bfloat16](nv)
+    var tb = ctx.enqueue_create_buffer[DType.int32](n)
+    var wb = ctx.enqueue_create_buffer[DType.float32](n)
+    var lb = ctx.enqueue_create_buffer[DType.float32](n)
+    var db = ctx.enqueue_create_buffer[DType.float32](nv)
+    var d16 = ctx.enqueue_create_buffer[DType.bfloat16](1)
+    upload(ctx, qd, qb)
+    upload(ctx, tb, tg)
+    upload(ctx, wb, wr)
+    var loss = List[Float32](length=n, fill=0)
+    var dz = List[Float32](length=nv, fill=0)
+    var rl = List[Float64](length=n, fill=0)
+    var rz = List[Float64](length=nv, fill=0)
+    var lams = [0.0, 0.5, 1.0]
+    var dz0max = Float64(0)
+    for li in range(3):
+        var lam = lams[li]
+        kd_run(ctx, zh, zb, qd, tb, wb, lb, db, d16, n, lam, loss, dz)
+        kd_ref(zh, qh, tg, wr, n, lam, rl, rz)
+        var zmax = Float64(0)
+        var zerr = Float64(0)
+        for i in range(nv):
+            zmax = max(zmax, abs(rz[i]))
+            zerr = max(zerr, abs(Float64(dz[i]) - rz[i]))
+        var lmax = Float64(0)
+        var lerr = Float64(0)
+        for t in range(n):
+            lmax = max(lmax, abs(rl[t]))
+            lerr = max(lerr, abs(Float64(loss[t]) - rl[t]))
+        print("MDIST selftest ref L", lam, "dz rel", zerr / zmax, "loss rel", lerr / lmax)
+        if not (zerr <= 1e-4 * zmax and lerr <= 1e-4 * lmax):
+            raise Error("FAIL mdist ref: kernel differs from the float64 reference at L " + String(lam))
+        if li > 0:  # the L = 0 case is the plain CE gradient: its max bounds check (3)
+            var nrm = Float64(0)
+            for i in range(nv):
+                nrm += Float64(dz[i]) * Float64(dz[i])
+            nrm = sqrt(nrm)
+            var up = zh.copy()
+            var dn = zh.copy()
+            var ls_ = List[Float32](length=n, fill=0)
+            var eps = 0.05
+            for i in range(nv):
+                up[i] = zh[i] + Float32(eps * Float64(dz[i]) / nrm)
+                dn[i] = zh[i] - Float32(eps * Float64(dz[i]) / nrm)
+            kd_run(ctx, up, zb, qd, tb, wb, lb, db, d16, n, lam, ls_, dz)
+            var lu = Float64(0)
+            for t in range(n):
+                lu += Float64(ls_[t])
+            kd_run(ctx, dn, zb, qd, tb, wb, lb, db, d16, n, lam, ls_, dz)
+            var ld = Float64(0)
+            for t in range(n):
+                ld += Float64(ls_[t])
+            var fd = (lu - ld) / (2 * eps)
+            print("MDIST selftest fd L", lam, "directional", fd, "|dz|", nrm, "rel", abs(fd - nrm) / nrm)
+            if abs(fd - nrm) > 0.05 * nrm:
+                raise Error("FAIL mdist fd: finite difference " + String(fd) + " vs |dz| " + String(nrm) + " at L " + String(lam))
+        else:
+            dz0max = zmax
+    # (3) teacher = student: the student logits are the bf16-exact teacher values
+    var same = qh.copy()
+    kd_run(ctx, same, zb, qd, tb, wb, lb, db, d16, n, 1.0, loss, dz)
+    var smax = Float64(0)
+    for i in range(nv):
+        smax = max(smax, abs(Float64(dz[i])))
+    print("MDIST selftest same teacher L 1 max |dz|", smax, "vs plain CE max", dz0max)
+    if not (smax < 1e-2 * dz0max):
+        raise Error("FAIL mdist same: dz " + String(smax) + " with teacher = student")
+    # (4) planted: the unrelated teacher gives a clearly nonzero dz, so (3) can fail
+    kd_run(ctx, zh, zb, qd, tb, wb, lb, db, d16, n, 1.0, loss, dz)
+    var pmax = Float64(0)
+    for i in range(nv):
+        pmax = max(pmax, abs(Float64(dz[i])))
+    print("MDIST selftest planted unrelated teacher L 1 max |dz|", pmax)
+    if not (pmax > 1e-2 * dz0max):
+        raise Error("FAIL mdist planted: an unrelated teacher left dz near 0 (" + String(pmax) + ")")
+    print("MDIST selftest PASS")
 
 
 def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, c: Corpus, lo: Int, hi: Int, S: Int, b: Int, n: Int, seed: Int) raises -> Float64:
@@ -865,6 +1023,7 @@ def go[exact: Bool]() raises:
     var ecool = 0.0
     var ecorp = String("")
     var emix = 0.0
+    var mdist = 0.0
     for i in range(7, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -1004,6 +1163,8 @@ def go[exact: Bool]() raises:
             ecorp = val
         elif key == "emix":
             emix = Float64(val)
+        elif key == "mdist":
+            mdist = Float64(val)
         else:
             raise Error("FAIL arg: " + String(a[i]))
     # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
@@ -1033,6 +1194,11 @@ def go[exact: Bool]() raises:
         raise Error("FAIL emix: ecorp=PATH and emix=G (> 0) go together")
     if ecorp != "" and cb2.n < 4 * seq:
         raise Error("FAIL ecorp: " + String(cb2.n) + " ids too small for seq " + String(seq))
+    var mdl = mdist > 0 and mdist <= 1  # in-place distillation of the small widths of the mat schedule
+    if mdist < 0 or (mdist > 1 and mdist != 2):
+        raise Error("FAIL mdist: a weight in (0, 1], or 2 for the kernel self-test (" + String(mdist) + ")")
+    if mdl and not (mat != 0 and lm and V > 256 and not exact and ecool == 0):
+        raise Error("FAIL mdist: needs mat=1, arm bytes or toks, V > 256, the bf16 path, and no ecool")
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
@@ -1047,10 +1213,13 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "mdist", mdist, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
+    if mdist == 2:
+        mdist_selftest(ctx)
+        return
     var irng = Rng(seed)  # init only: the data stream (dseed) does not move when the model shape changes
     var rng = Rng(dseed, shuf == 1)
     var init = List[Float32](length=NP, fill=0)
@@ -1113,6 +1282,8 @@ def go[exact: Bool]() raises:
         raise Error("FAIL ffm: " + String(ffm) + " must be a multiple of 8 in [8, FF]")
     m.ffm = ffm
     var mats = [FF, 768, FF, 1408, FF, 2048]  # Matryoshka schedule: full width every other update, nested widths between
+    if mdl:
+        m.teacher_alloc(ctx)
     m.bhd = bhd != 0
     var bf = Bufs(ctx, b, seq)
     if score != "":
@@ -1198,8 +1369,11 @@ def go[exact: Bool]() raises:
         rsince += 1
         var kinds = layout(arm, stage, False, feed, short, nobot) if not lm else List[Int](length=seq, fill=TOK)
         var S = len(kinds)
+        var dstep = mdl and it % 2 == 1  # odd updates are the small widths of mats (full width at it % 6 = 0, 2, 4)
         if lm:
-            if ecp:
+            if dstep:
+                pass  # mdist: the small width trains on the batch the full-width update before it just saw (the data stream stays)
+            elif ecp:
                 var incool = cool > 0 and Float64(it) >= Float64(steps) * (1 - cool)
                 var nmix = Int(emix * Float64(b - len(etop)) + 0.5) if incool else 0
                 fill_win(rng, cb, cb2, 0, nc - nc // 100, S, b, bf, eoffs, etop, nmix)
@@ -1244,7 +1418,17 @@ def go[exact: Bool]() raises:
         ctx.enqueue_memset(gb, 0)
         if mat != 0:
             m.ffm = min(mats[it % len(mats)], FF)
+        if mdl:
+            var hh = ids_hash(bf.ids, S * b)
+            if dstep:
+                m.dist = Float32(mdist)
+                print("MDIST use it", it, "ffm", m.ffm, "lam", mdist, "ids", hh)
+            else:
+                print("MDIST fresh it", it, "ffm", m.ffm, "ids", hh)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
+        m.dist = 0
+        if mdl and not dstep and it + 1 < steps:  # the next update distils from this full-width update's logits
+            m.save_teacher(ctx, S * b)
         m.ffm = ffm  # evals and the next update's default: the fixed width
         if ecool > 0 and it + 1 < steps and Float64(it + 1) >= Float64(steps) * (1 - cool):  # the next batch is in the cooldown
             ctx.enqueue_copy(dst_ptr=elrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
@@ -1253,7 +1437,7 @@ def go[exact: Bool]() raises:
             print("ECOOL top it", it, "offs", offs_str(etop, len(etop)))
         if freeze > 0:
             ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
-        if it == 0 and gdump != "":
+        if it == (1 if mdl else 0) and gdump != "":  # mdist: the first small-width update, distilled
             dump_grad(ctx, gb, gdump, gmut)
         comptime if (OPT & 1024) != 0:
             ctx.enqueue_function[sumsqb_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=256)
