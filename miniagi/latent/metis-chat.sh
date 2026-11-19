@@ -5,7 +5,7 @@
 # metis.jinja and metis-tools.json together (metis-template-gate.sh checks they render the same bytes).
 #   metis-chat MODEL.gguf                      interactive (empty line quits)
 #   metis-chat MODEL.gguf --ask "QUESTION"     one question, prints the final answer (and every tool call on stderr)
-# Env: PORT (8791), NGL (0 = CPU; GPU only with a free card), MAXTOK (16000), TEMP (0 = greedy), LLAMA_BIN, TEMPLATE (a jinja
+# Env: PORT (8791), NGL (0 = CPU; GPU only with a free card), MAXTOK (16000), TEMP (0 = greedy), CTX (0 = the GGUF's), LLAMA_BIN, TEMPLATE (a jinja
 # file in place of the GGUF's own), CDP_PORT (web_fetch browser; unset = a throwaway cdp-headless, stopped on exit).
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
@@ -22,7 +22,7 @@ else                               # models trained on the original Qwen3-style 
   TOOLS='[{"type": "function", "function": {"name": "calc", "description": "Evaluate an arithmetic expression (+ - * / parentheses, decimals).", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}]'
 fi
 LOG=$R/.work/metis-chat-server.log
-LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c 0 > "$LOG" 2>&1 &
+LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c "${CTX:-0}" > "$LOG" 2>&1 &
 SRV=$!
 HL=$HOME/iTools/.archive/py/browser-cdp/cdp-headless/cdp-headless.py
 if [ -z "${CDP_PORT:-}" ] && [ "${COMPACT:-1}" = 1 ]; then
