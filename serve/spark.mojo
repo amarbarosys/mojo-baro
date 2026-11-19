@@ -8,7 +8,8 @@ from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 from attn import KVQ, KVT, KVPAGE, KVPAD
-from slens_kernels import amar_rope_micro, amar_attn_micro, amar_micro_init
+from slens_kernels import amar_rope_micro, amar_attn_micro, amar_micro_init, amar_rows_add_vec
+from implants import Implants
 from elementwise import amar_rmsnorm_cast, amar_rmsnorm_cast_steer, amar_scale_one, amar_tok_copy, amar_rmsnorm
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
@@ -127,6 +128,7 @@ comptime QKN_MUTANT = get_defined_int["BARO_QKN_MUTANT", 0]() == 1  # gate mutan
 # that produced a transient wrong value. Off (the default) compiles to nothing.
 comptime TRACE_SUM = get_defined_int["BARO_TRACE_SUM", 0]() == 1
 comptime ADT = DType.bfloat16 if get_defined_int["BARO_ACT_BF16", 0]() == 1 else DType.float32
+comptime IMP_MUTANT = get_defined_int["BARO_IMP_MUTANT", 0]() == 1  # gate mutant: implants run one layer early
 comptime TRACE_STRIDE = 3 * N_LAYERS + 1
 
 comptime x_l = row_major[1, H]()
@@ -838,6 +840,29 @@ def tok_line(id: Int, tok: Int) -> String:
     return String("{\"id\":") + String(id) + ",\"tok\":" + String(tok) + "}"
 
 
+def logits_topk_line(id: Int, row: HostBuffer[f32], tk: Int) -> String:
+    """The top tk raw logits of the row, descending (engine.mojo's logits_topk line)."""
+    var ids = List[Int](length=tk, fill=-1)
+    var vals = List[Float64](length=tk, fill=-1e30)
+    for vi in range(VOCAB):
+        var lv = Float64(row[vi])
+        var at = 0
+        while at < tk and lv <= vals[at]:
+            at += 1
+        if at < tk:
+            var j = tk - 1
+            while j > at:
+                ids[j] = ids[j - 1]
+                vals[j] = vals[j - 1]
+                j -= 1
+            ids[at] = vi
+            vals[at] = lv
+    var tl = String("{\"id\":") + String(id) + ",\"logits_topk\":["
+    for i in range(tk):
+        tl += ("," if i > 0 else "") + "{\"id\":" + String(ids[i]) + ",\"logit\":" + String(vals[i]) + "}"
+    return tl + "]}"
+
+
 # Export-only state file for the llama.cpp bridge (P1 item 4): serve/engine.mojo's
 # BAROST01 with conv_n = ssm_n = 0 and a zero salt, the first ceil(pos/KVPAGE) pages
 # of the page-major pool. Spark keeps the identity page table and has no state_load.
@@ -928,6 +953,37 @@ def main() raises:
         load_steer(ctx, sv_d, sv_h, steer_path, -1)
     var SV = TileTensor(sv_d, sv_l)
     var abl_h = ctx.enqueue_create_host_buffer[f32](H)
+    # BARO_IMPLANTS=FILE (mojo-neuron docs/format-implants.md): host rank-k side FFN after a layer's FFN, as engine.mojo.
+    # Request fields implants (0 = off), implants_lo / _k / _scale / _layer. A loaded file turns batched prefill off.
+    var imp_path = getenv("BARO_IMPLANTS", "")
+    var imp_loaded = imp_path != ""
+    var imp = Implants(N_LAYERS)
+    if imp_loaded:
+        imp.load(imp_path, H)
+    var imp_on = imp_loaded
+    var imp_scale: Float32 = 1.0
+    var imp_lo = 0
+    var imp_klim = -1
+    var imp_layer = -1
+    var imp_x = List[Float32](length=H, fill=0)
+    var imp_dl = List[Float32](length=H, fill=0)
+    var imp_xh = ctx.enqueue_create_host_buffer[ADT](H)
+    var imp_h = ctx.enqueue_create_host_buffer[f32](H)
+    var imp_d = ctx.enqueue_create_buffer[f32](H)
+    # BARO_CAPTURE=DIR (mojo-neuron docs/format-capture.md, field x only): the FFN input row the implant hook reads, per
+    # position, at BARO_CAPTURE_LAYERS. Turns batched prefill off.
+    var cap_dir = getenv("BARO_CAPTURE", "")
+    var cap_l = List[Bool](length=N_LAYERS, fill=False)
+    if cap_dir != "":
+        var ls = String("")
+        for t in getenv("BARO_CAPTURE_LAYERS", "0").split(","):
+            var cl = Int(t)
+            if cl < 0 or cl >= N_LAYERS:
+                raise Error("BARO_CAPTURE_LAYERS: layer out of range " + String(cl))
+            cap_l[cl] = True
+            ls += ("," if ls.byte_length() > 0 else "") + String(cl)
+        with open(cap_dir + "/meta.json", "w") as f:
+            f.write(String("{\"model\":\"") + getenv("BARO_CAPTURE_MODEL", packdir) + "\",\"dtype\":\"f16\",\"h\":" + String(H) + ",\"n_layers\":" + String(N_LAYERS) + ",\"fields\":\"x\",\"layers\":[" + ls + "]}\n")
     var force = List[Int]()
     var force_path = getenv("BARO_FORCE", "")
     if force_path != "":
@@ -1013,7 +1069,7 @@ def main() raises:
     var att_split = att_split_min < TMAX
     var att_pg = ctx.enqueue_create_buffer[DType.float32](NQH * ATT_NSMAX * (HD + 2) if att_split else 1)
     var att_pgp = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(att_pg.unsafe_ptr()))
-    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0" and not ablate
+    var pf_on = not TRACE_SUM and getenv("BARO_PREFILL_ROWS", "1") != "0" and not ablate and not imp_loaded and cap_dir == ""
     var pf_arena = ctx.enqueue_create_buffer[DType.uint8](pf_arena_bytes() if pf_on else 1)
     ctx.synchronize()
 
@@ -1194,6 +1250,31 @@ def main() raises:
                         gain_k.append(Float32(Float64(q[2])))
                 except e:
                     perr = String(e)
+            imp_on = imp_loaded
+            imp_scale = 1.0
+            imp_lo = 0
+            imp_klim = -1
+            imp_layer = -1
+            var ln = line_in.value()
+            var ikeys: List[Int] = [json_key(ln, "implants"), json_key(ln, "implants_lo"), json_key(ln, "implants_k"), json_key(ln, "implants_layer")]
+            var ivals: List[Int] = [1, 0, -1, -1]
+            for ii in range(4):
+                if perr == "" and ikeys[ii] >= 0 and not json_int(ln, ikeys[ii], ivals[ii]):
+                    perr = "implants fields must be integers (implants_scale a number)"
+            var iks = json_key(ln, "implants_scale")
+            var fsc: Float64 = 1.0
+            if perr == "" and iks >= 0 and not json_float(ln, iks, fsc):
+                perr = "implants_scale must be a number"
+            if perr == "" and not imp_loaded and (ikeys[1] >= 0 or ikeys[2] >= 0 or ikeys[3] >= 0 or iks >= 0):
+                perr = "implants_lo / implants_k / implants_scale / implants_layer need the engine started with BARO_IMPLANTS=FILE"
+            if perr == "" and imp_loaded:
+                imp_on = ivals[0] != 0
+                imp_lo = ivals[1]
+                imp_klim = ivals[2]
+                imp_layer = ivals[3]
+                imp_scale = Float32(fsc)
+                if imp_klim >= 0 and imp_lo > imp_klim:
+                    perr = "implants_lo " + String(imp_lo) + " is above implants_k " + String(imp_klim) + ": empty row range"
             if perr == "" and len(prompt) < 1:
                 perr = "empty prompt"
             if perr == "" and req_n < 1:
@@ -1218,8 +1299,8 @@ def main() raises:
                 perr = "presence_penalty/frequency_penalty are not yet wired for this engine (spark); only the dense/MoE engine (serve/engine.mojo) supports them"
             if perr == "" and sample.embed == 1:
                 perr = "embed is not wired for this engine (spark); only the dense engine (serve/engine.mojo) emits it"
-            if perr == "" and (sample.hidden == 1 or sample.logits_topk > 0):
-                perr = "hidden/logits_topk are not wired for this engine (spark); use the dense engine (serve/engine.mojo)"
+            if perr == "" and sample.hidden == 1:
+                perr = "hidden is not wired for this engine (spark); use the dense engine (serve/engine.mojo)"
             var schema_raw = parse_schema_field(line_in.value()) if perr == "" else String("")
             if perr == "" and schema_raw != "":
                 if not grt:
@@ -1382,6 +1463,19 @@ def main() raises:
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)
                 ctx.enqueue_function[k_rms](X, FfnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
+                var ihl = (i + 1) % N_LAYERS if IMP_MUTANT else i  # mutant build: the set of layer i + 1 runs at layer i
+                var imp_here = imp_on and imp.set_of[ihl] >= 0 and (imp_layer < 0 or imp_layer == ihl)
+                if imp_here or cap_l[i]:
+                    ctx.enqueue_copy(dst_buf=imp_xh, src_buf=xb_d)
+                    ctx.synchronize()
+                    for j in range(H):
+                        imp_x[j] = imp_xh[j].cast[f32]()
+                if cap_l[i]:
+                    var o = List[Scalar[DType.float16]](length=H, fill=0)
+                    for j in range(H):
+                        o[j] = Scalar[DType.float16](max(min(imp_x[j], 65504.0), -65504.0))
+                    with open(cap_dir + "/L" + String(i) + ".f16", "a") as f:
+                        f.write_bytes(Span[UInt8](unsafe_ptr=o.unsafe_ptr().bitcast[UInt8](), length=H * 2))
                 if not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
                     gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
@@ -1392,6 +1486,12 @@ def main() raises:
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
+                if imp_here and imp.delta(imp.set_of[ihl], imp_x, imp_lo, imp_klim, imp_scale, imp_dl):
+                    for j in range(H):
+                        imp_h[j] = imp_dl[j]
+                    ctx.enqueue_copy(dst_buf=imp_d, src_buf=imp_h)
+                    ctx.enqueue_function[amar_rows_add_vec](P(unsafe_from_address=Int(x_d.unsafe_ptr())), P(unsafe_from_address=Int(imp_d.unsafe_ptr())), Int32(H), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
+                    ctx.synchronize()
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)
                 if dump_layers and pos == n_prompt - 1:
@@ -1399,6 +1499,12 @@ def main() raises:
                     ctx.synchronize()
                     with open(dump_layers_path, "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
+            if cap_dir != "":
+                var ti: List[Int32] = [Int32(prompt[pos]) if pos < len(prompt) else (Int32(generated_ids[pos - n_prompt]) if pos - n_prompt < len(generated_ids) else Int32(-1)), Int32(req_id)]
+                with open(cap_dir + "/tokens.i32", "a") as f:
+                    f.write_bytes(Span[UInt8](unsafe_ptr=ti.unsafe_ptr().bitcast[UInt8](), length=4))
+                with open(cap_dir + "/req.i32", "a") as f:
+                    f.write_bytes(Span[UInt8](unsafe_ptr=ti.unsafe_ptr().unsafe_offset(1).bitcast[UInt8](), length=4))
             if pos >= n_prompt - 1:
                 if steer_now:
                     ctx.enqueue_function[k_rms_steer](X, OutNorm, Xb, Int32(H), NORM_EPS, SV, Int32((N_LAYERS - 1) * H), grid_dim=1, block_dim=256)
@@ -1480,6 +1586,10 @@ def main() raises:
                     ctx.enqueue_copy(dst_buf=tok1_h, src_buf=DeviceBuffer[DType.int32](ctx, toks_d.unsafe_ptr().unsafe_offset(pos + 1), 1, owning=False))
                     ctx.synchronize()
                     var new_tok = Int(tok1_h[0])
+                    if sample.logits_topk > 0:
+                        ctx.enqueue_copy(dst_buf=row_h, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
+                        ctx.synchronize()
+                        print(logits_topk_line(req_id, row_h, min(sample.logits_topk, 20)))
                     if grammar.__bool__():
                         ref mm = grammar.value()
                         if new_tok < 0:
