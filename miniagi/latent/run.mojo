@@ -1199,6 +1199,8 @@ def go[exact: Bool]() raises:
         raise Error("FAIL mdist: a weight in (0, 1], or 2 for the kernel self-test (" + String(mdist) + ")")
     if mdl and not (mat != 0 and lm and V > 256 and not exact and ecool == 0):
         raise Error("FAIL mdist: needs mat=1, arm bytes or toks, V > 256, the bf16 path, and no ecool")
+    if mdl and every % 2 == 1:  # a validation eval after an even update refills bf.ids and would replace the batch the next small update reuses
+        raise Error("FAIL mdist: every=" + String(every) + " must be even (the eval would overwrite the reused batch)")
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
