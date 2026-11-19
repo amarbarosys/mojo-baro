@@ -16,7 +16,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      evalfrom=0 (no validation eval before this update), w8=1 (text: row P0+7 predicts c8, hop/row41/ANS CE thirds), hit=soft (text arm: HIT and RESULT measure latent stage 7 with soft feedback instead of the text chain),
      rule=0 (latent: advance stage when the readout of the row feeding the next latent row >= rule on validation,
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
-     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between; lpdv=2 caches the NS polynomial P and applies P X_t every update), bhl=0.3 (block-head loss weight, build -D LAT_BH=K), bhd=1 (detached drafter: heads learn only W_k),
+     muon=1 (Muon on the layer matrices, AdamW on the rest; mlr=LR mbeta=0.95 ns=5; muon=2 NS self-test and exit), cool=0 (WSD: linear decay to 0 over the last cool * STEPS), zinit=1 (wo and w2 init 0), lpd=K (Lazy Polar Drift: Muon NS every K updates, cached polar factor between; lpdv=2 caches the NS polynomial P and applies P X_t every update), bhl=0.3 (block-head loss weight, build -D LAT_BH=K), bhd=1 (detached drafter: heads learn only W_k), score=REQ sout=OUT (baro-bench: score benchprep candidates with init= params, then exit),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
      ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
@@ -42,7 +42,7 @@ from ops import F, I, THREADS, grid, upload
 from ckpt import Blob, write_ckpt, GG_F32, GG_I32
 from lmodel import *
 from muon import Muon, mu_selftest
-from lops import BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
+from lops import argmax_k, BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -400,6 +400,66 @@ def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     return tot / log(2.0) / Float64(nbytes)
 
 
+def run_score[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, req: String, dst: String, S: Int, b: Int) raises:
+    """baro-bench scorer: each candidate (benchprep request: task item choice gold nctx ncont nbytes, then the ids) is one
+    sequence; rows whose target is a continuation token weigh 1, so lrow is -log p per scored token. Writes one line per
+    candidate: task item choice gold ncont nbytes sum_logprob greedy (1 when every continuation token is the argmax)."""
+    var raw = open(req, "r").read_bytes()
+    var q = raw.unsafe_ptr().unsafe_bitcast[Int32]()
+    var nq = Int(q[0])
+    var at = 1
+    var heads = List[Int]()  # offset of each record
+    for _ in range(nq):
+        heads.append(at)
+        at += 7 + Int(q[at + 4]) + Int(q[at + 5])
+    var kinds = List[Int](length=S, fill=TOK)
+    var lrow = List[Float32](length=S * b, fill=0)
+    var am = List[Int32](length=S * b, fill=0)
+    var amb = ctx.enqueue_create_buffer[DType.int32](S * b)
+    var out = String()
+    var i0 = 0
+    while i0 < nq:
+        var nb = min(b, nq - i0)
+        for r in range(S * b):
+            bf.ids[r] = 0
+            bf.tgt[r] = 0
+            bf.wts[r] = 0
+        for j in range(nb):
+            var h = heads[i0 + j]
+            var nc = Int(q[h + 4])
+            var nn = nc + Int(q[h + 5])
+            if nn > S + 1 or nc < 1:
+                raise Error("FAIL score: candidate " + String(i0 + j) + " length " + String(nn) + " > S + 1 or empty context")
+            for r in range(nn - 1):
+                bf.ids[r * b + j] = q[h + 7 + r]
+                bf.tgt[r * b + j] = q[h + 8 + r]
+                bf.wts[r * b + j] = 1 if r >= nc - 1 else 0
+        upload(ctx, bf.ib, bf.ids)
+        upload(ctx, bf.tb, bf.tgt)
+        upload(ctx, bf.wb, bf.wts)
+        m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+        ctx.enqueue_function[argmax_k](m.z, I(unsafe_from_address=Int(amb.unsafe_ptr())), Int32(S * b), Int32(V), grid_dim=grid(S * b), block_dim=THREADS)
+        ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
+        ctx.enqueue_copy(dst_ptr=am.unsafe_ptr(), src_buf=amb)
+        ctx.synchronize()
+        for j in range(nb):
+            var h = heads[i0 + j]
+            var nc = Int(q[h + 4])
+            var nn = nc + Int(q[h + 5])
+            var lp: Float64 = 0
+            var greedy = 1
+            for r in range(nc - 1, nn - 1):
+                lp -= Float64(lrow[r * b + j])
+                if am[r * b + j] != q[h + 8 + r]:
+                    greedy = 0
+            out += String(q[h]) + " " + String(q[h + 1]) + " " + String(q[h + 2]) + " " + String(q[h + 3]) + " " + String(q[h + 5]) + " " + String(q[h + 6]) + " " + String(lp) + " " + String(greedy) + "\n"
+        i0 += nb
+    var f = open(dst, "w")
+    f.write(out)
+    f.close()
+    print("SCORE", nq, "candidates ->", dst)
+
+
 def upload_raw(ctx: DeviceContext, dst: DeviceBuffer[DType.float32], path: String) raises:
     var raw = open(path, "r").read_bytes()
     if len(raw) != len(dst) * 4:
@@ -584,6 +644,8 @@ def go[exact: Bool]() raises:
     var lpd = 1
     var lpdv = 1
     var mhyb = 0
+    var score = String("")
+    var sout = String("")
     var bhl = 0.3
     var bhd = 0
     var shuf = 0
@@ -682,6 +744,10 @@ def go[exact: Bool]() raises:
             bhd = Int(val)
         elif key == "bhl":
             bhl = Float64(val)
+        elif key == "score":
+            score = val
+        elif key == "sout":
+            sout = val
         elif key == "mhyb":
             mhyb = Int(val)
         elif key == "lpdv":
@@ -806,6 +872,9 @@ def go[exact: Bool]() raises:
     m.bhl = Float32(bhl)
     m.bhd = bhd != 0
     var bf = Bufs(ctx, b, seq)
+    if score != "":
+        run_score(ctx, m, p, g, bf, score, sout, seq, b)
+        return
     var lrow = List[Float32](length=max(P0 + 1 + NTH + 2, seq) * b, fill=0)
     var stages = NTH + 1 if arm == "latent" else 1
     var per = max(1, steps // stages)
