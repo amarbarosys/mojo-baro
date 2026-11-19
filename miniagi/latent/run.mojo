@@ -18,6 +18,8 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      at least 50 updates per stage; replaces the stage table), horizon=STEPS (linear decay reaches 0 here),
      freeze=1 (zero the gradient of the embedding and layer 0; wd 0 needed to hold them), tail=0 (lr after the horizon; Adam moments and step counter continue),
      shuf=0 (1 table rows in random order everywhere; 2 sorted train/val, sealed HELDOUT test on shuffled tables), dseed=30000+SEED (data stream; init uses SEED),
+     ckpt=PATH (text arms: self-describing GGUF at the end: sources, build line from env LAT_BUILD, vocab, weights,
+     Adam moments, step, rng, a closure set; resume=DIR / closure=DIR take a `ckpt extract` directory),
      warm=W (prints STEADY ms_per_step over the updates after the first W, one process: no two-run subtraction),
      gdump=PATH (raw first-update gradient, pre-clip, f32; gmut=x2|nan|zero:OFF:LEN plants a fault for the gate test),
      star=1 (text: before each update the model generates its own chain; sequences whose generated answer is right
@@ -29,10 +31,14 @@ the final RESULT uses an untouched test stream (seed 20000+SEED). hops = argmax 
 from stagecheck import check_stage_args
 from std.sys import argv
 from std.os import getenv
+from std.os.path import exists
+from std.os import remove
+from std.collections import Dict
 from std.math import log, sqrt, cos, ceildiv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
+from ckpt import Blob, write_ckpt, GG_F32, GG_I32
 from lmodel import *
 from lops import CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
@@ -392,6 +398,98 @@ def eval_bytes[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     return tot / log(2.0) / Float64(nbytes)
 
 
+def upload_raw(ctx: DeviceContext, dst: DeviceBuffer[DType.float32], path: String) raises:
+    var raw = open(path, "r").read_bytes()
+    if len(raw) != len(dst) * 4:
+        raise Error("FAIL resume: " + path + " has " + String(len(raw)) + " bytes, want " + String(len(dst) * 4))
+    ctx.enqueue_copy(dst_buf=dst, src_ptr=raw.unsafe_ptr().unsafe_bitcast[Float32]())
+    ctx.synchronize()
+
+
+def eval_fixed[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, path: String, S: Int, b: Int, c: Corpus) raises -> Float64:
+    """Bits per byte over the windows stored in path (i32, S + 1 ids each, at most b): the closure check."""
+    var raw = open(path, "r").read_bytes()
+    var ids = raw.unsafe_ptr().unsafe_bitcast[Int32]()
+    var nw = len(raw) // 4 // (S + 1)
+    var w = Float32(1 / Float64(S * nw))
+    var nbytes = 0
+    for i in range(b):
+        for r in range(S):
+            var ok = i < nw
+            bf.ids[r * b + i] = ids[i * (S + 1) + r] if ok else 0
+            bf.tgt[r * b + i] = ids[i * (S + 1) + r + 1] if ok else 0
+            bf.wts[r * b + i] = w if ok else 0
+            if ok:
+                nbytes += c.blen[Int(ids[i * (S + 1) + r + 1])]
+    upload(ctx, bf.ib, bf.ids)
+    upload(ctx, bf.tb, bf.tgt)
+    upload(ctx, bf.wb, bf.wts)
+    var kinds = List[Int](length=S, fill=TOK)
+    m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+    var lrow = List[Float32](length=S * b, fill=0)
+    ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
+    ctx.synchronize()
+    var sb: Float64 = 0
+    for x in lrow:
+        sb += Float64(x)
+    return sb * Float64(S * nw) / log(2.0) / Float64(nbytes)
+
+
+def _f32_bytes(ctx: DeviceContext, src: DeviceBuffer[DType.float32]) raises -> List[UInt8]:
+    var h = List[UInt8](length=len(src) * 4, fill=0)
+    ctx.enqueue_copy(dst_ptr=h.unsafe_ptr().unsafe_bitcast[Float32](), src_buf=src)
+    ctx.synchronize()
+    return h^
+
+
+def write_self[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut bf: Bufs, c: Corpus, pb: DeviceBuffer[DType.float32],
+                            mb: DeviceBuffer[DType.float32], vb: DeviceBuffer[DType.float32], path: String, corpus: String, vocab: String,
+                            S: Int, b: Int, seed: Int, dseed: Int, step: Int, rngs: UInt64, lr: Float32, nc: Int) raises:
+    """Self-describing checkpoint: sources, build line, vocab, provenance, resume state, weights, Adam moments and a
+    closure set (min(b, 64) test windows, their bpb computed now by this binary)."""
+    var nw = min(b, 64)
+    var crng = Rng(30000 + seed)
+    var cl = List[Int32]()
+    var lo = nc - nc // 200
+    for _ in range(nw):
+        var o = lo + crng.below(nc - lo - S - 1)
+        for r in range(S + 1):
+            cl.append(Int32(c.at(o + r)))
+    var cpath = path + ".closure_ids.bin"
+    var fc = open(cpath, "w")
+    fc.write_bytes(Span[UInt8](unsafe_ptr=cl.unsafe_ptr().unsafe_bitcast[UInt8](), length=len(cl) * 4))
+    fc.close()
+    var cbpb = eval_fixed(ctx, m, p, g, bf, cpath, S, b, c)
+    var keys = List[String]()
+    var vals = List[String]()
+    var here = String(argv()[0])
+    for f in ["miniagi/latent/run.mojo", "miniagi/latent/lmodel.mojo", "miniagi/latent/lops.mojo", "miniagi/latent/ckpt.mojo",
+              "miniagi/latent/stagecheck.mojo", "miniagi/latent/nlook.mojo", "miniagi/latent/bpe8k.mojo", "miniagi/train/ops.mojo"]:
+        if exists(f):
+            keys.append(String("baro.kernel.src.") + f)
+            vals.append(open(f, "r").read())
+    keys.append("baro.build")
+    vals.append(getenv("LAT_BUILD", "(set LAT_BUILD to the mojo build line)"))
+    if vocab != "":
+        keys.append("baro.vocab")
+        vals.append(open(vocab, "r").read())
+    var meta = [("np", String(NP)), ("step", String(step)), ("rng", String(Int(rngs))), ("seed", String(seed)), ("dseed", String(dseed)),
+                ("lr", String(lr)), ("seq", String(S)), ("b", String(b)), ("corpus", corpus), ("corpus_ids", String(nc)),
+                ("split", "train [0, 99%) val [99%, 99.5%) test [99.5%, 100%) of ids"), ("closure_bpb", String(cbpb)), ("opt", String(OPT))]
+    for kv in meta:
+        keys.append(String("baro.meta.") + kv[0])
+        vals.append(kv[1])
+    var blobs = List[Blob]()
+    blobs.append(Blob("params", _f32_bytes(ctx, pb), NP, GG_F32))
+    blobs.append(Blob("adam_m", _f32_bytes(ctx, mb), NP, GG_F32))
+    blobs.append(Blob("adam_v", _f32_bytes(ctx, vb), NP, GG_F32))
+    var cb8 = List[UInt8](Span[UInt8](unsafe_ptr=cl.unsafe_ptr().unsafe_bitcast[UInt8](), length=len(cl) * 4))
+    blobs.append(Blob("closure_ids", cb8^, len(cl), GG_I32))
+    write_ckpt(path, keys, vals, blobs)
+    remove(cpath)
+    print("CKPT", path, "step", step, "closure_bpb", cbpb, "sources", len(keys) - len(meta) - 2)
+
+
 def show(r: List[Float64]) -> String:
     var s = String("acc ") + String(r[HOPS - 1]) + " hops"
     for j in range(NTH):
@@ -479,6 +577,9 @@ def go[exact: Bool]() raises:
     var corpus = String("")
     var vocab = String("")
     var warm = 0
+    var ckpt = String("")
+    var resume = String("")
+    var closure = String("")
     var seq = 0
     var dseed = -1
     var gdump = String("")
@@ -560,6 +661,12 @@ def go[exact: Bool]() raises:
             vocab = val
         elif key == "warm":
             warm = Int(val)
+        elif key == "ckpt":
+            ckpt = val
+        elif key == "resume":
+            resume = val
+        elif key == "closure":
+            closure = val
         elif key == "seq":
             seq = Int(val)
         elif key == "shuf":
@@ -677,6 +784,30 @@ def go[exact: Bool]() raises:
     var hwt = ctx.enqueue_create_host_buffer[DType.float32](2 * nb)
     var evs = [ctx.create_event(), ctx.create_event()]
     ctx.synchronize()
+    var t_off = 0  # resume: Adam step counter and lr schedule continue from the checkpoint
+    if resume != "" or closure != "":
+        var rd = resume if resume != "" else closure
+        var meta = Dict[String, String]()
+        for line in open(rd + "/meta.txt", "r").read().split("\n"):
+            var kv = String(line).split("\t")
+            if len(kv) == 2:
+                meta[String(kv[0])] = String(kv[1])
+        if Int(meta["baro.meta.np"]) != NP:
+            raise Error("FAIL resume: checkpoint np " + meta["baro.meta.np"] + " != " + String(NP))
+        upload_raw(ctx, pb, rd + "/params.bin")
+        if resume != "":
+            upload_raw(ctx, mb, rd + "/adam_m.bin")
+            upload_raw(ctx, vb, rd + "/adam_v.bin")
+            t_off = Int(meta["baro.meta.step"])
+            rng.s = UInt64(Int(meta["baro.meta.rng"]))
+            print("RESUME from", rd, "step", t_off)
+        if closure != "":
+            var want = meta["baro.meta.closure_bpb"]
+            var got = eval_fixed(ctx, m, p, g, bf, rd + "/closure_ids.bin", seq, b, cb)
+            print("CLOSURE bpb", got, "want", want, "PASS" if String(got) == want else "FAIL")
+            if String(got) != want:
+                raise Error("FAIL closure: bpb " + String(got) + " != stored " + want)
+            return
     var t0 = perf_counter_ns()
     var done = 0
     var prev_stage = 0
@@ -745,7 +876,7 @@ def go[exact: Bool]() raises:
         else:
             ctx.enqueue_function[sumsq_k](g, part, Int32(NP), grid_dim=grid(npart), block_dim=THREADS)
             ctx.enqueue_function[clip_k](part, Int32(npart), sc, clipn, grid_dim=1, block_dim=256)
-        var t = Float64(it + 1)
+        var t = Float64(it + 1 + t_off)
         var f = Float64(1)
         if warmup > 0:
             f = min(f, t / Float64(warmup))
@@ -861,6 +992,8 @@ def go[exact: Bool]() raises:
             ctx.synchronize()
             with open(out + "/params.f32", "w") as fo:
                 fo.write_bytes(Span[UInt8](unsafe_ptr=fin.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
+        if ckpt != "":
+            write_self(ctx, m, p, g, bf, cb, pb, mb, vb, ckpt, corpus, vocab, seq, b, seed, dseed, done + t_off, rng.s, lr, nc)
         _ = (pb.unsafe_ptr(), gb.unsafe_ptr(), mb.unsafe_ptr(), vb.unsafe_ptr(), partb.unsafe_ptr(), scb.unsafe_ptr(), eb.unsafe_ptr())
         return
     var res = evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 20000 + seed, True, shuf == 1)
