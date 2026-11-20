@@ -18,9 +18,9 @@ comptime WARPS_M = 4
 comptime WARPS_N = 2
 comptime WTILE_M = 2
 comptime WTILE_N = 4
-comptime BLK_K = 32
-comptime PAD_A = 0
-comptime PAD_B = 0
+comptime BLK_K = get_defined_int["WMMA_BLK_K", 32]()  # -D overrides for a caller sweep; defaults unchanged
+comptime PAD_A = get_defined_int["WMMA_PAD_A", 0]()   # (newera bge_gpu: wavewait showed LDS queue 18 %, barrier 24 %)
+comptime PAD_B = get_defined_int["WMMA_PAD_B", 0]()
 comptime TRANS_B = 2
 comptime ALIGNED = 1
 comptime C_F16 = get_defined_int["WMMA_C_F16", 1]()  # -D WMMA_C_F16=0: f32 C (newera tools/bge_gpu.mojo)
