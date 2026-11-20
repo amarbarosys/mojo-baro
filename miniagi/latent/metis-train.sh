@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # metis-train: the standard Metis training run, interruptible at any point and resumable at any point.
 #   metis-train.sh RUN_DIR CORPUS.u16 [STEPS]      (STEPS 2400)
+#   LOOP=K: run K chunks in one gpu-wait job (the script re-runs itself inside the job with INJOB=1).
 #   CHUNK=K: stop after K more updates (stopat=, writes the checkpoint); call again to run the next chunk. SAVE defaults
 #   to K then. SEQ may change between chunks (resume checks np and steps only); BIN follows SEQ (q512r, q2048r, q4096r:
 #   same -D line with LAT_S=SEQ, built with -I miniagi/latent -I miniagi/train). STEADY 2026-11-20: 4096 169.4 ms,
@@ -22,18 +23,27 @@ VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}
 [ -x "$BIN" ] && [ -s "$C" ] && [ -s "$VOCAB" ] || fail input "need BIN $BIN, corpus $C, vocab $VOCAB"
 [ -x .work/ckpt ] || ./.venv/bin/mojo build miniagi/latent/ckpt.mojo -I miniagi/latent -o .work/ckpt > /dev/null || fail build ckpt
 mkdir -p "$D/m"
-R=""
-if [ -s "$D/ckpt.gguf" ]; then
-  rm -rf "$D/resume"; .work/ckpt extract "$D/ckpt.gguf" "$D/resume" > /dev/null || fail extract "$D/ckpt.gguf"
-  s=$(awk -F'\t' '$1 == "baro.meta.step" {print $2}' "$D/resume/meta.txt")
-  [ "$s" -lt "$N" ] || { echo "DONE already: $D/ckpt.gguf is at step $s of $N"; exit 0; }
-  R="resume=$D/resume"; echo "resume $D at step $s of $N"
-else
-  echo "fresh run $D, $N steps"
+LOOP=${LOOP:-1}  # LOOP=K: K chunks back to back inside ONE gpu-wait job (no queue wait between chunks)
+if [ "${INJOB:-0}" = 0 ]; then
+  gpu-wait run --vram 22 --mem 16 --timeout "$TIMEOUT" -- env INJOB=1 SEQ="$SEQ" BIN="$BIN" B="$B" CHUNK="$CHUNK" SAVE="$SAVE" \
+    VOCAB="$VOCAB" LOOP="$LOOP" bash "$PWD/miniagi/latent/metis-train.sh" "$D" "$C" "$N" \
+    || fail train "see $D/train.log (rerun the same command to resume from the last save)"
+  grep -E '^(params|RESUME|STEADY|RESULT|CKPT)' "$D/train.log" | tail -4
+  exit 0
 fi
-ARGS="toks $N $B 1 $D/m 256 corpus=$C vocab=$VOCAB seq=$SEQ lr=3e-4 warmup=30 cool=0.2 zinit=1 warm=20 ckpt=$D/ckpt.gguf save=$SAVE $R"
-s0=${s:-0}; [ "$CHUNK" -gt 0 ] && [ $((s0 + CHUNK)) -lt "$N" ] && ARGS="$ARGS stopat=$((s0 + CHUNK))"
-echo "$ARGS" > "$D/args.txt"
-gpu-wait run --vram 22 --mem 16 --timeout "$TIMEOUT" -- bash -c "cd $PWD && $BIN $ARGS >> $D/train.log 2>&1" \
-  || fail train "see $D/train.log (rerun the same command to resume from the last save)"
-grep -E '^(params|RESUME|STEADY|RESULT|CKPT)' "$D/train.log" | tail -4
+for i in $(seq "$LOOP"); do
+  R=""; s=0
+  if [ -s "$D/ckpt.gguf" ]; then
+    rm -rf "$D/resume"; .work/ckpt extract "$D/ckpt.gguf" "$D/resume" > /dev/null || fail extract "$D/ckpt.gguf"
+    s=$(awk -F'\t' '$1 == "baro.meta.step" {print $2}' "$D/resume/meta.txt")
+    [ "$s" -lt "$N" ] || { echo "DONE already: $D/ckpt.gguf is at step $s of $N"; exit 0; }
+    R="resume=$D/resume"; echo "chunk $i/$LOOP: resume $D at step $s of $N $(date +%T)"
+  else
+    echo "chunk $i/$LOOP: fresh run $D, $N steps $(date +%T)"
+  fi
+  ARGS="toks $N $B 1 $D/m 256 corpus=$C vocab=$VOCAB seq=$SEQ lr=3e-4 warmup=30 cool=0.2 zinit=1 warm=20 ckpt=$D/ckpt.gguf save=$SAVE $R"
+  [ "$CHUNK" -gt 0 ] && [ $((s + CHUNK)) -lt "$N" ] && ARGS="$ARGS stopat=$((s + CHUNK))"
+  echo "$ARGS" > "$D/args.txt"
+  $BIN $ARGS >> "$D/train.log" 2>&1 || fail train "chunk $i, see $D/train.log"
+done
+echo "chunks done $(date +%T)"

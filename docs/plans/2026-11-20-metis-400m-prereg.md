@@ -36,3 +36,10 @@ Per chunk: train loss and the checkpoint step only (no bars; lr is flat until up
 |---|---|---|---|---|---|
 | 1 | 0-1780 | 178.2 | 1.8475 | 2.0459 | .work/m400/train.log, .work/m400-chunk1.log |
 | 2 (S2048) | 1780-3560 | 144.0 | 1.6218 (eval at S2048: not comparable with chunk 1) | 1.4130 | .work/m400-chunk2.log |
+| 3 (S2048) | 3560-5340 | 141.2 | 1.5475 | | .work/m400-chunk3-6.log (LOOP=4, one job) |
+| 4 (S2048) | 5340-7120 | 141.9 | 1.5097 | | same |
+| 5 (S2048) | 7120-8900 | 143.6 | 1.4723 | | same |
+| 6 (S2048) | 8900-10680 | 143.8 | 1.4464 | 1.2451 | same |
+
+Chunks 3-6 in one gpu-wait job: wall 1062 s for 1015.9 s of training (overhead 11.5 s per chunk: init, corpus load,
+eval, save). Chunk 2 alone: 357 s wall for 256 s of training (90 s queue wait behind another session's job).
