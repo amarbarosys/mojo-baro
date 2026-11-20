@@ -18,7 +18,7 @@ if [ -z "${GPU_WAITING_ROOM_JOB:-}" ]; then
     bash "$PWD/miniagi/latent/train-tune.sh" "$O" "$UPD"
 fi
 HW=$(dirname "$(ls /sys/class/drm/card1/device/hwmon/hwmon*/power1_average | head -1)"); OD=$HW/../../pp_od_clk_voltage
-RA=/sys/class/powercap/intel-rapl:0/energy_uj; SOCK=/run/lactd.sock ID=1002:744C-1DA2:471E-0000:03:00.0
+RA=/sys/class/powercap/intel-rapl:0/energy_uj; RMAX=$(cat /sys/class/powercap/intel-rapl:0/max_energy_range_uj); SOCK=/run/lactd.sock ID=1002:744C-1DA2:471E-0000:03:00.0
 B=.work/latent63m/q2048r
 A="corpus=.work/m400.u16 vocab=.work/tokq/q.vocab lr=3e-4 warmup=30 cool=0.2 zinit=1 warm=20 seq=2048"
 req() { printf "%s\n" "$1" | socat -t 5 - UNIX-CONNECT:$SOCK; }
@@ -48,9 +48,9 @@ trial() {  # core mclk mv
   local loss; loss=$(grep -E '^toks it' $O/run-$k.log | sha256sum | cut -c1-16)
   [ -z "$REF" ] && REF=$loss; [ $st = ok ] && [ "$loss" != "$REF" ] && st=lossdiff
   local ms; ms=$(awk '/^STEADY/{print $3}' $O/run-$k.log)
-  awk -v a="$t0" -v b="$t1" -v ms="${ms:-0}" -v k=$k -v c=$1 -v m=$2 -v v=$3 -v st=$st '
-    $1 >= a + 12 && $1 <= b - 4 { n++; w += $2/1e6; f += $3/1e6; t += $4/1000; if (!e0) { e0 = $5; s0 = $1 } e1 = $5; s1 = $1 }
-    END { cw = (s1 > s0) ? (e1 - e0) / 1e6 / (s1 - s0) : 0; gw = n ? w/n : 0
+  awk -v a="$t0" -v b="$t1" -v ms="${ms:-0}" -v k=$k -v c=$1 -v m=$2 -v v=$3 -v st=$st -v rmax=$RMAX '
+    $1 >= a + 12 && $1 <= b - 4 { n++; w += $2/1e6; f += $3/1e6; t += $4/1000; if (!s0) { s0 = $1 } else { d = $5 - pe; if (d < 0) d += rmax; ej += d } pe = $5; s1 = $1 }
+    END { cw = (s1 > s0) ? ej / 1e6 / (s1 - s0) : 0;  # wrap-safe: RAPL wraps at max_energy_range_uj gw = n ? w/n : 0
       printf "%d\t%d\t%d\t%d\t%.2f\t%.1f\t%d\t%.1f\t%.2f\t%.1f\t%.2f\t%.1f\t%s\n", k, c, m, v, ms, gw, (n ? f/n : 0), (n ? t/n : 0),
         gw*ms/1000, cw, cw*ms/1000, (ms > 0 ? 1e6/(gw*ms) : 0), st }' $O/pw-$k.txt | tee -a $O/arms.tsv
   [ $st = gpufault ] && { echo "FAIL gpu fault at core $1 mclk $2 mv $3, stopping"; exit 1; }

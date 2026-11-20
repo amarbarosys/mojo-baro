@@ -30,6 +30,11 @@ Baselines measured today on the 400M recipe (72.6M params, 16,384 ids/update), L
 Compute-optimal size check: a ~4 h budget is ~7e17 FLOP; N_opt = sqrt(C / 120) ~ 76M, so 73M is right-sized for that
 budget. A wider model (lesson 22: D2048 L3 at 70.7 vs 62.5 TFLOPS) pays only with a larger token budget.
 
+## Q4 frozen before the run (2026-11-20)
+Arms: lr 3e-4 vs 6e-4, seeds 1 and 2, 1,780 updates each (full WSD: warmup 30, cool 0.2), S2048 b8, corpus .work/m400.u16,
+binary q2048r, LACT Training-Metis. Read: trainer test_bpb per run. Rule: a winner needs |mean diff| > 2x the larger
+same-lr seed spread; otherwise 3e-4 stays. No direction predicted (3e-4 won at 600 updates S512; 6e-4 was ~0.12 worse there).
+
 ## Order
 P1 (needs the OK) and Q4 in one short GPU session; F1 + F2 as one kernel round; Q1 before the long run; Q2 is the run.
 Q3 needs a data plan of its own.
