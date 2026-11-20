@@ -1,0 +1,23 @@
+kernel                             cycles  waves  top cause        open  mism  dispatch
+lops_rope16_k_Pointer_True_M6A6AoA6A6AcBsAgA_45590e041b4f0335   1190971    118  mem                0     0  306
+lops_rms_dxg_k_Pointer_True6A6AoA6A6AcBsAgA_6a6c04854d83a4ea   3258626     12  mem                0     0  497
+lops_qkn_k_Pointer_True_MutU6A6AoA6A6AcBsAgA_8cb95cb7e1d8f010   9410340   1306  mem                0     0  550
+lops_rms_fwdh_k_Bool_Point6A6AcB6A6AeBoA6A6A_9b1b64e4b1c324a2  10959254     80  mem                0     0  556
+lops_cast16_k_Pointer_True_M6A6AoA6A6AcBsAgA_74f3833e2989d596   7776716   2502  mem                0     0  625
+lops_qknb_k_Bool_Pointer_T6A6AcB6A6AeBoA6A6AcB_55da1a0c317ca280   7166059   1372  mem                0     0  644
+
+6 dispatches, 39761966 cycles
+lops_cast16_k_Pointer_True_M6A vgpr 6 spill 0 lds 0
+lops_flash_dkv8_k_Pointer_Tru6 vgpr 227 spill 0 lds 49152
+lops_flash_dq8_k_Pointer_True6 vgpr 207 spill 0 lds 33792
+lops_flash_fwd8_k_Pointer_Tru6 vgpr 200 spill 0 lds 36864
+lops_qknb_k_Bool_Pointer_T6A6A vgpr 17 spill 0 lds 0
+lops_qkn_k_Pointer_True_MutU6A vgpr 15 spill 0 lds 0
+lops_rms_dxg_k_Pointer_True6A6 vgpr 160 spill 0 lds 32768
+lops_rms_fwd16_k_Pointer_True6 vgpr 57 spill 0 lds 0
+lops_rms_fwdh_k_Bool_Point6A6A vgpr 55 spill 0 lds 0
+lops_rope16_k_Pointer_True_M6A vgpr 42 spill 0 lds 0
+after (arm f):
+lops_flash_dkv8_k_Pointer_Tru6 vgpr 229 spill 0 lds 49152
+lops_flash_dq8_k_Pointer_True6 vgpr 213 spill 0 lds 33792
+lops_flash_fwd8_k_Pointer_Tru6 vgpr 202 spill 0 lds 36864
