@@ -47,3 +47,25 @@ Per chunk: train loss and the checkpoint step only (no bars; lr is flat until up
 
 Chunks 3-6 in one gpu-wait job: wall 1062 s for 1015.9 s of training (overhead 11.5 s per chunk: init, corpus load,
 eval, save). Chunk 2 alone: 357 s wall for 256 s of training (90 s queue wait behind another session's job).
+
+### Chunks 11-14 and final gates
+| chunk | updates | STEADY ms/update | test_bpb |
+|---|---|---|---|
+| 11 (S2048) | 17800-19520 | 146.0 | 1.3753 |
+| 12 (S4096, cooldown) | 19520-21300 | 172.3 | 1.3373 |
+| 13 (S4096) | 21300-23080 | 170.9 | 1.3076 |
+| 14 (S4096) | 23080-24400 | 170.9 | 1.2939 |
+
+Final gates (`.work/m400-gate/gates.sh`, GGUF `.work/m400-gate/metis-63m-400m.gguf`; real model, real tools):
+
+| prediction | proto2 | measured | verdict |
+|---|---|---|---|
+| 1. llama-perplexity proto2 tail, c 4096 <= 50 | 72.02 | 20.48 +- 0.14 | MET |
+| 2a. LAMBADA ppl <= 40 | 80.2 | 17.45 (acc 0.099, proto2 0.026) | MET |
+| 2b. ARC-E >= 0.31 | 0.280 | 0.322 | MET |
+| 2c. PIQA >= 0.57 | 0.550 | 0.547 | MISSED |
+| 3. toolgate used >= 15 of 56 | 22 | 55 (brain 20/20, js 29/30, web 6/6) | MET |
+| 4. test_bpb < 1.664 | 1.664 | 1.294 | MET |
+Template parity PASS 2/2. ARC-C 0.170 (control 0.240, proto2 0.201): below chance, not a prediction; read as noise at this
+size. Toolgate "used" = the answer shares a word with the real tool result: a weak check of answer quality.
+Untrained control in the same job: ARC-E 0.252, PIQA 0.518, LAMBADA ppl 10057.
