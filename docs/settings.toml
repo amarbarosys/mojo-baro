@@ -332,6 +332,21 @@ summary = "Spark engine: build in per-position residual checksums so two runs ca
 help = """Spark engine: build in per-position residual checksums so two runs can be compared cell by cell."""
 
 [[setting]]
+key = "BARO_IMP_MUTANT"
+group = "engine"
+label = "BARO_IMP_MUTANT"
+type = "int"
+kind = "build"
+default = 0
+restart = true
+level = "advanced"
+status = "stable"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "Spark engine, test build: 1 runs the implant set one layer early, the mutant arm of the mojo-neuron implants gate (-D BARO_IMP_MUTANT=1); not for serving."
+help = """Spark engine, test build: 1 runs the implant set one layer early, the mutant arm of the mojo-neuron implants gate (-D BARO_IMP_MUTANT=1); not for serving."""
+
+[[setting]]
 key = "BARO_ACT_BF16"
 group = "engine"
 label = "BARO_ACT_BF16"

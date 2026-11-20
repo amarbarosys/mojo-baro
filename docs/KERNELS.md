@@ -144,7 +144,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_attn_micro` | `slens_kernels.mojo` | `HD_: Int, NQH_: Int, NKVH_: Int, ODT: DType` |  | serve/spark.mojo |
 | `amar_micro_init` | `slens_kernels.mojo` | `` |  | serve/spark.mojo |
 | `amar_rope_micro` | `slens_kernels.mojo` | `HD_: Int, NROT: Int, NEOX: Bool, FF: Bool` |  | serve/spark.mojo |
-| `amar_rows_add_vec` | `slens_kernels.mojo` | `` |  | serve/window.mojo |
+| `amar_rows_add_vec` | `slens_kernels.mojo` | `` |  | serve/spark.mojo, serve/window.mojo |
 | `amar_argmax_final` | `spark_kernels.mojo` | `NB: Int, VLayout: TensorLayout, ILayout: TensorLayout, OLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_argmax_part` | `spark_kernels.mojo` | `NB: Int, XLayout: TensorLayout, VLayout: TensorLayout, ILayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_attn_decode_swa_gated` | `spark_kernels.mojo` | `QLayout: TensorLayout, KLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout, NAT: Int, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, HAS_GATE: Bool = True, ODT: DType = DType.bfloat16` |  | serve/spark.mojo, kernels/test_gemma4_attn.mojo, kernels/test_spark_attn.mojo |

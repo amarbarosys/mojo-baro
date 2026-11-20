@@ -214,6 +214,14 @@ doc = "Grid size of the persistent MoE token kernel: 96, 192 or 288 (anything el
 models = ["qwen35moe"]
 group = "build"
 
+[settings.BARO_IMP_MUTANT]
+kind = "build"
+type = "int"
+default = "0"
+doc = "Spark engine, test build: 1 runs the implant set one layer early, the mutant arm of the mojo-neuron implants gate (-D BARO_IMP_MUTANT=1); not for serving."
+models = ["spark"]
+group = "build"
+
 [settings.BARO_TRACE_SUM]
 kind = "build"
 type = "int"
