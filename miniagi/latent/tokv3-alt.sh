@@ -4,9 +4,9 @@
 #   tokv3-alt.sh C_DIR SAMPLE.txt OUT_DIR [V 16384] [XMB 20]
 #   unigram   HF Unigram, Metaspace pre-tokenizer (the SentencePiece shape), V tokens, on SAMPLE
 #   xword     byte-level BPE with the llama.cpp `superbpe` pre-tokenizer (splits at digit groups only, merges cross spaces):
-#             one stage, on the first XMB MB of SAMPLE. SuperBPE proper learns subwords first; this arm bounds what merges
-#             across spaces can reach at this V. Lines are the units, so its training memory grows with the sample.
-#   bpe       the same HF trainer with the Qwen pre-tokenizer on the same XMB MB: the control for xword (same trainer, data)
+#             one stage, on XMB MB of SAMPLE (every k-th line). SuperBPE proper learns subwords first; this arm bounds what
+#             merges across spaces can reach at this V. Lines are the units, so its training memory grows with the sample.
+#   bpe       the same HF trainer with the Qwen pre-tokenizer on the same lines: the control for xword (same trainer, data)
 # Writes OUT/alt.tsv "arm source bytes ids".
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
@@ -20,13 +20,11 @@ from tokenizers import Tokenizer, models, trainers, pre_tokenizers, decoders, Re
 hold, sample, out, V, xmb = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 SP = ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<think>", "</think>", "<tool_call>", "</tool_call>", "<tool_response>", "</tool_response>"]
 QW = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
-def lines(limit):
-    n = 0
+def lines(limit):  # every k-th line: the sample is written source by source, its head is one source
+    step = max(1, -(-os.path.getsize(sample) // limit))
     with open(sample, encoding="utf-8") as f:
-        for l in f:
-            n += len(l)
-            if n > limit: return
-            yield l
+        for i, l in enumerate(f):
+            if i % step == 0: yield l
 def score(t, arm, w):
     for h in sorted(glob.glob(hold + "/*.txt")):
         txt = open(h, encoding="utf-8").read(); ids = 0

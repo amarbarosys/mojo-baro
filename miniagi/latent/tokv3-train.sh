@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tokv3-train: the Metis tokenizer v3, from the text sources to a gated tokenizer directory. CPU only, about 6 minutes.
-#   tokv3-train.sh OUT_DIR [V 16384]
+#   tokv3-train.sh OUT_DIR [V 8192]
 # Recipe (measured, docs/lanes/2026-11-20-tokv3-report.md): byte-level BPE, Qwen pre-tokenizer (llama.cpp pre-type qwen2,
 # single digits), no normalizer, 600 MB sample at 70% wiki with the other sources by min(size, 60 MB), prose and code
 # deduped by line, row-template sources (mm, gsmt, tools) kept whole, NFC-unsafe lines dropped, last 2 MB of every source
@@ -9,7 +9,7 @@
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
 H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../.." && pwd)
-O=${1:?OUT_DIR}; V=${2:-16384}; L=${MOJO_LIBS:-$HOME/Projects/mojo/mojo-libs/libs}; Q=$R/.work/tokv3/bpeq
+O=${1:?OUT_DIR}; V=${2:-8192}; L=${MOJO_LIBS:-$HOME/Projects/mojo/mojo-libs/libs}; Q=$R/.work/tokv3/bpeq
 mkdir -p "$O" "$R/.work/tokv3"; O=$(realpath "$O")
 if [ ! -x "$Q" ] || [ "$H/bpeq.mojo" -nt "$Q" ] || [ "$H/nfc_table.mojo" -nt "$Q" ]; then  # a tool binary is never older than its source
   rm -f "$Q"; (cd "$R" && ./.venv/bin/mojo build miniagi/latent/bpeq.mojo -I "$L/tokenizers/src" -I "$L/json/src" -I "$L/uregex/src" \
