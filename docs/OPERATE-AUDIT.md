@@ -289,7 +289,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 
 ## 4. Gaps
 
-### Read by the code, not in `docs/settings.toml` (37)
+### Read by the code, not in `docs/settings.toml` (38)
 
 Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,
 `tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.
@@ -319,6 +319,7 @@ Found by the scan described at the top of `tools/operate-audit.mojo` (production
 | `BARO_RUN_ENV` | tools/bake.sh:75 |
 | `BARO_TEXT_GGUF` | serve/src/vision.rs:31 |
 | `BARO_THREADS` | cpu/engine_cpu.mojo:324 |
+| `BARO_TOOL_ARGS` | tools/baro-chat.mojo:10 |
 | `BARO_TTS_BIN` | serve/src/audio.rs:98 |
 | `BARO_TTS_OUT_DIR` | serve/src/audio.rs:100 |
 | `BARO_TTS_TIMEOUT_SECS` | serve/src/audio.rs:101 |
