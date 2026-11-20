@@ -35,6 +35,10 @@ Arms: lr 3e-4 vs 6e-4, seeds 1 and 2, 1,780 updates each (full WSD: warmup 30, c
 binary q2048r, LACT Training-Metis. Read: trainer test_bpb per run. Rule: a winner needs |mean diff| > 2x the larger
 same-lr seed spread; otherwise 3e-4 stays. No direction predicted (3e-4 won at 600 updates S512; 6e-4 was ~0.12 worse there).
 
+Q4 result (.work/metis-opt/lr, Training-Metis): 3e-4 seeds 1.6788 / 1.6608 (mean 1.6698), 6e-4 1.7316 / 1.6799 (mean
+1.7057); diff 0.036 < 2 x 0.052 = 0.104: no winner by the frozen rule, **3e-4 stays** (6e-4 is less stable across seeds).
+Step times in this job (165-174 ms) were slowed by a concurrent CPU run on the host; bpb unaffected.
+
 ## Order
 P1 (needs the OK) and Q4 in one short GPU session; F1 + F2 as one kernel round; Q1 before the long run; Q2 is the run.
 Q3 needs a data plan of its own.
