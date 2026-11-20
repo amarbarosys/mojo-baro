@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# metis-chat: chat harness for a Metis GGUF. Standard engine (Mario 2026-11-20): mojo-baro spark through `tools/baro serve`
-# (ENGINE=baro, default; GPU: run inside gpu-wait --shared); llama-server is the oracle (ENGINE=llama, CPU Q8_0 by default).
+# metis-chat: chat harness for a Metis GGUF. Target standard (Mario 2026-11-20): mojo-baro spark through `tools/baro serve`
+# (ENGINE=baro; GPU: run inside gpu-wait --shared), llama-server the oracle (ENGINE=llama, CPU Q8_0). Default stays llama
+# until Metis exports are baked (baro serve refused the plain GGUF: "not a BARO file: no baro.kernel.commit", 2026-11-20).
 # With the training system prompt and the
 # tool loop. COMPACT=1 (default): the compact system turn and the four tools in metis-tools.json (calc, brain_ask,
 # web_fetch, run_js), run by metis-tools.sh, the same executor the training data came from; change cotfmt.mojo TOOLC,
@@ -18,7 +19,7 @@ fail() { echo "FAIL $1: $2" >&2; exit 1; }
 M=${1:?MODEL.gguf}; shift
 H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../.." && pwd)
 LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}
-PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-16000}; TEMP=${TEMP:-0}; ENGINE=${ENGINE:-baro}
+PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-16000}; TEMP=${TEMP:-0}; ENGINE=${ENGINE:-llama}  # baro needs a baked BARO gguf (baro.kernel.commit); Metis exports are not baked yet
 if [ "$ENGINE" = llama ] && [ "${Q8:-1}" = 1 ] && [[ "$M" != *q8_0.gguf ]]; then
   Q=${M%.gguf}.q8_0.gguf
   [ "$Q" -nt "$M" ] || LD_LIBRARY_PATH=$LB "$LB/llama-quantize" "$M" "$Q" Q8_0 > "${Q%.gguf}.log" 2>&1 || fail quant "llama-quantize (see ${Q%.gguf}.log)"
@@ -38,6 +39,7 @@ SRV=""
 if [ -n "${BARO_PORT:-}" ]; then  # chat through a running mojo-baro baro-serve (spark engine) instead of llama-server
   PORT=$BARO_PORT
 elif [ "$ENGINE" = baro ]; then  # start spark: engine + pack built once per shape, cached in ~/.cache/baro
+  "$R/tools/baro" receipts "$M" > /dev/null 2>&1 || fail engine "ENGINE=baro needs a baked BARO gguf (tools/bake.sh); $M is a plain export"
   "$R/tools/baro" serve "$M" --port "$PORT" ${TEMPLATE:+--chat-template-file "$TEMPLATE"} > "$LOG" 2>&1 &
   SRV=$!; BARO_PORT=$PORT
 elif [ "$ENGINE" != llama ]; then
