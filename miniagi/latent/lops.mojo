@@ -920,6 +920,7 @@ def flash_fwd_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s3
 
 comptime FQR = 128  # flash_fwd8_k: query rows per block (8 waves x 16), sharing each FT-key K/V tile
 comptime F8 = 256
+comptime FX = get_defined_int["LAT_FX", 1]()  # 1: a wave skips a tile that is masked for all its rows (same bytes, flash_fwd8_k -6 to -9%); 0: the A/B base; 5: the gate's mutant
 
 
 @always_inline
@@ -975,6 +976,10 @@ def flash_fwd8_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s
         if kt + 1 < nk:
             kr = _kv_regs(k, (kt + 1) * FT, S, ld, base)
             vr = _kv_regs(v, (kt + 1) * FT, S, ld, base)
+        comptime if (FX & 1) != 0:
+            comptime MUT = FT if (FX & 4) != 0 else 0  # 4: the gate's mutant, also skips the last tile a wave needs (never tile 0)
+            if kt * FT > q0 + 15 - MUT and (MUT == 0 or kt > 0):  # every key of the tile is after every row of this wave
+                continue
         var s = Array[SIMD[DType.float32, 8], 4](fill=SIMD[DType.float32, 8](0))
         comptime for tj in range(4):
             comptime for kk in range(KT):
@@ -1073,6 +1078,9 @@ def flash_dq8_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: I
         if kt + 1 < nk:
             kr = _kv_regs(k, (kt + 1) * FT, S, ld, base)
             vr = _kv_regs(v, (kt + 1) * FT, S, ld, base)
+        comptime if (FX & 1) != 0:
+            if kt * FT > q0 + 15:
+                continue
         comptime for k16 in range(4):
             var s = SIMD[DType.float32, 8](0)
             var dp = SIMD[DType.float32, 8](0)
@@ -1145,6 +1153,9 @@ def flash_dkv8_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: 
         if qt + 1 < nq:
             qr = _kv_regs(q, (qt + 1) * FT, S, ld, base)
             dr = _kv_regs(do, (qt + 1) * FT, S, ld, base)
+        comptime if (FX & 1) != 0:
+            if qt * FT + FT - 1 < k0:  # every row of the tile is before every key of this wave
+                continue
         comptime for q16 in range(4):
             var qq = qt * FT + q16 * 16 + hl
             var lq: Float32 = lse[unsafe_offset=blk * SMAX + qq] if qq < S else 0
