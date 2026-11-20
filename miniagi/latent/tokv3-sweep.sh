@@ -10,7 +10,7 @@ set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../.." && pwd)
 C=${1:?C_DIR}; O=${2:?OUT_DIR}; N=${3:?NAME}; PRE=${4:?PRE}; WS=${5:?WIKI_SHARE}; MB=${6:?MB}; DD=${7:-dedup}
-Q=${BPEQ:-$R/.work/tokv3/bpeq}; BASE=${BASE_TOK:-$R/.work/tokq/tokenizer.json}; VS=${VS:-8192,12288,16384,24576}; HOLD=${HOLD:-2000000}
+Q=${BPEQ:-$R/.work/tokv3/bpeq}; BASE=${BASE_TOK:-$HOME/Models/qwen3-8b/tokenizer.json}; VS=${VS:-8192,12288,16384,24576}; HOLD=${HOLD:-2000000}
 [ -x "$Q" ] && [ -s "$BASE" ] && [ -s "$C/inventory.tsv" ] || fail input "need $Q, $BASE, $C/inventory.tsv"
 mkdir -p "$O/tpl" "$O/$N"; T=$O/tpl/$PRE.json
 QW="(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
