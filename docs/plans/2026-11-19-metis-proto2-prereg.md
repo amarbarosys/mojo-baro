@@ -30,4 +30,23 @@ Date 2026-11-19. Frozen by the commit that adds this file; numbers against it go
 4. Harness: one real `metis-chat.sh B --ask` per tool prints the call and the final answer (stderr receipt saved).
 
 ## Results
-(empty until the runs)
+Receipts: mojo-baro `.work/proto2-gate/` (gates.log, A/summary.txt, B/summary.txt, bench.log, ppl.log), run 2026-11-19
+17:43 to 18:30. Trainer: 2400 updates, 405 s, 168.3 ms/update, test_bpb 1.664, corpus 71,530,925 B. Real model, real tools.
+
+1. Template parity: PASS 2/2 rows on B's GGUF.
+2. Tool use (held-out subjects; web had 6 held-out rows, not 10: deviation, bars read as written):
+
+   | | A measured | A predicted | B measured | B predicted |
+   |---|---|---|---|---|
+   | run_js called / valid / used of 30 | 0 / 0 / 0 | <= 2 / <= 1 / <= 1 | 30 / 22 / 10 | >= 15 / >= 10 / >= 8 |
+   | brain_ask called / used of 20 | 0 / 0 | <= 2 / <= 1 | 17 / 10 | >= 10 / >= 6 |
+   | web_fetch called / used of 6 | 0 / 0 | <= 1 / <= 1 | 3 / 2 | >= 5 / >= 3 (MISSED) |
+   | total used | 0 of 56 | <= 3 | 22 of 56 | >= 17 |
+
+3. baro-bench (untrained control in the same job: ARC-E 0.252, PIQA 0.518, LAMBADA ppl 10057):
+   B ARC-E 0.280 (A 0.297, -0.017), ARC-C 0.201, PIQA 0.550 (A 0.549), LAMBADA acc 0.026, ppl 80.2 (bar <= 55: MISSED).
+   GSM8K tool EM: NOT RUN (gen job cancelled at 280 of 1319). llama-perplexity on the mix tail: 72.02 +- 0.54.
+4. Harness: one calc call only (`[calc] {"expr":"72/72"} -> 1`, chat-q8.err); brain_ask and web_fetch asks NOT RUN.
+
+Verdict: tool use learned (22 of 56 vs 0, 4 of 5 tool predictions met); general text quality fell (LAMBADA ppl 45.5 -> 80.2,
+ARC-E -0.017). 39M training tokens for 73M parameters (0.5 tokens per parameter) is the limiter named for the next round.
