@@ -157,6 +157,14 @@ comptime LPtr = MutPointer[Scalar[i64], MutAnyOrigin]
 comptime WPtr = MutPointer[Scalar[DType.uint16], MutAnyOrigin]
 
 
+def _pos(r: Int) -> Int:
+    return r
+
+
+def _pos(r: Optional[Int]) -> Int:
+    return r.or_else(-1)
+
+
 def zeros(n: Int) -> Vec:
     return Vec(length=n, fill=0)
 
@@ -950,7 +958,7 @@ struct Q4X:
         if name in self.fskip:
             return n
         comptime if COUNT_DISPATCH:
-            self.role = String(name[byte=(name.find(".", 4) + 1 if name.startswith("blk.") else 0):])
+            self.role = String(name[byte=(_pos(name.find(".", 4)) + 1 if name.startswith("blk.") else 0):])
         n = self.frows.get(name, n)
         self.gemm(X, r.gtype, Int(self.wd.unsafe_ptr()) + self.woff[name], Int(self.ztab.unsafe_ptr()), Int(self.dtd.unsafe_ptr()), self.ndt, 0, 0, Int(y), yst, k, n, n, ggml_row_bytes(r.gtype, k), act, xq, xqst, scale)
         return n

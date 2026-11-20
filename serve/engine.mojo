@@ -2328,7 +2328,7 @@ def main() raises:
             if perr == "" and ckey >= 0 and json_str(line_in.value(), ckey, cname):
                 if not cap_on:
                     perr = "capture needs the engine started with BARO_CAPTURE=DIR and BARO_CAPTURE_LAYERS"
-                elif cname.byte_length() == 0 or cname.find("/") >= 0 or cname.find("..") >= 0:
+                elif cname.byte_length() == 0 or "/" in cname or ".." in cname:
                     perr = "capture name: no slash or .. allowed"
                 else:
                     cap_req = cap_dir + "/" + cname

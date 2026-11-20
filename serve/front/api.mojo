@@ -831,10 +831,18 @@ def sub(s: String, a: Int, b: Int) -> String:
     return String(unsafe_from_utf8=s.as_bytes()[a:b])
 
 
+def _pos(r: Int) -> Int:
+    return r
+
+
+def _pos(r: Optional[Int]) -> Int:
+    return r.or_else(-1)
+
+
 def _find(s: String, needle: String, start: Int = 0) -> Int:
     if start > s.byte_length():
         return -1
-    return s.find(needle, start)
+    return _pos(s.find(needle, start))
 
 
 def _trim(s: String) -> String:

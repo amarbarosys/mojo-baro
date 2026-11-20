@@ -141,6 +141,14 @@ def _hex(b: Span[UInt8, _]) -> Int:
     return n
 
 
+def _pos(r: Int) -> Int:
+    return r
+
+
+def _pos(r: Optional[Int]) -> Int:
+    return r.or_else(-1)
+
+
 def parse_response(raw: List[UInt8]) raises -> Resp:
     var r = Resp()
     var he = _find(Span(raw), "\r\n\r\n")
@@ -152,7 +160,7 @@ def parse_response(raw: List[UInt8]) raises -> Resp:
     var chunked = False
     for i in range(1, len(lines)):
         var ln = String(lines[i])
-        var c = ln.find(":")
+        var c = _pos(ln.find(":"))
         var lb = ln.as_bytes()
         var nm = String(unsafe_from_utf8=lb[0:c]).lower()
         var val = String(String(unsafe_from_utf8=lb[c + 1 :]).strip())
@@ -412,52 +420,52 @@ def test_message_response(mut t: Tally) raises:
 def test_streaming(mut t: Tally) raises:
     # 1. message_start
     var start_ev = messages_stream_start("test-stream", "test-pack", 42)
-    t.check(start_ev.find("event: message_start\n") >= 0, "stream_start: event name")
-    t.check(start_ev.find('"type":"message_start"') >= 0, "stream_start: data type")
-    t.check(start_ev.find('"input_tokens":42') >= 0, "stream_start: input_tokens in usage")
+    t.check("event: message_start\n" in start_ev, "stream_start: event name")
+    t.check('"type":"message_start"' in start_ev, "stream_start: data type")
+    t.check('"input_tokens":42' in start_ev, "stream_start: input_tokens in usage")
 
     # 2. message_chunk deltas
     var st = MessageStream()
     var chunk1 = '{"choices":[{"index":0,"delta":{"content":"Hello","role":"assistant"},"finish_reason":null}]}'
     var sse1 = _messages_stream_chunk(st, chunk1)
-    t.check(sse1.find("content_block_start") >= 0, "stream_chunk: emits content_block_start on first text")
-    t.check(sse1.find("content_block_delta") >= 0, "stream_chunk: emits content_block_delta")
-    t.check(sse1.find('"text_delta"') >= 0, "stream_chunk: delta type is text_delta")
+    t.check("content_block_start" in sse1, "stream_chunk: emits content_block_start on first text")
+    t.check("content_block_delta" in sse1, "stream_chunk: emits content_block_delta")
+    t.check('"text_delta"' in sse1, "stream_chunk: delta type is text_delta")
 
     var chunk2 = '{"choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}'
     var sse2 = _messages_stream_chunk(st, chunk2)
-    t.check(sse2.find("content_block_start") < 0, "stream_chunk: does not re-emit content_block_start")
-    t.check(sse2.find("content_block_delta") >= 0, "stream_chunk: second text_delta")
+    t.check("content_block_start" not in sse2, "stream_chunk: does not re-emit content_block_start")
+    t.check("content_block_delta" in sse2, "stream_chunk: second text_delta")
 
     var chunk_finish = '{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":2}}'
     var sse_fin = _messages_stream_chunk(st, chunk_finish)
-    t.check(sse_fin.find("content_block_stop") >= 0, "stream_chunk: emits content_block_stop")
-    t.check(sse_fin.find("message_delta") >= 0, "stream_chunk: emits message_delta")
-    t.check(sse_fin.find('"end_turn"') >= 0, "stream_chunk: stop_reason end_turn")
-    t.check(sse_fin.find("message_stop") >= 0, "stream_chunk: emits message_stop")
+    t.check("content_block_stop" in sse_fin, "stream_chunk: emits content_block_stop")
+    t.check("message_delta" in sse_fin, "stream_chunk: emits message_delta")
+    t.check('"end_turn"' in sse_fin, "stream_chunk: stop_reason end_turn")
+    t.check("message_stop" in sse_fin, "stream_chunk: emits message_stop")
 
     # 3. tool_calls streaming
     var st_tool = MessageStream()
     var chunk_tool = '{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_01","type":"function","function":{"name":"Read","arguments":"{\\"file_path\\":\\".work/anthropic-pilot-scratch.txt\\"}"}}]},"finish_reason":null}]}'
     var sse_tool = _messages_stream_chunk(st_tool, chunk_tool)
-    t.check(sse_tool.find("content_block_start") >= 0, "stream_chunk: tool emits content_block_start")
-    t.check(sse_tool.find('"type":"tool_use"') >= 0, "stream_chunk: tool block type is tool_use")
-    t.check(sse_tool.find('"name":"Read"') >= 0, "stream_chunk: tool name is Read")
-    t.check(sse_tool.find("content_block_delta") >= 0, "stream_chunk: tool emits content_block_delta")
-    t.check(sse_tool.find('"type":"input_json_delta"') >= 0, "stream_chunk: tool delta is input_json_delta")
-    t.check(sse_tool.find('"partial_json"') >= 0, "stream_chunk: tool has partial_json")
+    t.check("content_block_start" in sse_tool, "stream_chunk: tool emits content_block_start")
+    t.check('"type":"tool_use"' in sse_tool, "stream_chunk: tool block type is tool_use")
+    t.check('"name":"Read"' in sse_tool, "stream_chunk: tool name is Read")
+    t.check("content_block_delta" in sse_tool, "stream_chunk: tool emits content_block_delta")
+    t.check('"type":"input_json_delta"' in sse_tool, "stream_chunk: tool delta is input_json_delta")
+    t.check('"partial_json"' in sse_tool, "stream_chunk: tool has partial_json")
 
     var chunk_tool_fin = '{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
     var sse_tool_fin = _messages_stream_chunk(st_tool, chunk_tool_fin)
-    t.check(sse_tool_fin.find("content_block_stop") >= 0, "stream_chunk: tool emits content_block_stop")
-    t.check(sse_tool_fin.find("message_delta") >= 0, "stream_chunk: tool emits message_delta")
-    t.check(sse_tool_fin.find('"tool_use"') >= 0, "stream_chunk: tool stop_reason is tool_use")
-    t.check(sse_tool_fin.find("message_stop") >= 0, "stream_chunk: tool emits message_stop")
+    t.check("content_block_stop" in sse_tool_fin, "stream_chunk: tool emits content_block_stop")
+    t.check("message_delta" in sse_tool_fin, "stream_chunk: tool emits message_delta")
+    t.check('"tool_use"' in sse_tool_fin, "stream_chunk: tool stop_reason is tool_use")
+    t.check("message_stop" in sse_tool_fin, "stream_chunk: tool emits message_stop")
 
     # 4. stream error
     var err_ev = messages_stream_error("upstream failed")
-    t.check(err_ev.find("event: error\n") >= 0, "stream_error: event name")
-    t.check(err_ev.find('"message":"upstream failed"') >= 0, "stream_error: error message")
+    t.check("event: error\n" in err_ev, "stream_error: event name")
+    t.check('"message":"upstream failed"' in err_ev, "stream_error: error message")
 
 
 # ---- Socket End-to-End Tests --------------------------------------------------
@@ -494,12 +502,12 @@ def test_socket_stream(mut t: Tally) raises:
 
     t.eqi(got.status, 200, "socket stream: status 200")
     t.eq(got.header("content-type"), "text/event-stream", "socket stream: content-type text/event-stream")
-    t.check(got.body.find("event: message_start") >= 0, "socket stream: message_start event")
-    t.check(got.body.find("event: content_block_start") >= 0, "socket stream: content_block_start event")
-    t.check(got.body.find("event: content_block_delta") >= 0, "socket stream: content_block_delta event")
-    t.check(got.body.find("event: content_block_stop") >= 0, "socket stream: content_block_stop event")
-    t.check(got.body.find("event: message_delta") >= 0, "socket stream: message_delta event")
-    t.check(got.body.find("event: message_stop") >= 0, "socket stream: message_stop event")
+    t.check("event: message_start" in got.body, "socket stream: message_start event")
+    t.check("event: content_block_start" in got.body, "socket stream: content_block_start event")
+    t.check("event: content_block_delta" in got.body, "socket stream: content_block_delta event")
+    t.check("event: content_block_stop" in got.body, "socket stream: content_block_stop event")
+    t.check("event: message_delta" in got.body, "socket stream: message_delta event")
+    t.check("event: message_stop" in got.body, "socket stream: message_stop event")
 
 
 def test_socket_count_tokens(mut t: Tally) raises:

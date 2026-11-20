@@ -195,17 +195,25 @@ def _append_thinking_block(mut out: Json, text: String):
     out.push(block)
 
 
+def _pos(r: Int) -> Int:
+    return r
+
+
+def _pos(r: Optional[Int]) -> Int:
+    return r.or_else(-1)
+
+
 def _content_blocks(text: String) -> Json:
     var out = Json.array()
     var pos = 0
     while pos < text.byte_length():
-        var open = text.find("<think>", pos)
+        var open = _pos(text.find("<think>", pos))
         if open < 0:
             _append_text_block(out, String(text[byte=pos:]))
             break
         _append_text_block(out, String(text[byte=pos:open]))
         var start = open + 7
-        var close = text.find("</think>", start)
+        var close = _pos(text.find("</think>", start))
         if close < 0:
             _append_text_block(out, String(text[byte=open:]))
             break
@@ -366,7 +374,7 @@ def _stream_text(mut state: MessageStream, text: String, force: Bool = False) ->
     var out = String()
     while state.pending != "":
         if state.thinking:
-            var close = state.pending.find("</think>")
+            var close = _pos(state.pending.find("</think>"))
             if close >= 0:
                 out += _stream_emit(state, String(state.pending[byte=0:close]), "thinking")
                 out += _stream_close_block(state)
@@ -384,7 +392,7 @@ def _stream_text(mut state: MessageStream, text: String, force: Bool = False) ->
                 var rest = String(state.pending[byte=safe:])
                 state.pending = rest^
             break
-        var open = state.pending.find("<think>")
+        var open = _pos(state.pending.find("<think>"))
         if open >= 0:
             out += _stream_emit(state, String(state.pending[byte=0:open]), "text")
             out += _stream_close_block(state)
