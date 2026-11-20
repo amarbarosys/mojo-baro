@@ -39,6 +39,14 @@ Q4 result (.work/metis-opt/lr, Training-Metis): 3e-4 seeds 1.6788 / 1.6608 (mean
 1.7057); diff 0.036 < 2 x 0.052 = 0.104: no winner by the frozen rule, **3e-4 stays** (6e-4 is less stable across seeds).
 Step times in this job (165-174 ms) were slowed by a concurrent CPU run on the host; bpb unaffected.
 
+## Q1 short A/B frozen before the run (2026-11-20): tokv3 vs tokq at equal GPU time
+Text: m400 ids [0, 60M) + the proto2 mix (last 71.5M ids) decoded with tokq = 418,939,626 B (.work/tokab/text.txt),
+re-encoded: tokq 131,530,925 ids (3.185 B/id), tokv3 (lane-tokv3, sha 617993800f0bf982) 122,411,247 ids (3.422 B/id, -6.9%).
+Arms: from zero, 1,780 updates S2048 b8 (same tokens/update, same V 8192, same step time), lr 3e-4 WSD, seeds 1 and 2,
+q2048r, Training-Metis. Score: trainer test_bpb (bits per byte of the held-out last 0.5% of each corpus: the same text
+region, cut at slightly different byte offsets). Rule: tokv3 wins if mean bpb lower by > 2x the larger seed spread;
+otherwise "no measurable gain at this length". Prediction: tokv3 lower (it reads ~7% more text in the same updates).
+
 ## Order
 P1 (needs the OK) and Q4 in one short GPU session; F1 + F2 as one kernel round; Q1 before the long run; Q2 is the run.
 Q3 needs a data plan of its own.
