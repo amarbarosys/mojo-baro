@@ -39,6 +39,9 @@ SRV=""
 if [ -n "${BARO_PORT:-}" ]; then  # chat through a running mojo-baro baro-serve (spark engine) instead of llama-server
   PORT=$BARO_PORT
 elif [ "$ENGINE" = baro ]; then  # start spark: engine + pack built once per shape, cached in ~/.cache/baro
+  # baro serve rejects prompt + max_tokens > n_ctx (16384); llama-server clamps instead. Metis was trained at 4096, so
+  # the 16K floor does not apply (spark-qwen3 prereg): leave room for a ~2k-token tool conversation.
+  [ "$MAXTOK" -gt 14000 ] && MAXTOK=14000
   "$R/tools/baro" receipts "$M" > /dev/null 2>&1 || fail engine "ENGINE=baro needs a baked BARO gguf (tools/bake.sh); $M is a plain export"
   "$R/tools/baro" serve "$M" --port "$PORT" ${TEMPLATE:+--chat-template-file "$TEMPLATE"} > "$LOG" 2>&1 &
   SRV=$!; BARO_PORT=$PORT
