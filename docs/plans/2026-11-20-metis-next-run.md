@@ -46,6 +46,10 @@ Arms: from zero, 1,780 updates S2048 b8 (same tokens/update, same V 8192, same s
 q2048r, Training-Metis. Score: trainer test_bpb (bits per byte of the held-out last 0.5% of each corpus: the same text
 region, cut at slightly different byte offsets). Rule: tokv3 wins if mean bpb lower by > 2x the larger seed spread;
 otherwise "no measurable gain at this length". Prediction: tokv3 lower (it reads ~7% more text in the same updates).
+Result (.work/tokab/results.txt): tokq 1.5545 / 1.5529 (mean 1.5537), tokv3 1.5577 / 1.5764 (mean 1.5670). tokv3 is 0.013
+higher (worse), inside 2 x 0.0187: **no measurable gain at this length; prediction MISSED** (direction wrong on both
+seeds). STEADY 156 vs 161 ms (same V; not explained). A fresh embedding for 7,911 new tokens may need more than 29M
+tokens; the decisive arm is longer (the 400M budget).
 
 ## Order
 P1 (needs the OK) and Q4 in one short GPU session; F1 + F2 as one kernel round; Q1 before the long run; Q2 is the run.
