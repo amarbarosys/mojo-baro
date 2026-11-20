@@ -283,3 +283,4 @@
 - A worker reported another worker's routes.ts edits as uncommitted; git showed them committed -> a worker's claim about the tree is checked with git status/log before it is relayed or acted on (2026-11-19).
 - I tried to commit gate receipts under exchange/, which is gitignored since the public squash -> receipts a commit cites are named as local (exchange/ is local-only) or copied into a tracked docs/ path (2026-11-19).
 - I cited r:527 as proof a prereg was committed; r:527 was the failed `git add` -> a receipt is opened and shows the claimed state (exit 0, the hash) before it is cited as proof (2026-11-19)
+- I ran run-tests.sh in an agent's worktree that had no .venv (the agent built through main's .venv by absolute path); the first suite run failed at setup and tested nothing -> `lane-prep WORKTREE` before any suite or ci run in a worktree an agent made (2026-11-20)
