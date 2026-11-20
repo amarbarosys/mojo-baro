@@ -35,3 +35,4 @@ Per chunk: train loss and the checkpoint step only (no bars; lr is flat until up
 | chunk | updates | STEADY ms/update | test_bpb (lr flat, no cooldown) | closure_bpb | receipt |
 |---|---|---|---|---|---|
 | 1 | 0-1780 | 178.2 | 1.8475 | 2.0459 | .work/m400/train.log, .work/m400-chunk1.log |
+| 2 (S2048) | 1780-3560 | 144.0 | 1.6218 (eval at S2048: not comparable with chunk 1) | 1.4130 | .work/m400-chunk2.log |
