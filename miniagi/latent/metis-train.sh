@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # metis-train: the standard Metis training run, interruptible at any point and resumable at any point.
 #   metis-train.sh RUN_DIR CORPUS.u16 [STEPS]      (STEPS 2400)
+#   CHUNK=K: stop after K more updates (stopat=, writes the checkpoint); call again to run the next chunk.
 # First call trains from zero; every later call with the same RUN_DIR continues from RUN_DIR/ckpt.gguf (saved every SAVE
 # updates, atomically), byte-identical to an uninterrupted run (miniagi/latent/resume-gate.sh). Stop it any time with
 # `gpu-wait cancel JOB` (or Ctrl-C); at most SAVE updates are lost (SAVE 200 = ~34 s at S=4096 b=4).
@@ -13,7 +14,7 @@ fail() { echo "FAIL $1: $2"; exit 1; }
 cd "$(dirname "$0")/../.."
 D=${1:?RUN_DIR}; C=${2:?CORPUS.u16}; N=${3:-2400}
 BIN=${BIN:-.work/latent63m/q4096r}; SEQ=${SEQ:-4096}; B=${B:-$((16384 / SEQ))}; SAVE=${SAVE:-200}
-VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}
+VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}; CHUNK=${CHUNK:-0}
 [ -x "$BIN" ] && [ -s "$C" ] && [ -s "$VOCAB" ] || fail input "need BIN $BIN, corpus $C, vocab $VOCAB"
 [ -x .work/ckpt ] || ./.venv/bin/mojo build miniagi/latent/ckpt.mojo -I miniagi/latent -o .work/ckpt > /dev/null || fail build ckpt
 mkdir -p "$D/m"
@@ -27,6 +28,7 @@ else
   echo "fresh run $D, $N steps"
 fi
 ARGS="toks $N $B 1 $D/m 256 corpus=$C vocab=$VOCAB seq=$SEQ lr=3e-4 warmup=30 cool=0.2 zinit=1 warm=20 ckpt=$D/ckpt.gguf save=$SAVE $R"
+s0=${s:-0}; [ "$CHUNK" -gt 0 ] && [ $((s0 + CHUNK)) -lt "$N" ] && ARGS="$ARGS stopat=$((s0 + CHUNK))"
 echo "$ARGS" > "$D/args.txt"
 gpu-wait run --vram 22 --mem 16 --timeout "$TIMEOUT" -- bash -c "cd $PWD && $BIN $ARGS >> $D/train.log 2>&1" \
   || fail train "see $D/train.log (rerun the same command to resume from the last save)"

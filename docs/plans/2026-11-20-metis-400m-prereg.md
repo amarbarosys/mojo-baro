@@ -1,0 +1,27 @@
+# Metis 400M-token round (prereg, frozen before any run)
+
+Date 2026-11-20. Frozen by the commit that adds this file. Predictions, not adoption bars (no minimum-gain rule).
+Why: proto2 (docs/plans/2026-11-19-metis-proto2-prereg.md, results 5da2ae0) saw 39M tokens for 73M parameters
+(0.5 tokens/param); tool use was learned (22/56) but LAMBADA ppl fell 45.5 -> 80.2. This round scales tokens 10x.
+
+## Arm
+- metis-63m-400m: same shape and recipe as proto2 (D1024 H16 L5 FF2816 V8192, AdamW lr 3e-4, warmup 30, WSD cool 0.2,
+  zinit, QK-norm), binary `.work/latent63m/q4096r`, S=4096 b=4 (16,384 ids/update), **24,400 updates = 399.8M ids**.
+- Corpus `miniagi/latent/metis-mix400.sh`: wiki6g ids [100M, 430M) (330M) + proto2 mix (71.5M) = 401.5M ids; the
+  trainer samples random windows, so shares = 82% wiki, 18% proto2 mix (tools rows 2% of ids, was 12%).
+- Chunks: `CHUNK=1780 miniagi/latent/metis-train.sh .work/m400 .work/m400.u16 24400` (~5 min each, 14 chunks),
+  byte-identical resume (resume-gate). Cooldown starts at update 19,520 (chunk 11).
+- Speed receipt before the run (2026-11-20, rocprofv3 `.work/metis-opt/`): STEADY 169.4 ms/update warm (191.4 cold
+  clock); kernel split per training update: GEMM ~50%, flash attention ~57 ms (fwd 15, dkv 26, dq 15), host wait 0.
+  No XS-S speed lever found: flash already skips masked causal tiles; a document mask would buy ~10% (only 30% of the
+  proto2 mix is in documents < 4096 ids; wiki6g has no separators), M size, not this round.
+
+## Predictions (read at the end, update 24,400)
+1. llama-perplexity on `.work/proto2-gate/tail.txt` (held-out in both runs), c 4096: <= 50 (proto2 72.0).
+2. baro-bench: LAMBADA ppl <= 40 (proto 45.5, proto2 80.2); ARC-E >= 0.31 (proto2 0.280); PIQA >= 0.57 (0.550).
+3. metis-toolgate (30/20/10, held-out subjects): total used >= 15 of 56 (proto2 22; tool rows diluted 6x).
+4. Trainer test_bpb (own held-out last 1%, wiki-free: the proto2-mix tail) < 1.664 (proto2).
+Per chunk: train loss and the checkpoint step only (no bars; lr is flat until update 19,520).
+
+## Results
+(empty until the runs)
