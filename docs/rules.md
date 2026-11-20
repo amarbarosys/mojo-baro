@@ -282,3 +282,4 @@
 - A transcript search for an old answer matched this session's own transcript (my previous search output contained the strings) -> past-transcript searches exclude the current session's jsonl (2026-11-19).
 - A worker reported another worker's routes.ts edits as uncommitted; git showed them committed -> a worker's claim about the tree is checked with git status/log before it is relayed or acted on (2026-11-19).
 - I tried to commit gate receipts under exchange/, which is gitignored since the public squash -> receipts a commit cites are named as local (exchange/ is local-only) or copied into a tracked docs/ path (2026-11-19).
+- I cited r:527 as proof a prereg was committed; r:527 was the failed `git add` -> a receipt is opened and shows the claimed state (exit 0, the hash) before it is cited as proof (2026-11-19)
