@@ -1,0 +1,35 @@
+# Metis next run: power, FLOPs, quality (investigation 2026-11-20, after the 400M round)
+
+Baselines measured today on the 400M recipe (72.6M params, 16,384 ids/update), LACT profile AI-2700 (sclk <= 2700,
+290 W cap). Receipts: `.work/metis-opt/pw/` (power + profile, S2048), `.work/metis-opt/seq2/` (step time per S).
+
+## Baselines
+- Step: 145.8 ms/update at S2048 (300 updates, one process), 169.4 at S4096.
+- Power (hwmon power1_average, 1 s): 278.3 W average, 301 W peak, sclk 2534 MHz, 49.8 C: the 290 W cap almost binds.
+  Energy 40.5 J/update = 2.47 mJ/token; the 400M run = ~1.0 MJ (0.27 kWh) GPU board energy.
+- FLOPs: 8.17 TFLOP/update (6N 7.14 + causal attention 1.03) = 56.0 TFLOPS (46% of ~123 bf16 WMMA peak).
+- Kernel split (rocprofv3, 120 updates): GEMM 57.6 + weight-grad GEMM 29.4 ms (82 TFLOPS on 6N), flash 30.1 ms
+  (~34 TFLOPS), norm/rope/QK-norm 16.3 ms (96 small launches), swiglu 4.9, AdamW 2.7, CE/head 2.3, other 2.4;
+  busy 145.6 of 148.2 ms wall.
+- Quality (gates, 400M round): ppl 20.5, LAMBADA ppl 17.45, ARC-E 0.322, tools 55/56; PIQA 0.547 and ARC-C 0.170 at
+  chance.
+- Ruled out today: document mask (wiki articles median ~4,100 ids, 15% of ids in articles < 4096: ~2-6% of attention);
+  XS-S kernel levers in flash (causal tiles already skipped).
+
+## Levers, ranked (each: cost, expected gain, falsifier)
+| # | lever | goal | size | expected | falsifier / gate |
+|---|---|---|---|---|---|
+| P1 | power cap sweep 200/230/260/290 W, 300 updates each | power | XS (LACT profile, OS change: needs Mario's OK) | tokens/J +10-20% at ~230 W for <= 10% speed loss (D1: 290 -> 402 W bought only +3%) | tokens/J and ms/update per cap, same job, warm |
+| F1 | flash fwd/dq/dkv at S2048: tile and wave tuning toward GEMM efficiency | FLOPs | M (AMD skill read, flash-gate, grad-gate) | 30 -> ~18 ms, -8% step | flash-gate PASS + STEADY A/B same job |
+| F2 | fuse QK-norm + rope (+ rms where it feeds a GEMM) | FLOPs | S-M (grad-gate) | 16.3 -> ~10 ms, -4% step | grad-gate per tensor + STEADY A/B |
+| Q1 | tokenizer tokq2 (bpeq train, fcfa49f) | quality/speed | S (re-encode corpus on CPU, llama.cpp parity after export) | -3% tokens on wiki-heavy text, -25-38% on own text | same-recipe A/B in bits per byte (tokenizer-neutral) |
+| Q2 | more tokens: 1.5B (~20/param), ~3.8 h at 146 ms/update in LOOP chunks | quality | XS (run time) | LAMBADA / ppl keep falling (loss still -0.014 bpb per chunk before the cooldown) | same gates as the 400M round |
+| Q3 | data for common sense (PIQA, ARC at chance): educational text or synthetic explainers from a local 27B | quality | M-L | PIQA / ARC-C above the untrained control | baro-bench vs the 400M model |
+| Q4 | lr at the long horizon: 3e-4 vs 6e-4, 2 seeds, 1,780-update WSD runs | quality | XS (4 x 4.5 GPU-min) | unknown (3e-4 won only at 600 updates) | bpb, 2 seeds |
+
+Compute-optimal size check: a ~4 h budget is ~7e17 FLOP; N_opt = sqrt(C / 120) ~ 76M, so 73M is right-sized for that
+budget. A wider model (lesson 22: D2048 L3 at 70.7 vs 62.5 TFLOPS) pays only with a larger token budget.
+
+## Order
+P1 (needs the OK) and Q4 in one short GPU session; F1 + F2 as one kernel round; Q1 before the long run; Q2 is the run.
+Q3 needs a data plan of its own.
