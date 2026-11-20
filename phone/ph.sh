@@ -18,6 +18,6 @@ case $op in
   pull) A "$s" pull "$1" "$2" | tail -1 ;;
   cache) M=/data/local/tmp/baro-models  # ph.sh cache SECS SHA NAME: move $T/NAME into gate3's sha cache, link back
          A "$s" shell "mkdir -p $M && { [ -L $T/$2 ] || mv $T/$2 $M/$1.gguf; } && ln -sf $M/$1.gguf $T/$2 && stat -c %s $M/$1.gguf" ;;
-  clean) A "$s" shell "for p in llama-bench llama-completion baro-run wwk; do pkill -f \$p; done; sleep 1; ps -A | grep -E 'llama|baro-run|wwk' || echo clean" ;;
+  clean) A "$s" shell "for p in llama-bench llama_ref llama_ocl engine wwk; do for q in \$(pidof \$p); do kill \$q; done; done; sleep 1; pidof llama-bench llama_ref llama_ocl engine wwk || echo clean" ;;  # pidof: pkill -f matched this shell itself (exit 143)
   *) echo "FAIL op: $op" >&2; exit 2 ;;
 esac
