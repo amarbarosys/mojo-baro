@@ -18,6 +18,8 @@ t() {
   pc "${ins[@]}" -- bash -c "$*"
 }
 t .work/test_gemm "kernels/test_gemm.mojo -I kernels -Xlinker -L$S -Xlinker -lamarbaro_shim -Xlinker -rpath -Xlinker $S" -- ./.work/test_gemm
+# WMMA pipe GEMM with bias + GELU + fp16 epilogue byte-equal to the f32 GEMM + separate GELU (newera bge_gpu)
+t .work/test_wmma_pipe_gelu "kernels/test_wmma_pipe_gelu.mojo -I kernels" -- ./.work/test_wmma_pipe_gelu
 
 # MOEPF: row-batched MoE kernels bit-exact against their m=1 siblings
 t .work/test_moe_rows "kernels/test_moe_rows.mojo -I kernels" -- ./.work/test_moe_rows
