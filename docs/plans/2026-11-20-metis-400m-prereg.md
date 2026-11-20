@@ -23,6 +23,14 @@ Why: proto2 (docs/plans/2026-11-19-metis-proto2-prereg.md, results 5da2ae0) saw 
 4. Trainer test_bpb (own held-out last 1%, wiki-free: the proto2-mix tail) < 1.664 (proto2).
 Per chunk: train loss and the checkpoint step only (no bars; lr is flat until update 19,520).
 
+## Amendment 1 (2026-11-20, after chunk 1, before chunk 2; Mario's pick)
+- Sequence-length warmup: updates 1,780-19,520 (stable lr phase) at S=2048 b=8 (`.work/latent63m/q2048r`, same -D line,
+  LAT_S=2048), updates 19,520-24,400 (cooldown) at S=4096 b=4. Tokens per update unchanged (16,384); the chunk ending at
+  19,520 is shortened to land on the boundary.
+- One save per chunk (SAVE = CHUNK): a save costs ~1.9 s (save=10 run 361 vs 168 ms/update).
+- Step time, one warm job (.work/metis-opt/seq2): S4096 169.4 ms (3 runs 167.7 / 166.9 / 171.9), S2048 142.2, S512 123.5.
+- Predictions unchanged. Risk named: 4096-context use is learned in the last 4,880 updates (80M tokens) only.
+
 ## Results
 | chunk | updates | STEADY ms/update | test_bpb (lr flat, no cooldown) | closure_bpb | receipt |
 |---|---|---|---|---|---|
