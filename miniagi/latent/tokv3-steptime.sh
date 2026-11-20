@@ -16,7 +16,7 @@ if [ "${INJOB:-0}" = 0 ]; then
     "$Q" vocab "$TD/tok$V.json" "$O/v$V.vocab" || fail vocab "$V"
   done
   echo "arms: 3 passes x 4 V x 60 updates, about 12 x (start + 60 x 0.17 s): under 10 GPU minutes"
-  gpu-wait run --vram 22 --mem 16 --timeout 1500 --title tokv3-steptime -- env INJOB=1 VS="$VS" BPEQ="$Q" BIN_DIR="$BIN" \
+  gpu-wait run --vram 22 --mem 16 --timeout 1500 --timed --label tokv3-steptime -- env INJOB=1 VS="$VS" BPEQ="$Q" BIN_DIR="$BIN" \
     bash "$(realpath "$0")" "$O" "$TD" "$TX" > "$O/job.log" 2>&1 || fail job "see $O/job.log"
   cat "$O/steady.tsv"; exit 0
 fi

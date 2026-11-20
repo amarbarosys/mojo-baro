@@ -9,8 +9,9 @@ tokenizes exactly as we do. bpe8k re-spelled dropped tokens greedily, which no B
                                                (the smaller vocabulary is a merge prefix of the larger one). V <= 65536.
     bpeq prep OUT.txt HOLD SRC.txt:BYTES ...   training sample: about BYTES of every SRC in 1 MiB pieces spread evenly over
                                                the file minus its last HOLD bytes (the held-out tail), whole lines only;
-                                               drops lines >= 32 bytes already taken (any source) and lines that hold an
-                                               NFC-unsafe code point or bad UTF-8 (nfc_table.mojo): the sample is NFC
+                                               drops lines >= 32 bytes already taken (any source; SRC.txt:BYTES:dup keeps
+                                               them: row-template sources) and lines that hold an NFC-unsafe code point
+                                               or bad UTF-8 (nfc_table.mojo): the sample is NFC
     bpeq count TOK.json FILE ...               per file: "FILE bytes ids bytes/id" (the sweep's score, no output files)
     bpeq encode TOK.json CORPUS.txt OUT.u16    corpus -> uint16 ids (lines with their newline)
     bpeq decode TOK.json IN.u16 OUT.txt        ids -> bytes (round-trip gate: cmp with CORPUS)
@@ -357,7 +358,9 @@ def prep(dst: String, hold: Int, specs: List[String]) raises:
     var dedup = getenv("BPEQ_NODEDUP") == ""  # the dedupe A/B arm only
     var f = open(dst, "w")
     var tot = 0
-    for spec in specs:
+    for sp in specs:
+        var keep = sp.endswith(":dup")  # a template source: its repeated lines are the row format, kept
+        var spec = String(sp[byte = 0 : sp.byte_length() - 4]) if keep else sp.copy()
         var cut = spec.rfind(":")
         var path = String(spec[byte=0:cut])
         var want = Int(String(spec[byte = cut + 1 :]))
@@ -392,7 +395,7 @@ def prep(dst: String, hold: Int, specs: List[String]) raises:
                 seenb += e + 1 - i
                 if hi and not nfc_safe(Span(b)[i:e], rng):
                     bad += e + 1 - i
-                elif dedup and e - i >= 32 and hsh in seen:
+                elif dedup and not keep and e - i >= 32 and hsh in seen:
                     dup += e + 1 - i
                 else:
                     if e - i >= 32:

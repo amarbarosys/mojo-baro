@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tokv3-sweep: one tokenizer candidate = (pre-tokenizer, wiki share, sample size, dedupe) -> sample, ONE training for every
 # vocabulary size (a smaller BPE vocabulary is a merge prefix of the larger), score on every held-out tail. CPU only.
-#   tokv3-sweep.sh C_DIR OUT_DIR NAME PRE WIKI_SHARE MB [nodedup]
+#   tokv3-sweep.sh C_DIR OUT_DIR NAME PRE WIKI_SHARE MB [dedup | nodedup | tpl]   (tpl: dedupe prose and code, keep the
+#   repeated lines of the row-template sources mm, gsmt, tools)
 #   C_DIR = tokv3-corpus.sh output; PRE = qwen2 | llama3 | gpt2 | refact | dscoder (each is a llama.cpp pre-type, regex copied
 #   from src/llama-vocab.cpp); sample = wiki WIKI_SHARE x MB, the rest over the other sources by min(usable bytes, 60 MB).
 # Writes OUT/NAME/{prep.log, train.log, tok{V}.json, score.tsv "NAME V source bytes ids"}; the sample is deleted unless KEEP=1.
@@ -24,8 +25,8 @@ case "$PRE" in  # normalizer null: llama.cpp and bpeq never normalize, so the fi
   *) fail pre "$PRE: qwen2 | llama3 | gpt2 | refact | dscoder" ;;
 esac
 jq -c --argjson s "$seq" '.normalizer = null | .pre_tokenizer = {type: "Sequence", pretokenizers: $s}' "$BASE" > "$T.$$" && mv "$T.$$" "$T"
-specs=$(awk -F'\t' -v ws="$WS" -v mb="$MB" -v h="$HOLD" -v c="$C" 'NR > 1 && $2 > 0 {u[$1] = $2 - h; if ($1 != "wiki") {w[$1] = (u[$1] < 6e7 ? u[$1] : 6e7); tot += w[$1]}}
-  END {printf "%s/src/wiki.txt:%d", c, ws * mb * 1e6; for (p in w) printf " %s/src/%s.txt:%d", c, p, (1 - ws) * mb * 1e6 * w[p] / tot; print ""}' "$C/inventory.tsv")
+specs=$(awk -F'\t' -v ws="$WS" -v mb="$MB" -v h="$HOLD" -v c="$C" -v dd="$DD" 'NR > 1 && $2 > 0 {u[$1] = $2 - h; if ($1 != "wiki") {w[$1] = (u[$1] < 6e7 ? u[$1] : 6e7); tot += w[$1]}}
+  END {printf "%s/src/wiki.txt:%d", c, ws * mb * 1e6; for (p in w) printf " %s/src/%s.txt:%d%s", c, p, (1 - ws) * mb * 1e6 * w[p] / tot, (dd == "tpl" && p ~ /^(mm|gsmt|tools)$/ ? ":dup" : ""); print ""}' "$C/inventory.tsv")
 # shellcheck disable=SC2086
 env $([ "$DD" = nodedup ] && echo BPEQ_NODEDUP=1 || echo BPEQ_DD=1) "$Q" prep "$O/$N/sample.txt" "$HOLD" $specs > "$O/$N/prep.log" || fail prep "$N"
 "$Q" train "$T" "$O/$N/sample.txt" "$VS" "$O/$N/tok{V}.json" > "$O/$N/train.log" || fail train "$N (see $O/$N/train.log)"
