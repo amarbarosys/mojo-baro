@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# metis-chat: chat harness for a Metis GGUF through llama-server (CPU by default), with the training system prompt and the
+# metis-chat: chat harness for a Metis GGUF. Standard engine (Mario 2026-11-20): mojo-baro spark through `tools/baro serve`
+# (ENGINE=baro, default; GPU: run inside gpu-wait --shared); llama-server is the oracle (ENGINE=llama, CPU Q8_0 by default).
+# With the training system prompt and the
 # tool loop. COMPACT=1 (default): the compact system turn and the four tools in metis-tools.json (calc, brain_ask,
 # web_fetch, run_js), run by metis-tools.sh, the same executor the training data came from; change cotfmt.mojo TOOLC,
 # metis.jinja and metis-tools.json together (metis-template-gate.sh checks they render the same bytes).
@@ -16,8 +18,8 @@ fail() { echo "FAIL $1: $2" >&2; exit 1; }
 M=${1:?MODEL.gguf}; shift
 H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../.." && pwd)
 LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}
-PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-16000}; TEMP=${TEMP:-0}
-if [ "${Q8:-1}" = 1 ] && [[ "$M" != *q8_0.gguf ]]; then
+PORT=${PORT:-8791}; NGL=${NGL:-0}; MAXTOK=${MAXTOK:-16000}; TEMP=${TEMP:-0}; ENGINE=${ENGINE:-baro}
+if [ "$ENGINE" = llama ] && [ "${Q8:-1}" = 1 ] && [[ "$M" != *q8_0.gguf ]]; then
   Q=${M%.gguf}.q8_0.gguf
   [ "$Q" -nt "$M" ] || LD_LIBRARY_PATH=$LB "$LB/llama-quantize" "$M" "$Q" Q8_0 > "${Q%.gguf}.log" 2>&1 || fail quant "llama-quantize (see ${Q%.gguf}.log)"
   M=$Q
@@ -35,6 +37,11 @@ LOG=$R/.work/metis-chat-server.log
 SRV=""
 if [ -n "${BARO_PORT:-}" ]; then  # chat through a running mojo-baro baro-serve (spark engine) instead of llama-server
   PORT=$BARO_PORT
+elif [ "$ENGINE" = baro ]; then  # start spark: engine + pack built once per shape, cached in ~/.cache/baro
+  "$R/tools/baro" serve "$M" --port "$PORT" ${TEMPLATE:+--chat-template-file "$TEMPLATE"} > "$LOG" 2>&1 &
+  SRV=$!; BARO_PORT=$PORT
+elif [ "$ENGINE" != llama ]; then
+  fail engine "ENGINE=$ENGINE (baro | llama)"
 else
   LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c "${CTX:-0}" > "$LOG" 2>&1 &
   SRV=$!
@@ -45,8 +52,8 @@ if [ -z "${CDP_PORT:-}" ] && [ "${COMPACT:-1}" = 1 ]; then
 fi
 trap 'kill $SRV 2>/dev/null || true; [ -n "${HLP:-}" ] && python3 "$HL" --kill "$HLP" > /dev/null 2>&1 || true' EXIT
 HLP=${CDP_PORT:-}; [ "$HLP" = 9333 ] && HLP=
-for _ in $(seq 60); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && break; sleep 0.5; done
-curl -sf "localhost:$PORT/health" > /dev/null || fail server "llama-server did not come up (see $LOG)"
+for _ in $(seq 1200); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && break; kill -0 "${SRV:-$$}" 2>/dev/null || break; sleep 0.5; done  # first spark build: minutes
+curl -sf "localhost:$PORT/health" > /dev/null || fail server "$ENGINE server did not come up (see $LOG)"
 
 MSGS=$(jq -n --arg s "$SYS" '[{role: "system", content: $s}]')
 turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
