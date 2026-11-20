@@ -3,7 +3,8 @@
 The implants hook (`BARO_IMPLANTS` in `serve/spark.mojo`) passes its engine gate twice: on the agent's binaries and on
 binaries rebuilt from a clean `git archive 68470f6`. With implants off, spark is byte-equal to the unmodified engine.
 
-Branch `worktree-agent-a6c54149305aac86d`: `68470f6` (feature) and `d339587` (settings and census docs) on `cd5bc55`.
+Branch `worktree-agent-a6c54149305aac86d`, rebased on main `1d17ccb`: `66b750a` (feature, was `68470f6`, same tree for
+`serve/`), `48c63e2` (settings and census docs), this report.
 Files: `serve/implants.mojo` (new), `serve/spark.mojo`, `serve/PROTOCOL.md`, `docs/settings*.toml`, `docs/KERNELS.md`.
 
 ## Receipts

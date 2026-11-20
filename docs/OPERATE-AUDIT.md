@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-211 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+212 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -73,6 +73,7 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_KVQ` | build | `f32` | yes | stable | int8 KV cache: see section 1 | Engine tab | no endpoint shows the KV type (README.md:315 says /props does; serve/src/main.rs:506-519 returns only n_ctx and model): compare `pack-fit PACK --tmax N` and the memory used |
 | `BARO_MOE_G` | build | `96` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_TRACE_SUM` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_IMP_MUTANT` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_ACT_BF16` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SP_QKV_S` | build | `4` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_QKN_MUTANT` | build | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
