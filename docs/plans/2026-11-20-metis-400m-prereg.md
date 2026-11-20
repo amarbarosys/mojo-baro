@@ -24,4 +24,6 @@ Why: proto2 (docs/plans/2026-11-19-metis-proto2-prereg.md, results 5da2ae0) saw 
 Per chunk: train loss and the checkpoint step only (no bars; lr is flat until update 19,520).
 
 ## Results
-(empty until the runs)
+| chunk | updates | STEADY ms/update | test_bpb (lr flat, no cooldown) | closure_bpb | receipt |
+|---|---|---|---|---|---|
+| 1 | 0-1780 | 178.2 | 1.8475 | 2.0459 | .work/m400/train.log, .work/m400-chunk1.log |
