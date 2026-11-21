@@ -19,7 +19,7 @@ train)
   D=${2:?DIR} I=${3:?INIT.f32} E=${4:?EPIS.u16} S=${5:?SEED} N=${6:-600}
   [ -s "$I" ] && [ -s "$E" ] || fail input "$I / $E"
   SEQ=2048 BIN=$R/.work/sleep/bin/q2048s VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
-    XARGS="init=$I ecorp=$E emix=0.3 emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
+    XARGS="init=$I ecorp=$E emix=${EMIX:-0.3} emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
   [ -s "$D/m/params.f32" ] || fail train "no $D/m/params.f32"
   rm -rf "$D/ckpt.gguf" "$D/resume"  # one chunk per arm: the 832 MB checkpoint is not resumed (disk cap 4 GB)
   grep -E '^(STEADY|RESULT)' "$D/train.log" | tail -2 ;;
@@ -32,16 +32,23 @@ export)
 bpb)
   P=${2:?PARAMS.f32} O=${3:?OUT_DIR}; mkdir -p "$O/m"
   B=$R/.work/lanes/metis-kern/.work/mk/bin/q4096k1
-  gpu-wait run --vram 16 --mem 8 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
+  gpu-wait run --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
     seq=4096 lr=0 warmup=0 init=$P > $O/bpb.log 2>&1" || fail bpb "see $O/bpb.log"
   rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
   grep -E '^RESULT' "$O/bpb.log" | awk '{print "test_bpb", $4}' | tee "$O/bpb.txt"
   [ -s "$O/bpb.txt" ] || fail bpb "no RESULT in $O/bpb.log" ;;
 toolgate)
   M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
-  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns="7 6 3 0"; else hd=.work/tooldata; ns="30 20 10 0"; fi
-  gpu-wait run --shared --vram 2 --mem 8 --timeout 2400 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
-    miniagi/latent/metis-toolgate.sh $M $hd $O $ns > $O/gate.log 2>&1" || fail toolgate "see $O/gate.log"
+  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns=(7 6 3); else hd=.work/tooldata; ns=(30 20 10); fi
+  # one gpu-wait job per kind (js, brain, web): each stays near the shared XTX's 300 s; the same rows as one 30/20/10 run
+  : > "$O/score.jsonl"; : > "$O/summary.txt"
+  for k in 0 1 2; do
+    a=(0 0 0); a[$k]=${ns[$k]}; mkdir -p "$O/k$k"
+    gpu-wait run --shared --vram 2 --mem 4 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
+      miniagi/latent/metis-toolgate.sh $M $hd $O/k$k ${a[*]} 0 > $O/k$k/gate.log 2>&1" || fail toolgate "see $O/k$k/gate.log"
+    grep -q "^metis-chat model $M " "$O/k$k/gate.log" || fail receipt "$O/k$k/gate.log names no served model $M (port collision guard)"
+    cat "$O/k$k/score.jsonl" >> "$O/score.jsonl"; head -1 "$O/k$k/summary.txt" >> "$O/summary.txt"
+  done
   jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
 *) fail cmd "$1" ;;
 esac

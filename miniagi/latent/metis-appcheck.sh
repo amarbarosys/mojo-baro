@@ -30,12 +30,16 @@ SYS='You are Metis, an agent on our Puter desktop through cua: shell, files, bro
 TOOLSET=${TOOLSET:-metis}
 if [ "$TOOLSET" = app ]; then TOOLS=$(jq -c . "$H/metis-apptools.json"); else TOOLS=$(jq -c . "$H/metis-tools.json"); fi
 ST=$O/state; rm -rf "$ST"; mkdir -p "$ST/notes"; : > "$ST/memory.txt"
+! curl -sf "localhost:$PORT/health" > /dev/null 2>&1 || fail port "$PORT already serves a model; pick another PORT"
 LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja -ngl "${NGL:-0}" --port "$PORT" -c "$CTX" > "$O/server.log" 2>&1 &
 SRV=$!; HL=$HOME/iTools/.archive/py/browser-cdp/cdp-headless/cdp-headless.py; HLP=""
 if [ -z "${CDP_PORT:-}" ]; then CDP_PORT=$(python3 "$HL" --name metis-appcheck 2>/dev/null | tail -1); HLP=$CDP_PORT; export CDP_PORT; fi
 trap 'kill $SRV 2>/dev/null || true; [ -n "$HLP" ] && python3 "$HL" --kill "$HLP" > /dev/null 2>&1 || true' EXIT
 for _ in $(seq 600); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && break; kill -0 $SRV 2>/dev/null || break; sleep 0.5; done
 curl -sf "localhost:$PORT/health" > /dev/null || fail server "see $O/server.log"
+SM=$(curl -sf "localhost:$PORT/props" | jq -r '.model_path // ""')
+[ "$(readlink -f "$SM")" = "$(readlink -f "$M")" ] || fail model "server on $PORT holds '$SM', not $M"
+echo "model $M sha256 $(sha256sum "$M" | cut -c1-16) port $PORT" > "$O/model.txt"
 
 app() {  # APP_NAME ARGS -> "ok\tRESULT" | "failed\tRESULT" | "invalid\tRESULT"
   local v

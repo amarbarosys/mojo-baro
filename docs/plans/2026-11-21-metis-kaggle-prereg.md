@@ -54,6 +54,42 @@ seeds 1 2 3 (one arm-seed per GPU of the T4 x2). Windows from `mx.u16`; the prot
   (34 2654 10) and half of `"}` (2004) `"` `}` (34 125). Surgery report (mojo-neuron aa462a9): row 42 emits a lone `"`
   that no training row ever closes.
 - K3 filtered self-episodes (sleep A1 analogue): only if the sleep lane's wake set lands this session; else NOT RUN.
+- K4 app tool set (amendment 1, before any method run; boss DO 2026-11-21): the sleep lane's `.work/sleep/approws/app.u16`
+  (6c30d63 apptoolgen.sh, 3,000 rows, 1,220,131 ids, sha256 332176b57fc49910; web_fetch family held out, the 8 sweep
+  questions never verbatim) mixed as sleep A3 does: emixall 0.3, floor(2.4 (it + 1)) - floor(2.4 it) of the 8 sequences
+  per update are app windows, the rest rehearsal. Compared against sleep A3 (same rows, dense, XTX). Extra gate: host
+  app check `metis-appcheck.sh` TOOLSET=app (8 sweep questions, web_fetch held out), start model 0/8 final.
+
+Amendment 2 (before any method GPU run; training protocol "matched is not tuned"): each arm picks its lr on seed 1 from
+{3e-5, 1e-4, 3e-4} by val_bpb on 64 windows of the trainer's validation split (ids [nc - nc/100, nc - nc/200), never the
+test split, never a gate), then seeds 2 and 3 run at that lr. Budget: 72.6M params, 600 x 16,384 = 9.8M ids per run
+(0.14 ids/param, a fine-tune), about 10 P100-min per run, 4 arms x (3 + 2) = 20 runs, about 3.3 P100-hours.
+
+Amendment 3 (before any method GPU run; partner reviews codex + agy, `.work/kaggle/review-step4.md.{codex,agy}.md`):
+- lr pick: general val_bpb picks retention, not the tool skill K1/K2/K4 aim at. Two dev slices are cut out of training for
+  every arm: mix-dev = the last 1,000,000 ids of the mix region before the validation split, app-dev = the last 10% of
+  `app.u16` rows (so K4 trains on 90% of A3's rows; reported against A3). K0 picks by val_bpb; K1/K2 by mix-dev CE, K4 by
+  app-dev CE, each among lrs whose val_bpb rises <= 0.5% over the start's, else by val_bpb. Dev slices are not
+  family-disjoint from training (the toolgate's held-out families stay out of all training data).
+- K1 and K2 draw the same window offsets; K2's spelling draws use their own stream. A rewrite lengthens the window, so
+  K2's tokens after the first rewrite are shifted against K1's (inherent to the change, reported).
+- K2 runaway bar: lower than K1 on every seed, or both at the floor (1 call per message).
+- Runner fails closed: aborts on the first failed child, needs all 20 finite results; every exported gguf is reloaded and
+  its logits match the trained model (max abs <= 1e-4) or the run fails.
+
+Amendment 4 (before any method run; boss ACK 2026-11-21 18:5x): Kaggle P100/L4/T4 stayed QUEUED for 30-85 min, so the
+step 4 arms run on the **XTX with the Mojo trainer** (`.work/sleep/bin/q2048s`, the sleep lane's build with ecorp /
+emixall; same math as the step 3 q2048k1, parity proven there). Results carry `card=XTX`. Jobs <= 300 s, normal priority,
+interleaved with the sleep lane. What changes against amendments 2-3:
+- Data as trainer files (`.work/kaggle/xtx/`, built by `mkdata.py`, sha256 in the report): `mix-train.u16` = corpus ids
+  [mix start, nc - nc/100 - 1,000,000); `mix-split.u16` = the same with the K2 spelling (half of 2166 / 2004, one fixed
+  draw, seed 0, for all seeds); `app-train.u16` = the first 90% of `app.u16`. K1 / K2: ecorp = mix-train / mix-split,
+  emix 0.375 emixall=1 (3 of 8 per update); K4: ecorp = app-train, emix 0.3 emixall=1 (as A3). K0: no ecorp.
+- The rehearsal windows come from the trainer's own [0, nc - nc/100) and can touch mix-dev (1M of 333M ids, about 14 of
+  4,800 windows per run); reported, not removed.
+- lr pick evals (lr 0, one update, the RESULT line): dev and val slices are each written 200 times into an eval file, so
+  the trainer's last-0.5% test windows fall inside exactly one copy of the slice (`mixdev-eval`, `appdev-eval`,
+  `val-eval`, 200,000 ids each, app-dev = its 10%). test_bpb is still the real RESULT line of the training run.
 
 Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
 one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
@@ -66,4 +102,28 @@ one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (st
 | test_bpb rise vs 1.3254 | <= 0.5% | |
 
 ## Results
-(filled after runs)
+**RETRACTED 2026-11-21: the card was not a P100.** kaggle-cli marks `NvidiaTeslaP100` retired: "Sessions run on the
+default GPU (NvidiaTeslaT4) instead" (src/kaggle/api/kaggle_api_extended.py `_RETIRED_ACCELERATORS`); CLI 2.2.4 printed
+no warning and the server stores `machine_shape: Gpu`. Steps 2-3 ran on the default single **T4**, the card the bars
+name. Device name not printed by the scripts (UNVERIFIED by name; fp16 3.1x faster than f32 fits T4 tensor cores, not a
+P100). The `NvidiaTeslaT4` shape (T4 x2) is what queued 55-85 min; the default GPU started in 20 s.
+
+### Step 2 parity (8,160 positions vs ROCm `kld512.base`)
+| arm | max abs logprob | mean KLD | top-1 | verdict |
+|---|---|---|---|---|
+| PyTorch F32, CPU (Kaggle) | 0.0116 | -4.0e-7 | 99.95% | PASS |
+| PyTorch F32, CUDA (T4, default GPU) | 0.0116 | 3.1e-7 | 99.95% | PASS |
+| PyTorch fp16 autocast (T4, default GPU) | 0.0233 (reported) | 2.2e-6 | 99.79% | PASS |
+| llama.cpp CUDA (T4) | | | | NOT RUN (T4 queue) |
+Converter: 57 tensors, tied embedding, none missing or unexpected. Negative KLD: below the base's uint16 resolution.
+
+### Step 3 training parity (Mojo q2048k1 on the XTX vs PyTorch on the Kaggle default T4)
+| measure | Mojo | torch f32 | torch fp16 | bar | verdict |
+|---|---|---|---|---|---|
+| loss at it 0 | 3.053962 | 3.054045 (diff 8.3e-5) | 3.054034 (7.2e-5) | 0.01 / 0.02 | PASS |
+| start test_bpb | 1.325426 | 1.325421 (6e-6) | same | 0.002 / 0.004 | PASS |
+| logged loss, 11 points, max abs diff | | 0.00148 | 0.00147 | 0.05 / 0.08 | PASS |
+| test_bpb after 200 updates | 1.353147 | 1.352435 (-0.053%) | 1.352434 (-0.053%) | 0.5% | PASS |
+| time per update | 143.7 ms (XTX) | 3.08 s (T4) | 0.98 s (T4) | | |
+The data replay (windows.py) is exact: it-0 loss matches to 8e-5 on the same batch. The XTX trainer is 6.8x faster than
+the T4 fp16 twin per update. GPU used: 16 min (Kaggle default GPU).
