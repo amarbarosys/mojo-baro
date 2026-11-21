@@ -158,6 +158,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_rope_plain` | `spark_kernels.mojo` | `NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo, serve/dflash.mojo, kernels/test_rope_qkv.mojo |
 | `amar_rope_qkv` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, QLayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo, kernels/test_rope_qkv.mojo |
 | `amar_trace_sum` | `spark_kernels.mojo` | `` |  | serve/spark.mojo |
+| `amar_spark_mega` | `spark_mega.mojo` | `ADT: DType` |  | serve/spark.mojo |
 | `amar_cast_bf16` | `ssm.mojo` | `XLayout: TensorLayout, OLayout: TensorLayout` | cast_m, cast_1 | serve/registry.mojo, kernels/test_attn_block.mojo, kernels/test_moe_block.mojo, kernels/test_ssm_block.mojo |
 | `amar_residual_add` | `ssm.mojo` | `XLayout: TensorLayout, YLayout: TensorLayout` |  | serve/window.mojo, kernels/test_attn_block.mojo, kernels/test_ssm_block.mojo |
 | `amar_ssm_conv` | `ssm.mojo` | `QLayout: TensorLayout, SLayout: TensorLayout, WLayout: TensorLayout, OLayout: TensorLayout` | conv_k | serve/registry.mojo, bench/bench_launch_floor.mojo, kernels/test_mega_block.mojo, kernels/test_prefill.mojo, kernels/test_ssm_block.mojo |
