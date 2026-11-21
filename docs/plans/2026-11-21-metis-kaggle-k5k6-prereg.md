@@ -32,3 +32,11 @@ A missed bar stays missed; a low number means find the limiter next round (no ki
 ## Phone path
 Kept experts merge into dense weights -> plain Q8_0 gguf -> w04 8-case check on both phones (app result labelled
 in-distribution).
+
+## Amendment 1 (2026-11-21, before any K5/K6 run)
+A per-token router is input-dependent and cannot fold into dense weights: the merge bar failed by construction
+(lane metis-kaggle caught it). Split:
+- K5a / K6a: router-free rank-64 LoRA expert(s), always on. Merge bar (<= 1e-3) applies; merged Q8_0 goes to the phones.
+- K5b / K6b: the routed version as written above. Merge bar NOT APPLICABLE; evaluated in PyTorch with the router; a phone
+  or spark path needs a router in the engine (not in scope). All other bars apply to both.
+- Toolgate runs on the XTX (llama.cpp / local tools), not Kaggle CUDA: the tool executors are local.
