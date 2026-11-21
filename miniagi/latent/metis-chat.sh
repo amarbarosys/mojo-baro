@@ -65,14 +65,14 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
   MSGS=$(jq --arg u "$1" '. + [{role: "user", content: $u}]' <<< "$MSGS")
   for _ in $(seq 8); do
     local req resp msg
-    req=$(jq -n --argjson m "$MSGS" --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m, tools: $t, max_tokens: $n, temperature: $T}')
-    resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' -d "$req") \
+    req=$(jq -n --slurpfile m <(printf '%s' "$MSGS") --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m[0], tools: $t, max_tokens: $n, temperature: $T}')
+    resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' --data-binary @<(printf '%s' "$req")) \
       || { printf '%s' "$req" > "$R/.work/metis-chat-failed-req.json"; fail request "server error (request in .work/metis-chat-failed-req.json, log $LOG)"; }
     msg=$(jq '.choices[0].message | if .tool_calls then .tool_calls |= map(.function.arguments |= (if type == "string" then (fromjson? // {}) else . end)) else . end' <<< "$resp")
     # llama-server re-renders object arguments with tojson (the trained spacing); baro-serve takes the OpenAI string as
     # the model wrote it, which is the trained text already
-    if [ -n "${BARO_PORT:-}" ]; then MSGS=$(jq --argjson r "$resp" '. + [$r.choices[0].message | del(.tokens)]' <<< "$MSGS")
-    else MSGS=$(jq --argjson a "$msg" '. + [$a]' <<< "$MSGS"); fi
+    if [ -n "${BARO_PORT:-}" ]; then MSGS=$(jq --slurpfile r <(printf '%s' "$resp") '. + [$r[0].choices[0].message | del(.tokens)]' <<< "$MSGS")
+    else MSGS=$(jq --slurpfile a <(printf '%s' "$msg") '. + $a' <<< "$MSGS"); fi
     local n; n=$(jq '.tool_calls | length // 0' <<< "$msg")
     if [ "$n" -eq 0 ]; then jq -r '.content // ""' <<< "$msg"; return; fi
     for i in $(seq 0 $((n - 1))); do
@@ -82,8 +82,8 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
       args=$(jq -c ".tool_calls[$i].function.arguments" <<< "$msg")
       val=$("$H/metis-tools.sh" "$name" "$args" 2>&1) || val="error: ${val#FAIL }"
       echo "[$name] $args -> ${val:0:200}" >&2
-      CALLS=$(jq -c --arg n "$name" --argjson a "$args" --arg v "$val" '. + [{name: $n, args: $a, result: $v}]' <<< "$CALLS")
-      MSGS=$(jq --arg id "$id" --arg v "$val" '. + [{role: "tool", tool_call_id: $id, content: $v}]' <<< "$MSGS")
+      CALLS=$(jq -c --arg n "$name" --slurpfile a <(printf '%s' "$args") --rawfile v <(printf '%s' "$val") '. + [{name: $n, args: $a[0], result: $v}]' <<< "$CALLS"); printf '%s' "$CALLS" > "$R/.work/metis-chat.calls"
+      MSGS=$(jq --arg id "$id" --rawfile v <(printf '%s' "$val") '. + [{role: "tool", tool_call_id: $id, content: $v}]' <<< "$MSGS")
     done
   done
   echo "(stopped after 8 tool calls)"
@@ -93,8 +93,11 @@ if [ "${1:-}" = "--ask" ]; then turn "${2:?QUESTION}"; exit 0; fi
 if [ "${1:-}" = "--batch" ]; then  # --batch QFILE OUT.jsonl: one fresh conversation per line, {q, calls, answer} per line
   S0=$MSGS; : > "${3:?OUT.jsonl}"
   while IFS= read -r q; do
-    MSGS=$S0; CALLS='[]'; turn "$q" > "$R/.work/metis-chat.ans" 2> /dev/null; a=$(cat "$R/.work/metis-chat.ans")
-    jq -nc --arg q "$q" --argjson c "$CALLS" --arg a "$a" '{q: $q, calls: $c, answer: $a}' >> "$3"
+    # a turn that fails (e.g. the model's history outgrows the context) is a failed row, not a harness abort
+    MSGS=$S0; CALLS='[]'; printf '[]' > "$R/.work/metis-chat.calls"
+    ( turn "$q" ) > "$R/.work/metis-chat.ans" 2> "$R/.work/metis-chat.err" || echo "(turn failed: $(tail -1 "$R/.work/metis-chat.err"))" > "$R/.work/metis-chat.ans"
+    a=$(cat "$R/.work/metis-chat.ans"); CALLS=$(cat "$R/.work/metis-chat.calls")
+    jq -nc --arg q "$q" --slurpfile c <(printf '%s' "$CALLS") --rawfile a <(printf '%s' "$a") '{q: $q, calls: $c[0], answer: $a}' >> "$3"
   done < "${2:?QFILE}"
   exit 0
 fi
