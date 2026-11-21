@@ -101,8 +101,12 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
 CALLS='[]'
 if [ "${1:-}" = "--ask" ]; then turn "${2:?QUESTION}"; exit 0; fi
 if [ "${1:-}" = "--batch" ]; then  # --batch QFILE OUT.jsonl: one fresh conversation per line, {q, calls, answer} per line
-  S0=$MSGS; : > "${3:?OUT.jsonl}"
+  # RESUME=1: keep the rows OUT.jsonl already has (one fresh conversation per row) and continue after them, so a gate
+  # sliced into <= 300 s gpu-wait jobs picks up where the last job was stopped
+  S0=$MSGS; done_n=0; k=0
+  if [ "${RESUME:-0}" = 1 ] && [ -s "${3:?OUT.jsonl}" ]; then jq -e . "$3" > /dev/null || fail resume "$3 has a broken row"; done_n=$(wc -l < "$3"); else : > "${3:?OUT.jsonl}"; fi
   while IFS= read -r q; do
+    k=$((k + 1)); [ "$k" -gt "$done_n" ] || continue
     # a turn that fails (e.g. the model's history outgrows the context) is a failed row, not a harness abort
     MSGS=$S0; CALLS='[]'; printf '[]' > "$R/.work/metis-chat.calls"
     ( turn "$q" ) > "$R/.work/metis-chat.ans" 2> "$R/.work/metis-chat.err" || echo "(turn failed: $(tail -1 "$R/.work/metis-chat.err"))" > "$R/.work/metis-chat.ans"

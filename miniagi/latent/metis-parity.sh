@@ -22,6 +22,16 @@ up() {  # $1 port $2 pid $3 log: wait for /health 200
   for _ in $(seq 1200); do curl -sf "localhost:$1/health" > /dev/null 2>&1 && return 0; kill -0 "$2" 2>/dev/null || break; sleep 0.5; done
   fail server "port $1 did not come up (see $3)"
 }
+servers() {  # uses B L C O: llama-server on LPORT, tools/baro serve on BPORT, both killed on exit; arms.txt in O
+  mkdir -p "$O"; [ -s "$C" ] || fail data "$C empty"
+  LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}; LP=${LPORT:-8797}; BP=${BPORT:-8798}
+  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$L" --jinja -ngl "${NGL:-99}" -c "${CTX:-32768}" --port "$LP" > "$O/llama.log" 2>&1 & LS=$!
+  "$R/tools/baro" serve "$B" --port "$BP" > "$O/baro.log" 2>&1 & BS=$!
+  trap 'kill $LS $BS 2>/dev/null || true; wait 2>/dev/null || true' EXIT
+  up "$LP" "$LS" "$O/llama.log"; up "$BP" "$BS" "$O/baro.log"
+  { echo "BARO_NEURONS=${BARO_NEURONS-unset(tools/baro default)} BARO_TMAX=${BARO_TMAX-unset} llama=$L sha256=$(sha256sum "$L" | cut -c1-16)"
+    grep -m1 '^receipt:' "$O/baro.log" || true; grep -m1 'build:' "$O/llama.log" || true; } > "$O/arms.txt"
+}
 
 case $cmd in
 cases)
@@ -36,19 +46,13 @@ cases)
       '{case: $c, want: $w, body: .}' >> "$O"
   done 3< "$D/q.txt" 4< "$D/want.txt"
   if [ -n "$A" ]; then  # app cases: w04's messages + tools verbatim, the same max_tokens/temperature as the tg bodies
-    jq -c --slurpfile b <(head -1 "$O") '{case, want: null, body: ({messages, tools} + ($b[0].body | {max_tokens, temperature}))}' "$A" >> "$O"
+    jq -c --slurpfile b <(head -1 "$O") '{case, want: null, body: ({messages, tools} + ($b[0].body | {max_tokens, temperature, neurons}))}' "$A" >> "$O"
   fi
   echo "cases: $(wc -l < "$O") -> $O"
   ;;
 render)
-  B=${1:?BARO.gguf}; L=${2:?LLAMA.gguf}; C=${3:?CASES.jsonl}; O=${4:?OUT_DIR}; mkdir -p "$O"
-  [ -s "$C" ] || fail data "$C empty"
-  LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}; LP=${LPORT:-8797}; BP=${BPORT:-8798}
-  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$L" --jinja -ngl "${NGL:-99}" -c "${CTX:-32768}" --port "$LP" > "$O/llama.log" 2>&1 & LS=$!
-  "$R/tools/baro" serve "$B" --port "$BP" > "$O/baro.log" 2>&1 & BS=$!
-  trap 'kill $LS $BS 2>/dev/null || true; wait 2>/dev/null || true' EXIT
-  up "$LP" "$LS" "$O/llama.log"; up "$BP" "$BS" "$O/baro.log"
-  { echo "BARO_NEURONS=${BARO_NEURONS-unset(tools/baro default)}"; grep -m1 '^receipt:' "$O/baro.log" || true; grep -m1 'build:' "$O/llama.log" || true; } > "$O/arms.txt"
+  B=${1:?BARO.gguf}; L=${2:?LLAMA.gguf}; C=${3:?CASES.jsonl}; O=${4:?OUT_DIR}
+  servers
   : > "$O/host-prompts.jsonl"; : > "$O/baro-prompts.jsonl"; : > "$O/verdict.jsonl"
   while IFS= read -r row; do
     c=$(jq -r .case <<< "$row"); body=$(jq -c '.body' <<< "$row")  # the harness bytes, neurons field included
@@ -99,15 +103,46 @@ tg)  # tg ARM OUT_DIR [js|bw|all]: metis-toolgate of one prereg arm (L8 | L | B)
     B) export ENGINE=baro; M=${BAKE:-$HOME/Projects/mojo/mojo-baro/.work/spark-mx/metis-73m-x4096.baro.gguf} ;;
     *) fail args "arm $arm (L8 | L | B)" ;;
   esac
-  case $part in js) n=(30 0 0 0) ;; bw) n=(0 20 10 0) ;; all) n=(30 20 10 0) ;; *) fail args "part $part (js | bw | all)" ;; esac
+  case $part in js) n=(30 0 0 0) ;; bw) n=(0 20 10 0) ;; br) n=(0 20 0 0) ;; web) n=(0 0 10 0) ;; all) n=(30 20 10 0) ;;
+    *) fail args "part $part (js | bw | br | web | all)" ;; esac
   echo "arm=$arm part=$part model=$M sha256=$(sha256sum "$M" | cut -c1-64) $(env | grep -E '^(ENGINE|Q8|NGL|CTX)=' | sort | tr '\n' ' ')" > "$O/arms.txt"
   "$H/metis-toolgate.sh" "$M" "$D" "$O" "${n[@]}"
   grep -E '^(receipt:|engine pool ready|build:)|BARO_NEURONS' "$R/.work/metis-chat-server.log" | cut -c1-300 >> "$O/arms.txt" || true
   ;;
-join)  # join OUT_DIR: OUT_DIR/js + OUT_DIR/bw -> OUT_DIR/all, in the order of a single 30 20 10 0 run
-  O=${1:?OUT_DIR}; mkdir -p "$O/all"
-  for f in q.txt want.txt out.jsonl score.jsonl; do cat "$O/js/$f" "$O/bw/$f" > "$O/all/$f"; done
-  cat "$O/js/arms.txt" "$O/bw/arms.txt" > "$O/all/arms.txt"; echo "join: $(wc -l < "$O/all/q.txt") rows -> $O/all"
+join)  # join OUT_DIR [PARTS]: OUT_DIR/{js,bw} (or e.g. "js br web") -> OUT_DIR/all, in the order of one 30 20 10 0 run
+  O=${1:?OUT_DIR}; read -ra ps <<< "${2:-js bw}"; mkdir -p "$O/all"
+  for f in q.txt want.txt out.jsonl score.jsonl arms.txt; do
+    for p in "${ps[@]}"; do [ -s "$O/$p/$f" ] || fail data "$O/$p/$f missing"; cat "$O/$p/$f"; done > "$O/all/$f"
+  done
+  echo "join: $(wc -l < "$O/all/q.txt") rows -> $O/all"
+  ;;
+gen)  # gen BARO.gguf LLAMA.gguf PROMPTS.jsonl OUT_DIR: greedy raw generation from each line's prompt_ids on both servers
+  # (no chat parser: llama /completion, baro /v1/completions); OUT_DIR/{llama,baro}-gen.jsonl {case, prompt_sha, ids, reply, n_gen, finish}
+  B=${1:?BARO.gguf}; L=${2:?LLAMA.gguf}; C=${3:?PROMPTS.jsonl}; O=${4:?OUT_DIR}; export BARO_TMAX=${BARO_TMAX:-32768} BARO_NEURONS=0
+  servers
+  : > "$O/llama-gen.jsonl"; : > "$O/baro-gen.jsonl"; NP=${NPRED:-16000}
+  while IFS= read -r row; do
+    c=$(jq -r .case <<< "$row"); s=$(jq -r .prompt_sha <<< "$row")
+    jq -c --argjson n "$NP" '{prompt: .prompt_ids, n_predict: $n, temperature: 0, cache_prompt: false, return_tokens: true}' <<< "$row" \
+      | curl -sf "localhost:$LP/completion" -H 'Content-Type: application/json' --data-binary @- \
+      | jq -c --arg c "$c" --arg s "$s" '{case: $c, prompt_sha: $s, ids: .tokens, reply: .content, n_gen: (.tokens | length), finish: (if .stop_type == "limit" then "length" else "stop" end)}' >> "$O/llama-gen.jsonl" \
+      || fail llama "$c /completion"
+    jq -c --argjson n "$NP" '{prompt: .prompt_ids, max_tokens: $n, temperature: 0}' <<< "$row" \
+      | curl -sf "localhost:$BP/v1/completions" -H 'Content-Type: application/json' --data-binary @- \
+      | jq -c --arg c "$c" --arg s "$s" '.choices[0] | {case: $c, prompt_sha: $s, ids: .tokens, reply: .text, n_gen: (.tokens | length), finish: .finish_reason}' >> "$O/baro-gen.jsonl" \
+      || fail baro "$c /v1/completions"
+  done < "$C"
+  N=$(wc -l < "$C"); E=$(paste -d'\n' "$O/llama-gen.jsonl" "$O/baro-gen.jsonl" | jq -s '[range(0; length; 2) as $i | select(.[$i].ids == .[$i + 1].ids)] | length')
+  echo "gen: llama vs baro generated ids equal $E/$N" | tee "$O/summary.txt"
+  ;;
+phonecmp)  # phonecmp GEN.jsonl PHONE.jsonl: reply text per case, special-token text removed on both sides (the phone keeps
+  # none); a phone row that stopped on `length` (max new 1024) compares as a prefix
+  G=${1:?GEN.jsonl}; P=${2:?PHONE.jsonl}
+  jq -sc --slurpfile p "$P" 'def n: gsub("<think>|</think>|<tool_call>|</tool_call>|<\\|im_end\\|>"; "");
+    ($p | map({(.case): .}) | add) as $ph
+    | [.[] | . as $h | $ph[$h.case] as $q | select($q != null) | ($h.reply | n) as $a | ($q.reply | n) as $b
+      | {case: $h.case, sha_eq: ($h.prompt_sha == $q.prompt_sha), eq: (if $q.finish == "length" then ($a | startswith($b)) else $a == $b end)}]
+    | {n: length, sha_eq: map(select(.sha_eq)) | length, reply_eq: map(select(.eq)) | length, miss: map(select(.eq | not) | .case)}' "$G"
   ;;
 turn2)  # turn2 CASES.jsonl TG_DIR OUT.jsonl: per row with a first call, the turn-2 request from that call + its stored result
   C=${1:?CASES.jsonl}; T=${2:?TG_DIR}; O=${3:?OUT.jsonl}
@@ -118,5 +153,5 @@ turn2)  # turn2 CASES.jsonl TG_DIR OUT.jsonl: per row with a first call, the tur
         {role: "tool", tool_call_id: "call0", content: $k.result}])}' > "$O"
   echo "turn2: $(wc -l < "$O") cases -> $O"
   ;;
-*) fail args "cases|render|toolcmp|tg|join|turn2" ;;
+*) fail args "cases|render|toolcmp|tg|join|turn2|gen|phonecmp" ;;
 esac
