@@ -4,7 +4,21 @@ tokenizes exactly as we do. bpe8k re-spelled dropped tokens greedily, which no B
     bpeq cut SRC.json ORDER.vocab V OUT.json   keep the most frequent tokens of ORDER.vocab (bpe8k's "SRCID HEX" lines,
                                                count order) closed under their merge parents, + 256 bytes + specials = V
     bpeq train SRC.json TEXT.txt V OUT.json    own byte-level BPE on TEXT with SRC's pre-tokenizer: 256 bytes + learned
-                                               tokens + specials = V, same id layout as cut (2026-11-20 tokenizer test)
+                                               tokens + specials = V, same id layout as cut (2026-11-20 tokenizer test).
+                                               V may be a list "8192,16384": one training, OUT's "{V}" names each size
+                                               (the smaller vocabulary is a merge prefix of the larger one). V <= 65536.
+    bpeq train SRC.json TEXT.txt V OUT.json SRC2.json T
+                                               two stages (SuperBPE idea): SRC's splits until the vocabulary has T ids,
+                                               then the text is cut by SRC2's splits (pre-type superbpe: digit groups only,
+                                               so pieces span spaces), each piece is encoded with the merges so far, and
+                                               training goes on over the pieces; a stage-2 token is at most BPEQ_XMAX
+                                               bytes (24). Sizes >= T are written with SRC2's pre-tokenizer.
+    bpeq prep OUT.txt HOLD SRC.txt:BYTES ...   training sample: about BYTES of every SRC in 1 MiB pieces spread evenly over
+                                               the file minus its last HOLD bytes (the held-out tail), whole lines only;
+                                               drops lines >= 32 bytes already taken (any source; SRC.txt:BYTES:dup keeps
+                                               them: row-template sources) and lines that hold an NFC-unsafe code point
+                                               or bad UTF-8 (nfc_table.mojo): the sample is NFC
+    bpeq count TOK.json FILE ...               per file: "FILE bytes ids bytes/id" (the sweep's score, no output files)
     bpeq encode TOK.json CORPUS.txt OUT.u16    corpus -> uint16 ids (lines with their newline)
     bpeq decode TOK.json IN.u16 OUT.txt        ids -> bytes (round-trip gate: cmp with CORPUS)
     bpeq vocab TOK.json OUT.vocab              the trainer's vocab file: line r = id 256 + r as "ID HEXBYTES" (bpb, decode)
@@ -15,7 +29,10 @@ are copied from SRC verbatim.
 """
 from std.sys import argv
 from std.collections import Dict
+from std.os import getenv
+from std.os.path import getsize
 from tokenizers import Tokenizer
+from nfc_table import NFC_UNSAFE
 
 comptime NSP = 9
 comptime RESV = 16  # <|reserved_k|> slots kept free for later specials
@@ -217,11 +234,34 @@ def hpop(mut h: List[Int]) -> Int:
     return top
 
 
-def train(src: String, txt: String, V: Int, dst: String) raises:
-    """Byte-level BPE trained on txt, pre-tokenized by src's splits (Qwen3), specials cut out first. Pair key
-    a << 13 | b (ids < 8192); heap entry count << 26 | pair, stale entries skipped on pop."""
+def index(words: List[List[Int]], wc: List[Int], mut pc: Dict[Int, Int], mut where: Dict[Int, List[Int]], mut h: List[Int]) raises:
+    """Pair counts, the words holding each pair, and the heap, from scratch."""
+    pc = Dict[Int, Int]()
+    where = Dict[Int, List[Int]]()
+    h = List[Int]()
+    for w in range(len(words)):
+        for i in range(len(words[w]) - 1):
+            var p = words[w][i] << 16 | words[w][i + 1]
+            pc[p] = pc.get(p, 0) + wc[w]
+            if p not in where:
+                where[p] = List[Int]()
+            where[p].append(w)
+    for e in pc.items():
+        h.append(e.value << 32 | e.key)
+        hup(h, len(h) - 1)
+
+
+def train(src: String, txt: String, vs: List[Int], dst: String, src2: String = "", t2: Int = 0) raises:
+    """Byte-level BPE trained on txt, pre-tokenized by src's splits, specials cut out first. Pair key
+    a << 16 | b (ids < 65536); heap entry count << 32 | pair, stale entries skipped on pop. A merge updates only the
+    pairs next to the positions it joins (line-long stage-2 pieces stay cheap); the merge order equals a full recount.
+    vs ascending: the tokenizer of every size is written when the vocabulary reaches it (dst with {V} replaced).
+    src2 / t2: the second stage of the module text."""
     var tk = Tokenizer(src)
+    var two = src2 != ""
+    var tk2 = Tokenizer(src2 if two else src)
     var cnt = Dict[String, Int]()
+    var ucnt = Dict[String, Int]()  # stage-2 pieces
     var sp = specials()
     var nb = 0
     for line in open(txt, "r").read().split("\n"):
@@ -244,6 +284,15 @@ def train(src: String, txt: String, V: Int, dst: String) raises:
                 ws = nx^
             for w in ws:
                 cnt[w] = cnt.get(w, 0) + 1
+            if two:
+                var us: List[String] = [g]
+                for spl in tk2.splits:
+                    var nx = List[String]()
+                    for u in us:
+                        nx.extend(spl.split_keep(u))
+                    us = nx^
+                for u in us:
+                    ucnt[u] = ucnt.get(u, 0) + 1
     var words = List[List[Int]]()
     var wc = List[Int]()
     for e in cnt.items():
@@ -254,38 +303,52 @@ def train(src: String, txt: String, V: Int, dst: String) raises:
         wc.append(e.value)
     var pc = Dict[Int, Int]()
     var where = Dict[Int, List[Int]]()
-    for w in range(len(words)):
-        for i in range(len(words[w]) - 1):
-            var p = words[w][i] << 13 | words[w][i + 1]
-            pc[p] = pc.get(p, 0) + wc[w]
-            if p not in where:
-                where[p] = List[Int]()
-            where[p].append(w)
     var h = List[Int]()
-    for e in pc.items():
-        h.append(e.value << 26 | e.key)
-        hup(h, len(h) - 1)
+    index(words, wc, pc, where, h)
     var names = List[String]()
     var nid = Dict[String, Int]()
+    var ln = List[Int]()  # token length in bytes
     for b in range(256):
         names.append(tk.bstr[b])
         nid[tk.bstr[b]] = b
+        ln.append(1)
     var merges = List[String]()
-    var want = V - NSP - RESV
+    var vi = 0
+    var want = vs[len(vs) - 1] - NSP - RESV
     var stamp = List[Int](length=len(words), fill=-1)
-    while len(names) < want and len(h) > 0:
+    var stage2 = False
+    var xmax = Int(getenv("BPEQ_XMAX", "24"))
+    while len(names) < want:
+        if two and not stage2 and len(names) >= t2 - NSP - RESV:
+            stage2 = True
+            var tmp = dst.replace("{V}", "stage1")
+            _ = write_tok(src2, names, merges, len(names) + NSP, tmp)
+            var te = Tokenizer(tmp)
+            words = List[List[Int]]()
+            wc = List[Int]()
+            for e in ucnt.items():
+                words.append(te.encode(e.key))
+                wc.append(e.value)
+            index(words, wc, pc, where, h)
+            stamp = List[Int](length=len(words), fill=-1)
+            print("bpeq train: stage 2 at", len(names), "tokens,", len(ucnt), "distinct pieces, xmax", xmax)
+        if len(h) == 0:
+            break
         var top = hpop(h)
-        var p = top & ((1 << 26) - 1)
-        if pc.get(p, 0) != top >> 26 or top >> 26 == 0:
+        var p = top & ((1 << 32) - 1)
+        if pc.get(p, 0) != top >> 32 or top >> 32 == 0:
             continue
-        var a = p >> 13
-        var b = p & 8191
+        var a = p >> 16
+        var b = p & 65535
+        if stage2 and ln[a] + ln[b] > xmax:
+            continue
         var nm = names[a] + names[b]
         var m = nid.get(nm, -1)
         if m < 0:  # two merge paths can spell one token: the later merge reuses its id
             m = len(names)
             names.append(nm)
             nid[nm] = m
+            ln.append(ln[a] + ln[b])
         merges.append(esc(names[a]) + " " + esc(names[b]))
         var k = len(merges)
         var touched = Dict[Int, Bool]()
@@ -293,38 +356,148 @@ def train(src: String, txt: String, V: Int, dst: String) raises:
             if stamp[w] == k:
                 continue
             stamp[w] = k
-            var s = words[w].copy()
-            for i in range(len(s) - 1):
-                var q = s[i] << 13 | s[i + 1]
-                pc[q] = pc[q] - wc[w]
-                touched[q] = True
-            var ns = List[Int]()
+            var c = wc[w]
+            var n = len(words[w])
+            var ns = List[Int](capacity=n)
+            var fresh = List[Int]()  # positions in ns of the tokens this merge made
+            var rm = -1  # last pair index of the old word already taken out
             var i = 0
-            while i < len(s):
-                if i + 1 < len(s) and s[i] == a and s[i + 1] == b:
+            while i < n:
+                if i + 1 < n and words[w][i] == a and words[w][i + 1] == b:
+                    for j in range(max(i - 1, rm + 1), min(i + 2, n - 1)):
+                        var q = words[w][j] << 16 | words[w][j + 1]
+                        pc[q] = pc[q] - c
+                        touched[q] = True
+                    rm = min(i + 1, n - 2)
+                    fresh.append(len(ns))
                     ns.append(m)
                     i += 2
                 else:
-                    ns.append(s[i])
+                    ns.append(words[w][i])
                     i += 1
-            for j in range(len(ns) - 1):
-                var q = ns[j] << 13 | ns[j + 1]
-                pc[q] = pc.get(q, 0) + wc[w]
-                touched[q] = True
-                if q not in where:
-                    where[q] = List[Int]()
-                where[q].append(w)
+            var ad = -1  # last pair index of the new word already added
+            for j0 in fresh:
+                for j in range(max(j0 - 1, ad + 1), min(j0 + 1, len(ns) - 1)):
+                    var q = ns[j] << 16 | ns[j + 1]
+                    pc[q] = pc.get(q, 0) + c
+                    touched[q] = True
+                    if q not in where:
+                        where[q] = List[Int]()
+                    where[q].append(w)
+                ad = min(j0, len(ns) - 2)
             words[w] = ns^
         for q in touched.keys():
             var v = pc.get(q, 0)
             if v > 0:
-                h.append(v << 26 | q)
+                h.append(v << 32 | q)
                 hup(h, len(h) - 1)
-    if len(names) != want:
+        if len(names) == vs[vi] - NSP - RESV:
+            var out = dst.replace("{V}", String(vs[vi]))
+            var base = write_tok(src2 if stage2 else src, names, merges, vs[vi], out)
+            print("bpeq train:", nb, "bytes,", len(cnt), "distinct words, tokens", len(names), "merges", len(merges), "specials", NSP,
+                  "reserved", vs[vi] - base, "V", vs[vi], "->", out)
+            vi += 1
+    if vi != len(vs):
         raise Error("FAIL train: only " + String(len(names)) + " tokens of " + String(want) + " (text too small)")
-    var base = write_tok(src, names, merges, V, dst)
-    print("bpeq train:", nb, "bytes,", len(cnt), "distinct words, tokens", len(names), "merges", len(merges), "specials", NSP,
-          "reserved", V - base, "V", V, "->", dst)
+
+
+def prep(dst: String, hold: Int, specs: List[String]) raises:
+    """The training sample (see the module text). Prints one line per source and a total."""
+    comptime CH = 1 << 20
+    var tb = NFC_UNSAFE.as_bytes()
+    var rng = List[Int]()
+    for i in range(0, len(tb), 6):
+        var v = 0
+        for k in range(6):
+            var c = Int(tb[i + k])
+            v = v * 16 + (c - 48 if c < 58 else c - 87)
+        rng.append(v)
+    var seen = Dict[Int, Bool]()
+    var dedup = getenv("BPEQ_NODEDUP") == ""  # the dedupe A/B arm only
+    var f = open(dst, "w")
+    var tot = 0
+    for sp in specs:
+        var keep = sp.endswith(":dup")  # a template source: its repeated lines are the row format, kept
+        var spec = String(sp[byte = 0 : sp.byte_length() - 4]) if keep else sp.copy()
+        var cut = spec.rfind(":")
+        var path = String(spec[byte=0:cut])
+        var want = Int(String(spec[byte = cut + 1 :]))
+        var usable = getsize(path) - hold
+        if usable <= 0:
+            raise Error("FAIL prep: " + path + " is not larger than the held-out tail")
+        var n = max(1, min((want + CH - 1) // CH, (usable + CH - 1) // CH))
+        var kept = 0
+        var dup = 0
+        var bad = 0
+        var seenb = 0
+        var src = open(path, "r")
+        for k in range(n):
+            var off = k * usable // n
+            _ = src.seek(off)
+            var b = src.read_bytes(min(CH, usable - off))
+            var i = 0
+            if off > 0:  # start after the first line end: the piece before it belongs to a cut line
+                while i < len(b) and Int(b[i]) != 10:
+                    i += 1
+                i += 1
+            while i < len(b):
+                var e = i
+                var hi = False
+                var hsh = 0xCBF29CE484222325
+                while e < len(b) and Int(b[e]) != 10:
+                    hi = hi or Int(b[e]) >= 0x80
+                    hsh = ((hsh ^ Int(b[e])) * 0x100000001B3) & 0x7FFFFFFFFFFFFFFF
+                    e += 1
+                if e >= len(b):
+                    break  # cut line at the piece end
+                seenb += e + 1 - i
+                if hi and not nfc_safe(Span(b)[i:e], rng):
+                    bad += e + 1 - i
+                elif dedup and not keep and e - i >= 32 and hsh in seen:
+                    dup += e + 1 - i
+                else:
+                    if e - i >= 32:
+                        seen[hsh] = True
+                    f.write_bytes(Span(b)[i : e + 1])
+                    kept += e + 1 - i
+                i = e + 1
+        src.close()
+        tot += kept
+        print("prep", path, "want", want, "pieces", n, "read", seenb, "kept", kept, "dup", dup, "nfc_or_utf8", bad)
+    f.close()
+    print("prep total", tot, "bytes ->", dst)
+
+
+def nfc_safe(s: Span[UInt8, _], rng: List[Int]) -> Bool:
+    """False when s holds a code point of NFC_UNSAFE or is not well-formed UTF-8."""
+    var i = 0
+    var n = len(s)
+    while i < n:
+        var c = Int(s[i])
+        var m = 1 if c < 0x80 else 2 if c >> 5 == 6 else 3 if c >> 4 == 14 else 4 if c >> 3 == 30 else 0
+        if m == 0 or i + m > n:
+            return False
+        var cp = c if m == 1 else c & (0xFF >> (m + 1))
+        for k in range(1, m):
+            if Int(s[i + k]) >> 6 != 2:
+                return False
+            cp = cp << 6 | (Int(s[i + k]) & 63)
+        i += m
+        if (m == 2 and cp < 0x80) or (m == 3 and (cp < 0x800 or cp >> 11 == 27)) or (m == 4 and (cp < 0x10000 or cp > 0x10FFFF)):
+            return False  # overlong, surrogate or out of range
+        if cp < 0x300:
+            continue
+        var lo = 0
+        var hi = len(rng) // 2
+        while lo < hi:  # first range whose hi >= cp
+            var mid = (lo + hi) // 2
+            if rng[2 * mid + 1] < cp:
+                lo = mid + 1
+            else:
+                hi = mid
+        if lo < len(rng) // 2 and rng[2 * lo] <= cp:
+            return False
+    return True
 
 
 def main() raises:
@@ -334,10 +507,30 @@ def main() raises:
         cut(String(a[2]), String(a[3]), Int(String(a[4])), String(a[5]))
         return
     if mode == "train":
-        train(String(a[2]), String(a[3]), Int(String(a[4])), String(a[5]))
+        var vs = List[Int]()
+        for v in String(a[4]).split(","):
+            vs.append(Int(String(v)))
+        var two = len(a) > 7
+        train(String(a[2]), String(a[3]), vs, String(a[5]), String(a[6]) if two else "", Int(String(a[7])) if two else 0)
+        return
+    if mode == "prep":
+        var specs = List[String]()
+        for k in range(4, len(a)):
+            specs.append(String(a[k]))
+        prep(String(a[2]), Int(String(a[3])), specs)
         return
     var tk = Tokenizer(String(a[2]))
-    if mode == "encode":
+    if mode == "count":
+        for k in range(3, len(a)):
+            var n = 0
+            var nb = 0
+            var pieces = open(String(a[k]), "r").read().split("\n")
+            for q in range(len(pieces)):
+                var s = String(pieces[q]) + ("\n" if q + 1 < len(pieces) else "")
+                nb += s.byte_length()
+                n += len(tk.encode(s)) if s.byte_length() > 0 else 0
+            print(String(a[k]), nb, n, Float64(nb) / Float64(n))
+    elif mode == "encode":
         var ids = List[UInt8]()
         var nb = 0
         var n = 0
@@ -374,4 +567,4 @@ def main() raises:
         f.write(tk.decode(ids))
         f.close()
     else:
-        raise Error("FAIL mode: cut | train | encode | decode | vocab")
+        raise Error("FAIL mode: cut | train | prep | count | encode | decode | vocab")
