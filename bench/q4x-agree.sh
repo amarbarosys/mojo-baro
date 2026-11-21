@@ -56,13 +56,13 @@ ref)
   for p in $PROMPTS; do b=$(basename "$p" .txt)
     [ -s "$OUT/$b.ref" ] && [ "$(jq length "$OUT/$b.ref")" = "$NT" ] && { echo "ref $b kept"; continue; }
     jq -Rs '{content: .}' < "$p" | curl -sf localhost:8093/tokenize -d @- | jq -c .tokens > "$OUT/$b.prompt"
-    t0=$(date +%s.%N)
+    t0=$SECONDS
     jq -n --argjson pr "$(cat "$OUT/$b.prompt")" --argjson n "$NT" '{prompt: $pr, n_predict: $n, temperature: 0, top_k: 1, return_tokens: true, cache_prompt: false}' \
       | curl -sf localhost:8093/completion -d @- > "$OUT/$b.ref.json"
     jq -c .tokens "$OUT/$b.ref.json" > "$OUT/$b.ref.tmp"; jq -r .content "$OUT/$b.ref.json" > "$OUT/$b.ref.text"
     [ "$(jq length "$OUT/$b.ref.tmp")" = "$NT" ] || fail ref "$b: $(jq length "$OUT/$b.ref.tmp") ids"
     mv "$OUT/$b.ref.tmp" "$OUT/$b.ref"
-    echo "ref $b $NT ids in $(echo "$(date +%s.%N) - $t0" | bc | cut -c1-6) s: $(head -c 80 "$OUT/$b.ref.text" | tr '\n' ' ')"
+    echo "ref $b $NT ids in $((SECONDS - t0)) s: $(head -c 80 "$OUT/$b.ref.text" | tr '\n' ' ')"
   done;;
 ctrl)
   arm "srv=$SRV flags='-ngl 0 -c 16640'"

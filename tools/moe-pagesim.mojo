@@ -2,7 +2,8 @@
 
 usage: moe-pagesim SIZES TRACE TOKENS VRAM_GB RAM_GB [--fit TRACE2] [--repeat] [--promote] [--chunk N] [--topk K] [--inclusive] [--misses OUT]
   SIZES    `moe-xpack info` output (its "L il stride ..." lines give the record bytes per layer)
-  TRACE    Q4X_EXPERTS file: one line per layer per token, "il id0 .. id9"; TOKENS: "TAG prompt_ids steps" per request
+  TRACE    Q4X_EXPERTS file: one line per layer per token, "il id0 .. id9"; TOKENS: "TAG prompt_ids steps [use]" per
+           request (use = replay only the first `use` steps of the request, default all)
   VRAM_GB  bytes of VRAM expert slots (GiB, fractions allowed); RAM_GB the same for the pinned-RAM tier
   --fit T2    a hot-expert profile is counted on trace T2 and both tiers are preloaded from it (hottest first)
   --repeat    the trace runs twice on the same tiers; pass 2 is the repeat-warm pass
@@ -277,10 +278,11 @@ def main() raises:
                     continue
                 var np = atol(String(p[1]))
                 var steps = atol(String(p[2]))
+                var use = min(steps, atol(String(p[3]))) if len(p) > 3 else steps
                 if t + steps > ntok:
                     raise Error("moe-pagesim: " + String(a[3]) + " names more steps than the trace has tokens")
                 var done = 0
-                while done < steps:
+                while done < use:
                     var nt = min(chunk, np - done) if done < np else 1
                     var ssd = 0
                     for il in range(nl):

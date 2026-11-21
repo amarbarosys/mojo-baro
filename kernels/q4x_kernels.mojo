@@ -398,6 +398,31 @@ def amar_q4x_fmv[R: Int](w: WP16, w2: WP16, n1: Int32, x: FP, xst: Int32, y: FP,
                 y[unsafe_offset=(r0 + r) * Int(yst) + row] = s[r]
 
 
+def fmv_dot32[R: Int](wr: FP, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, R]:
+    """fmv_dot over F32 weight rows (a GGUF that stores the router, inject and SSM alpha/beta as F32): same lanes and
+    order, the weights are used as stored instead of rounded to BF16."""
+    var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+    for i in range(Int(lane_id()) * 16, k, WARP_SIZE * 16):
+        var wv = wr.unsafe_offset(i).load[width=16]()
+        comptime for r in range(R):
+            acc[r] = wv.fma(x.unsafe_offset((r0 + min(r, cnt - 1)) * xst + i).load[width=16](), acc[r])
+    return wsum(acc)
+
+
+def amar_q4x_fmv32[R: Int](w: FP, w2: FP, n1: Int32, x: FP, xst: Int32, y: FP, yst: Int32, k: Int32, n: Int32, T: Int32):
+    var row = Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var r0 = Int(block_idx.y) * R
+    var cnt = min(R, Int(T) - r0)
+    var wr = w.unsafe_offset(row * Int(k)) if row < Int(n1) else w2.unsafe_offset((row - Int(n1)) * Int(k))
+    var s = fmv_dot32[R](wr, x, Int(xst), r0, cnt, Int(k))
+    if lane_id() == 0:
+        comptime for r in range(R):
+            if r < cnt:
+                y[unsafe_offset=(r0 + r) * Int(yst) + row] = s[r]
+
+
 def amar_q4x_hcdown[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rowb: Int32, k: Int32, nd: Int32, y: FP, xq: BP, scale: Float32, wi: WP16, xi: FP, inj: FP, ni: Int32):
     """T = 1 hc down GEMV (BF16, silu epilogue, as amar_q4x_gemm[30]) and the inject fmv in one launch: waves past nd take the inject rows."""
     var row = Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE

@@ -90,7 +90,7 @@ from xring import XRing, xr_pages
 from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
 from q4x_kernels import (
-    amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_delta, amar_q4x_fmv,
+    amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcup, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
     amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, Q4X_SEL,
@@ -385,10 +385,11 @@ struct Q4X:
                 self.keep.append(Int(hb))
                 self.ix.t[key] = TensorRef(Int(hb), nel * 2, 30, r.dims.copy(), r.shard, 0)
         # A GGUF may store the router, the hyper-connection inject and the SSM alpha/beta projections as F32 (UD-IQ1_M does;
-        # the GSQ Q2_0 file had BF16). The fmv kernel reads BF16 rows, so those tensors are rounded once on load.
+        # the GSQ Q2_0 file had BF16). Default: fmv runs them as stored (amar_q4x_fmv32). Q4X_F2B=1 rounds them to BF16 on
+        # load instead (the first fix; it failed the agreement gate against llama.cpp, 95.31% vs control 98.44%).
         var f2b = List[String]()
         for e in self.ix.t.items():
-            if e.value.gtype == 0 and (e.key.endswith("ffn_gate_inp.weight") or e.key.endswith("ffn_gate_inp_shexp.weight") or e.key.endswith("_inject.weight") or e.key.endswith("ssm_alpha.weight") or e.key.endswith("ssm_beta.weight")):
+            if getenv("Q4X_F2B", "") == "1" and e.value.gtype == 0 and (e.key.endswith("ffn_gate_inp.weight") or e.key.endswith("ffn_gate_inp_shexp.weight") or e.key.endswith("_inject.weight") or e.key.endswith("ssm_alpha.weight") or e.key.endswith("ssm_beta.weight")):
                 f2b.append(e.key)
         for key in f2b:
             var r = self.ix[key]
@@ -1051,10 +1052,27 @@ struct Q4X:
 
     def fmv(mut self, name: String, x: FPtr, xst: Int, y: FPtr, yst: Int, name2: String = "") raises:
         var r = self.ix[name]
-        if r.gtype != 30:
-            raise Error("q4x: " + name + " is not BF16")
         var k = r.dims[0]
         var n = r.dims[1] if len(r.dims) > 1 else 1
+        if r.gtype == 0:
+            # F32 rows as stored (UD-IQ1_M: router, inject, SSM alpha/beta); the BF16 kernel below is unchanged
+            var f = self.fp(name)
+            var f2 = f
+            var m1 = n
+            if name2 != "":
+                var q2 = self.ix[name2]
+                if q2.gtype != 0:
+                    raise Error("q4x: " + name + " is F32 but " + name2 + " is not")
+                f2 = self.fp(name2)
+                n += q2.dims[1] if len(q2.dims) > 1 else 1
+            self.cnt("fmv n" + String(n))
+            if self.T == 1:
+                self.ctx.enqueue_function[amar_q4x_fmv32[1]](f, f2, Int32(m1), x, Int32(xst), y, Int32(yst), Int32(k), Int32(n), Int32(self.T), grid_dim=((n + 7) // 8, 1), block_dim=256)
+            else:
+                self.ctx.enqueue_function[amar_q4x_fmv32[PF_R]](f, f2, Int32(m1), x, Int32(xst), y, Int32(yst), Int32(k), Int32(n), Int32(self.T), grid_dim=((n + 7) // 8, self.tc()), block_dim=256)
+            return
+        if r.gtype != 30:
+            raise Error("q4x: " + name + " is neither BF16 nor F32")
         var w = WPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[name])
         var w2 = w
         var n1 = n
@@ -1134,7 +1152,7 @@ struct Q4X:
         else:
             _ = self.gemv(pre + "down.weight", Xn, y, YW, 1, Int(self.xlo.unsafe_ptr()), H, Float32(1.0 / HC))
             if inj in self.ix.t:
-                if self.ix[inj].gtype == 30:
+                if self.ix[inj].gtype == 30 or self.ix[inj].gtype == 0:
                     self.fmv(inj, Self.da(self.xnb, 0), HCD, Self.da(self.injb, 0), HC)
                 else:
                     _ = self.gemv(inj, Xn, Self.da(self.injb, 0), HC)
