@@ -20,8 +20,8 @@ gates() {  # DIR
   local D=$1 G=$1/gate; mkdir -p "$G"
   [ -f "$D/DONE.export" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$G/metis.gguf" && touch "$D/DONE.export"; }
   [ -f "$D/DONE.bpb" ] || { $L/metis-sleep.sh bpb "$D/m/params.f32" "$G/bpb" && touch "$D/DONE.bpb"; }
-  [ -f "$D/DONE.tool" ] || { flock $S/cpugate.lock $L/metis-sleep.sh toolgate-cpu "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }  # CPU F32 (boss: starved GPU queue)
-  [ -f "$D/DONE.dev" ] || { flock $S/cpugate.lock $L/metis-sleep.sh toolgate-cpu "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
+  [ -f "$D/DONE.tool" ] || { $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }  # GPU default again (2026-11-22, card free); GATE_MODE=toolgate-cpu for CPU F32
+  [ -f "$D/DONE.dev" ] || { $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
   [ -f "$D/DONE.app" ] || { PORT=$((8799 + PO)) $L/metis-appcheck.sh "$G/metis.gguf" "$G/app" > /dev/null && touch "$D/DONE.app"; }
   [ -f "$D/DONE.appx" ] || { TOOLSET=app PORT=$((8798 + PO)) $L/metis-appcheck.sh "$G/metis.gguf" "$G/appx" > /dev/null && touch "$D/DONE.appx"; }
   rm -f "$G/metis.gguf"  # F32 export, remade from m/params.f32 on demand; the Q8_0 copy stays (writer, phone)
@@ -65,7 +65,7 @@ a2)
     [ -f "$D/DONE.train" ] || { $L/metis-sleep.sh train "$D" "$prev/m/params.f32" "$D/d.u16" "$SD" 200 && touch "$D/DONE.train"; }
     mkdir -p "$D/gate"
     [ -f "$D/DONE.export" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$D/gate/metis.gguf" && touch "$D/DONE.export"; }
-    [ -f "$D/DONE.dev" ] || { flock $S/cpugate.lock $L/metis-sleep.sh toolgate-cpu "$D/gate/metis.gguf" "$D/gate/dev" dev && touch "$D/DONE.dev"; }
+    [ -f "$D/DONE.dev" ] || { $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$D/gate/metis.gguf" "$D/gate/dev" dev && touch "$D/DONE.dev"; }
     [ -s "$D/gate/metis.q8_0.gguf" ] || LD_LIBRARY_PATH=$HOME/Models/llama.cpp/build/bin $HOME/Models/llama.cpp/build/bin/llama-quantize \
       "$D/gate/metis.gguf" "$D/gate/metis.q8_0.gguf" Q8_0 > "$D/gate/q8.log" 2>&1
     rm -f "$D/gate/metis.gguf"
