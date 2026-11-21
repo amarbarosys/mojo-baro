@@ -1,0 +1,4 @@
+kernel                             cycles  waves  top cause        open  mism  dispatch
+lops_flash_dq8t_k_Pointer_Tru6A6AoA6A6AcB_ce89ac5431b6f0ce  29827098     84  valu dep           0     0  1158
+
+1 dispatches, 29827098 cycles

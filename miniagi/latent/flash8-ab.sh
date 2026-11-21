@@ -34,7 +34,7 @@ for r in $(seq "$ROUNDS"); do
   for b in "${order[@]}"; do n=$(basename "$b"); d=$O/prof-$n-$r; rm -rf "$d"
     /opt/rocm/bin/rocprofv3 --kernel-trace --stats -f csv -d "$d" -- "$b" toks "$PU" 8 1 - 8 $A warmup=30 warm=10 > "$d.log" 2>&1 || fail prof "$n round $r (see $d.log)"
     st=$(awk '/^STEADY/{print $3}' "$d.log")
-    awk -F, -v a="$n" -v r="$r" 'NR > 1 {gsub(/"/, "", $1); k = $1; sub(/^lops_/, "", k); sub(/_k_.*/, "_k", k); sub(/_kernel_rdna.*/, "", k); c[k] += $2; t[k] += $3}
+    awk -F, -v a="$n" -v r="$r" 'NR > 1 {gsub(/"/, "", $1); k = $1; sub(/^lops_/, "", k); sub(/_k_.*/, "_k", k); sub(/8t_k$/, "8_k", k); sub(/_kernel_rdna.*/, "", k); c[k] += $2; t[k] += $3}
       END {for (k in c) printf "%s\t%s\t%s\t%d\t%.1f\t%.3f\n", a, r, k, c[k], t[k] / c[k] / 1e3, t[k] / 1e6}' "$d"/*/*_kernel_stats.csv >> "$O/kernels.tsv"
     printf '%s\t%s\tSTEADY\t0\t%s\t0\n' "$n" "$r" "$st" >> "$O/kernels.tsv"
   done

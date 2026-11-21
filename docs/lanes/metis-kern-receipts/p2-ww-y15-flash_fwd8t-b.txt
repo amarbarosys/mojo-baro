@@ -1,0 +1,28 @@
+    pc    avg   max   n  cause         instruction
+0x2014 2269.8 25567 1448  barrier       s_barrier
+0x2050  473.8   870 1448  lds/smem      s_waitcnt lgkmcnt(0)
+0x2054  234.1  1705 1448  barrier       s_barrier
+0x223c  133.9  4420 1405  valu dep      v_dual_mov_b32 v71, s22 :: v_dual_mov_b32 v72, s23
+0x226c  129.3  2281 1405  valu dep      v_add_co_u32 v120, s1, v0, s36
+0x22c8  123.6  4736 1405  valu dep      v_wmma_f32_16x16x16_bf16 v[73:80], v[89:96], v[1:8], v[73:80]
+0x2298  121.6  2346 1405  lds queue     ds_load_b128 v[139:142], v123 offset:112
+0x2328  121.1   917 1405  lds queue     ds_load_b128 v[163:166], v123 offset:4688
+0x2360  119.8   964 1405  lds queue     ds_load_b128 v[139:142], v123 offset:4720
+0x22e4  114.9  1089 1405  lds queue     ds_load_b128 v[147:150], v123 offset:6928
+0x2310  105.3  4201 1405  lds/smem      s_waitcnt lgkmcnt(12)
+0x22f4  102.3  2225 1405  lds/smem      s_waitcnt lgkmcnt(12)
+(12 of 1530 rows, by charged cycles; --top 0 prints all)
+
+cycles by cause (all traced waves):
+ 9363826  40%  valu dep
+ 3625711  15%  barrier
+ 3297725  14%  issue
+ 2572044  11%  lds/smem
+ 2499887  10%  lds queue
+ 1261672   5%  salu dep
+  375253   1%  depctr
+  209162   0%  vmem issue
+   36006   0%  issue wait
+   35974   0%  mem
+   18568   0%  fetch
+   10919   0%  wave start

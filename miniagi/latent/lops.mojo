@@ -7,7 +7,8 @@ from max.gpu.sync import barrier
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import row_major, stack_allocation
 from layout.tensor_core import mma
-from std.sys import get_defined_int
+from std.sys import get_defined_int, llvm_intrinsic
+from std.memory import bitcast
 from std.sys.info import _is_amd_rdna4
 from ops import F, I, THREADS, grid
 
@@ -1190,7 +1191,307 @@ def flash_dkv8_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: 
     _put_y16(y16, dv, k0, half, hl, S, b, blk, h, 2, False, cs, sn)
 
 
-comptime QKN = get_defined_int["LAT_QKN", 0]() == 1  # parameter-free per-head RMS norm of q and k (before rope)
+comptime FY = 0 if _is_amd_rdna4() else get_defined_int["LAT_FY", 11]()  # bits 1 / 2 / 4: flash_fwd8t_k / flash_dq8t_k / flash_dkv8t_k (4 measured no gain, off); 0: the A/B base
+
+
+comptime FP = (FY & 8) != 0  # a tile thread takes 2 adjacent rows x 8 columns: the transposed copy is 8 4-byte LDS stores, not 16 of 2
+
+
+@always_inline
+def _tj(p: Int) -> Int:
+    comptime if FP:
+        comptime assert F8 * 16 == FT * AHD
+        return (Int(thread_idx.x) * 8 // AHD) * 2 + p
+    else:
+        return (Int(thread_idx.x) + p * F8) * 8 // AHD
+
+
+@always_inline
+def _kv_regs2(x: H16, r0: Int, S: Int, ld: Int, base: Int) -> Array[SIMD[bf, 8], 2]:
+    """_kv_regs for the rows _tj(0), _tj(1) of the tile at r0."""
+    var out = Array[SIMD[bf, 8], 2](fill=SIMD[bf, 8](0))
+    comptime for p in range(2):
+        var r = r0 + _tj(p)
+        if r < S:
+            out[p] = rebind[SIMD[bf, 8]](x.unsafe_offset(r * ld + base + Int(thread_idx.x) * 8 % AHD).load[width=8]())
+    return out^
+
+
+@always_inline
+def _st_r(dst: Shared16, r: Array[SIMD[bf, 8], 2]):
+    comptime for p in range(2):
+        dst.unsafe_offset(_tj(p) * FW + Int(thread_idx.x) * 8 % AHD).store(r[p])
+
+
+@always_inline
+def _st_t(dst: Shared16, r: Array[SIMD[bf, 8], 2]):
+    var e = Int(thread_idx.x) * 8 % AHD
+    comptime if FP:
+        comptime for u in range(8):
+            dst.unsafe_offset((e + u) * FTW + _tj(0)).store[alignment=4](SIMD[bf, 2](r[0][u], r[1][u]))
+    else:
+        comptime for p in range(2):
+            comptime for u in range(8):
+                dst[(e + u) * FTW + _tj(p)] = r[p][u]
+
+
+@always_inline
+def _x16i(x: Int32) -> Int32:
+    """x of the lane 16 away (the other half wave): v_permlanex16_b32, a register move (shuffle_xor is ds_bpermute)."""
+    return llvm_intrinsic["llvm.amdgcn.permlanex16", Int32, has_side_effect=False](
+        Int32(0), x, Int32(0x76543210), Int32(-19088744), False, False)
+
+
+@always_inline
+def _x16(x: Float32) -> Float32:
+    return bitcast[DType.float32](_x16i(bitcast[DType.int32](x)))
+
+
+@always_inline
+def _pack16[SH: Bool = True](x: SIMD[DType.float32, 8], half: Int) -> SIMD[bf, 16]:
+    """The 16 accumulator rows of this lane's column as one bf16 WMMA operand (element = row): the transposed
+    accumulator without an LDS round trip. Both half waves build the same operand. SH: shift the own half into place
+    (fewer VALU and registers; flash_fwd8t_k keeps the select form, 191 VGPR against 193: one more workgroup per WGP)."""
+    comptime if SH:
+        var w = bitcast[DType.uint16, 8](x.cast[bf]()).cast[DType.int32]() << SIMD[DType.int32, 8](Int32(16 * half))
+        comptime for i in range(8):
+            w[i] = w[i] | _x16i(w[i])
+        return bitcast[bf, 16](w)
+    else:
+        var out = SIMD[bf, 16](0)
+        comptime for i in range(8):
+            var own = bitcast[DType.uint16](x[i].cast[bf]()).cast[DType.int32]()
+            var oth = _x16i(own)
+            out[_acc_row(0, i, 0)] = bitcast[bf]((own if half == 0 else oth).cast[DType.uint16]())
+            out[_acc_row(0, i, 1)] = bitcast[bf]((oth if half == 0 else own).cast[DType.uint16]())
+        return out
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(F8)))
+def flash_fwd8t_k(q: H16, k: H16, v: H16, o: F, lse: F, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """flash_fwd8_k with the scores transposed: keys in the accumulator rows, the query row in the lane. Row max, row
+    sum and P as a WMMA operand stay in registers (no P tile in LDS, no ds_bpermute); O is accumulated transposed.
+    Every sum keeps flash_fwd8_k's order (byte-equal parameters, flash8-ab.sh)."""
+    var b = Int(b32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var qt = ceildiv(S, FQR) - 1 - Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * Int(h32) * AHD
+    var base = blk * AHD
+    var ks = _shared16[FT * FW]()
+    var vs = _shared16[AHD * FTW]()
+    var q0 = qt * FQR + wid * 16
+    var row = q0 + hl
+    var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        qa[kk] = _frag(q, row, ld, base, kk * 16, row < S)
+    var m: Float32 = -3.0e38
+    var l: Float32 = 0
+    var acc = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    var nk = min(ceildiv(S, FT), (qt * FQR + FQR - 1) // FT + 1)
+    var kr = _kv_regs2(k, 0, S, ld, base)
+    var vr = _kv_regs2(v, 0, S, ld, base)
+    for kt in range(nk):
+        barrier()
+        _st_r(ks, kr)
+        _st_t(vs, vr)
+        barrier()
+        if kt + 1 < nk:
+            kr = _kv_regs2(k, (kt + 1) * FT, S, ld, base)
+            vr = _kv_regs2(v, (kt + 1) * FT, S, ld, base)
+        comptime if (FX & 1) != 0:
+            comptime MUT = FT if (FX & 4) != 0 else 0
+            if kt * FT > q0 + 15 - MUT and (MUT == 0 or kt > 0):
+                continue
+        var s = Array[SIMD[DType.float32, 8], 4](fill=SIMD[DType.float32, 8](0))
+        comptime for tj in range(4):
+            comptime for kk in range(KT):
+                var av = rebind[SIMD[bf, 16]](ks.unsafe_offset((tj * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                mma(s[tj], av, qa[kk], s[tj])
+        var mx: Float32 = -3.0e38
+        comptime for i in range(8):
+            comptime for tj in range(4):
+                var col = kt * FT + tj * 16 + _acc_row(0, i, half)
+                var x: Float32 = s[tj][i] * scale if col <= row and col < S else -3.0e38
+                s[tj][i] = x
+                mx = max(mx, x)
+        var mn = max(m, max(mx, _x16(mx)))
+        var alpha = exp(m - mn)
+        var t = SIMD[DType.float32, 8](0)
+        var pb = Array[SIMD[bf, 16], 4](fill=SIMD[bf, 16](0))
+        comptime for tj in range(4):
+            var p = exp(s[tj] - SIMD[DType.float32, 8](mn))
+            t = t + p
+            pb[tj] = _pack16[False](p, half)
+        comptime for i in range(8):
+            t[i] = t[i] + _x16(t[i])
+        var ls = ((t[0] + t[1]) + (t[2] + t[3])) + ((t[4] + t[5]) + (t[6] + t[7]))
+        l = l * alpha + ls
+        m = mn
+        comptime for te in range(KT):
+            acc[te] = acc[te] * SIMD[DType.float32, 8](alpha)
+        comptime for te in range(KT):
+            comptime for kk in range(4):
+                var av = rebind[SIMD[bf, 16]](vs.unsafe_offset((te * 16 + hl) * FTW + kk * 16).load[width=16, alignment=16]())
+                mma(acc[te], av, pb[kk], acc[te])
+    if row < S:
+        var il = 1 / l
+        comptime for te in range(KT):
+            comptime for i in range(8):
+                var off = row * ld + base + te * 16 + _acc_row(0, i, half)
+                comptime if OB16:
+                    H16(unsafe_from_address=Int(o))[unsafe_offset=off] = (acc[te][i] * il).cast[bf]()
+                else:
+                    o[unsafe_offset=off] = acc[te][i] * il
+        if half == 0:
+            lse[unsafe_offset=blk * SMAX + row] = m + log(l)
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(F8)))
+def flash_dq8t_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """flash_dq8_k with S and dP transposed (keys in the accumulator rows, the query row in the lane): dS becomes the
+    dQ product's A operand in registers (no dS tile in LDS). Same sums, same order."""
+    var b = Int(b32)
+    var h = Int(h32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var qt = ceildiv(S, FQR) - 1 - Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * h * AHD
+    var base = blk * AHD
+    var ks = _shared16[FT * FW]()
+    var vs = _shared16[FT * FW]()
+    var kst = _shared16[AHD * FTW]()
+    var q0 = qt * FQR + wid * 16
+    var row = q0 + hl
+    var qa = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    var da = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        qa[kk] = _frag(q, row, ld, base, kk * 16, row < S)
+        da[kk] = _frag(do, row, ld, base, kk * 16, row < S)
+    var lq: Float32 = 0
+    var dq_: Float32 = 0
+    if row < S:
+        lq = lse[unsafe_offset=blk * SMAX + row]
+        dq_ = dl[unsafe_offset=blk * SMAX + row]
+    var dq = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    var nk = min(ceildiv(S, FT), (qt * FQR + FQR - 1) // FT + 1)
+    var kr = _kv_regs2(k, 0, S, ld, base)
+    var vr = _kv_regs2(v, 0, S, ld, base)
+    for kt in range(nk):
+        barrier()
+        _st_r(ks, kr)
+        _st_r(vs, vr)
+        _st_t(kst, kr)
+        barrier()
+        if kt + 1 < nk:
+            kr = _kv_regs2(k, (kt + 1) * FT, S, ld, base)
+            vr = _kv_regs2(v, (kt + 1) * FT, S, ld, base)
+        comptime if (FX & 1) != 0:
+            if kt * FT > q0 + 15:
+                continue
+        comptime for k16 in range(4):
+            var st = SIMD[DType.float32, 8](0)
+            var dpt = SIMD[DType.float32, 8](0)
+            comptime for kk in range(KT):
+                var bk = rebind[SIMD[bf, 16]](ks.unsafe_offset((k16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                var bv = rebind[SIMD[bf, 16]](vs.unsafe_offset((k16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                mma(st, bk, qa[kk], st)
+                mma(dpt, bv, da[kk], dpt)
+            var ds = SIMD[DType.float32, 8](0)
+            comptime for i in range(8):
+                var key = kt * FT + k16 * 16 + _acc_row(0, i, half)
+                var pv: Float32 = exp(st[i] * scale - lq) if key <= row and key < S and row < S else 0
+                ds[i] = pv * (dpt[i] - dq_) * scale
+            var ad = _pack16(ds, half)
+            comptime for te in range(KT):
+                var bk = rebind[SIMD[bf, 16]](kst.unsafe_offset((te * 16 + hl) * FTW + k16 * 16).load[width=16, alignment=16]())
+                mma(dq[te], ad, bk, dq[te])
+    _put_y16(y16, dq, q0, half, hl, S, b, blk, Int(h32), 0, True, cs, sn)
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(F8)))
+def flash_dkv8t_k(q: H16, k: H16, v: H16, do: H16, lse: F, dl: F, y16: H16, b32: Int32, h32: Int32, s32: Int32, scale: Float32, cs: F, sn: F):
+    """flash_dkv8_k with S and dP the other way round (query rows in the accumulator rows, the key in the lane): P^T
+    and dS^T become the dV / dK products' A operands in registers (no P^T / dS^T tiles in LDS); lse and dl are read
+    per accumulator row. Same sums, same order."""
+    var b = Int(b32)
+    var h = Int(h32)
+    var S = Int(s32)
+    var blk = Int(block_idx.x)
+    var kt = Int(block_idx.y)
+    var lane = Int(thread_idx.x) % 32
+    var wid = Int(thread_idx.x) // 32
+    var hl = lane % 16
+    var half = lane // 16
+    var ld = b * h * AHD
+    var base = blk * AHD
+    var qs = _shared16[FT * FW]()
+    var dos = _shared16[FT * FW]()
+    var qst = _shared16[AHD * FTW]()
+    var dost = _shared16[AHD * FTW]()
+    var k0 = kt * FQR + wid * 16
+    var key = k0 + hl
+    var ka = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    var va = Array[SIMD[bf, 16], KT](fill=SIMD[bf, 16](0))
+    comptime for kk in range(KT):
+        ka[kk] = _frag(k, key, ld, base, kk * 16, key < S)
+        va[kk] = _frag(v, key, ld, base, kk * 16, key < S)
+    var dk = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    var dv = Array[SIMD[DType.float32, 8], KT](fill=SIMD[DType.float32, 8](0))
+    var q_lo = kt * FQR // FT
+    var nq = ceildiv(S, FT)
+    var qr = _kv_regs2(q, q_lo * FT, S, ld, base)
+    var dr = _kv_regs2(do, q_lo * FT, S, ld, base)
+    for qt in range(q_lo, nq):
+        barrier()
+        _st_r(qs, qr)
+        _st_r(dos, dr)
+        _st_t(qst, qr)
+        _st_t(dost, dr)
+        barrier()
+        if qt + 1 < nq:
+            qr = _kv_regs2(q, (qt + 1) * FT, S, ld, base)
+            dr = _kv_regs2(do, (qt + 1) * FT, S, ld, base)
+        comptime if (FX & 1) != 0:
+            if qt * FT + FT - 1 < k0:
+                continue
+        comptime for q16 in range(4):
+            var s = SIMD[DType.float32, 8](0)
+            var dp = SIMD[DType.float32, 8](0)
+            comptime for kk in range(KT):
+                var bq = rebind[SIMD[bf, 16]](qs.unsafe_offset((q16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                var bd = rebind[SIMD[bf, 16]](dos.unsafe_offset((q16 * 16 + hl) * FW + kk * 16).load[width=16, alignment=16]())
+                mma(s, bq, ka[kk], s)
+                mma(dp, bd, va[kk], dp)
+            var pt = SIMD[DType.float32, 8](0)
+            var dt = SIMD[DType.float32, 8](0)
+            comptime for i in range(8):
+                var qq = qt * FT + q16 * 16 + _acc_row(0, i, half)
+                var lq: Float32 = lse[unsafe_offset=blk * SMAX + qq] if qq < S else 0
+                var dq_: Float32 = dl[unsafe_offset=blk * SMAX + qq] if qq < S else 0
+                var pv: Float32 = exp(s[i] * scale - lq) if qq >= key and qq < S and key < S else 0
+                pt[i] = pv
+                dt[i] = pv * (dp[i] - dq_) * scale
+            var ap = _pack16(pt, half)
+            var ad = _pack16(dt, half)
+            comptime for te in range(KT):
+                var bd = rebind[SIMD[bf, 16]](dost.unsafe_offset((te * 16 + hl) * FTW + q16 * 16).load[width=16, alignment=16]())
+                var bq = rebind[SIMD[bf, 16]](qst.unsafe_offset((te * 16 + hl) * FTW + q16 * 16).load[width=16, alignment=16]())
+                mma(dv[te], ap, bd, dv[te])
+                mma(dk[te], ad, bq, dk[te])
+    _put_y16(y16, dk, k0, half, hl, S, b, blk, h, 1, True, cs, sn)
+    _put_y16(y16, dv, k0, half, hl, S, b, blk, h, 2, False, cs, sn)
+
+
+comptime QKN =get_defined_int["LAT_QKN", 0]() == 1  # parameter-free per-head RMS norm of q and k (before rope)
 
 
 def qkn_k(x: F, r: F, n32: Int32):
