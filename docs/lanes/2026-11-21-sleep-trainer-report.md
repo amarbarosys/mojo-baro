@@ -131,6 +131,10 @@ Logs: `.work/st/run/{g124,g3f,g6f,g5f,resume3,ident}.log`, outputs `.work/xg124/
 .work/xresume3/`. Final numbers: G1 byte-equal, G2 byte-equal, G3 worst 2.9e-3 / 9.5e-4, G6 worst 0.016, G5 merge
 3.3e-5 (argmax 2048/2048), held expert change 0.0, resume identity PASS, metis-train.sh default identity PASS. The speed
 table is from the split-K binary (011ebf8), whose hot path the final guards do not touch (compile-time dead branches).
+run-tests.sh (fa375f5, under gpu-wait, `.work/st/run/rt1.log`): rc=1, FAIL 3291 / 3297. The 6 failures are all
+test_text (serve/front): the shared `.work/ailab` packs kq / bos / nochat have a tokenizer-meta.json whose sha differs
+from `exchange/receipts/front/text-oracle.jsonl`, and the sidecar names another gguf. This lane changes no file under
+serve/ or tools/; the merge waits for the boss's call on that receipt.
 Toolscript: preset
 `gpu-queue` (detached <= 300 s gpu-wait job, refuses inline loops/variables) replaces a ~250-character hand-typed line
 typed about ten times this lane; it also blocks the re-shelled-variable mistake logged in docs/rules.md.
