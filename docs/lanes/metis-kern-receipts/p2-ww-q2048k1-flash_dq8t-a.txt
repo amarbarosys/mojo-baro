@@ -1,4 +1,28 @@
 kernel                             cycles  waves  top cause        open  mism  dispatch
 lops_flash_dq8t_k_Pointer_Tru6A6AoA6A6AcB_ce89ac5431b6f0ce  29827098     84  valu dep           0     0  1158
+    pc    avg   max   n  cause         instruction
+0x232c 1561.0 18021 1448  barrier       s_barrier
+0x2378  464.0   707 1448  lds/smem      s_waitcnt lgkmcnt(0)
+0x237c  204.3  1336 1448  barrier       s_barrier
+0x31b4  142.5  1395 1406  lds/smem      s_waitcnt lgkmcnt(0)
+0x3810  135.9   632 1406  lds/smem      s_waitcnt lgkmcnt(0)
+0x3e88  126.8   669 1406  lds/smem      s_waitcnt lgkmcnt(0)
+0x2b54  121.8   528 1406  lds/smem      s_waitcnt lgkmcnt(0)
+0x25e4  115.9   703 1406  lds queue     ds_load_b128 v[109:112], v148 offset:9296
+0x32fc  111.9  3706 1406  lds/smem      s_waitcnt lgkmcnt(0)
+0x25b0  111.7  1161 1406  lds/smem      s_waitcnt lgkmcnt(2)
+0x2c9c  105.9  1904 1406  lds/smem      s_waitcnt lgkmcnt(0)
+0x3928  102.7  2962 1406  lds/smem      s_waitcnt lgkmcnt(0)
+(12 of 1916 rows, by charged cycles; --top 0 prints all)
 
-1 dispatches, 29827098 cycles
+cycles by cause (all traced waves):
+10170788  34%  valu dep
+ 6413711  21%  lds/smem
+ 5161843  17%  lds queue
+ 2556136   8%  barrier
+ 2235830   7%  issue
+ 1853331   6%  salu dep
+  692192   2%  depctr
+  408844   1%  vmem issue
+  323739   1%  mem
+   10684   0%  wave start
