@@ -50,7 +50,10 @@ Router (routed runs only): logits = n2 R, with n2 the FFN input after the second
 router.weight^T; option c = column c. With xnull=1 option 0 is the base path (no delta) and expert e is option 1 + e.
 g = softmax over the top-k logits (renormalised over the chosen ones), 0 elsewhere; one g gates w1, w3 and w2 of the layer.
 R init N(0, 0.02^2). Unrouted: g = 1 for every expert.
-Loss with xkd=w: per row (1 - w) CE + w KL(q || p), q = softmax of the start model's logits on the same batch.
+Loss with xkd=w: per row (1 - w) CE + w KL(q || p) (forward KL, teacher q = softmax of the start model's logits on the
+same batch, stored bf16), each row weighted 1 / (supervised rows) like the CE. The prereg's "CE + KL (weight 0.5)" is
+CE + 0.5 KL: that ratio is xkd = 1/3 (2/3 CE + 1/3 KL = 2/3 of it); xkd = 0.5 is the 1 : 1 mix. Top-1 routing
+(xtopk=1) renormalises one option to g = 1: the router then gets no gradient, so K5b uses all options (the default).
 AdamW on the experts: the trainer's betas (0.9, 0.999), eps 1e-8, wd 0.01 (on A, B and R), one clip over expert (+ base)
 gradients. Held experts (xtrain=K) get zero gradient and are copied back after every update, so weight decay does not
 move them: a twin must skip their decay too.
@@ -59,9 +62,9 @@ move them: a twin must skip their decay too.
 AT [E r, in] then B [E r, out]; expert e owns rows [e r, (e + 1) r) of both.
 
 Arms of the K5/K6 prereg (amendment 1):
-- K5a `XR=64 FREEZE=1 XKD=0.5`
-- K5b `XR=64 XNULL=1 FREEZE=1 XKD=0.5`
-- K6a round k `XINIT=<round k-1 m/experts.gguf> XE=k+1 XRT=0 XTRAIN=k FREEZE=1 XKD=0.5`
+- K5a `XR=64 FREEZE=1 XKD=0.3333333`
+- K5b `XR=64 XNULL=1 FREEZE=1 XKD=0.3333333`
+- K6a round k `XINIT=<round k-1 m/experts.gguf> XE=k+1 XRT=0 XTRAIN=k FREEZE=1 XKD=0.3333333`
 - K6b the same with the router on (`XNULL=1`, XRT unset)
 
 ## Gates
@@ -95,7 +98,7 @@ jump at any eps); top-k is covered by the bf16-vs-exact compare and the a.e. gra
 | routed {base, expert} + KL 0.5 | 197.8 | (sampler read after the previous arm's memory: not valid) |
 | earlier job: dense / frozen + LoRA before split-K / dense + LoRA / LoRA + KL | 156.7 / 161.2 / 192.3 / 222.0 | |
 
-One draw each; dense read 156.7 and 163.4 in two jobs, so differences under ~7 ms are noise. Profile (rocprofv3, 12
+One draw each; dense read 156.7 and 163.4 in two jobs (two observations: no noise bound). Profile (rocprofv3, 12
 updates): the 30 expert dW launches took 12.7 ms per update at M = E r = 64 (8-22 workgroups on 96 CUs); split-K 2
 halved them. Left on the table: K-concatenation of the expert pair into the base GEMM ([x | u][W ; B]: no separate
 read-modify-write of y and dx, about 16 ms of epilogues plus the N = 64 GEMMs; needs strided rms outputs, i.e. base
@@ -104,9 +107,21 @@ kernel edits) and a teacher forward cheaper than a full forward. DeepSeek (DeepT
 ## Use
 
     # K5a, 600 updates from the x4096 params (the sleep lane's data line), merged params for the existing export
-    SEQ=2048 BIN=<new2048> XR=64 FREEZE=1 XKD=0.5 XMERGE=1 LR=1e-4 WARMUP=0 \
+    SEQ=2048 BIN=<new2048> XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 LR=1e-4 WARMUP=0 \
       XARGS="init=.work/mx/run/m/params.f32 ecorp=EPIS.u16 emix=0.3 emixall=1" miniagi/latent/metis-train.sh DIR .work/mx/mx.u16 600
     miniagi/latent/metis-sleep.sh export DIR/m/merged.f32 OUT.gguf
+
+## Partner review (codex, agy; files next to the review request)
+
+- Both: the merge PASS is the exact trainer forward of the folded params; the merged gguf was written by the standard
+  exporter but not scored in llama.cpp. Open.
+- agy: block heads (`bheads`) and codex: the FQKV-without-DWG q/k/v dW wrote base gradients without a frz check. Neither
+  path is compiled or reachable in the 7864319 build (NBH 0, DWG on; run.mojo refuses frz with block heads); both
+  guarded (e3d6c46, fa375f5) and every gate re-run on that final binary.
+- codex: the prereg objective is CE + 0.5 KL, not 0.5 CE + 0.5 KL: arms above use xkd = 1/3. Top-k needs its own
+  check (selected ids and weights against a reference, ties, finite differences on rows whose masks hold, k = 1):
+  not built; the full-softmax oracle and the bf16-vs-exact compare are what passed.
+- Timing: one draw per arm; the 7 ms dense spread is two observations, not a noise bound.
 
 ## Lane state
 
