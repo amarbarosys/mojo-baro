@@ -331,3 +331,4 @@
 - The prune step-3 driver got relative paths (`train`, `gates3`); its job ran under gpu-wait in another cwd and died on `train/S.f32` -> paths handed to a script that queues gpu-wait jobs are absolute ($PWD/...) (2026-11-21)
 - At wrap-up I killed the per-arm drivers; their wrapper loops (`arm A1; arm A0; ...`) then started the next arm at once -> stop the outer loop first, then its child, and list survivors after (2026-11-21)
 - A Kaggle dataset with u.tar was auto-extracted to u/ and the kernel failed on the missing tar -> Kaggle kernels find inputs by glob for the file inside, never by the uploaded archive name (2026-11-21)
+- MoE paging identity passed with only the reference file, and Metis tool parity passed with two empty call lists -> validate the expected arm/pass/case manifest, exclude self-comparisons, and enforce the oracle health bar before a parity PASS. Include a negative fixture for each condition (2026-11-21).
