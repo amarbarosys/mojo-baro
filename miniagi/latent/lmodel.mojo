@@ -1107,14 +1107,15 @@ struct Model[exact: Bool = False](Movable):
                         self.dwg[bf, DType.float32](ctx, H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o),
                             gw.wq, gw.wk, gw.wv, D, D, n, 3)
                 else:
-                    comptime if RT:
-                        ctx.enqueue_function[tr16h_k](H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                    else:
-                        ctx.enqueue_function[tr16t_k](a.n1.unsafe_offset(o), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                    ctx.enqueue_function[tr16t_k](dq, b16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                    ctx.enqueue_function[tr16t_k](a.dk.unsafe_offset(o), b16p.unsafe_offset(D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                    ctx.enqueue_function[tr16t_k](a.dv.unsafe_offset(o), b16p.unsafe_offset(2 * D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
-                    self.lin3(ctx, gw.wq, gw.wk, gw.wv, a16p, b16p, D, n, True)
+                    if not self.frz:  # the dW transposes and lin3 into gw; cast3_k and the dX lin below still run
+                        comptime if RT:
+                            ctx.enqueue_function[tr16h_k](H16(unsafe_from_address=Int(a.n1.unsafe_offset(o))), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                        else:
+                            ctx.enqueue_function[tr16t_k](a.n1.unsafe_offset(o), a16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                        ctx.enqueue_function[tr16t_k](dq, b16p, Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                        ctx.enqueue_function[tr16t_k](a.dk.unsafe_offset(o), b16p.unsafe_offset(D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                        ctx.enqueue_function[tr16t_k](a.dv.unsafe_offset(o), b16p.unsafe_offset(2 * D * n), Int32(n), Int32(D), grid_dim=tg, block_dim=(TT, 8))
+                        self.lin3(ctx, gw.wq, gw.wk, gw.wv, a16p, b16p, D, n, True)
                 ctx.enqueue_function[cast3_k](dq, a.dk.unsafe_offset(o), a.dv.unsafe_offset(o), a16p, Int32(n), grid_dim=grid(n * 3 * D), block_dim=THREADS)
                 var iv = H16(unsafe_from_address=Int(self.i16.unsafe_ptr())).unsafe_offset(l * 3 * DD)
                 self.lin(ctx, dn, a16p, iv, n, D, 3 * D, False)
