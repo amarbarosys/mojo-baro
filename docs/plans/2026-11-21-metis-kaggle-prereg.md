@@ -102,25 +102,28 @@ one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (st
 | test_bpb rise vs 1.3254 | <= 0.5% | |
 
 ## Results
-Card: the step 2 and 3 Kaggle runs ran on a **P100** (sm_60), not the T4 the bars name. T4 x2 sat QUEUED 55-85 min on
-capacity (quota 0 of 30 h used); P100 started in 20 s. The pilot (Mojo, llama.cpp CUDA) still waits for a T4.
+**RETRACTED 2026-11-21: the card was not a P100.** kaggle-cli marks `NvidiaTeslaP100` retired: "Sessions run on the
+default GPU (NvidiaTeslaT4) instead" (src/kaggle/api/kaggle_api_extended.py `_RETIRED_ACCELERATORS`); CLI 2.2.4 printed
+no warning and the server stores `machine_shape: Gpu`. Steps 2-3 ran on the default single **T4**, the card the bars
+name. Device name not printed by the scripts (UNVERIFIED by name; fp16 3.1x faster than f32 fits T4 tensor cores, not a
+P100). The `NvidiaTeslaT4` shape (T4 x2) is what queued 55-85 min; the default GPU started in 20 s.
 
 ### Step 2 parity (8,160 positions vs ROCm `kld512.base`)
 | arm | max abs logprob | mean KLD | top-1 | verdict |
 |---|---|---|---|---|
 | PyTorch F32, CPU (Kaggle) | 0.0116 | -4.0e-7 | 99.95% | PASS |
-| PyTorch F32, CUDA (P100) | 0.0116 | 3.1e-7 | 99.95% | PASS |
-| PyTorch fp16 autocast (P100) | 0.0233 (reported) | 2.2e-6 | 99.79% | PASS |
+| PyTorch F32, CUDA (T4, default GPU) | 0.0116 | 3.1e-7 | 99.95% | PASS |
+| PyTorch fp16 autocast (T4, default GPU) | 0.0233 (reported) | 2.2e-6 | 99.79% | PASS |
 | llama.cpp CUDA (T4) | | | | NOT RUN (T4 queue) |
 Converter: 57 tensors, tied embedding, none missing or unexpected. Negative KLD: below the base's uint16 resolution.
 
-### Step 3 training parity (Mojo q2048k1 on the XTX vs PyTorch on the P100)
+### Step 3 training parity (Mojo q2048k1 on the XTX vs PyTorch on the Kaggle default T4)
 | measure | Mojo | torch f32 | torch fp16 | bar | verdict |
 |---|---|---|---|---|---|
 | loss at it 0 | 3.053962 | 3.054045 (diff 8.3e-5) | 3.054034 (7.2e-5) | 0.01 / 0.02 | PASS |
 | start test_bpb | 1.325426 | 1.325421 (6e-6) | same | 0.002 / 0.004 | PASS |
 | logged loss, 11 points, max abs diff | | 0.00148 | 0.00147 | 0.05 / 0.08 | PASS |
 | test_bpb after 200 updates | 1.353147 | 1.352435 (-0.053%) | 1.352434 (-0.053%) | 0.5% | PASS |
-| time per update | 143.7 ms (XTX) | 3.08 s (P100) | 0.98 s (P100) | | |
+| time per update | 143.7 ms (XTX) | 3.08 s (T4) | 0.98 s (T4) | | |
 The data replay (windows.py) is exact: it-0 loss matches to 8e-5 on the same batch. The XTX trainer is 6.8x faster than
-the P100 fp16 twin per update. GPU used: 16 min P100.
+the T4 fp16 twin per update. GPU used: 16 min (Kaggle default GPU).
