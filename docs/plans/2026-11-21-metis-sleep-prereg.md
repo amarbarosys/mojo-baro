@@ -40,3 +40,19 @@ A missed bar stays missed. No minimum-gain kill line: a low number means find th
 - Spark serve toolgate is 0/56 from the serve/front render bug: toolgate runs on llama.cpp (oracle) for this round, and the
   bake check runs through spark one-shot.
 - Thinking state: Metis has no thinking mode; written in the report anyway.
+
+## Amendment 1 (2026-11-21 17:5x, before any A2 run and before any arm result; bars above unchanged)
+Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep-loop.md.codex.md`, boss decisions.
+- **Dream falsifier before A2.** 100 tasks from the dream writer on the start model (seed 99). Each question is
+  normalised (lower case, digit runs -> 0, any word with `/`, `.` or `_` -> `<p>`). REM is falsified, and A2 is not
+  run, when the 4 most common normalised questions cover more than 70% of the kept dreams. The distinct 3-gram ratio
+  is reported beside it. The writer's 3-word hint comes from W by construction, so templates are counted on whole
+  questions.
+- **Dev gate unchanged** (16 rows, js 7, brain 6, web 3). The start model scores 15/16, so A2 can keep at most one
+  round; no row exercises calc or the app's skill reader. A 48-row app-native, family-disjoint dev split is for the
+  next prereg.
+- **Arms added, UNREGISTERED** (reported apart from A0-A2, 3 seeds, same schedule): A3 = A1 episodes + app-toolset
+  rows (apptoolgen.sh, web_fetch held out). A4 = A1 episodes + verified reference rows (`.work/tooldata/*.train`,
+  toolgen-checked) for the W families of every kind whose own keep rate is below 30% (calc: 59 of 5,696).
+  A5 = rehearsal 50% + reference rows of all W families 20% + A1 episodes 30%.
+- **Report** adds paired A1 - A0 and A2 - A1 per seed, accepted rounds, updates, and supervised ids by family.
