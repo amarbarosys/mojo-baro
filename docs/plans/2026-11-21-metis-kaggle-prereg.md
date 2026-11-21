@@ -30,7 +30,7 @@ Top-1 agreement over all 8,160 forced positions is the teacher-forced form of gr
 are teacher-forced, never free greedy past a few hundred ids). A missed bar stays missed.
 
 ## Step 3 training parity (frozen before the first run of either side)
-Same start (`.work/mx/run/m/params.f32`, exported F32 to the start gguf), same data: `.work/kaggle/parity/windows.py`
+Same start (`.work/mx/run/m/params.f32`, exported F32 to the start gguf), same data: `exchange/receipts/metis-kaggle/windows.py`
 replays run.mojo's xorshift streams (train dseed 30001 over ids [0, nc - nc/100), test 20001 over the last 0.5%) and
 writes the exact windows, so PyTorch reads the batches the Mojo trainer draws. 200 updates, S 2048, b 8 (16,384 ids),
 AdamW 0.9/0.999 eps 1e-8, wd 0.01 on every tensor (decoupled, as adamw_k), clip 1.0, lr 3e-4, warmup 30 (t = it + 1),
