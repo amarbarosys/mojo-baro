@@ -219,7 +219,8 @@ struct Model[exact: Bool = False](Movable):
         self.cs = ctx.enqueue_create_buffer[DType.float32](len(tab[0]))
         self.sn = ctx.enqueue_create_buffer[DType.float32](len(tab[1]))
         upload(ctx, self.cs, tab[0])
-        upload(ctx, self.sn, tab[1])
+        comptime if get_defined_int["LAT_MUT", 0]() != 1:  # 1: hip-poison-gate.sh's mutant, the sin table is never written
+            upload(ctx, self.sn, tab[1])
         for _ in range(L):
             var x = self.take(R * D)
             self.acts.append(Acts(x, self.take(R * D), self.take(R), self.take(R * D), self.take(R * D), self.take(R * D),
