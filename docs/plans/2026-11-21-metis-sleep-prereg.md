@@ -56,3 +56,10 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
   toolgen-checked) for the W families of every kind whose own keep rate is below 30% (calc: 59 of 5,696).
   A5 = rehearsal 50% + reference rows of all W families 20% + A1 episodes 30%.
 - **Report** adds paired A1 - A0 and A2 - A1 per seed, accepted rounds, updates, and supervised ids by family.
+
+## Amendment 2 (2026-11-21 18:2x, before any A4 or A4b gate result; bars unchanged)
+- **Arm A4b, UNREGISTERED:** A1 episodes + 2,133 calc rows written by gpt-oss-120b (Kaggle teacher,
+  `.work/kaggle/teach/calc-teacher.train.jsonl`), one calc call each. Rechecked here: 0 rows share a calc family with
+  the held-out files, 0 hold the app case 17.3*41.9, 2,133 of 2,133 results equal `.work/calc`. 708 of their 715
+  distinct expressions are W calc train families, so A4 (toolgen template rows) vs A4b (teacher word problems) compares
+  target phrasing on the same families. Same schedule and gates as A4.
