@@ -38,8 +38,9 @@ corpora)
   [ -s $S/approws/app.u16 ] || fail input "$S/approws/app.u16 (apptoolgen.sh rows + render + metis-wake corpus)"
   cat $S/a1.u16 $S/approws/app.u16 > $S/a3.u16; echo "a3 $(( $(stat -c %s $S/a3.u16) / 2 )) ids (a1 + app rows)" ;;
 arm)
-  A=${2:?A0|A1|A3} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
-  [ -f "$D/DONE.train" ] || { $L/metis-sleep.sh train "$D" $START $S/$a.u16 "$SD" 600 && touch "$D/DONE.train"; }
+  A=${2:?A0|A1|A3|A4|A5} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
+  EM=0.3; [ "$A" = A5 ] && EM=0.5  # A5: rehearsal 50%, its episode corpus = A1 + golden reference rows at 3:2 (amendment 1)
+  [ -f "$D/DONE.train" ] || { EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/$a.u16 "$SD" 600 && touch "$D/DONE.train"; }
   gates "$D" ;;
 a2)
   SD=${2:?SEED}; B=$S/a1.s$SD; [ -f "$B/DONE.dev" ] || fail input "A1 seed $SD not gated ($B)"
