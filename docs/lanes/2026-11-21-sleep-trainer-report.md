@@ -125,7 +125,12 @@ kernel edits) and a teacher forward cheaper than a full forward. DeepSeek (DeepT
 
 ## Lane state
 
-Branch lane-sleep-trainer. Gates above ran on the binaries of 6b552a3 except split-K (011ebf8); the final binary is
-re-gated by sections 2+4, 6 and the resume gate (results appended below when they land). Toolscript: preset
+Branch lane-sleep-trainer. Every gate in the table was re-run on the final source (fa375f5: split-K and both partner
+guards): S512 binary md5 c453915c914358acc9744a8e3bcfb384, S4096 c037ce5c63bf..., main's base512 5d23c0bd0a61f372....
+Logs: `.work/st/run/{g124,g3f,g6f,g5f,resume3,ident}.log`, outputs `.work/xg124/ .work/xg3f/ .work/xg6f/ .work/xg5f/
+.work/xresume3/`. Final numbers: G1 byte-equal, G2 byte-equal, G3 worst 2.9e-3 / 9.5e-4, G6 worst 0.016, G5 merge
+3.3e-5 (argmax 2048/2048), held expert change 0.0, resume identity PASS, metis-train.sh default identity PASS. The speed
+table is from the split-K binary (011ebf8), whose hot path the final guards do not touch (compile-time dead branches).
+Toolscript: preset
 `gpu-queue` (detached <= 300 s gpu-wait job, refuses inline loops/variables) replaces a ~250-character hand-typed line
 typed about ten times this lane; it also blocks the re-shelled-variable mistake logged in docs/rules.md.
