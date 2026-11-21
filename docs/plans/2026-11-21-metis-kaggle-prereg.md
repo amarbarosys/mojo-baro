@@ -54,6 +54,11 @@ seeds 1 2 3 (one arm-seed per GPU of the T4 x2). Windows from `mx.u16`; the prot
   (34 2654 10) and half of `"}` (2004) `"` `}` (34 125). Surgery report (mojo-neuron aa462a9): row 42 emits a lone `"`
   that no training row ever closes.
 - K3 filtered self-episodes (sleep A1 analogue): only if the sleep lane's wake set lands this session; else NOT RUN.
+- K4 app tool set (amendment 1, before any method run; boss DO 2026-11-21): the sleep lane's `.work/sleep/approws/app.u16`
+  (6c30d63 apptoolgen.sh, 3,000 rows, 1,220,131 ids, sha256 332176b57fc49910; web_fetch family held out, the 8 sweep
+  questions never verbatim) mixed as sleep A3 does: emixall 0.3, floor(2.4 (it + 1)) - floor(2.4 it) of the 8 sequences
+  per update are app windows, the rest rehearsal. Compared against sleep A3 (same rows, dense, XTX). Extra gate: host
+  app check `metis-appcheck.sh` TOOLSET=app (8 sweep questions, web_fetch held out), start model 0/8 final.
 
 Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
 one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
