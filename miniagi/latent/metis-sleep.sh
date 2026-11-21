@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# metis-sleep: GPU steps of the Metis sleep round (prereg docs/plans/2026-11-21-metis-sleep-prereg.md).
+#   metis-sleep.sh train DIR INIT.f32 EPIS.u16 SEED [STEPS]  continued fine-tune: S2048, lr 1e-4 constant, cool 0.2, no warmup,
+#                                                            rehearsal = .work/mx/mx.u16 windows, EPIS = 30% of the sequences
+#                                                            (emixall: 2,3,2,3,2 of 8 per update); STEPS 600
+#   metis-sleep.sh export PARAMS.f32 OUT.gguf                 superbpe exporter of the x4096 round, metis.jinja
+#   metis-sleep.sh bpb PARAMS.f32 OUT_DIR                     test_bpb as the x4096 RESULT line (mx.u16 last 0.5%, S4096,
+#                                                            256 windows, stream 20001): one update at lr 0
+#   metis-sleep.sh toolgate MODEL.gguf OUT_DIR [dev]          metis-toolgate.sh 30/20/10 (56 rows) or the 16-row dev split,
+#                                                            llama-server F32 on the GPU, 16K context
+# Each GPU step runs under gpu-wait with a timeout, env inside the job.
+set -euo pipefail
+fail() { echo "FAIL $1: $2" >&2; exit 1; }
+cd "$(dirname "$0")/../.."
+R=$PWD; X=.work/mx
+
+case "${1:?train | export | bpb | toolgate}" in
+train)
+  D=${2:?DIR} I=${3:?INIT.f32} E=${4:?EPIS.u16} S=${5:?SEED} N=${6:-600}
+  [ -s "$I" ] && [ -s "$E" ] || fail input "$I / $E"
+  SEQ=2048 BIN=$R/.work/sleep/bin/q2048s VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
+    XARGS="init=$I ecorp=$E emix=0.3 emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
+  [ -s "$D/m/params.f32" ] || fail train "no $D/m/params.f32"
+  grep -E '^(STEADY|RESULT)' "$D/train.log" | tail -2 ;;
+export)
+  P=${2:?PARAMS.f32} O=${3:?OUT.gguf}
+  $X/gguf_qwen3_x "$P" $X/tok/tokenizer.json ~/Models/qwen3-8b/tokenizer_config.json "$(basename "${O%.gguf}")" "$O" \
+    miniagi/latent/metis.jinja > "${O%.gguf}.export.log" 2>&1 || fail export "see ${O%.gguf}.export.log"
+  [ "$(grep -a -c superbpe "$O")" -ge 1 ] || fail pretype "no superbpe in $O"
+  echo "export $O" ;;
+bpb)
+  P=${2:?PARAMS.f32} O=${3:?OUT_DIR}; mkdir -p "$O/m"
+  B=$R/.work/lanes/metis-kern/.work/mk/bin/q4096k1
+  gpu-wait run --vram 16 --mem 8 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
+    seq=4096 lr=0 warmup=0 init=$P > $O/bpb.log 2>&1" || fail bpb "see $O/bpb.log"
+  grep -E '^RESULT' "$O/bpb.log" | awk '{print "test_bpb", $4}' | tee "$O/bpb.txt"
+  [ -s "$O/bpb.txt" ] || fail bpb "no RESULT in $O/bpb.log" ;;
+toolgate)
+  M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
+  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns="7 6 3 0"; else hd=.work/tooldata; ns="30 20 10 0"; fi
+  gpu-wait run --shared --vram 2 --mem 8 --timeout 2400 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
+    miniagi/latent/metis-toolgate.sh $M $hd $O $ns > $O/gate.log 2>&1" || fail toolgate "see $O/gate.log"
+  jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
+*) fail cmd "$1" ;;
+esac

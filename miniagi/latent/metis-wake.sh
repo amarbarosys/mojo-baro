@@ -133,9 +133,15 @@ sample() {
   echo "sampled $(wc -l < "$OUT") episodes -> $OUT $(date +%T)"
 }
 
-check() {
-  local I=${1:?IN.jsonl} O=${2:?OUT.jsonl}
-  jq -c '(.want) as $t | ([.calls[] | select(.name == $t)][0]) as $c
+check() {  # IN OUT [W_DIR]: with W_DIR, held = a call whose argument is a held-out or dev family's call (never kept)
+  local I=${1:?IN.jsonl} O=${2:?OUT.jsonl} W=${3:-}
+  local hf=/dev/null; [ -n "$W" ] && hf=$W/held.fam
+  cat "$hf" ${W:+"$W/dev.fam"} > "$O.ban"
+  jq -c --rawfile hb "$O.ban" '($hb | split("\n") | map(select(. != "")) | map({(.): true}) | add // {}) as $B
+    | ([.calls[] | ({calc: "calc", brain_ask: "brain", web_fetch: "web", run_js: "js"}[.name] // "x") + ":"
+        + ((.args | to_entries[0].value // "") | tostring | @json)] | map($B[.] // false) | any) as $held
+    | . + {held: $held}
+    | (.want) as $t | ([.calls[] | select(.name == $t)][0]) as $c
     | ([.answer | ascii_downcase | scan("[a-z0-9_./-]{4,}|[0-9]+")] | unique) as $w
     | (($c != null) and ($c.result | startswith("error") | not)) as $valid
     | ($valid and ([$w[] as $x | ($c.result | ascii_downcase | contains($x))] | any)) as $used
@@ -144,8 +150,8 @@ check() {
     | ((.finish | length) > 0 and (.finish | all(. == "stop" or . == "tool_calls"))) as $closed
     | . + {called: ($c != null), valid: $valid, used: $used, pass: ($used and (.runaway | not) and .answer != ""),
            one_call: $one, closed: $closed, maxcalls: ((.per_msg | max) // 0)}
-    | . + {keep: (.pass and .one_call and .closed)}' "$I" > "$O"
-  jq -rs '"rows \(length) pass \(map(select(.pass)) | length) one_call \(map(select(.one_call)) | length) closed \(map(select(.closed)) | length) keep \(map(select(.keep)) | length) runaway \(map(select(.runaway)) | length) maxcalls \(map(.maxcalls) | max)",
+    | . + {keep: (.pass and .one_call and .closed and (.held | not))}' "$I" > "$O"
+  jq -rs '"rows \(length) held \(map(select(.held)) | length) pass \(map(select(.pass)) | length) one_call \(map(select(.one_call)) | length) closed \(map(select(.closed)) | length) keep \(map(select(.keep)) | length) runaway \(map(select(.runaway)) | length) maxcalls \(map(.maxcalls) | max)",
     (group_by(.kind)[] | "  \(.[0].kind) rows \(length) pass \(map(select(.pass)) | length) keep \(map(select(.keep)) | length) runaway \(map(select(.runaway)) | length)")' "$O"
 }
 
@@ -178,5 +184,55 @@ rgate() {  # MODEL.gguf OUT_DIR [N]: episode render == cotfmt toolj bytes on N t
   echo "PASS rgate $n/$n rows: episode render == cotfmt toolj"
 }
 
-cmd=${1:?tasks | sample | check | rgate}; shift
-case "$cmd" in tasks) tasks "$@" ;; sample) sample "$@" ;; check) check "$@" ;; rgate) rgate "$@" ;; *) fail cmd "$cmd" ;; esac
+dream() {  # MODEL.gguf W_DIR OUT_TASKS.jsonl N SEED: Metis writes N new tasks (REM)
+  # The writer continues its own system turn + "<|im_start|>user\n" + a kind hint (the first 3 words of a W question of
+  # that kind, or "How do I" for the app's skill_read kind) up to <|im_end|>. Kinds round-robin: calc, skill, brain, web, js
+  # (calc and skill = the app's tool set, answered through calc and brain_ask). Kept: one line, 12..200 bytes, no "<",
+  # not a held-out, dev or app question (lower case), not seen before in this file. Counts on stderr.
+  local M=${1:?MODEL.gguf} W=${2:?W_DIR} TO=${3:?OUT_TASKS.jsonl} N=${4:?N} SD=${5:?SEED}
+  OUT=$TO; P=${P:-8}; SLOT=${SLOT:-16384}; PORT=${PORT:-8797}; TEMP=${TEMP:-0.7}
+  TOOLS=$(jq -c . "$H/metis-tools.json")
+  trap 'kill ${SRV:-} 2>/dev/null || true' EXIT
+  server "$M"
+  local pre; pre=$(curl -sf "localhost:$PORT/apply-template" -H 'Content-Type: application/json' \
+    --data-binary @<(jq -nc --arg s "$SYS" --argjson t "$TOOLS" '{messages: [{role: "system", content: $s}], tools: $t}') | jq -r .prompt)
+  pre=${pre%%"<|im_start|>assistant"*}
+  { cat "$W"/*.gateq.txt; jq -r .q "$W"/dev/*.rows; printf '%s\n' "what is 17.3*41.9" "what day is it" "search the web for kotlin coroutines" \
+      "fetch https://example.com and summarize" "save a note titled todo with text buy milk" "battery?" \
+      "remember that my favourite colour is green" "how do I research a topic"; } | tr 'A-Z' 'a-z' | sort -u > "$TO.ban"
+  local kinds=(calc skill brain web js) i k hint want seed q bad=0 dup=0 ban=0; : > "$TO"; : > "$TO.seen"
+  for i in $(seq 0 $((N - 1))); do
+    k=${kinds[$((i % 5))]}; seed=$((SD * 100003 + i))
+    case "$k" in
+      skill) hint="How do I"; want=brain_ask ;;
+      *) hint=$(jq -r --arg k "$k" 'select(.kind == $k) | .q' "$W/tasks.jsonl" | awk -v s="$seed" 'BEGIN {srand(s)} {a[NR] = $0} END {print a[int(rand() * NR) + 1]}' | awk '{print $1, $2, $3}')
+         want=$(case "$k" in calc) echo calc ;; brain) echo brain_ask ;; web) echo web_fetch ;; js) echo run_js ;; esac) ;;
+    esac
+    q=$(jq -nc --arg p "$pre<|im_start|>user
+$hint" --argjson T "$TEMP" --argjson s "$seed" '{prompt: $p, n_predict: 16000, temperature: $T, seed: $s, stop: ["<|im_end|>"]}' \
+      | curl -sf "localhost:$PORT/completion" -H 'Content-Type: application/json' --data-binary @- | jq -r .content) || q=""
+    q="$hint$q"
+    if [ "$(printf '%s' "$q" | wc -l)" -gt 0 ] || [ ${#q} -lt 12 ] || [ ${#q} -gt 200 ] || [[ "$q" == *"<"* ]]; then bad=$((bad + 1)); continue; fi
+    if grep -qxF "${q,,}" "$TO.ban"; then ban=$((ban + 1)); continue; fi
+    if grep -qxF "${q,,}" "$TO.seen"; then dup=$((dup + 1)); continue; fi
+    printf '%s\n' "${q,,}" >> "$TO.seen"
+    jq -nc --arg k "$k" --arg w "$want" --arg q "$q" '{fam: ("dream:" + $k + ":" + ($q | ascii_downcase)), kind: $k, want: $w, q: $q}' >> "$TO"
+  done
+  echo "dream written $N kept $(wc -l < "$TO") malformed $bad held_or_app $ban dup $dup -> $TO" >&2
+}
+
+corpus() {  # CHECKED.jsonl JQ_SELECT OUT.u16 [N SEED]: selected episode texts (N rows drawn with SEED when given) -> u16 ids
+  local I=${1:?IN} S=${2:?SELECT} O=${3:?OUT.u16} n=${4:-0} sd=${5:-1}
+  jq -c "select($S)" "$I" > "$O.rows"
+  if [ "$n" -gt 0 ]; then
+    awk -v s="$sd" 'BEGIN {srand(s)} {print rand() "\t" $0}' "$O.rows" | sort -k1,1 | cut -f2- | awk -v n="$n" 'NR <= n' > "$O.rows.n"
+    mv "$O.rows.n" "$O.rows"
+  fi
+  awk -v s="$sd" 'BEGIN {srand(s + 7)} {print rand() "\t" $0}' "$O.rows" | sort -k1,1 | cut -f2- | jq -j .text > "$O.txt"  # episode order shuffled
+  "$R/.work/bpeq" encode "$R/.work/mx/tok/tokenizer.json" "$O.txt" "$O" | tee "$O.log"
+  echo "corpus $(wc -l < "$O.rows") episodes, $(($(stat -c %s "$O") / 2)) ids -> $O"
+}
+
+cmd=${1:?tasks | sample | check | rgate | dream | corpus}; shift
+case "$cmd" in tasks) tasks "$@" ;; sample) sample "$@" ;; check) check "$@" ;; rgate) rgate "$@" ;; dream) dream "$@" ;;
+  corpus) corpus "$@" ;; *) fail cmd "$cmd" ;; esac
