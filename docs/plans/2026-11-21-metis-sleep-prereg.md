@@ -63,3 +63,10 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
   the held-out files, 0 hold the app case 17.3*41.9, 2,133 of 2,133 results equal `.work/calc`. 708 of their 715
   distinct expressions are W calc train families, so A4 (toolgen template rows) vs A4b (teacher word problems) compares
   target phrasing on the same families. Same schedule and gates as A4.
+
+## Amendment 3 (2026-11-21 19:0x, before any A6 update; bars unchanged)
+- **Arm A6, UNREGISTERED (K5a on the XTX):** the A1 data line (rehearsal 70% + a1.u16 30%, emixall) through the
+  sleep-trainer path on main f932b88: frozen base, rank-64 expert on w1/w3/w2, KL to the start model weight 1/3,
+  router-free (XE 1), lr 1e-4, no warmup, cool 0.2, 600 updates, seeds 1-3. Gated like A1 on the folded
+  `m/merged.f32` (merge bar of the sleep-trainer lane: max |dlogit| <= 1e-3). Runs after the dense arms; trainer
+  binary built from main (the dense arms keep the pre-merge q2048s, f558b30cbfa69d4b).
