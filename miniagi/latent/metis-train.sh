@@ -22,12 +22,13 @@ SEQ=${SEQ:-4096}; BIN=${BIN:-.work/latent63m/q${SEQ}r}; B=${B:-$((16384 / SEQ))}
 SAVE=${SAVE:-$([ "$CHUNK" -gt 0 ] && echo "$CHUNK" || echo 200)}  # one save per chunk: a save costs ~1.9 s
 VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}; LR=${LR:-3e-4}; WARMUP=${WARMUP:-30}; SEED=${SEED:-1}; XARGS=${XARGS:-}
 # Experts (miniagi/latent/lora.mojo, sleep consolidation), all off by default (the args line is then unchanged):
-#   XR rank (0 off), XE experts per layer (1), XNULL=1 router option "base path", XTOPK (0: all options), XT targets (w1,w3,w2;
+#   XR rank (0 off), XE experts per layer (1), XNULL=1 router option "base path", XTOPK (0: all options), XRT router on/off
+#   (-1: on when XE > 1 or XNULL; XRT=0 with XE > 1 = every expert always on, foldable), XT targets (w1,w3,w2;
 #   add wo for the attention output), XALPHA (0: = XR, scale 1), XLR expert lr (-1: LR), XKD KL weight to the frozen start model,
 #   XINIT experts file (an earlier m/experts.gguf; fewer experts fill the first slots), XTRAIN K holds experts [0, K) fixed,
 #   FREEZE=1 frozen base (no base gradient or Adam state), XMERGE=1 also writes m/merged.f32 (router-free experts folded in).
 if [ "${XR:-0}" -gt 0 ]; then
-  XARGS="$XARGS xr=$XR xe=${XE:-1} xnull=${XNULL:-0} xtopk=${XTOPK:-0} xt=${XT:-w1,w3,w2} xalpha=${XALPHA:-0} xlr=${XLR:--1} xkd=${XKD:-0} xtrain=${XTRAIN:-0}${XINIT:+ xinit=$XINIT}"
+  XARGS="$XARGS xr=$XR xe=${XE:-1} xnull=${XNULL:-0} xtopk=${XTOPK:-0} xrt=${XRT:--1} xt=${XT:-w1,w3,w2} xalpha=${XALPHA:-0} xlr=${XLR:--1} xkd=${XKD:-0} xtrain=${XTRAIN:-0}${XINIT:+ xinit=$XINIT}"
   [ "${FREEZE:-0}" = 1 ] && XARGS="$XARGS frz=1"
   [ "${XMERGE:-0}" = 1 ] && XARGS="$XARGS xmerge=$D/m/merged.f32"
 fi

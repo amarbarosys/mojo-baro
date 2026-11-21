@@ -55,7 +55,7 @@ from lora import Experts, EP, XRng, tname
 from lmodel import *
 from muon import Muon, mu_selftest
 from calc import calc, fmt
-from lops import argmax_k, ce_kd_k, BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
+from lops import copy_k, cast16_k, argmax_k, ce_kd_k, BHK, BHS, CAP, CH, OPT, FLASH, sumsq_k, sumsqb_k, clip_k, adamw_k, adamw16_k, ema_k, zero_k, H16
 
 comptime NSYM = 16
 comptime HOPS = NTH + 1
@@ -1120,7 +1120,10 @@ def expert_fd[exact: Bool](ctx: DeviceContext, mut m: Model[exact], p: F, g: F, 
     var bo = List[Int]()
     var bn = List[Int]()
     var bname = List[String]()
-    for j in range(m.xe.nblocks()):
+    var nbl = m.xe.nblocks() // m.xe.L
+    for j in range(m.xe.nblocks()):  # the first and the last layer: every block kind, half the forwards of all layers
+        if j // nbl != 0 and j // nbl != m.xe.L - 1:
+            continue
         var bk = m.xe.block(j)
         bo.append(bk[0]); bn.append(bk[1]); bname.append(bk[2])
     var rng = XRng(777)
@@ -1264,6 +1267,7 @@ def go[exact: Bool]() raises:
     var xe = 1
     var xnull = 0
     var xtopk = 0
+    var xrt = -1
     var xt = String("w1,w3,w2")
     var xalpha = 0.0
     var xlr = -1.0
@@ -1439,6 +1443,8 @@ def go[exact: Bool]() raises:
             xnull = Int(val)
         elif key == "xtopk":
             xtopk = Int(val)
+        elif key == "xrt":
+            xrt = Int(val)
         elif key == "xt":
             xt = val
         elif key == "xalpha":
@@ -1660,7 +1666,7 @@ def go[exact: Bool]() raises:
     var npx = 0  # expert gradient partials (sumsq_k: one per thread; sumsqb_k: one per block)
     var p0b = ctx.enqueue_create_buffer[DType.float32](NP if xkd > 0 and frz == 0 else 1)  # xkd teacher = the start params
     if xr > 0:
-        m.xe.setup(ctx, xr, xe, xnull, xtopk, xtm, xalpha, L, FF, m.SR, xseed, xbstd)
+        m.xe.setup(ctx, xr, xe, xnull, xtopk, xtm, xalpha, L, FF, m.SR, xseed, xbstd, xrt)
         if m.xe.NX >= (1 << 28):
             raise Error("FAIL experts: " + String(m.xe.NX) + " floats > the partial buffer's 2^28")
         npx = ceildiv(m.xe.NX, CH)
@@ -1747,6 +1753,10 @@ def go[exact: Bool]() raises:
             if String(got) != want:
                 raise Error("FAIL closure: bpb " + String(got) + " != stored " + want)
             return
+    var xhb = ctx.enqueue_create_buffer[DType.float32](m.xe.NX if xtrain > 0 else 1)  # xtrain: the held experts as loaded
+    if xtrain > 0:
+        ctx.enqueue_copy(dst_buf=xhb, src_buf=m.xe.xb)
+    var xh = F(unsafe_from_address=Int(xhb.unsafe_ptr()))
     var t0 = perf_counter_ns()
     var done = 0
     var prev_stage = 0
@@ -1970,6 +1980,16 @@ def go[exact: Bool]() raises:
             ctx.enqueue_function[adamw16_k](m.xe.p(), m.xe.gp(), F(unsafe_from_address=Int(m.xe.xm.unsafe_ptr())), F(unsafe_from_address=Int(m.xe.xv.unsafe_ptr())), sc,
                 H16(unsafe_from_address=Int(m.xe.x16.unsafe_ptr())), Int32(m.xe.NX), Float32(xl), b1, b2, Float32(1e-8), wd,
                 Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(m.xe.NX), block_dim=THREADS)
+        if xtrain > 0:  # zero gradient still lets weight decay move them: put the held experts (and their bf16 copy) back
+            var x16 = H16(unsafe_from_address=Int(m.xe.x16.unsafe_ptr()))
+            for l in range(L):
+                for q in range(4):
+                    if m.xe.has(q):
+                        for ab in range(2):
+                            var o = m.xe.aofs(l, q) if ab == 0 else m.xe.bofs(l, q)
+                            var nh = xtrain * m.xe.r * (m.xe.tin(q) if ab == 0 else m.xe.tout(q))
+                            ctx.enqueue_function[copy_k](xh.unsafe_offset(o), m.xe.p().unsafe_offset(o), Int32(nh), Int32(0), grid_dim=grid(nh), block_dim=THREADS)
+                            ctx.enqueue_function[cast16_k](m.xe.p().unsafe_offset(o), x16.unsafe_offset(o), Int32(nh), grid_dim=grid(nh), block_dim=THREADS)
         done = it + 1
         if ema > 0 and it + 1 >= emafrom:
             ctx.enqueue_function[ema_k](p, pe, Int32(NP), Float32(ema), Int32(it + 1 == emafrom), grid_dim=grid(NP), block_dim=THREADS)
@@ -2098,6 +2118,22 @@ def go[exact: Bool]() raises:
                 print("FRZ base gradient nonzero", nz, "of", NP, "PASS" if nz == 0 else "FAIL")
                 if nz != 0:
                     raise Error("FAIL frz: " + String(nz) + " base gradient entries were written")
+            if xtrain > 0:
+                var h0 = m.xe.download(ctx, xhb)
+                var h1 = m.xe.download(ctx, m.xe.xb)
+                var mx = Float64(0)
+                var ch = Float64(0)
+                for j in range(m.xe.nblocks()):
+                    var bk = m.xe.block(j)
+                    var held = bk[2].endswith(".AT") or bk[2].endswith(".B")
+                    var cut = xtrain * m.xe.r * (bk[1] // m.xe.er())
+                    for i in range(bk[0], bk[0] + bk[1]):
+                        var d = abs(Float64(h1[i]) - Float64(h0[i]))
+                        if held and i - bk[0] < cut:
+                            mx = max(mx, d)
+                        else:
+                            ch = max(ch, d)
+                print("XTRAIN held experts [0,", xtrain, ") max change", mx, "trained max change", ch, "PASS" if mx == 0 and ch > 0 else "FAIL")
             if out != "-":
                 write_experts(ctx, m.xe, out + "/experts.gguf")
             if xmerge != "":

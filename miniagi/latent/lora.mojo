@@ -166,6 +166,7 @@ struct Experts(Movable):
     var null: Int
     var nopt: Int
     var topk: Int
+    var rt: Bool  # router on (default: E > 1 or null); off with E > 1 = every expert always on (K6a: foldable)
     var tm: Int  # target mask: 1 w1, 2 w3, 4 w2, 8 wo
     var alpha: Float64
     var s: Float32
@@ -190,6 +191,7 @@ struct Experts(Movable):
         self.null = 0
         self.nopt = 0
         self.topk = 0
+        self.rt = False
         self.tm = 0
         self.alpha = 0
         self.s = 0
@@ -209,7 +211,7 @@ struct Experts(Movable):
         self.scr = ctx.enqueue_create_buffer[DType.float32](1)
 
     def routed(self) -> Bool:
-        return self.nopt > 1
+        return self.rt
 
     def er(self) -> Int:
         return self.E * self.r
@@ -311,10 +313,10 @@ struct Experts(Movable):
         for q in range(4):
             if self.has(q):
                 t += ("," if t != "" else "") + tname(q)
-        return ("r " + String(self.r) + " E " + String(self.E) + " null " + String(self.null) + " topk " + String(self.topk) + " targets " + t +
+        return ("r " + String(self.r) + " E " + String(self.E) + " null " + String(self.null) + " topk " + String(self.topk) + " router " + String(Int(self.rt)) + " targets " + t +
                 " alpha " + String(self.alpha) + " L " + String(self.L) + " D " + String(DM) + " FF " + String(self.FF) + " nx " + String(self.NX))
 
-    def setup(mut self, ctx: DeviceContext, r: Int, E: Int, null: Int, topk: Int, tm: Int, alpha: Float64, L: Int, FF: Int, SR: Int, seed: Int, bstd: Float64) raises:
+    def setup(mut self, ctx: DeviceContext, r: Int, E: Int, null: Int, topk: Int, tm: Int, alpha: Float64, L: Int, FF: Int, SR: Int, seed: Int, bstd: Float64, rt: Int = -1) raises:
         """Shapes, buffers and the init (A random, B zero or N(0, bstd^2) for the gradient gate, R N(0, 0.02^2))."""
         if r < 8 or r % 8 != 0 or E < 1 or null < 0 or null > 1 or E + null > EP or tm < 1 or tm > 15:
             raise Error("FAIL experts: xr a multiple of 8 >= 8, 1 <= xe, xe + xnull <= " + String(EP) + ", targets from w1,w3,w2,wo (xr " + String(r) + " xe " + String(E) + ")")
@@ -325,6 +327,11 @@ struct Experts(Movable):
         self.topk = topk if topk > 0 else self.nopt
         if self.topk > self.nopt:
             raise Error("FAIL experts: xtopk " + String(topk) + " > options " + String(self.nopt))
+        self.rt = self.nopt > 1 if rt < 0 else rt == 1
+        if not self.rt and (null != 0 or topk > 0):
+            raise Error("FAIL experts: xrt=0 (every expert always on) takes no xnull or xtopk")
+        if self.rt and self.nopt < 2:
+            raise Error("FAIL experts: a router needs two options (xe >= 2 or xnull=1)")
         self.tm = tm
         if self.routed() and self.has(3):
             raise Error("FAIL experts: a routed wo expert needs a router on the attention input (not built); route the FFN only")
