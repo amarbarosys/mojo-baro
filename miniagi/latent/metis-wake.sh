@@ -54,6 +54,7 @@ tasks() {
 
 server() {  # $1 model: llama-server with P slots of SLOT ids each; sets SRV
   local M=$1 LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}
+  ! curl -sf "localhost:$PORT/health" > /dev/null 2>&1 || fail port "$PORT already serves (another sampler?)"
   LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja -ngl "${NGL:-99}" --port "$PORT" -np "$P" -c $((SLOT * P)) \
     > "$OUT.server.log" 2>&1 &
   SRV=$!
@@ -118,6 +119,8 @@ sample() {
   HLP=""
   if [ -z "${CDP_PORT:-}" ]; then CDP_PORT=$(python3 "$HL" --name metis-wake 2>/dev/null | tail -1); HLP=$CDP_PORT; fi
   trap 'kill ${SRV:-} 2>/dev/null || true; [ -n "$HLP" ] && python3 "$HOME/iTools/.archive/py/browser-cdp/cdp-headless/cdp-headless.py" --kill "$HLP" > /dev/null 2>&1 || true' EXIT
+  trap 'echo "SIGNAL TERM $(date +%T)"; exit 143' TERM; trap 'echo "SIGNAL INT $(date +%T)"; exit 130' INT
+  trap 'echo "SIGNAL HUP $(date +%T)"; exit 129' HUP
   server "$M"
   export -f episode tool fail; export H R SYS TOOLS MAXTOK TEMP PORT RUNAWAY CACHE CDP_PORT
   echo "sample $(wc -l < "$TK") tasks x $K, T $TEMP, $P slots of $SLOT, model sha256 $(sha256sum "$M" | cut -c1-16) $(date +%T)"
@@ -127,8 +130,10 @@ sample() {
     for k in $(seq "$K"); do
       printf '%s\0%s\0%s\0' "$OUT.parts/$i.$k" "$(printf '%s:%s' "$(jq -r .fam <<< "$t")" "$k" | cksum | cut -d' ' -f1)" "$t"
     done
-  done < "$TK" | xargs -0 -n 3 -P "$P" bash -c '[ -s "$0" ] || { episode "$2" "$1" > "$0.tmp" && mv "$0.tmp" "$0"; }; [ -s "$0" ] && echo ok || echo "FAIL episode $0"' \
-    | awk '/FAIL/ {print; fflush()} {n++} n % 200 == 0 {print "episodes", n; fflush()}'
+  done < "$TK" | xargs -0 -n 3 -P "$P" bash -c '[ -s "$0" ] || { episode "$2" "$1" > "$0.tmp" && mv "$0.tmp" "$0"; }; [ -s "$0" ] && echo ok || echo "FAIL episode $0"; exit 0' \
+    | awk '/FAIL/ {print; fflush()} {n++} n % 200 == 0 {print "episodes", n; fflush()}' || true
+  local ps=("${PIPESTATUS[@]}"); echo "dispatch exit ${ps[*]} $(date +%T)"
+  [ "$(find "$OUT.parts" -type f ! -name '*.tmp' | wc -l)" -eq $(( $(wc -l < "$TK") * K )) ] || fail sample "parts incomplete; rerun to resume"
   find "$OUT.parts" -type f ! -name '*.tmp' -print0 | sort -zV | xargs -0 cat > "$OUT"
   echo "sampled $(wc -l < "$OUT") episodes -> $OUT $(date +%T)"
 }

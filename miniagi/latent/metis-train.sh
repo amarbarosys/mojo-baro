@@ -12,21 +12,22 @@
 # Recipe = the best measured on this trainer (~/Brain/LocalTraining/methods-63m.md): AdamW lr 3e-4, warmup 30, WSD cool
 # 0.2, zinit=1 (WIN -0.053 bpb); QK-norm on (the qwen3 export needs it); Muon family closed (LOSS). Env overrides:
 # BIN (.work/latent63m/q4096r: run.mojo with save/resume, -D LAT_S=4096 LAT_QKN=1 LAT_D=1024 LAT_H=16 LAT_L=5 LAT_FF=2816
-# LAT_V=8192 LAT_EC=2048 LAT_OPT=7864319), SEQ (4096), B (16384 / SEQ), SAVE (200), VOCAB (.work/tokq/q.vocab), TIMEOUT (7200 s).
+# LAT_V=8192 LAT_EC=2048 LAT_OPT=7864319), SEQ (4096), B (16384 / SEQ), SAVE (200), VOCAB (.work/tokq/q.vocab), TIMEOUT (7200 s),
+# LR (3e-4), WARMUP (30), SEED (1), XARGS (more k=v trainer args, e.g. init=PARAMS.f32 ecorp=MIX.u16 emix=0.3 emixall=1).
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
 cd "$(dirname "$0")/../.."
 D=${1:?RUN_DIR}; C=${2:?CORPUS.u16}; N=${3:-2400}
 SEQ=${SEQ:-4096}; BIN=${BIN:-.work/latent63m/q${SEQ}r}; B=${B:-$((16384 / SEQ))}; CHUNK=${CHUNK:-0}
 SAVE=${SAVE:-$([ "$CHUNK" -gt 0 ] && echo "$CHUNK" || echo 200)}  # one save per chunk: a save costs ~1.9 s
-VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}
+VOCAB=${VOCAB:-.work/tokq/q.vocab}; TIMEOUT=${TIMEOUT:-7200}; LR=${LR:-3e-4}; WARMUP=${WARMUP:-30}; SEED=${SEED:-1}; XARGS=${XARGS:-}
 [ -x "$BIN" ] && [ -s "$C" ] && [ -s "$VOCAB" ] || fail input "need BIN $BIN, corpus $C, vocab $VOCAB"
 [ -x .work/ckpt ] || ./.venv/bin/mojo build miniagi/latent/ckpt.mojo -I miniagi/latent -o .work/ckpt > /dev/null || fail build ckpt
 mkdir -p "$D/m"
 LOOP=${LOOP:-1}  # LOOP=K: K chunks back to back inside ONE gpu-wait job (no queue wait between chunks)
 if [ "${INJOB:-0}" = 0 ]; then
   gpu-wait run --vram 22 --mem 16 --timeout "$TIMEOUT" -- env INJOB=1 SEQ="$SEQ" BIN="$BIN" B="$B" CHUNK="$CHUNK" SAVE="$SAVE" \
-    VOCAB="$VOCAB" LOOP="$LOOP" bash "$PWD/miniagi/latent/metis-train.sh" "$D" "$C" "$N" \
+    VOCAB="$VOCAB" LOOP="$LOOP" LR="$LR" WARMUP="$WARMUP" SEED="$SEED" XARGS="$XARGS" bash "$PWD/miniagi/latent/metis-train.sh" "$D" "$C" "$N" \
     || fail train "see $D/train.log (rerun the same command to resume from the last save)"
   grep -E '^(params|RESUME|STEADY|RESULT|CKPT)' "$D/train.log" | tail -4
   exit 0
@@ -41,7 +42,7 @@ for i in $(seq "$LOOP"); do
   else
     echo "chunk $i/$LOOP: fresh run $D, $N steps $(date +%T)"
   fi
-  ARGS="toks $N $B 1 $D/m 256 corpus=$C vocab=$VOCAB seq=$SEQ lr=3e-4 warmup=30 cool=0.2 zinit=1 warm=20 ckpt=$D/ckpt.gguf save=$SAVE $R"
+  ARGS="toks $N $B $SEED $D/m 256 corpus=$C vocab=$VOCAB seq=$SEQ lr=$LR warmup=$WARMUP cool=0.2 zinit=1 warm=20 ckpt=$D/ckpt.gguf save=$SAVE $XARGS $R"
   [ "$CHUNK" -gt 0 ] && [ $((s + CHUNK)) -lt "$N" ] && ARGS="$ARGS stopat=$((s + CHUNK))"
   echo "$ARGS" > "$D/args.txt"
   $BIN $ARGS >> "$D/train.log" 2>&1 || fail train "chunk $i, see $D/train.log"

@@ -31,6 +31,7 @@ k=v: lr=3e-4, warmup=0, decay=0 (1 = linear to 0), stages=a,...,h (latent steps 
      train on that chain, the rest get no loss; ground-truth hops are never trained, only the answer filters),
      ecool=F (toks/bytes with cool>0: error-annealed cooldown, in the cooldown the round(F b) sequences of an update with the highest loss
      are replayed as the first sequences of the next batch; ECOOL log lines), ecorp=PATH emix=G (cooldown: fraction G of the fresh sequences from a second u16 corpus),
+     emixall=1 (with emix, ecool=0: the second corpus in every update, not only the cooldown; update it takes floor(G b (it + 1)) - floor(G b it) of its b sequences from it),
      mdist=L (needs mat=1, toks/bytes: every small-width update of the mat schedule trains on the batch of the full-width update before it, loss (1 - L) CE + L KL(p_full || p_small) against that update's saved bf16 logits; MDIST log lines; mdist=2: kernel self-test and exit),
      grow=STEP:FROM:TO gseed=E (toks/bytes, bf16 build: FFN width FROM until update STEP, then TO; w2 rows [FROM, TO) forced 0 at the switch so the loss is unchanged; gseed=E > 0 seeds the new neurons from the switch batch's highest-CE rows: w1/w3 column = the layer's FFN input of that row, w2 row = E * tied-embedding row of its target; GROW log lines; gmut=grow:ROW plants a nonzero w2 row for the gate),
      dgrow=STEP:L0 (toks/bytes: only the first L0 layers run (no kernels for the rest) until update STEP, then all L; wo and w2 of the inactive layers are forced 0 at the switch so the loss is unchanged; STEP = steps never switches (timing); DGROW log lines; gmut=dgrow:LAYER plants a nonzero wo for the gate).
@@ -1104,6 +1105,7 @@ def go[exact: Bool]() raises:
     var ecool = 0.0
     var ecorp = String("")
     var emix = 0.0
+    var emixall = 0
     var mdist = 0.0
     var grow = String("")
     var gseed = 0.0
@@ -1251,6 +1253,8 @@ def go[exact: Bool]() raises:
             ecorp = val
         elif key == "emix":
             emix = Float64(val)
+        elif key == "emixall":
+            emixall = Int(val)
         elif key == "mdist":
             mdist = Float64(val)
         elif key == "grow":
@@ -1286,6 +1290,8 @@ def go[exact: Bool]() raises:
         raise Error("FAIL ecool: needs arm bytes or toks and cool > 0")
     if (emix > 0) != (ecorp != ""):
         raise Error("FAIL emix: ecorp=PATH and emix=G (> 0) go together")
+    if emixall != 0 and (emixall != 1 or emix <= 0 or ecool > 0):
+        raise Error("FAIL emixall: emixall=1 needs emix > 0 and ecool=0")
     if ecorp != "" and cb2.n < 4 * seq:
         raise Error("FAIL ecorp: " + String(cb2.n) + " ids too small for seq " + String(seq))
     var mdl = mdist > 0 and mdist <= 1  # in-place distillation of the small widths of the mat schedule
@@ -1349,7 +1355,7 @@ def go[exact: Bool]() raises:
     var b1: Float32 = 0.9
     print("params arm", arm, "steps", steps, "b", b, "seed", seed, "hops", HOPS, "layers", L, "d", D, "heads", H, "ff", FF,
           "vocab", V, "lr", lr, "warmup", warmup, "decay", decay, "wd", wd, "betas", b1, b2, "clip", clipn, "np", NP,
-          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "mdist", mdist, "grow", grow, "gseed", gseed, "dgrow", dgrow, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
+          "stages", plan, "fix", fix, "every", every, "evaln", evaln, "target", target, "stop", stop, "aux", aux, "init", initp, "feed", feed, "rule", rule, "horizon", horizon, "floor", floor, "tail", tail, "muon", muon, "mlr", mlr, "mbeta", mbeta, "ns", nsit, "cool", cool, "zinit", zinit, "lpd", lpd, "lpdv", lpdv, "mhyb", mhyb, "leps", leps, "mat", mat, "ffm", ffm, "ecool", ecool, "ecorp", ecorp, "emix", emix, "emixall", emixall, "mdist", mdist, "grow", grow, "gseed", gseed, "dgrow", dgrow, "bh", BHK, "bhl", bhl, "bhd", bhd, "cap", CAP,
           "adam", "fresh (moments 0, step counter 1)", "gemm", "fp32-exact" if exact else "bf16-wmma", "hit", "soft" if hitsoft else "arm", "evalfrom", evalfrom, "w8", w8, "short", short, "nobot", nobot, "ema", ema, "emafrom", emafrom, "temp", temp, "ft", ft, "ftlr", ftlr, "rw", rw, "star", star, "heads", H, "shuf", shuf, "dseed", dseed, "opt", OPT)
     var tw = perf_counter_ns()
     var ctx = DeviceContext()
@@ -1523,6 +1529,8 @@ def go[exact: Bool]() raises:
             elif ecp:
                 var incool = cool > 0 and Float64(it) >= Float64(steps) * (1 - cool)
                 var nmix = Int(emix * Float64(b - len(etop)) + 0.5) if incool else 0
+                if emixall == 1:  # every update: floor(G b (it + 1)) - floor(G b it) sequences, G of all sequences over any span
+                    nmix = Int(emix * Float64(b) * Float64(it + 1)) - Int(emix * Float64(b) * Float64(it))
                 fill_win(rng, cb, cb2, 0, nc - nc // 100, S, b, bf, eoffs, etop, nmix)
                 if len(etop) > 0:
                     print("ECOOL it", it, "replay", len(etop))

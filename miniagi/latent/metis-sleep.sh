@@ -21,6 +21,7 @@ train)
   SEQ=2048 BIN=$R/.work/sleep/bin/q2048s VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
     XARGS="init=$I ecorp=$E emix=0.3 emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
   [ -s "$D/m/params.f32" ] || fail train "no $D/m/params.f32"
+  rm -rf "$D/ckpt.gguf" "$D/resume"  # one chunk per arm: the 832 MB checkpoint is not resumed (disk cap 4 GB)
   grep -E '^(STEADY|RESULT)' "$D/train.log" | tail -2 ;;
 export)
   P=${2:?PARAMS.f32} O=${3:?OUT.gguf}
@@ -33,6 +34,7 @@ bpb)
   B=$R/.work/lanes/metis-kern/.work/mk/bin/q4096k1
   gpu-wait run --vram 16 --mem 8 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
     seq=4096 lr=0 warmup=0 init=$P > $O/bpb.log 2>&1" || fail bpb "see $O/bpb.log"
+  rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
   grep -E '^RESULT' "$O/bpb.log" | awk '{print "test_bpb", $4}' | tee "$O/bpb.txt"
   [ -s "$O/bpb.txt" ] || fail bpb "no RESULT in $O/bpb.log" ;;
 toolgate)
