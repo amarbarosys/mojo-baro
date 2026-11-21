@@ -1,0 +1,34 @@
+# Prereg addition: Kaggle arms K5 / K6, faithful sleep (2026-11-21)
+
+Frozen by commit before any K5/K6 GPU minute. Lane metis-kaggle (PyTorch Metis twin, CPU parity PASS: max logit diff
+0.0116, top-1 99.95%). Runs after the lane's v2 GPU job. Source: arXiv 2606.03979 Figure 1 (consolidation into a new
+low-rank / MoE expert; dreaming with synthetic routing to random experts plus RL refinement).
+
+## Start and data
+- Start: Metis x4096 checkpoint (same as sleep A0-A3). Base weights FROZEN in K5 and K6.
+- Rows: the metis-sleep lane's apptoolgen rows + filtered own episodes + 70% rehearsal (same files as A3 and K4);
+  held-out tool family `web_fetch`; the 8 sweep questions never in rows.
+- 600 updates per round, 3 seeds (1, 2, 3), lr tuned per arm on seed 1 only (3 values), then frozen for seeds 2-3.
+
+## Arms
+- K5 consolidate: one new rank-64 low-rank expert on every FFN (gate/up/down), B = 0 init, router over {base path, expert}
+  per token; loss = CE on rows + KL to the frozen start model's logits (weight 0.5).
+- K6 sleep: K5, then up to 3 dream rounds. Each round adds one randomly initialised expert (synthetic routing), trains on
+  the round's self-generated app-tool dreams, keeps the round only if toolgate dev (16 rows) rises; ReST-EM filter on the
+  dreams (keep rewarded samples only). Rejected rounds roll back.
+- Comparators (already defined elsewhere): K4 (dense fine-tune, Kaggle), A3 (dense, XTX, UNREGISTERED).
+
+## Bars (frozen)
+| measure | K5 | K6 |
+|---|---|---|
+| toolgate 56 (llama.cpp CUDA, merged gguf) | >= 53/56 median of 3 seeds | >= 53/56 |
+| held-out `web_fetch` calls right | > K4 | > K5 |
+| test_bpb vs 1.2951 (forgetting) | rise <= 0.2% (tighter than dense: base is frozen) | rise <= 0.2% |
+| runaway calls per message, max over 56 | <= 2 | <= 2 |
+| K6 - K5 toolgate | | > 0 on all 3 seeds |
+| merged gguf == trainer forward with experts | max logit diff <= 1e-3 | same |
+A missed bar stays missed; a low number means find the limiter next round (no kill line).
+
+## Phone path
+Kept experts merge into dense weights -> plain Q8_0 gguf -> w04 8-case check on both phones (app result labelled
+in-distribution).
