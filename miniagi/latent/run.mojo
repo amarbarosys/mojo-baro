@@ -50,7 +50,8 @@ from std.math import log, sqrt, cos, ceildiv, exp
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer
 from ops import F, I, THREADS, grid, upload
-from ckpt import Blob, write_ckpt, GG_F32, GG_I32
+from ckpt import Blob, write_ckpt, GG_F32, GG_I32, extract
+from lora import Experts, EP, XRng, tname
 from lmodel import *
 from muon import Muon, mu_selftest
 from calc import calc, fmt
@@ -972,10 +973,17 @@ def write_self[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     for kv in meta:
         keys.append(String("baro.meta.") + kv[0])
         vals.append(kv[1])
+    if m.xe.NX > 0:
+        keys.append("baro.x.cfg")
+        vals.append(m.xe.cfg())
     var blobs = List[Blob]()
     blobs.append(Blob("params", _f32_bytes(ctx, pb), NP, GG_F32))
-    blobs.append(Blob("adam_m", _f32_bytes(ctx, mb), NP, GG_F32))
-    blobs.append(Blob("adam_v", _f32_bytes(ctx, vb), NP, GG_F32))
+    blobs.append(Blob("adam_m", _f32_bytes(ctx, mb), len(mb), GG_F32))  # 1 element under frz (no base moments)
+    blobs.append(Blob("adam_v", _f32_bytes(ctx, vb), len(vb), GG_F32))
+    if m.xe.NX > 0:
+        blobs.append(Blob("experts", _f32_bytes(ctx, m.xe.xb), m.xe.NX, GG_F32))
+        blobs.append(Blob("xadam_m", _f32_bytes(ctx, m.xe.xm), m.xe.NX, GG_F32))
+        blobs.append(Blob("xadam_v", _f32_bytes(ctx, m.xe.xv), m.xe.NX, GG_F32))
     var cb8 = List[UInt8](Span[UInt8](unsafe_ptr=cl.unsafe_ptr().unsafe_bitcast[UInt8](), length=len(cl) * 4))
     blobs.append(Blob("closure_ids", cb8^, len(cl), GG_I32))
     write_ckpt(tmp, keys, vals, blobs)
@@ -983,7 +991,72 @@ def write_self[exact: Bool](ctx: DeviceContext, m: Model[exact], p: F, g: F, mut
     var z = path
     if external_call["rename", Int32](tmp.as_c_string_slice().unsafe_ptr(), z.as_c_string_slice().unsafe_ptr()) != 0:
         raise Error("FAIL ckpt: rename " + tmp + " -> " + path)
-    print("CKPT", path, "step", step, "of", total, "closure_bpb", cbpb, "sources", len(keys) - len(meta) - 2)
+    print("CKPT", path, "step", step, "of", total, "closure_bpb", cbpb, "sources", len(keys) - len(meta) - 2 - Int(m.xe.NX > 0))
+
+
+def read_f32(path: String, n: Int) raises -> List[Float32]:
+    var raw = open(path, "r").read_bytes()
+    if len(raw) != n * 4:
+        raise Error("FAIL read: " + path + " has " + String(len(raw)) + " bytes, want " + String(n * 4))
+    var src = raw.unsafe_ptr().unsafe_bitcast[Float32]()
+    var h = List[Float32](length=n, fill=0)
+    for i in range(n):
+        h[i] = src[i]
+    return h^
+
+
+def write_experts(ctx: DeviceContext, xe: Experts, path: String) raises:
+    """The experts alone (router included when routed), self-describing: the shape line, the layout, the base it adds to."""
+    var keys = List[String]()
+    var vals = List[String]()
+    var av = String()
+    for i in range(len(argv())):
+        av += (" " if i > 0 else "") + String(argv()[i])
+    var kv = [("baro.x.cfg", xe.cfg()), ("baro.x.r", String(xe.r)), ("baro.x.E", String(xe.E)), ("baro.x.null", String(xe.null)),
+              ("baro.x.topk", String(xe.topk)), ("baro.x.tm", String(xe.tm)), ("baro.x.alpha", String(xe.alpha)), ("baro.x.base_np", String(NP)),
+              ("baro.x.layout", "per layer: router R [D, 8] (routed only, column c = option c, option 0 = base path when null = 1), then per target in w1,w3,w2,wo order: AT [E r, in] then B [E r, out]; y = x W + (alpha / r) sum_e g_e (x AT_e^T) B_e"),
+              ("baro.x.argv", av)]
+    for p in kv:
+        keys.append(p[0])
+        vals.append(p[1])
+    var blobs = List[Blob]()
+    blobs.append(Blob("experts", _f32_bytes(ctx, xe.xb), xe.NX, GG_F32))
+    write_ckpt(path, keys, vals, blobs)
+    print("XEXPORT", path, "nx", xe.NX, "routed", xe.routed())
+
+
+def load_experts(ctx: DeviceContext, mut xe: Experts, path: String, tm: Int) raises:
+    """xinit=FILE (write_experts output): same r, null, alpha and targets; its E0 <= E experts fill slots [0, E0) and the router
+    columns [0, null + E0); the rest keep this run's init (a new random expert with B = 0, the paper's added expert)."""
+    var dir = path + ".d"
+    _ = extract(path, dir)
+    var meta = Dict[String, String]()
+    for line in open(dir + "/meta.txt", "r").read().split("\n"):
+        var kv = String(line).split("\t")
+        if len(kv) == 2:
+            meta[String(kv[0])] = String(kv[1])
+    var e0 = Int(meta["baro.x.E"])
+    if Int(meta["baro.x.r"]) != xe.r or Int(meta["baro.x.null"]) != xe.null or Int(meta["baro.x.tm"]) != tm or Float64(meta["baro.x.alpha"]) != xe.alpha or e0 > xe.E:
+        raise Error("FAIL xinit: " + path + " is '" + meta["baro.x.cfg"] + "', this run '" + xe.cfg() + "' (same r, null, alpha, targets; E0 <= E)")
+    var src = Experts(ctx)
+    src.setup(ctx, xe.r, e0, xe.null, 0, tm, xe.alpha, xe.L, xe.FF, 64, 1, 0)
+    var hs = read_f32(dir + "/experts.bin", src.NX)
+    var h = xe.download(ctx, xe.xb)
+    var r = xe.r
+    for l in range(xe.L):
+        if xe.routed() and src.routed():
+            for d in range(DM):
+                for c in range(src.nopt):
+                    h[xe.rofs(l) + d * EP + c] = hs[src.rofs(l) + d * EP + c]
+        for t in range(4):
+            if not xe.has(t):
+                continue
+            for j in range(e0 * r * xe.tin(t)):
+                h[xe.aofs(l, t) + j] = hs[src.aofs(l, t) + j]
+            for j in range(e0 * r * xe.tout(t)):
+                h[xe.bofs(l, t) + j] = hs[src.bofs(l, t) + j]
+    xe.upload(ctx, h)
+    print("XINIT", path, "experts", e0, "of", xe.E, "loaded")
 
 
 def show(r: List[Float64]) -> String:
@@ -1000,11 +1073,12 @@ def finite(x: Float64) -> Bool:
 def dump_grad(ctx: DeviceContext, gb: DeviceBuffer[DType.float32], path: String, mut_: String) raises:
     """Raw first-update gradient (pre-clip) to PATH as f32. mut_ plants a known fault for the gate's own test:
     x2 doubles it, nan sets element 0 to NaN, zero:OFF:LEN zeroes one block."""
-    var h = List[Float32](length=NP, fill=0)
+    var n = len(gb)
+    var h = List[Float32](length=n, fill=0)
     ctx.enqueue_copy(dst_ptr=h.unsafe_ptr(), src_buf=gb)
     ctx.synchronize()
     if mut_ == "x2":
-        for i in range(NP):
+        for i in range(n):
             h[i] *= 2
     elif mut_ == "nan":
         h[0] = Float32(0) / Float32(0)
@@ -1015,7 +1089,83 @@ def dump_grad(ctx: DeviceContext, gb: DeviceBuffer[DType.float32], path: String,
     elif mut_ != "":
         raise Error("FAIL gmut: " + mut_)
     with open(path, "w") as fo:
-        fo.write_bytes(Span[UInt8](unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
+        fo.write_bytes(Span[UInt8](unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * 4))
+
+
+def dump_rows(ctx: DeviceContext, src: F, n: Int, path: String) raises:
+    """n floats from the device (zdump: the logits of the first update's forward) to PATH."""
+    var h = List[Float32](length=n, fill=0)
+    ctx.enqueue_copy(dst_ptr=h.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, src, n, owning=False))
+    ctx.synchronize()
+    with open(path, "w") as fo:
+        fo.write_bytes(Span[UInt8](unsafe_ptr=h.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * 4))
+
+
+def expert_fd[exact: Bool](ctx: DeviceContext, mut m: Model[exact], p: F, g: F, mut bf: Bufs, kinds: List[Int], S: Int, b: Int, spec: String, mut_: String) raises:
+    """xfd=K:EPS, the gradient oracle of the expert path. Per block (each layer's router R, and per target its AT and B) the
+    summed row loss is re-evaluated at x +- EPS d with d = g_block / |g_block| (forward only, same batch, same teacher logits):
+    the central difference must equal |g_block| from the backward that just ran; a zero block gradient counts as a failure
+    (with B random and the router on, every block has one). Then K random unit directions over all floats (reported).
+    mut_ x2 doubles the analytic gradient (the gate's planted fault: it must fail)."""
+    var sp = spec.split(":")
+    var k = Int(String(sp[0]))
+    var eps = Float64(String(sp[1]))
+    var x0 = m.xe.download(ctx, m.xe.xb)
+    var gx = m.xe.download(ctx, m.xe.xg)
+    if mut_ == "x2":
+        for i in range(len(gx)):
+            gx[i] *= 2
+    var n = m.xe.NX
+    var lrow = List[Float32](length=S * b, fill=0)
+    var bo = List[Int]()
+    var bn = List[Int]()
+    var bname = List[String]()
+    for j in range(m.xe.nblocks()):
+        var bk = m.xe.block(j)
+        bo.append(bk[0]); bn.append(bk[1]); bname.append(bk[2])
+    var rng = XRng(777)
+    var worst = Float64(0)
+    var zero = 0
+    for j in range(len(bo) + k):
+        var d = List[Float64](length=n, fill=0)
+        var nn = Float64(0)
+        if j < len(bo):
+            for i in range(bo[j], bo[j] + bn[j]):
+                d[i] = Float64(gx[i])
+                nn += d[i] * d[i]
+        else:
+            for i in range(n):
+                d[i] = rng.normal()
+                nn += d[i] * d[i]
+        nn = sqrt(nn)
+        if nn == 0:
+            print("XFD block", bname[j], "gradient is zero: FAIL")
+            zero += 1
+            continue
+        var an = Float64(0)
+        for i in range(n):
+            d[i] /= nn
+            an += Float64(gx[i]) * d[i]
+        var ls = List[Float64]()
+        for sg in [1.0, -1.0]:
+            var xs = List[Float32](length=n, fill=0)
+            for i in range(n):
+                xs[i] = Float32(Float64(x0[i]) + sg * eps * d[i])
+            m.xe.upload(ctx, xs)
+            m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+            ctx.enqueue_copy(dst_ptr=lrow.unsafe_ptr(), src_buf=DeviceBuffer[DType.float32](ctx, m.lrow, S * b, owning=False))
+            ctx.synchronize()
+            var s = Float64(0)
+            for v in lrow:
+                s += Float64(v)
+            ls.append(s)
+        var fd = (ls[0] - ls[1]) / (2 * eps)
+        var rel = abs(fd - an) / max(abs(an), 1e-12)
+        if j < len(bo):
+            worst = max(worst, rel)
+        print("XFD", bname[j] if j < len(bo) else "random " + String(j - len(bo)), "fd", fd, "analytic", an, "rel", rel)
+    m.xe.upload(ctx, x0)
+    print("XFD worst block rel", worst, "blocks", len(bo), "zero", zero, "eps", eps)
 
 
 def main() raises:
@@ -1110,6 +1260,24 @@ def go[exact: Bool]() raises:
     var grow = String("")
     var gseed = 0.0
     var dgrow = String("")
+    var xr = 0  # experts (lora.mojo): rank; 0 = off
+    var xe = 1
+    var xnull = 0
+    var xtopk = 0
+    var xt = String("w1,w3,w2")
+    var xalpha = 0.0
+    var xlr = -1.0
+    var xseed = -1
+    var xbstd = 0.0
+    var xinit = String("")
+    var xtrain = 0
+    var xmerge = String("")
+    var xgdump = String("")
+    var xgref = String("")
+    var xfd = String("")
+    var frz = 0
+    var xkd = 0.0
+    var zdump = String("")
     for i in range(7, len(a)):
         var kv = String(a[i]).split("=")
         var key = String(kv[0])
@@ -1263,6 +1431,42 @@ def go[exact: Bool]() raises:
             gseed = Float64(val)
         elif key == "dgrow":
             dgrow = val
+        elif key == "xr":
+            xr = Int(val)
+        elif key == "xe":
+            xe = Int(val)
+        elif key == "xnull":
+            xnull = Int(val)
+        elif key == "xtopk":
+            xtopk = Int(val)
+        elif key == "xt":
+            xt = val
+        elif key == "xalpha":
+            xalpha = Float64(val)
+        elif key == "xlr":
+            xlr = Float64(val)
+        elif key == "xseed":
+            xseed = Int(val)
+        elif key == "xbstd":
+            xbstd = Float64(val)
+        elif key == "xinit":
+            xinit = val
+        elif key == "xtrain":
+            xtrain = Int(val)
+        elif key == "xmerge":
+            xmerge = val
+        elif key == "xgdump":
+            xgdump = val
+        elif key == "xfd":
+            xfd = val
+        elif key == "xgref":
+            xgref = val
+        elif key == "frz":
+            frz = Int(val)
+        elif key == "xkd":
+            xkd = Float64(val)
+        elif key == "zdump":
+            zdump = val
         else:
             raise Error("FAIL arg: " + String(a[i]))
     # The legal combinations of the stage selector, checked once before the loop (stagecheck.mojo).
@@ -1341,6 +1545,30 @@ def go[exact: Bool]() raises:
         dgplant = Int(String(gmut.split(":")[1]))
         if dgrow == "" or dgplant < dgl0 or dgplant >= L:
             raise Error("FAIL gmut: dgrow:LAYER needs dgrow=STEP:L0 and L0 <= LAYER < " + String(L))
+    var xtm = 0  # expert target mask over NAMES (w1, w3, w2, wo)
+    for tn in xt.split(","):
+        var hit_t = False
+        for q in range(4):
+            if String(tn) == tname(q):
+                xtm |= 1 << q
+                hit_t = True
+        if not hit_t and xr > 0:
+            raise Error("FAIL xt: targets from w1,w3,w2,wo (" + xt + ")")
+    if xr > 0:
+        comptime if not exact and not (AB16 and BT and DWG and BF2 and RT and FQKV and F16):
+            raise Error("FAIL experts: need exact=1 or the bf16 AB16/BT/DWG/BF2/RT/FQKV build (LAT_OPT 7864319)")
+        if not (lm and mat == 0 and ffm == FF and grow == "" and dgrow == "" and muon == 0 and ema == 0 and score == "" and genr == "" and ft == 0):
+            raise Error("FAIL experts: need arm bytes or toks, and no mat, ffm, grow, dgrow, muon, ema, score, gen or ft")
+    if frz != 0 and (frz != 1 or xr == 0 or freeze != 0 or NBH > 0):
+        raise Error("FAIL frz: frz=1 (frozen base) needs experts (xr > 0), no freeze= and no block heads")
+    if xkd < 0 or xkd > 1 or (xkd > 0 and not (lm and V > 256 and mdist == 0 and mat == 0 and grow == "" and dgrow == "")):
+        raise Error("FAIL xkd: a weight in (0, 1], arm bytes or toks with V > 256, no mdist, mat, grow or dgrow (" + String(xkd) + ")")
+    if (xinit != "" or xtrain > 0 or xmerge != "" or xgdump != "" or xfd != "" or xbstd > 0) and xr == 0:
+        raise Error("FAIL experts: xinit, xtrain, xmerge, xgdump, xfd and xbstd need xr > 0")
+    if xtrain < 0 or xtrain >= xe:
+        raise Error("FAIL xtrain: experts [0, xtrain) are held fixed; 0 <= xtrain < xe (" + String(xtrain) + ")")
+    if xseed < 0:
+        xseed = 50000 + seed
     if dseed < 0:
         dseed = 30000 + seed
     if shuf < 0 or shuf > 2:
@@ -1390,12 +1618,12 @@ def go[exact: Bool]() raises:
             init[i] = src[i]
     var pb = ctx.enqueue_create_buffer[DType.float32](NP)
     var gb = ctx.enqueue_create_buffer[DType.float32](NP)
-    var mb = ctx.enqueue_create_buffer[DType.float32](NP)
-    var vb = ctx.enqueue_create_buffer[DType.float32](NP)
+    var mb = ctx.enqueue_create_buffer[DType.float32](NP if frz == 0 else 1)  # frozen base: no Adam moments for it
+    var vb = ctx.enqueue_create_buffer[DType.float32](NP if frz == 0 else 1)
     var npart = ceildiv(NP, CH)
     var ng = BH0 if bhd != 0 else NP  # bhd: the clip norm skips the detached heads (they must not scale the trunk update)
     var npg = ceildiv(ng, CH)
-    var partb = ctx.enqueue_create_buffer[DType.float32](npart)
+    var partb = ctx.enqueue_create_buffer[DType.float32](npart + (ceildiv(1 << 28, CH) if xr > 0 else 0))  # + room for the expert partials
     var scb = ctx.enqueue_create_buffer[DType.float32](2)
     upload(ctx, pb, init)
     ctx.enqueue_memset(mb, 0)
@@ -1428,6 +1656,24 @@ def go[exact: Bool]() raises:
     if mdl:
         m.teacher_alloc(ctx)
     m.bhd = bhd != 0
+    m.frz = frz != 0
+    var npx = 0  # expert gradient partials (sumsq_k: one per thread; sumsqb_k: one per block)
+    var p0b = ctx.enqueue_create_buffer[DType.float32](NP if xkd > 0 and frz == 0 else 1)  # xkd teacher = the start params
+    if xr > 0:
+        m.xe.setup(ctx, xr, xe, xnull, xtopk, xtm, xalpha, L, FF, m.SR, xseed, xbstd)
+        if m.xe.NX >= (1 << 28):
+            raise Error("FAIL experts: " + String(m.xe.NX) + " floats > the partial buffer's 2^28")
+        npx = ceildiv(m.xe.NX, CH)
+        if xinit != "":
+            load_experts(ctx, m.xe, xinit, xtm)
+        print("XPERTS", m.xe.cfg(), "s", m.xe.s, "frz", frz, "xkd", xkd, "xlr", xlr, "xtrain", xtrain, "xseed", xseed, "xinit", xinit, "routed", m.xe.routed())
+    if frz != 0:
+        ctx.enqueue_memset(gb, 0)  # zeroed once: the end-of-run check proves no base gradient kernel wrote into it
+    if xkd > 0:
+        m.teacher_alloc(ctx)
+        if frz == 0:
+            ctx.enqueue_copy(dst_buf=p0b, src_buf=pb)
+    var p0 = F(unsafe_from_address=Int(p0b.unsafe_ptr()))
     var bf = Bufs(ctx, b, seq)
     if score != "":
         run_score(ctx, m, p, g, bf, score, sout, seq, b)
@@ -1474,6 +1720,13 @@ def go[exact: Bool]() raises:
         if Int(meta["baro.meta.np"]) != NP:
             raise Error("FAIL resume: checkpoint np " + meta["baro.meta.np"] + " != " + String(NP))
         upload_raw(ctx, pb, rd + "/params.bin")
+        var xc = meta.get("baro.x.cfg", String(""))
+        if xc != (m.xe.cfg() if xr > 0 else String("")):
+            raise Error("FAIL resume: checkpoint experts '" + xc + "' != this run's '" + (m.xe.cfg() if xr > 0 else String("")) + "'")
+        if xr > 0 and resume != "":
+            m.xe.upload(ctx, read_f32(rd + "/experts.bin", m.xe.NX))
+            upload_raw(ctx, m.xe.xm, rd + "/xadam_m.bin")
+            upload_raw(ctx, m.xe.xv, rd + "/xadam_v.bin")
         if resume != "":
             upload_raw(ctx, mb, rd + "/adam_m.bin")
             upload_raw(ctx, vb, rd + "/adam_v.bin")
@@ -1570,7 +1823,10 @@ def go[exact: Bool]() raises:
                 upload(ctx, bf.wb, bf.wts)
             upload(ctx, bf.ib, bf.ids)
             upload(ctx, bf.tb, bf.tgt)
-        ctx.enqueue_memset(gb, 0)
+        if frz == 0:
+            ctx.enqueue_memset(gb, 0)
+        if xr > 0:
+            ctx.enqueue_memset(m.xe.xg, 0)
         if it == gstep:
             grow_switch(ctx, m, p, g, mp, vp, bf, kinds, S, gfrom, gto, Float32(gseed), gplant, it)
             ffm = gto
@@ -1585,8 +1841,22 @@ def go[exact: Bool]() raises:
                 print("MDIST use it", it, "ffm", m.ffm, "lam", mdist, "ids", hh)
             else:
                 print("MDIST fresh it", it, "ffm", m.ffm, "ids", hh)
+        if xkd > 0:  # teacher = the frozen start model on this batch (experts off; frz: the same p): its logits -> zt
+            var xon = m.xe.on
+            m.xe.on = False
+            m.step(ctx, p if frz != 0 else p0, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, False)
+            m.save_teacher(ctx, S * b)
+            m.xe.on = xon
+            if frz == 0:
+                m.w16src = 0  # the teacher pass cast the start params into w16
+            m.dist = Float32(xkd)
         m.step(ctx, p, g, bf.idp(), bf.tgp(), bf.wp(), kinds, S, True)
         m.dist = 0
+        if frz != 0 and it == t_off:  # the base never changes: its bf16 copy and transposes stay as this step left them
+            m.w16src = Int(p)
+            m.t16p = Int(p)
+        if zdump != "" and it == t_off:
+            dump_rows(ctx, m.z, S * b * V, zdump)
         if mdl and not dstep and it + 1 < steps:  # the next update distils from this full-width update's logits
             m.save_teacher(ctx, S * b)
         m.ffm = ffm  # evals and the next update's default: the fixed width
@@ -1597,14 +1867,61 @@ def go[exact: Bool]() raises:
             print("ECOOL top it", it, "offs", offs_str(etop, len(etop)))
         if freeze > 0:
             ctx.enqueue_function[zero_k](g, Int32(freeze), grid_dim=grid(freeze), block_dim=THREADS)
+        if xtrain > 0:  # experts [0, xtrain) held fixed (the router still trains)
+            for l in range(L):
+                for q in range(4):
+                    if m.xe.has(q):
+                        var na = xtrain * m.xe.r * m.xe.tin(q)
+                        var nb = xtrain * m.xe.r * m.xe.tout(q)
+                        ctx.enqueue_function[zero_k](m.xe.gp().unsafe_offset(m.xe.aofs(l, q)), Int32(na), grid_dim=grid(na), block_dim=THREADS)
+                        ctx.enqueue_function[zero_k](m.xe.gp().unsafe_offset(m.xe.bofs(l, q)), Int32(nb), grid_dim=grid(nb), block_dim=THREADS)
         if it == (1 if mdl else 0) and gdump != "":  # mdist: the first small-width update, distilled
             dump_grad(ctx, gb, gdump, gmut)
+        if it == 0 and xgdump != "":
+            dump_grad(ctx, m.xe.xg, xgdump, gmut)
+        if it == 0 and xgref != "":  # this build's raw expert gradient vs a reference dump (exact=1), per block
+            var gr = read_f32(xgref, m.xe.NX)
+            var gh = m.xe.download(ctx, m.xe.xg)
+            if gmut == "x2":
+                for i in range(len(gh)):
+                    gh[i] *= 2
+            var worst = Float64(0)
+            var bad = 0
+            for j in range(m.xe.nblocks()):
+                var bk = m.xe.block(j)
+                var e = Float64(0)
+                var rr = Float64(0)
+                for i in range(bk[0], bk[0] + bk[1]):
+                    var df = Float64(gh[i]) - Float64(gr[i])
+                    if df != df:
+                        bad += 1
+                    e += df * df
+                    rr += Float64(gr[i]) * Float64(gr[i])
+                var q = sqrt(e / rr) if rr > 0 else sqrt(e)
+                if q > worst or q != q:
+                    worst = q if q == q else 1e30
+                print("XGREF", bk[2], "rel", q)
+            print("XGREF worst", worst, "nonfinite", bad, "blocks", m.xe.nblocks())
+        if it == 0 and xfd != "":
+            m.dist = Float32(xkd)  # the same loss the backward differentiated (KL against the same teacher rows)
+            expert_fd(ctx, m, p, g, bf, kinds, S, b, xfd, gmut)
+            return
         comptime if (OPT & 1024) != 0:
-            ctx.enqueue_function[sumsqb_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=256)
-            ctx.enqueue_function[clip_k](part, Int32(ceildiv(npg, 256)), sc, clipn, grid_dim=1, block_dim=256)
+            var nb0 = 0
+            if frz == 0:
+                ctx.enqueue_function[sumsqb_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=256)
+                nb0 = ceildiv(npg, 256)
+            if xr > 0:
+                ctx.enqueue_function[sumsqb_k](m.xe.gp(), part.unsafe_offset(nb0), Int32(m.xe.NX), grid_dim=grid(npx), block_dim=256)
+            ctx.enqueue_function[clip_k](part, Int32(nb0 + (ceildiv(npx, 256) if xr > 0 else 0)), sc, clipn, grid_dim=1, block_dim=256)
         else:
-            ctx.enqueue_function[sumsq_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=THREADS)
-            ctx.enqueue_function[clip_k](part, Int32(npg), sc, clipn, grid_dim=1, block_dim=256)
+            var nb0 = 0
+            if frz == 0:
+                ctx.enqueue_function[sumsq_k](g, part, Int32(ng), grid_dim=grid(npg), block_dim=THREADS)
+                nb0 = npg
+            if xr > 0:
+                ctx.enqueue_function[sumsq_k](m.xe.gp(), part.unsafe_offset(nb0), Int32(m.xe.NX), grid_dim=grid(npx), block_dim=THREADS)
+            ctx.enqueue_function[clip_k](part, Int32(nb0 + npx), sc, clipn, grid_dim=1, block_dim=256)
         var t = Float64(it + 1)
         var f = Float64(1)
         if warmup > 0:
@@ -1639,13 +1956,19 @@ def go[exact: Bool]() raises:
                 var mr = (mlr if mlr > 0 else Float64(lr)) * lr_now / Float64(lr)
                 mu.c2 = c2
                 mu.step(ctx, m, p, g, mp, sc, w16, Float32(mr), wd, Float32(mbeta), it)
-            else:
+            elif frz == 0:
                 ctx.enqueue_function[adamw16_k](p, g, mp, vp, sc, w16, Int32(NP), Float32(lr_now), b1, b2,
                     Float32(1e-8), wd, c1, c2, grid_dim=grid(NP), block_dim=THREADS)
             m.w16src = Int(p)
         else:
-            ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(lr_now), b1, b2, Float32(1e-8), wd,
-                Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+            if frz == 0:
+                ctx.enqueue_function[adamw_k](p, g, mp, vp, sc, Int32(NP), Float32(lr_now), b1, b2, Float32(1e-8), wd,
+                    Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(NP), block_dim=THREADS)
+        if xr > 0:  # the experts: AdamW (+ their bf16 copy), lr xlr on the same schedule
+            var xl = lr_now * (xlr / Float64(lr)) if xlr > 0 and lr > 0 else lr_now
+            ctx.enqueue_function[adamw16_k](m.xe.p(), m.xe.gp(), F(unsafe_from_address=Int(m.xe.xm.unsafe_ptr())), F(unsafe_from_address=Int(m.xe.xv.unsafe_ptr())), sc,
+                H16(unsafe_from_address=Int(m.xe.x16.unsafe_ptr())), Int32(m.xe.NX), Float32(xl), b1, b2, Float32(1e-8), wd,
+                Float32(1 / (1 - Float64(b1) ** t)), Float32(1 / (1 - Float64(b2) ** t)), grid_dim=grid(m.xe.NX), block_dim=THREADS)
         done = it + 1
         if ema > 0 and it + 1 >= emafrom:
             ctx.enqueue_function[ema_k](p, pe, Int32(NP), Float32(ema), Int32(it + 1 == emafrom), grid_dim=grid(NP), block_dim=THREADS)
@@ -1665,6 +1988,8 @@ def go[exact: Bool]() raises:
                 print(arm, "it", it, "stage", stage, "lr", lr_now, "loss", loss, "gnorm", nrm[0], "clip", nrm[1], "boundary" if boundary else "", "kept", Float64(kept) / Float64(max(seen, 1)))
             else:
                 print(arm, "it", it, "stage", stage, "lr", lr_now, "loss", loss, "gnorm", nrm[0], "clip", nrm[1], "boundary" if boundary else "")
+                if xr > 0 and m.xe.routed():
+                    print("ROUTE it", it, "mean/top1", m.xe.route_stats(ctx, S * b))
                 if NBH > 0:  # block-head losses on the main loss scale (every BHS-th row, weight bhl)
                     var bl = m.bh_losses(ctx, S)
                     var t = String("bh")
@@ -1761,7 +2086,28 @@ def go[exact: Bool]() raises:
                 fo.write_bytes(Span[UInt8](unsafe_ptr=fin.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
         if ckpt != "":
             write_self(ctx, m, p, g, bf, cb, pb, mb, vb, ckpt, corpus, vocab, seq, b, seed, dseed, done, rng.s, lr, nc, steps)
-        _ = (pb.unsafe_ptr(), gb.unsafe_ptr(), mb.unsafe_ptr(), vb.unsafe_ptr(), partb.unsafe_ptr(), scb.unsafe_ptr(), eb.unsafe_ptr())
+        if xr > 0:
+            if frz != 0:  # no base gradient kernel ran: g was zeroed once before the loop and never written
+                var gh = List[Float32](length=NP, fill=0)
+                ctx.enqueue_copy(dst_ptr=gh.unsafe_ptr(), src_buf=gb)
+                ctx.synchronize()
+                var nz = 0
+                for i in range(NP):
+                    nz += Int(gh[i] != 0)
+                print("FRZ base gradient nonzero", nz, "of", NP, "PASS" if nz == 0 else "FAIL")
+                if nz != 0:
+                    raise Error("FAIL frz: " + String(nz) + " base gradient entries were written")
+            if out != "-":
+                write_experts(ctx, m.xe, out + "/experts.gguf")
+            if xmerge != "":
+                var mg = List[Float32](length=NP, fill=0)
+                ctx.enqueue_copy(dst_ptr=mg.unsafe_ptr(), src_buf=pb)
+                ctx.synchronize()
+                m.xe.fold(ctx, mg, V * D, LAYER, [2 * D + 4 * DD, 2 * D + 4 * DD + DF, 2 * D + 4 * DD + 2 * DF, D + 3 * DD])
+                with open(xmerge, "w") as fo:
+                    fo.write_bytes(Span[UInt8](unsafe_ptr=mg.unsafe_ptr().unsafe_bitcast[UInt8](), length=NP * 4))
+                print("XMERGE", xmerge, "experts folded into W (router-free)")
+        _ = (pb.unsafe_ptr(), gb.unsafe_ptr(), mb.unsafe_ptr(), vb.unsafe_ptr(), partb.unsafe_ptr(), scb.unsafe_ptr(), eb.unsafe_ptr(), p0b.unsafe_ptr())
         return
     var res = evaluate(ctx, m, pf, g, bf, earm, ekinds, b, neval, 20000 + seed, True, shuf == 1)
     if shuf == 2:  # sealed structural test: table row order never seen in training or validation
