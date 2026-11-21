@@ -32,7 +32,7 @@ export)
 bpb)
   P=${2:?PARAMS.f32} O=${3:?OUT_DIR}; mkdir -p "$O/m"
   B=$R/.work/lanes/metis-kern/.work/mk/bin/q4096k1
-  gpu-wait run --vram 16 --mem 8 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
+  gpu-wait run --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
     seq=4096 lr=0 warmup=0 init=$P > $O/bpb.log 2>&1" || fail bpb "see $O/bpb.log"
   rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
   grep -E '^RESULT' "$O/bpb.log" | awk '{print "test_bpb", $4}' | tee "$O/bpb.txt"
@@ -44,7 +44,7 @@ toolgate)
   : > "$O/score.jsonl"; : > "$O/summary.txt"
   for k in 0 1 2; do
     a=(0 0 0); a[$k]=${ns[$k]}; mkdir -p "$O/k$k"
-    gpu-wait run --shared --vram 2 --mem 8 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
+    gpu-wait run --shared --vram 2 --mem 4 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
       miniagi/latent/metis-toolgate.sh $M $hd $O/k$k ${a[*]} 0 > $O/k$k/gate.log 2>&1" || fail toolgate "see $O/k$k/gate.log"
     cat "$O/k$k/score.jsonl" >> "$O/score.jsonl"; head -1 "$O/k$k/summary.txt" >> "$O/summary.txt"
   done
