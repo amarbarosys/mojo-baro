@@ -44,5 +44,26 @@ fp16 autocast with a grad scaler.
 | logged batch loss, it 0, 20, ..., 180, 199 | max abs diff <= 0.05 | <= 0.08 |
 | test_bpb after 200 updates | rel diff <= 0.5% | <= 0.5% |
 
+## Step 4 methods (frozen before the first method run)
+Every arm: start params, 600 updates, S 2048, b 8, lr 1e-4 constant then cool 0.2, AdamW as step 3, torch fp16 on a T4,
+seeds 1 2 3 (one arm-seed per GPU of the T4 x2). Windows from `mx.u16`; the proto2 mix (tool and chat text) is its last
+54,220,103 ids, and no window reaches the last 1% (the test split is in the last 0.5%).
+- K0 continued pretraining: 8 of 8 windows anywhere in [0, nc - nc/100).
+- K1 tool rehearsal: 5 windows anywhere, 3 from the mix region.
+- K2 lone-quote close spelling: K1, and in the 3 mix windows half of `"}}\n` (id 2166) are spelled `"` `}}` `\n`
+  (34 2654 10) and half of `"}` (2004) `"` `}` (34 125). Surgery report (mojo-neuron aa462a9): row 42 emits a lone `"`
+  that no training row ever closes.
+- K3 filtered self-episodes (sleep A1 analogue): only if the sleep lane's wake set lands this session; else NOT RUN.
+
+Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
+one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
+
+| measure | bar | reading |
+|---|---|---|
+| toolgate used, median of 3 seeds | >= 50/56 for every arm (no loss against the start) | |
+| runaway max_per_msg, K2 | <= 2 on all 3 seeds | start 223 |
+| K2 runaway vs K1 | lower on every seed | the spelling, not the rehearsal |
+| test_bpb rise vs 1.3254 | <= 0.5% | |
+
 ## Results
 (filled after runs)
