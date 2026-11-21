@@ -1,0 +1,20 @@
+# b0f4: pre-K1 binary q4096b0 (LAT_FY=0) beside 4 fillers (job mwqtfj6h815v)
+1 F=4 alive=4 kfd=7 queues=38 BPB none rc=134 31763ms 20:45:18 vram_peak=15.25G gtt_peak=0.50G kfd_peak=8 kfd_before=7
+2 F=4 alive=4 kfd=7 queues=38 BPB 1.0160864747976406 rc=0 19205ms 20:45:37 vram_peak=15.25G gtt_peak=0.50G kfd_peak=8 kfd_before=7
+3 F=4 alive=4 kfd=7 queues=38 BPB nan rc=0 15040ms 20:45:52 vram_peak=15.25G gtt_peak=0.50G kfd_peak=8 kfd_before=7
+4 F=4 alive=4 kfd=7 queues=38 BPB none rc=134 31405ms 20:46:24 vram_peak=15.36G gtt_peak=0.53G kfd_peak=8 kfd_before=7
+5 F=4 alive=4 kfd=7 queues=38 BPB 1.0160864747976406 rc=0 19383ms 20:46:44 vram_peak=15.32G gtt_peak=0.46G kfd_peak=8 kfd_before=7
+6 F=4 alive=4 kfd=7 queues=38 BPB 1.0160864747976406 rc=0 24433ms 20:47:08 vram_peak=15.31G gtt_peak=0.47G kfd_peak=8 kfd_before=7
+7 F=4 alive=4 kfd=7 queues=38 BPB none rc=134 72519ms 20:48:21 vram_peak=17.24G gtt_peak=0.47G kfd_peak=10 kfd_before=7
+8 F=4 alive=4 kfd=8 queues=41 BPB nan rc=0 44537ms 20:49:05 vram_peak=17.22G gtt_peak=0.47G kfd_peak=9 kfd_before=8
+111079 llama-server queues=6
+132058 llama-bench queues=5
+132059 llama-bench queues=5
+132060 llama-bench queues=5
+132061 llama-bench queues=5
+132751 llama-server queues=6
+133488 q4096b0 queues=2
+22032 llama-server queues=6
+11
+# f3: 3 fillers, cancelled after 1 eval (job mwqtmzwlj3dq, ran beside tool-parity-B2-br-1)
+1 F=3 alive=3 kfd=7 queues=36 BPB 1.0160864224163328 rc=0 17796ms 20:54:33 vram_peak=16.80G gtt_peak=0.45G kfd_peak=8 kfd_before=7
