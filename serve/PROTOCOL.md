@@ -258,6 +258,7 @@ makes): about 0.5% of tok/s_gen on the 5-token receipt prompt.
 | `POST /detokenize` | `{"tokens": [...]}` | `{"content": "..."}` |
 | `POST /v1/messages` | `messages`, `model`, `max_tokens`, `system`, `stream`, `stop_sequences`, `tools`, `tool_choice`, `temperature`, `top_p`, `thinking` | Anthropic Messages API. Translates request directly to the model chat template without an intermediate proxy. Returns an Anthropic message object or SSE event sequence. Auth accepts `x-api-key` and `Authorization: Bearer`. |
 | `POST /v1/messages/count_tokens` | `messages`, `system`, `tools`, `tool_choice`, `thinking` | Returns token count of the rendered chat template: `{"input_tokens": N}`. |
+| `POST /tool/crawl` | `{"url": "https://..."}` | The Baro phone app's page fetch, done by crawl4ai on this machine (`BARO_CRAWL4AI`, default `http://127.0.0.1:11235`; bearer token from `BARO_CRAWL4AI_TOKEN` or `CRAWL4AI_API_TOKEN`). Only http(s) URLs. Returns `{"text": markdown, "source": "crawl4ai"}`, at most 64 KB; 400 for a bad URL, 502 when crawl4ai fails. |
 
 ### Ollama compatibility surface (P0a)
 

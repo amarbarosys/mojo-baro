@@ -11,6 +11,7 @@
 //! request lines before the current request completes.
 
 mod audio;
+mod tool;
 mod checkpoints;
 mod embed;
 mod embeddings;
@@ -328,6 +329,7 @@ async fn main() {
         .route("/v1/latent/resume", post(latent_resume))
         .route("/v1/audio/transcriptions", post(audio::transcriptions))
         .route("/v1/audio/speech", post(audio::speech))
+        .route("/tool/crawl", post(tool::crawl))
         .route("/v1/checkpoints", post(checkpoints::create).get(checkpoints::list))
         .route("/v1/checkpoints/{id}/meta", get(turn::meta))
         .route("/v1/checkpoints/{id}", get(checkpoints::get_one).delete(checkpoints::delete))
