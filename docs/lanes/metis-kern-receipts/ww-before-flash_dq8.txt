@@ -1,0 +1,45 @@
+kernel                             cycles  waves  top cause        open  mism  dispatch
+lops_flash_dq8_k_Pointer_True6A6AoA6A6AcB_fe826682cb284686  87383897     86  mem                0     0  1158
+class                 cycles  share     issues   per wave
+vmem load             264930   0.3%      11280        131
+vmem store             33732   0.0%       2752         32
+smem                   10440   0.0%        344          4
+lds                 22152868  25.4%     225264       2619
+waitcnt vmcnt       17652069  20.2%       4368         50
+waitcnt lgkmcnt      7322910   8.4%      70928        824
+waitcnt expcnt             0   0.0%          0          0
+waitcnt vscnt              0   0.0%          0          0
+waitcnt depctr        616394   0.7%      13082        152
+waitcnt mixed              0   0.0%          0          0
+valu                19809857  22.7%     730728       8496
+salu                 2196743   2.5%     143036       1663
+branch                396905   0.5%      13032        151
+other                   2888   0.0%       2888         33
+spill                      0   0.0%          0          0
+barrier             16924161  19.4%       2888         33
+
+87383897 cycles in 16 classes (the table total is 87383897); 86 waves
+    pc    avg   max   n  cause         instruction
+0x39dc 8620.0 916462 1444  mem           s_waitcnt vmcnt(0)
+0x39e8 6555.8 493494 1444  barrier       s_barrier
+0x3a98 5164.5 2289769 1444  barrier       s_barrier
+0x2984 1624.3 2289358 1444  issue wait    v_mul_f32_e32 v175, s47, v181
+0x30fc 1591.6 2289368 1444  fetch         v_fma_f32 v183, s47, v194, -v84
+0x2b00 1588.7 2289396 1444  fetch         ds_load_b128 v[187:190], v168 offset:18448
+0x3350 1588.5 2289397 1444  issue wait    v_mul_f32_e32 v175, 0x3fb8aa3b, v181
+0x413c 26528.9 923940  86  mem           s_waitcnt vmcnt(1)
+(8 of 1870 rows, by charged cycles; --top 0 prints all)
+
+cycles by cause (all traced waves):
+17652069  20%  mem
+16924161  19%  barrier
+12953776  14%  issue wait
+11250761  12%  lds queue
+10147007  11%  valu dep
+ 7322910   8%  lds/smem
+ 5782560   6%  fetch
+ 2452857   2%  salu dep
+ 1982132   2%  issue
+  616394   0%  depctr
+  290102   0%  vmem issue
+    9168   0%  wave start

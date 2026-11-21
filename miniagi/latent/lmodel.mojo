@@ -695,7 +695,7 @@ struct Model[exact: Bool = False](Movable):
                     comptime for t in range(3):
                         ctx.enqueue_function[rope16_k]((a.q, a.k, a.v)[t], qkv.unsafe_offset(t * self.SR * D), csp, snp, Int32(n), Int32(b),
                             Int32(Int(t < 2)), grid_dim=grid(n * D // 16), block_dim=THREADS)
-                    ctx.enqueue_function[flash_fwd8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5, csp, snp,
+                    ctx.enqueue_function[flash_fwd8t_k if (FY & 1) != 0 else flash_fwd8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), a.o, a.p, Int32(b), Int32(H), Int32(r1), Float32(HD) ** -0.5, csp, snp,
                         grid_dim=(b * H, ceildiv(r1, FQR)), block_dim=F8)
             elif AW and not Self.exact:
                 ctx.enqueue_function[attn_fwd_w_k](a.q, a.k, a.v, a.p, a.o, Int32(b), Int32(H), Int32(r0), Int32(r1),
@@ -885,9 +885,9 @@ struct Model[exact: Bool = False](Movable):
                     var do16 = qkv.unsafe_offset(3 * (L - l) * self.SR * D)  # the slot after the last layer's
                     ctx.enqueue_function[rope16_k](self.dt, do16, csf, snf, Int32(n), Int32(b), Int32(0), grid_dim=grid(n * D // 16), block_dim=THREADS)
                     ctx.enqueue_function[dlt_k](self.dt, a.o, self.da, Int32(b), Int32(H), Int32(r1), grid_dim=grid(r1 * b * H * 32), block_dim=THREADS)
-                    ctx.enqueue_function[flash_dkv8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                    ctx.enqueue_function[flash_dkv8t_k if (FY & 4) != 0 else flash_dkv8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
                         grid_dim=(b * H, ceildiv(r1, FQR)), block_dim=F8)
-                    ctx.enqueue_function[flash_dq8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
+                    ctx.enqueue_function[flash_dq8t_k if (FY & 2) != 0 else flash_dq8_k](qkv, qkv.unsafe_offset(self.SR * D), qkv.unsafe_offset(2 * self.SR * D), do16, a.p, self.da, y16, Int32(b), Int32(H), Int32(r1), sc, csf, snf,
                         grid_dim=(b * H, ceildiv(r1, FQR)), block_dim=F8)
             elif AW and not Self.exact:
                 ctx.enqueue_function[attn_bwd_w_k[AR3 and R3]](a.q, a.k, a.v, a.p, self.dt, self.dq, a.dk, a.dv, Int32(b), Int32(H), Int32(r0), Int32(r1),

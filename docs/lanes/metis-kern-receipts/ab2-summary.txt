@@ -1,0 +1,11 @@
+PASS identity a == q2048r (6 updates, 290529280 bytes)
+PASS identity b == q2048r (6 updates, 290529280 bytes)
+PASS identity c == q2048r (6 updates, 290529280 bytes)
+PASS identity d == q2048r (6 updates, 290529280 bytes)
+PASS mutant differs from the base
+mean us per launch (and total kernel ms per update, all kernels; STEADY ms under the profiler), 2 rounds x 40 updates:
+a      flash_fwd8_k 1941.2 flash_dq8_k 1850.0 flash_dkv8_k 2966.4 STEADY 171.7 | kernel ms/update 166.70
+b      flash_fwd8_k 1790.8 flash_dq8_k 1837.2 flash_dkv8_k 3467.2 STEADY 168.7 | kernel ms/update 163.68
+c      flash_fwd8_k 1999.0 flash_dq8_k 1936.4 flash_dkv8_k 3926.9 STEADY 171.2 | kernel ms/update 167.71
+d      flash_fwd8_k 1860.4 flash_dq8_k 1923.7 flash_dkv8_k 3016.8 STEADY 159.7 | kernel ms/update 157.96
+q2048r flash_fwd8_k 2001.3 flash_dq8_k 1912.6 flash_dkv8_k 3153.5 STEADY 176.8 | kernel ms/update 175.01

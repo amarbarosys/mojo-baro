@@ -1630,3 +1630,43 @@ default = "libcudart.so"
 doc = "CUDA builds: path or soname of the CUDA runtime library the gpu_rt host shim opens."
 models = ["qwen35", "qwen35moe"]
 group = "engine"
+
+[settings.BARO_SP_MEGA]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "spark one-shot greedy decode in one persistent kernel (kernels/spark_mega.mojo): Metis 2,633 vs 1,766 tok/s_gen, byte-equal (bench/spark-mega-gate.sh). Not wired in serve mode."
+models = ["spark"]
+group = "speed"
+
+[settings.BARO_SP_MEGA_N]
+kind = "env"
+type = "int"
+default = "0"
+doc = "Tokens per launch of the spark megakernel (BARO_SP_MEGA=1); 0 = all tokens of the run in one launch."
+models = ["spark"]
+group = "speed"
+
+[settings.BARO_SP_BYTES]
+kind = "env"
+type = "path"
+default = ""
+doc = "spark one-shot runs: write every K and V row of the request (all layers), the last logits row and the last x to this file."
+models = ["spark"]
+group = "debug"
+
+[settings.BARO_TRACE_FGB]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "BARO_TRACE_SUM builds: trace slot 3 i holds the checksum of the FFN activation instead of qkv (what the spark megakernel traces)."
+models = ["spark"]
+group = "debug"
+
+[settings.BARO_SM_MUTANT]
+kind = "build"
+type = "int"
+default = "0"
+doc = "Spark megakernel, gate mutant only: -D BARO_SM_MUTANT=1 swaps the FFN epilogue operands; never for serving."
+models = ["spark"]
+group = "build"

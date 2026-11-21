@@ -1,0 +1,45 @@
+kernel                             cycles  waves  top cause        open  mism  dispatch
+lops_flash_fwd8_k_Pointer_Tru6A6AoA6A6AcB_7fa3ae4ab48112b7  23036876     86  lds/smem           0     0  1060
+class                 cycles  share     issues   per wave
+vmem load             169603   0.7%       6480         75
+vmem store             31527   0.1%       3440         40
+smem                   11298   0.0%        258          3
+lds                  7915709  34.4%     262104       3047
+waitcnt vmcnt           2106   0.0%        430          5
+waitcnt lgkmcnt      7859704  34.1%     136500       1587
+waitcnt expcnt             0   0.0%          0          0
+waitcnt vscnt              0   0.0%          0          0
+waitcnt depctr        385195   1.7%      11928        138
+waitcnt mixed          25322   0.1%       1448         16
+valu                 4593889  19.9%     924470      10749
+salu                  834825   3.6%     103207       1200
+branch                138998   0.6%      13433        156
+other                   2896   0.0%       2896         33
+spill                      0   0.0%          0          0
+barrier              1065804   4.6%       2896         33
+
+23036876 cycles in 16 classes (the table total is 23036876); 86 waves
+    pc    avg   max   n  cause         instruction
+0x21ec  499.5  4507 1448  barrier       s_barrier
+0x2288  362.8   852 1448  lds/smem      s_waitcnt lgkmcnt(0)
+0x21f8  281.9  2369 1448  lds queue     ds_store_b128 v147, v[81:84] offset:18432
+0x228c  236.6  1443 1448  barrier       s_barrier
+0x2240  122.9  1033 1448  lds queue     ds_store_b128 v149, v[85:88] offset:18432
+0x3934  122.0   665 1405  lds/smem      s_waitcnt lgkmcnt(0)
+0x2458  103.0  1187 1405  lds queue     ds_load_b128 v[166:169], v136 offset:20752
+0x2500   99.2  1117 1405  lds queue     ds_load_b128 v[166:169], v136 offset:23088
+(8 of 2212 rows, by charged cycles; --top 0 prints all)
+
+cycles by cause (all traced waves):
+ 7859704  34%  lds/smem
+ 7732229  33%  lds queue
+ 2475716  10%  issue
+ 2382571  10%  valu dep
+ 1065804   4%  barrier
+  876656   3%  salu dep
+  385195   1%  depctr
+  198722   0%  vmem issue
+   25322   0%  mem+lds/smem
+   22811   0%  fetch
+   10040   0%  wave start
+    2106   0%  mem
