@@ -39,9 +39,15 @@ bpb)
   [ -s "$O/bpb.txt" ] || fail bpb "no RESULT in $O/bpb.log" ;;
 toolgate)
   M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
-  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns="7 6 3 0"; else hd=.work/tooldata; ns="30 20 10 0"; fi
-  gpu-wait run --shared --vram 2 --mem 8 --timeout 2400 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
-    miniagi/latent/metis-toolgate.sh $M $hd $O $ns > $O/gate.log 2>&1" || fail toolgate "see $O/gate.log"
+  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns=(7 6 3); else hd=.work/tooldata; ns=(30 20 10); fi
+  # one gpu-wait job per kind (js, brain, web): each stays near the shared XTX's 300 s; the same rows as one 30/20/10 run
+  : > "$O/score.jsonl"; : > "$O/summary.txt"
+  for k in 0 1 2; do
+    a=(0 0 0); a[$k]=${ns[$k]}; mkdir -p "$O/k$k"
+    gpu-wait run --shared --vram 2 --mem 8 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
+      miniagi/latent/metis-toolgate.sh $M $hd $O/k$k ${a[*]} 0 > $O/k$k/gate.log 2>&1" || fail toolgate "see $O/k$k/gate.log"
+    cat "$O/k$k/score.jsonl" >> "$O/score.jsonl"; head -1 "$O/k$k/summary.txt" >> "$O/summary.txt"
+  done
   jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
 *) fail cmd "$1" ;;
 esac
