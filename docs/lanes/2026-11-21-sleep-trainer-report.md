@@ -10,8 +10,10 @@ Brief: `.work/brief-sleep-trainer.md` (boss w0T:p2). Goal: the Metis Mojo traine
 - Every brief gate passed (table below). The expert path costs nothing when off: main's binary and the new one give
   byte-equal params after 50 updates of the default metis-train.sh run, and B = 0 gives byte-equal step-0 logits.
 - Speed is the weak result. A frozen base with a rank-64 LoRA runs at 142 ms per update against 163 ms for the dense
-  fine-tune the sleep lane uses now (-13%, 16,384 ids per update). KL to the start model adds a forward: 208 ms. Skipping
-  every base weight-gradient GEMM saves about 35 ms; the expert ops still cost about 15-25 ms after split-K (40 before; two jobs differ by 7 ms on the same dense arm).
+  fine-tune the sleep lane uses now (-13% end to end, 21 ms, 16,384 ids per update; one draw, and the dense arm read 156.7
+  and 163.4 in two jobs). KL to the start model adds a forward: 208 ms. The split by kernel is from the profile, not end
+  to end: the skipped base weight-gradient kernels summed to about 35 ms per update, the expert ops to about 40 before
+  split-K.
 - Memory: peak VRAM 11,233 MiB vs 11,706 for the dense fine-tune. The base Adam moments (581 MB) are gone; the expert
   activations take about 130 MB back.
 - Merge: the folded router-free experts give the expert forward's logits to max |dlogit| 3.4e-5 (prereg K5a bar 1e-3).
@@ -49,7 +51,9 @@ router.weight^T; option c = column c. With xnull=1 option 0 is the base path (no
 g = softmax over the top-k logits (renormalised over the chosen ones), 0 elsewhere; one g gates w1, w3 and w2 of the layer.
 R init N(0, 0.02^2). Unrouted: g = 1 for every expert.
 Loss with xkd=w: per row (1 - w) CE + w KL(q || p), q = softmax of the start model's logits on the same batch.
-AdamW on the experts: the trainer's betas (0.9, 0.999), eps 1e-8, wd 0.01, one clip over expert (+ base) gradients.
+AdamW on the experts: the trainer's betas (0.9, 0.999), eps 1e-8, wd 0.01 (on A, B and R), one clip over expert (+ base)
+gradients. Held experts (xtrain=K) get zero gradient and are copied back after every update, so weight decay does not
+move them: a twin must skip their decay too.
 
 `experts.gguf` blob `experts` (f32), per layer: R [D, 8] if routed, then per chosen target in the order w1, w3, w2, wo:
 AT [E r, in] then B [E r, out]; expert e owns rows [e r, (e + 1) r) of both.

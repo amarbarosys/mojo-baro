@@ -917,7 +917,8 @@ struct Model[exact: Bool = False](Movable):
             if not self.frz:
                 self.dwg[bf, DType.float32](ctx, dz16, self.nf.unsafe_offset(o), self.nf.unsafe_offset(o), self.nf.unsafe_offset(o), g, g, g, V, D, n, 1)
             comptime if NBH > 0:
-                self.bheads(ctx, p, g, tgt, wr, r0, r1)
+                if not self.frz:  # (run.mojo refuses frz with block heads; this keeps the guard local too)
+                    self.bheads(ctx, p, g, tgt, wr, r0, r1)
         else:
             self.mm[False, False](ctx, p, self.dz.unsafe_offset(r0 * b * V), p, self.dnf.unsafe_offset(o), n, D, V, True)
             if not self.frz:
