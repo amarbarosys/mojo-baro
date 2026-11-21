@@ -60,6 +60,11 @@ seeds 1 2 3 (one arm-seed per GPU of the T4 x2). Windows from `mx.u16`; the prot
   per update are app windows, the rest rehearsal. Compared against sleep A3 (same rows, dense, XTX). Extra gate: host
   app check `metis-appcheck.sh` TOOLSET=app (8 sweep questions, web_fetch held out), start model 0/8 final.
 
+Amendment 2 (before any method GPU run; training protocol "matched is not tuned"): each arm picks its lr on seed 1 from
+{3e-5, 1e-4, 3e-4} by val_bpb on 64 windows of the trainer's validation split (ids [nc - nc/100, nc - nc/200), never the
+test split, never a gate), then seeds 2 and 3 run at that lr. Budget: 72.6M params, 600 x 16,384 = 9.8M ids per run
+(0.14 ids/param, a fine-tune), about 10 P100-min per run, 4 arms x (3 + 2) = 20 runs, about 3.3 P100-hours.
+
 Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
 one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
 
