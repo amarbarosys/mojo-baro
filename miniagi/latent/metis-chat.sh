@@ -41,8 +41,10 @@ req() {  # $1 = messages JSON -> the request body, the same bytes on every engin
 if [ "${1:-}" = "--req" ]; then  # --req "QUESTION": print the first-turn request body only (metis-parity.sh cases)
   req "$(jq -n --arg s "$SYS" --arg u "${2:?QUESTION}" '[{role: "system", content: $s}, {role: "user", content: $u}]')"; exit 0
 fi
-LOG=$R/.work/metis-chat-server.log
+LOG=$R/.work/metis-chat-server.$PORT.log  # one log per port: parallel harnesses do not share it
 SRV=""
+# a server already on PORT (another lane's gate) would answer our health check with its own model, on either engine
+[ -n "${BARO_PORT:-}" ] || ! curl -sf "localhost:$PORT/health" > /dev/null 2>&1 || fail port "$PORT already serves a model; pick another PORT"
 if [ -n "${BARO_PORT:-}" ]; then  # chat through a running mojo-baro baro-serve (spark engine) instead of llama-server
   PORT=$BARO_PORT
 elif [ "$ENGINE" = baro ]; then  # start spark: engine + pack built once per shape, cached in ~/.cache/baro
@@ -69,6 +71,14 @@ trap 'kill $SRV 2>/dev/null || true; [ -n "${HLP:-}" ] && python3 "$HL" --kill "
 HLP=${CDP_PORT:-}; [ "$HLP" = 9333 ] && HLP=
 for _ in $(seq 1200); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && break; kill -0 "${SRV:-$$}" 2>/dev/null || break; sleep 0.5; done  # first spark build: minutes
 curl -sf "localhost:$PORT/health" > /dev/null || fail server "$ENGINE server did not come up (see $LOG)"
+if [ "$ENGINE" = llama ] && [ -z "${BARO_PORT:-}" ]; then  # receipt: the server holds the model this run names
+  SM=$(curl -sf "localhost:$PORT/props" | jq -r '.model_path // ""')
+  [ "$(readlink -f "$SM")" = "$(readlink -f "$M")" ] || fail model "server on $PORT holds '$SM', not $M"
+  echo "metis-chat model $M sha256 $(sha256sum "$M" | cut -c1-16) port $PORT" >&2
+elif [ "$ENGINE" = baro ] && [ -n "$SRV" ]; then  # receipt: our own baro-serve bound this port (its log says so)
+  grep -q "port bound (127.0.0.1:$PORT)" "$LOG" || fail model "baro-serve on $PORT is not ours (no 'port bound' in $LOG)"
+  echo "metis-chat model $M sha256 $(sha256sum "$M" | cut -c1-16) port $PORT (baro)" >&2
+fi
 
 MSGS=$(jq -n --arg s "$SYS" '[{role: "system", content: $s}]')
 turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
