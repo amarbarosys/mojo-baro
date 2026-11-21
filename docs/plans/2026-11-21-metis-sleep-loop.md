@@ -32,7 +32,11 @@ the consolidated model goes back to work. Full potential = close that loop on ou
 | Consolidated parametric memory | merged Q8_0 -> w04 8-case gate -> phones | path exists (9172c90) | push + rollback on the phones when the gate fails (w04, S) |
 
 ## Cycle gate (every night, frozen numbers per cycle)
-- No forgetting: test_bpb rise <= 0.2% vs the cycle's start, ARC-E / PIQA / LAMBADA within seed noise.
+- No forgetting: test_bpb rise <= 0.2% vs the cycle's start AND <= 0.5% vs the fixed original release (anchor; a fresh
+  0.2% per night compounds to ~6% in 30 nights, codex review), ARC-E / PIQA / LAMBADA within seed noise.
+- Gate, training and confirmation use separate family manifests (template/intent ids, not only exact dedup); the
+  promotion set is never the confirmation set; future-session data confirms.
+- Nightly automation only after two manual cycles show learning, retention of the earlier family, and a real rollback.
 - Learned: the day's failed families improve on held-out phrasings; one tool family held out per cycle for transfer.
 - No harm: toolgate 56 not below the previous cycle; runaways 0 on the phones with the shipped harness.
 - Fail -> keep yesterday's Metis on the phones (rollback), log why.
