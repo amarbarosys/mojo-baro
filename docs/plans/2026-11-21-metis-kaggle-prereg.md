@@ -65,6 +65,18 @@ Amendment 2 (before any method GPU run; training protocol "matched is not tuned"
 test split, never a gate), then seeds 2 and 3 run at that lr. Budget: 72.6M params, 600 x 16,384 = 9.8M ids per run
 (0.14 ids/param, a fine-tune), about 10 P100-min per run, 4 arms x (3 + 2) = 20 runs, about 3.3 P100-hours.
 
+Amendment 3 (before any method GPU run; partner reviews codex + agy, `.work/kaggle/review-step4.md.{codex,agy}.md`):
+- lr pick: general val_bpb picks retention, not the tool skill K1/K2/K4 aim at. Two dev slices are cut out of training for
+  every arm: mix-dev = the last 1,000,000 ids of the mix region before the validation split, app-dev = the last 10% of
+  `app.u16` rows (so K4 trains on 90% of A3's rows; reported against A3). K0 picks by val_bpb; K1/K2 by mix-dev CE, K4 by
+  app-dev CE, each among lrs whose val_bpb rises <= 0.5% over the start's, else by val_bpb. Dev slices are not
+  family-disjoint from training (the toolgate's held-out families stay out of all training data).
+- K1 and K2 draw the same window offsets; K2's spelling draws use their own stream. A rewrite lengthens the window, so
+  K2's tokens after the first rewrite are shifted against K1's (inherent to the change, reported).
+- K2 runaway bar: lower than K1 on every seed, or both at the floor (1 call per message).
+- Runner fails closed: aborts on the first failed child, needs all 20 finite results; every exported gguf is reloaded and
+  its logits match the trained model (max abs <= 1e-4) or the run fails.
+
 Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
 one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
 
