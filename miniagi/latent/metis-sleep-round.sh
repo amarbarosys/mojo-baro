@@ -40,10 +40,18 @@ corpora)
 arm)
   A=${2:?A0|A1|A3|A4|A5} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
   EM=0.3; [ "$A" = A5 ] && EM=0.5  # A5: rehearsal 50%, its episode corpus = A1 + golden reference rows at 3:2 (amendment 1)
+  if [ "$A" = A6 ]; then  # amendment 3: K5a = frozen base + rank-64 expert, KL 1/3 to the start, folded into merged.f32
+    a=a1
+    [ -f "$D/DONE.train" ] || { SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/a1.u16 "$SD" 600 \
+      && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train"; }
+    cmp -s "$D/m/base.f32" $START && echo "A6 s$SD base unchanged (frozen): OK" || fail frozen "A6 s$SD base params moved"
+  fi
   [ -f "$D/DONE.train" ] || { EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/$a.u16 "$SD" 600 && touch "$D/DONE.train"; }
   gates "$D" ;;
 a2)
   SD=${2:?SEED}; B=$S/a1.s$SD; [ -f "$B/DONE.dev" ] || fail input "A1 seed $SD not gated ($B)"
+  [ -s $S/falsifier/verdict.txt ] || fail falsifier "run 'metis-sleep-round.sh falsify' before A2 (amendment 1)"
+  grep -q '^PASS' $S/falsifier/verdict.txt || { echo "a2 s$SD NOT RUN: $(cat $S/falsifier/verdict.txt)"; exit 0; }
   prev=$B; pdev=$(jq .used "$B/gate/dev/gate.txt"); echo "a2 s$SD start from $B dev $pdev"
   for r in 1 2 3; do
     D=$S/a2.s$SD/r$r; mkdir -p "$D"
@@ -69,5 +77,12 @@ a2)
   F=$S/a2.s$SD/final; mkdir -p "$F/m"; cp "$prev/m/params.f32" "$F/m/params.f32"; echo "$prev" > "$F/from.txt"
   gates "$F" ;;
 gates) gates "${2:?DIR}" ;;
+falsify)  # amendment 1: REM falsified when the top 4 normalised dream questions cover > 70% of the kept dreams
+  F=$S/falsifier/dreams.jsonl; [ -s "$F" ] || fail input "$F (metis-wake.sh dream START W F 100 99)"
+  jq -r .q "$F" | tr 'A-Z' 'a-z' | sed -E 's/[0-9]+/0/g' | awk '{for (i = 1; i <= NF; i++) if ($i ~ /[\/._]/) $i = "<p>"; print}' > $S/falsifier/norm.txt
+  n=$(wc -l < $S/falsifier/norm.txt); top=$(sort $S/falsifier/norm.txt | uniq -c | sort -rn | head -4 | awk '{s += $1} END {print s + 0}')
+  tri=$(awk '{for (i = 1; i + 2 <= NF; i++) {t[$i " " $(i+1) " " $(i+2)]++; n++}} END {printf "%.3f", (n ? length(t) / n : 0)}' $S/falsifier/norm.txt)
+  v=PASS; [ $((top * 100)) -gt $((n * 70)) ] && v=FALSIFIED
+  echo "$v top4 $top of $n kept dreams ($((top * 100 / (n > 0 ? n : 1)))%), distinct 3-gram ratio $tri, written 100" | tee $S/falsifier/verdict.txt ;;
 *) fail cmd "$1" ;;
 esac
