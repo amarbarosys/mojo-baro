@@ -1,0 +1,30 @@
+# x5a: eval loop beside 4 llama-bench fillers (job mwqt04o9aib4): runs, KFD queues per process, kernel log
+1 F=4 alive=4 kfd=6 queues=32 BPB 1.0160863468383627 rc=0 14886ms 20:36:14 vram_peak=14.73G gtt_peak=0.50G kfd_peak=7 kfd_before=6
+2 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 14576ms 20:36:29 vram_peak=14.73G gtt_peak=0.50G kfd_peak=7 kfd_before=6
+3 F=4 alive=4 kfd=6 queues=32 BPB nan rc=0 15663ms 20:36:45 vram_peak=14.73G gtt_peak=0.50G kfd_peak=7 kfd_before=6
+4 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864299797865 rc=0 15408ms 20:37:00 vram_peak=14.73G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+5 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 18184ms 20:37:19 vram_peak=14.73G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+6 F=4 alive=4 kfd=6 queues=32 BPB nan rc=0 16764ms 20:37:35 vram_peak=14.72G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+7 F=4 alive=4 kfd=6 queues=32 BPB none rc=134 27953ms 20:38:04 vram_peak=14.74G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+8 F=4 alive=4 kfd=6 queues=32 BPB nan rc=0 14576ms 20:38:18 vram_peak=14.72G gtt_peak=0.50G kfd_peak=7 kfd_before=6
+9 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 14517ms 20:38:33 vram_peak=14.72G gtt_peak=0.50G kfd_peak=7 kfd_before=6
+10 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 15305ms 20:38:48 vram_peak=14.72G gtt_peak=0.52G kfd_peak=7 kfd_before=6
+11 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 15447ms 20:39:04 vram_peak=14.74G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+12 F=4 alive=4 kfd=6 queues=32 BPB nan rc=0 13495ms 20:39:18 vram_peak=14.73G gtt_peak=0.49G kfd_peak=7 kfd_before=6
+13 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864581892282 rc=0 13217ms 20:39:31 vram_peak=14.73G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+14 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 12892ms 20:39:44 vram_peak=14.73G gtt_peak=0.51G kfd_peak=7 kfd_before=6
+15 F=4 alive=4 kfd=6 queues=32 BPB 1.0160864747976406 rc=0 14791ms 20:39:59 vram_peak=15.00G gtt_peak=0.55G kfd_peak=7 kfd_before=6
+
+22032 llama-server queues=6
+75992 llama-server queues=6
+86973 llama-bench queues=5
+86974 llama-bench queues=5
+86975 llama-bench queues=5
+86976 llama-bench queues=5
+87460 q4096k1 queues=2
+
+Nov 21 20:36:58 sq_intr: error, detail 0x00000000, type 2, sh 1, priv 1, wave_id 13, simd_id 0, wgp_id 0
+Nov 21 20:37:47 sq_intr: error, detail 0x00000000, type 1, sh 1, priv 1, wave_id 9, simd_id 0, wgp_id 0
+Nov 21 20:37:47 sq_intr: error, detail 0x00000000, type 2, sh 1, priv 1, wave_id 6, simd_id 0, wgp_id 0
+Nov 21 20:37:47 [gfxhub] page fault (src_id:0 ring:24 vmid:13 pasid:10830)
+Nov 21 20:37:47 [gfxhub] page fault (src_id:0 ring:24 vmid:13 pasid:10830)

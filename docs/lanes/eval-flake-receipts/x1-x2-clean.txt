@@ -1,0 +1,9 @@
+# x1: 30 eval-only runs, q4096k1, one shared co-runner at most (job mwqsgmwpvyiy)
+rc=0
+PASS 0/30 runs failed (logs /home/mario/Projects/mojo/mojo-baro-lanes/eval-flake/.work/ef/x1)
+     23 1.0160864747976406 kfd_peak=2
+      7 1.0160864747976406 kfd_peak=3
+# x2: 40 runs, two at a time (job mwqsn9c75uct)
+PASS 0/40 runs failed (logs /home/mario/Projects/mojo/mojo-baro-lanes/eval-flake/.work/ef/x2)
+     18 1.0160864747976406 kfd_peak=2
+     22 1.0160864747976406 kfd_peak=3
