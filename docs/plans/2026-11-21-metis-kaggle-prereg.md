@@ -77,6 +77,20 @@ Amendment 3 (before any method GPU run; partner reviews codex + agy, `.work/kagg
 - Runner fails closed: aborts on the first failed child, needs all 20 finite results; every exported gguf is reloaded and
   its logits match the trained model (max abs <= 1e-4) or the run fails.
 
+Amendment 4 (before any method run; boss ACK 2026-11-21 18:5x): Kaggle P100/L4/T4 stayed QUEUED for 30-85 min, so the
+step 4 arms run on the **XTX with the Mojo trainer** (`.work/sleep/bin/q2048s`, the sleep lane's build with ecorp /
+emixall; same math as the step 3 q2048k1, parity proven there). Results carry `card=XTX`. Jobs <= 300 s, normal priority,
+interleaved with the sleep lane. What changes against amendments 2-3:
+- Data as trainer files (`.work/kaggle/xtx/`, built by `mkdata.py`, sha256 in the report): `mix-train.u16` = corpus ids
+  [mix start, nc - nc/100 - 1,000,000); `mix-split.u16` = the same with the K2 spelling (half of 2166 / 2004, one fixed
+  draw, seed 0, for all seeds); `app-train.u16` = the first 90% of `app.u16`. K1 / K2: ecorp = mix-train / mix-split,
+  emix 0.375 emixall=1 (3 of 8 per update); K4: ecorp = app-train, emix 0.3 emixall=1 (as A3). K0: no ecorp.
+- The rehearsal windows come from the trainer's own [0, nc - nc/100) and can touch mix-dev (1M of 333M ids, about 14 of
+  4,800 windows per run); reported, not removed.
+- lr pick evals (lr 0, one update, the RESULT line): dev and val slices are each written 200 times into an eval file, so
+  the trainer's last-0.5% test windows fall inside exactly one copy of the slice (`mixdev-eval`, `appdev-eval`,
+  `val-eval`, 200,000 ids each, app-dev = its 10%). test_bpb is still the real RESULT line of the training run.
+
 Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
 one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
 
