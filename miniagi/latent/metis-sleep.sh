@@ -59,5 +59,11 @@ toolgate)
     cat "$O/k$k/score.jsonl" >> "$O/score.jsonl"; head -1 "$O/k$k/summary.txt" >> "$O/summary.txt"
   done
   jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
+toolgate-cpu)  # the same rows on CPU F32 (start dev: per-row identical to the GPU run), for a starved GPU queue
+  M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
+  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns="7 6 3 0"; else hd=.work/tooldata; ns="30 20 10 0"; fi
+  env NGL=0 Q8=0 CTX=16384 MAXTOK=16000 PORT=${PORT:-8761} miniagi/latent/metis-toolgate.sh "$M" $hd "$O" $ns > "$O/gate.log" 2>&1 || fail toolgate "see $O/gate.log"
+  grep -q "^metis-chat model $M " "$O/gate.log" || fail receipt "$O/gate.log names no served model $M"
+  jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
 *) fail cmd "$1" ;;
 esac
