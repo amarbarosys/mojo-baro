@@ -5,6 +5,8 @@
 #   G1 off = main: no expert knob, 50 updates from zero: params.f32 byte-equal to BASE's
 #   G2 B = 0: step-0 logits (zdump) byte-equal to the plain model, plain LoRA and routed (router over {base, expert})
 #   G3 oracle (exact=1, B random so every block has a gradient): per block central difference == |g_block| (XFD worst <= FDTOL,
+#      the router with a full softmax: under top-k < options a selection flip makes the loss jump, and a central difference
+#      keeps those jumps at any eps (their count shrinks with eps, each one grows as 1 / eps), so it cannot judge top-k;
 #      no zero block), routed with KL and plain with wo; the planted x2 must fail. Then the bf16 build's expert gradient vs
 #      the exact one per block (XGREF worst <= BFTOL); the planted x2 must fail (section 6)
 #   G4 frozen base: 20 updates, params.f32 sha == the start's, FRZ line (no base gradient written); two same-seed runs give
@@ -13,6 +15,7 @@
 #      (max |dz| <= MTOL, the prereg K5a bar 1e-3); a routed merge must be refused; K6a: a second always-on expert
 #      added to the loaded one leaves the logits byte-equal (B = 0), and xtrain=1 keeps the loaded one bit for bit
 #   Resume with experts: miniagi/latent/resume-gate.sh with XA= (its header), not repeated here.
+#   NEV=4: windows of each run's final test_bpb (exact=1 evals are slow; sections 5 and 6 need it under 300 s).
 #   ONLY=145 runs a subset of the sections (each job <= 300 s on a shared card: ONLY=12, 3, 6, 45 in four OUT dirs).
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
@@ -24,7 +27,7 @@ on() { [[ $ONLY == *$1* ]]; }
 for f in "$BIN" "$BASE" "$ZC" .work/ckpt; do [ -x "$f" ] || fail input "$f missing"; done
 rm -rf "$O"; mkdir -p "$O"
 A="corpus=$C vocab=$VOC seq=512"
-t() { local n=$1 k=$2; shift 2; mkdir -p "$O/$n"; "$BIN" toks "$k" 4 1 "$O/$n" 64 $A "$@" > "$O/$n.log" 2>&1 || fail "$n" "$(grep -m1 -E 'FAIL|rror' "$O/$n.log" || tail -1 "$O/$n.log")"; }
+t() { local n=$1 k=$2; shift 2; mkdir -p "$O/$n"; "$BIN" toks "$k" 4 1 "$O/$n" "${NEV:-64}" $A "$@" > "$O/$n.log" 2>&1 || fail "$n" "$(grep -m1 -E 'FAIL|rror' "$O/$n.log" || tail -1 "$O/$n.log")"; }
 
 # G1: knobs off == main
 if on 1; then
@@ -50,12 +53,12 @@ fi
 # G3: gradient oracle
 if on 3; then
 X="init=$START lr=1e-4 warmup=0 exact=1 xbstd=0.02 frz=1"
-t g3r 1 $X xr=16 xe=2 xnull=1 xtopk=2 xkd=0.5 xfd=2:1e-2
+t g3r 1 $X xr=16 xe=2 xnull=1 xtopk=${XTK:-0} xkd=0.5 xfd=2:1e-2
 t g3p 1 $X xr=16 xt=w1,w3,w2,wo xfd=2:1e-2
 for n in g3r g3p; do
   grep '^XFD worst' "$O/$n.log" | awk -v tol="$FDTOL" '{exit !($5 + 0 <= tol && $9 + 0 == 0)}' || fail g3 "$n: $(grep '^XFD worst' "$O/$n.log")"
 done
-t g3m 1 $X xr=16 xe=2 xnull=1 xtopk=2 xfd=0:1e-2 gmut=x2
+t g3m 1 $X xr=16 xe=2 xnull=1 xtopk=${XTK:-0} xfd=0:1e-2 gmut=x2
 grep '^XFD worst' "$O/g3m.log" | awk -v tol="$FDTOL" '{exit !($5 + 0 > tol)}' || fail g3 "planted x2 passed the oracle"
 echo "PASS G3a oracle: per-block central difference == the backward (worst $(awk '/^XFD worst/{print $5}' "$O/g3r.log") routed+KL, $(awk '/^XFD worst/{print $5}' "$O/g3p.log") plain+wo); x2 rejected"
 rm -f "$O"/g3*/params.f32
@@ -85,17 +88,18 @@ echo "PASS G4 frozen base: params sha unchanged, no base gradient, same-seed exp
 rm -f "$O"/g4*/params.f32
 fi
 
-# G5: merge (router-free) and its refusal (routed)
+# G5: merge (router-free) and its refusal (routed); XFROM = experts of a G4 run (default this OUT's)
 if on 5; then
-t g5e 1 init="$START" lr=0 warmup=0 exact=1 xr=64 frz=1 xinit="$O/g4a/experts.gguf" zdump="$O/z.x.f32" xmerge="$O/merged.f32"
+XF=${XFROM:-$O/g4a/experts.gguf}
+t g5e 1 init="$START" lr=0 warmup=0 exact=1 xr=64 frz=1 xinit="$XF" zdump="$O/z.x.f32" xmerge="$O/merged.f32"
 t g5m 1 init="$O/merged.f32" lr=0 warmup=0 exact=1 zdump="$O/z.m.f32"
 $ZC "$O/z.x.f32" "$O/z.m.f32" "$V" "$MTOL" | tee "$O/g5.txt"
 if "$BIN" toks 1 4 1 "$O/g5r" 64 $A init="$START" lr=0 xr=64 xe=1 xnull=1 frz=1 xmerge="$O/bad.f32" > "$O/g5r.log" 2>&1; then fail g5 "a routed merge was accepted"; fi
 grep -q 'FAIL merge: a routed expert' "$O/g5r.log" || fail g5 "routed merge refused for another reason: $(tail -1 "$O/g5r.log")"
 # K6a: one more always-on expert next to the loaded one (B = 0: same logits), then train it with the old one held
-t g5k 1 init="$START" lr=0 warmup=0 exact=1 xr=64 xe=2 xrt=0 frz=1 xinit="$O/g4a/experts.gguf" zdump="$O/z.k.f32"
+t g5k 1 init="$START" lr=0 warmup=0 exact=1 xr=64 xe=2 xrt=0 frz=1 xinit="$XF" zdump="$O/z.k.f32"
 $ZC "$O/z.x.f32" "$O/z.k.f32" "$V" | tee "$O/g5k.txt"
-t g5t 5 $S xr=64 xe=2 xrt=0 frz=1 xinit="$O/g4a/experts.gguf" xtrain=1
+t g5t 5 $S xr=64 xe=2 xrt=0 frz=1 xinit="$XF" xtrain=1
 grep -q '^XTRAIN held .* PASS' "$O/g5t.log" || fail g5 "xtrain: $(grep '^XTRAIN' "$O/g5t.log")"
 rm -f "$O"/z.*.f32 "$O"/g5*/params.f32
 echo "PASS G5 merge: exact forward with experts vs folded params within $MTOL; routed merge refused; added expert keeps the logits, held expert unchanged"
