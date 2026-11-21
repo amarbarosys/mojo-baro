@@ -555,8 +555,14 @@ struct Model[exact: Bool = False](Movable):
             self.lin(ctx, tt, dyh, w16.unsafe_offset(self.xe.bofs(l, t)), n, er, no, False)
             ctx.enqueue_function[xgbwd_k[bf]](tt, u, gt, tqh, self.xe.dgbuf(), Int32(n), Int32(self.xe.E), Int32(self.xe.r), Int32(self.xe.null),
                 self.xe.s, rt, Int32(Int(not first)), grid_dim=grid(n * self.xe.E), block_dim=THREADS)
-            self.dwg[bf, bf](ctx, uh, dyh, dyh, dyh, gb, gb, gb, er, no, n, 1)
-            self.dwg[bf, bf](ctx, tqh, xh, xh, xh, ga, ga, ga, er, ni, n, 1)
+            # M = E r is one 128-row block: split K in two (twice the workgroups), the second half into a zeroed scratch, then one add
+            var sp = self.xe.wpart()
+            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, sp, er * no, owning=False), 0)
+            self.dwg[bf, bf](ctx, uh, dyh, dyh, dyh, gb, sp, gb, er, no, n, 1, 2)
+            self.add(ctx, sp, gb, er * no)
+            ctx.enqueue_memset(DeviceBuffer[DType.float32](ctx, sp, er * ni, owning=False), 0)
+            self.dwg[bf, bf](ctx, tqh, xh, xh, xh, ga, sp, ga, er, ni, n, 1, 2)
+            self.add(ctx, sp, ga, er * ni)
             if dxbf:
                 self.lin16a(ctx, H16(unsafe_from_address=dxi), tqh, t16.unsafe_offset(self.xe.aofs(l, t)), n, ni, er)
             else:

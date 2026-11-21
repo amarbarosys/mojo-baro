@@ -64,7 +64,7 @@ echo "PASS G3a oracle: per-block central difference == the backward (worst $(awk
 rm -f "$O"/g3*/params.f32
 fi
 if on 6; then
-R="init=$START lr=1e-4 warmup=0 xbstd=0.02 frz=1 xr=16 xe=2 xnull=1 xtopk=2 xkd=0.5"
+R="init=$START lr=1e-4 warmup=0 xbstd=0.02 frz=1 xr=16 xe=2 xnull=1 xtopk=${XTK6:-0} xkd=0.5"  # full softmax: top-k selection differs between builds on near-tie rows (top-2 reads 0.069 on the L4 router)
 t g3e 1 $R exact=1 xgdump="$O/xg.exact.f32"
 t g3b 1 $R xgref="$O/xg.exact.f32"
 t g3x 1 $R xgref="$O/xg.exact.f32" gmut=x2

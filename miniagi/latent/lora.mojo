@@ -301,6 +301,10 @@ struct Experts(Movable):
     def rpart(self) -> F:
         return self.dlbuf().unsafe_offset(self.SR * EP)
 
+    def wpart(self) -> F:
+        """Split-K scratch of the expert dW launches: [E r, max(in, out)]."""
+        return self.rpart().unsafe_offset(ceildiv(self.SR, XRCH) * DM * EP)
+
     def p(self) -> F:
         return F(unsafe_from_address=Int(self.xb.unsafe_ptr()))
 
@@ -355,7 +359,7 @@ struct Experts(Movable):
         self.x16 = ctx.enqueue_create_buffer[DType.bfloat16](self.NX)
         self.xt16 = ctx.enqueue_create_buffer[DType.bfloat16](self.NX)
         self.act = ctx.enqueue_create_buffer[DType.float32](L * self.lact())
-        self.scr = ctx.enqueue_create_buffer[DType.float32](2 * SR * self.er() + 2 * SR * EP + ceildiv(SR, XRCH) * DM * EP)
+        self.scr = ctx.enqueue_create_buffer[DType.float32](2 * SR * self.er() + 2 * SR * EP + ceildiv(SR, XRCH) * DM * EP + self.er() * max(DM, FF))
         ctx.enqueue_memset(self.xg, 0)
         ctx.enqueue_memset(self.xm, 0)
         ctx.enqueue_memset(self.xv, 0)
