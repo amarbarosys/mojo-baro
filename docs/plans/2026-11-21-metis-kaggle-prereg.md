@@ -91,6 +91,12 @@ interleaved with the sleep lane. What changes against amendments 2-3:
   the trainer's last-0.5% test windows fall inside exactly one copy of the slice (`mixdev-eval`, `appdev-eval`,
   `val-eval`, 200,000 ids each, app-dev = its 10%). test_bpb is still the real RESULT line of the training run.
 
+Amendment 5 (before any method run; START receipt `.work/kaggle/xtx/runs/START-s1-lr0/result.txt`): the start model
+scores mix-dev [nc - nc/100 - 1e6, nc - nc/100) at 0.459 bpb against 1.639 on the validation slice, because the x4096
+pretraining covered [0, nc - nc/100): mix-dev is not held out. Mix-dev moves into the never-trained validation split:
+ids [nc - nc/100 + 200,000, + 400,000) (the proto2 tool/chat tail, right after the val slice). The training windows
+and files of amendment 4 stay as they are (mix-train still ends 1e6 before the split; that gap is now unused).
+
 Gates: toolgate on the XTX (standard harness, F32, `metis-toolgate.sh ... 30 20 10 0`, 56 rows), runaway = max calls in
 one message over the 56 (`max_per_msg`), test_bpb on the step 3 test windows (start 1.3254 by the Mojo trainer).
 
