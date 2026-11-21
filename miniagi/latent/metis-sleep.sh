@@ -46,6 +46,7 @@ toolgate)
     a=(0 0 0); a[$k]=${ns[$k]}; mkdir -p "$O/k$k"
     gpu-wait run --shared --vram 2 --mem 4 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
       miniagi/latent/metis-toolgate.sh $M $hd $O/k$k ${a[*]} 0 > $O/k$k/gate.log 2>&1" || fail toolgate "see $O/k$k/gate.log"
+    grep -q "^metis-chat model $M " "$O/k$k/gate.log" || fail receipt "$O/k$k/gate.log names no served model $M (port collision guard)"
     cat "$O/k$k/score.jsonl" >> "$O/score.jsonl"; head -1 "$O/k$k/summary.txt" >> "$O/summary.txt"
   done
   jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
