@@ -32,11 +32,20 @@ export)
 bpb)
   P=${2:?PARAMS.f32} O=${3:?OUT_DIR}; mkdir -p "$O/m"
   B=$R/.work/lanes/metis-kern/.work/mk/bin/q4096k1
-  gpu-wait run --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
-    seq=4096 lr=0 warmup=0 init=$P > $O/bpb.log 2>&1" || fail bpb "see $O/bpb.log"
-  rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
-  grep -E '^RESULT' "$O/bpb.log" | awk '{print "test_bpb", $4}' | tee "$O/bpb.txt"
-  [ -s "$O/bpb.txt" ] || fail bpb "no RESULT in $O/bpb.log" ;;
+  # q4096k1 eval-only runs fault or return NaN rarely (1 fault + 2 NaN in 190, fix lane w0X:pA): until fixed every
+  # eval runs twice in one job and counts only when both are finite and bit-equal; a second call on a dir that has
+  # bpb.log verifies that result (bpb2.log) before it is trusted
+  local_runs="1 2"; [ -s "$O/bpb.log" ] && local_runs=2
+  for k in $local_runs; do
+    lg=$O/bpb.log; [ "$k" = 2 ] && lg=$O/bpb2.log
+    gpu-wait run --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
+      seq=4096 lr=0 warmup=0 init=$P > $lg 2>&1" || fail bpb "see $lg"
+    rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
+  done
+  b1=$(awk '/^RESULT/ {print $4}' "$O/bpb.log"); b2=$(awk '/^RESULT/ {print $4}' "$O/bpb2.log")
+  [[ "$b1" =~ ^[0-9]+\.[0-9]+$ ]] && [[ "$b2" =~ ^[0-9]+\.[0-9]+$ ]] || fail bpb "not finite: '$b1' / '$b2' ($O)"
+  [ "$b1" = "$b2" ] || fail bpb "two evals differ: $b1 vs $b2 ($O)"
+  echo "test_bpb $b1" | tee "$O/bpb.txt" ;;
 toolgate)
   M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
   if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns=(7 6 3); else hd=.work/tooldata; ns=(30 20 10); fi
