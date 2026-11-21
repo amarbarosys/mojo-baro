@@ -74,7 +74,10 @@ toolcmp)
   cp "$BT/out.jsonl" "$BT/score.jsonl" "$BT/q.txt" "$B/" 2>/dev/null || [ "$BT" -ef "$B" ] || fail data "$BT has no out/score/q"
   cmp -s "$A/q.txt" "$B/q.txt" || fail data "q.txt differs between $A and $B"
   N=$(wc -l < "$A/q.txt")
-  [ "$(wc -l < "$A/out.jsonl")" -eq "$N" ] && [ "$(wc -l < "$B/out.jsonl")" -eq "$N" ] || fail count "out.jsonl rows != $N"
+  for f in "$A/out.jsonl" "$B/out.jsonl" "$A/score.jsonl" "$B/score.jsonl"; do [ "$(wc -l < "$f")" -eq "$N" ] || fail count "$f rows != $N"; done
+  # healthy reference (codex review): two empty arms agree 56/56, so the llama arm must itself call and use tools
+  UA0=$(jq -s 'map(select(.used)) | length' "$A/score.jsonl")
+  [ "$UA0" -ge $((N / 2)) ] || fail VOID "reference arm used $UA0/$N (< N/2): parity against a broken reference proves nothing"
   paste -d'\n' "$A/out.jsonl" "$B/out.jsonl" | jq -sc '. as $r | [range(0; length; 2) as $i | {row: ($i / 2 + 1), q: $r[$i].q,
       same_calls: (($r[$i].calls | map({name, args})) == ($r[$i + 1].calls | map({name, args}))),
       first_call: (($r[$i].calls[0] // null | if . then {name, args} else . end) == ($r[$i + 1].calls[0] // null | if . then {name, args} else . end)),
@@ -87,5 +90,33 @@ toolcmp)
   [ "$S" -ge $((N - 2)) ] && [ "$D" -le 1 ] || fail toolcmp "bar same_calls >= $((N - 2)) and |used diff| <= 1 (see $B/toolcmp.jsonl)"
   echo "PASS toolcmp" | tee -a "$B/toolcmp.txt"
   ;;
-*) fail args "cases|render|toolcmp" ;;
+tg)  # tg ARM OUT_DIR [js|bw|all]: metis-toolgate of one prereg arm (L8 | L | B) into OUT_DIR/PART, arm record in arms.txt
+  arm=${1:?L8|L|B}; part=${3:-all}; O=${2:?OUT_DIR}/$part; mkdir -p "$O"
+  G=${GATE:-$HOME/Projects/mojo/mojo-baro/.work/mx/gate}; D=${TOOLDATA:-$HOME/Projects/mojo/mojo-baro/.work/tooldata}
+  case $arm in
+    L8) export ENGINE=llama Q8=1 NGL=99 CTX=32768; M=$G/metis-73m-x4096.q8_0.gguf ;;
+    L) export ENGINE=llama Q8=0 NGL=99 CTX=32768; M=$G/metis-73m-x4096.gguf ;;
+    B) export ENGINE=baro; M=${BAKE:-$HOME/Projects/mojo/mojo-baro/.work/spark-mx/metis-73m-x4096.baro.gguf} ;;
+    *) fail args "arm $arm (L8 | L | B)" ;;
+  esac
+  case $part in js) n=(30 0 0 0) ;; bw) n=(0 20 10 0) ;; all) n=(30 20 10 0) ;; *) fail args "part $part (js | bw | all)" ;; esac
+  echo "arm=$arm part=$part model=$M sha256=$(sha256sum "$M" | cut -c1-64) $(env | grep -E '^(ENGINE|Q8|NGL|CTX)=' | sort | tr '\n' ' ')" > "$O/arms.txt"
+  "$H/metis-toolgate.sh" "$M" "$D" "$O" "${n[@]}"
+  grep -E '^(receipt:|engine pool ready|build:)|BARO_NEURONS' "$R/.work/metis-chat-server.log" | cut -c1-300 >> "$O/arms.txt" || true
+  ;;
+join)  # join OUT_DIR: OUT_DIR/js + OUT_DIR/bw -> OUT_DIR/all, in the order of a single 30 20 10 0 run
+  O=${1:?OUT_DIR}; mkdir -p "$O/all"
+  for f in q.txt want.txt out.jsonl score.jsonl; do cat "$O/js/$f" "$O/bw/$f" > "$O/all/$f"; done
+  cat "$O/js/arms.txt" "$O/bw/arms.txt" > "$O/all/arms.txt"; echo "join: $(wc -l < "$O/all/q.txt") rows -> $O/all"
+  ;;
+turn2)  # turn2 CASES.jsonl TG_DIR OUT.jsonl: per row with a first call, the turn-2 request from that call + its stored result
+  C=${1:?CASES.jsonl}; T=${2:?TG_DIR}; O=${3:?OUT.jsonl}
+  [ "$(wc -l < "$C")" -eq "$(wc -l < "$T/out.jsonl")" ] || fail count "$C and $T/out.jsonl differ in rows"
+  paste -d'\n' "$C" "$T/out.jsonl" | jq -sc '. as $r | range(0; length; 2) as $i | $r[$i] as $c | $r[$i + 1].calls[0] as $k
+    | select($k != null) | {case: ($c.case + "-t2"), want: $c.want, body: ($c.body | .messages += [
+        {role: "assistant", content: "", tool_calls: [{id: "call0", type: "function", function: {name: $k.name, arguments: ($k.args | tojson)}}]},
+        {role: "tool", tool_call_id: "call0", content: $k.result}])}' > "$O"
+  echo "turn2: $(wc -l < "$O") cases -> $O"
+  ;;
+*) fail args "cases|render|toolcmp|tg|join|turn2" ;;
 esac
