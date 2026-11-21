@@ -86,9 +86,14 @@ toolcmp)
       same_calls: (($r[$i].calls | map({name, args})) == ($r[$i + 1].calls | map({name, args}))),
       first_call: (($r[$i].calls[0] // null | if . then {name, args} else . end) == ($r[$i + 1].calls[0] // null | if . then {name, args} else . end)),
       final: ($r[$i].answer == $r[$i + 1].answer), n_llama: ($r[$i].calls | length), n_baro: ($r[$i + 1].calls | length)}][]' > "$B/toolcmp.jsonl"
+  # SKIP="42 ...": rows left out of every count (a prereg deviation names them); N shrinks with them
+  sk=$(jq -nc --arg s "${SKIP:-}" '$s | split(" ") | map(select(. != "") | tonumber)')
+  jq -c --argjson k "$sk" 'select(.row as $r | $k | index($r) | not)' "$B/toolcmp.jsonl" > "$B/toolcmp.kept.jsonl"; mv "$B/toolcmp.kept.jsonl" "$B/toolcmp.jsonl"
+  N=$(wc -l < "$B/toolcmp.jsonl")
   S=$(jq -s 'map(select(.same_calls)) | length' "$B/toolcmp.jsonl"); F=$(jq -s 'map(select(.first_call)) | length' "$B/toolcmp.jsonl")
   T=$(jq -s 'map(select(.final)) | length' "$B/toolcmp.jsonl")
-  UA=$(jq -s 'map(select(.used)) | length' "$A/score.jsonl"); UB=$(jq -s 'map(select(.used)) | length' "$B/score.jsonl")
+  used() { jq -s --argjson k "$sk" '[to_entries[] | select((.key + 1) as $r | $k | index($r) | not) | select(.value.used)] | length' "$1"; }
+  UA=$(used "$A/score.jsonl"); UB=$(used "$B/score.jsonl")
   D=$(( UB > UA ? UB - UA : UA - UB ))
   echo "toolcmp: same_calls $S/$N first_call $F/$N final_text $T/$N used llama $UA baro $UB" | tee "$B/toolcmp.txt"
   [ "$S" -ge $((N - 2)) ] && [ "$D" -le 1 ] || fail toolcmp "bar same_calls >= $((N - 2)) and |used diff| <= 1 (see $B/toolcmp.jsonl)"
@@ -97,6 +102,7 @@ toolcmp)
 tg)  # tg ARM OUT_DIR [js|bw|all]: metis-toolgate of one prereg arm (L8 | L | B) into OUT_DIR/PART, arm record in arms.txt
   arm=${1:?L8|L|B}; part=${3:-all}; O=${2:?OUT_DIR}/$part; mkdir -p "$O"
   G=${GATE:-$HOME/Projects/mojo/mojo-baro/.work/mx/gate}; D=${TOOLDATA:-$HOME/Projects/mojo/mojo-baro/.work/tooldata}
+  export PORT=${PORT:-8861}  # lane-unique: metis-toolgate's default 8795 scored another lane's server (aa5d6d2)
   case $arm in
     L8) export ENGINE=llama Q8=1 NGL=99 CTX=32768; M=$G/metis-73m-x4096.q8_0.gguf ;;
     L) export ENGINE=llama Q8=0 NGL=99 CTX=32768; M=$G/metis-73m-x4096.gguf ;;
@@ -107,9 +113,9 @@ tg)  # tg ARM OUT_DIR [js|bw|all]: metis-toolgate of one prereg arm (L8 | L | B)
   esac
   case $part in js) n=(30 0 0 0) ;; bw) n=(0 20 10 0) ;; br) n=(0 20 0 0) ;; web) n=(0 0 10 0) ;; all) n=(30 20 10 0) ;;
     *) fail args "part $part (js | bw | br | web | all)" ;; esac
-  echo "arm=$arm part=$part model=$M sha256=$(sha256sum "$M" | cut -c1-64) $(env | grep -E '^(ENGINE|Q8|NGL|CTX|LLAMA_ARGS)=' | sort | tr '\n' ' ')" > "$O/arms.txt"
+  echo "arm=$arm part=$part model=$M sha256=$(sha256sum "$M" | cut -c1-64) $(env | grep -E '^(ENGINE|Q8|NGL|CTX|LLAMA_ARGS|PORT)=' | sort | tr '\n' ' ')" > "$O/arms.txt"
   "$H/metis-toolgate.sh" "$M" "$D" "$O" "${n[@]}"
-  grep -E '^(receipt:|engine pool ready|build:)|BARO_NEURONS' "$R/.work/metis-chat-server.log" | cut -c1-300 >> "$O/arms.txt" || true
+  grep -E '^(receipt:|engine pool ready|build:)|port bound|n_ctx_slot' "$R/.work/metis-chat-server.$PORT.log" | cut -c1-300 >> "$O/arms.txt" || true
   ;;
 join)  # join OUT_DIR [PARTS]: OUT_DIR/{js,bw} (or e.g. "js br web") -> OUT_DIR/all, in the order of one 30 20 10 0 run
   O=${1:?OUT_DIR}; read -ra ps <<< "${2:-js bw}"; mkdir -p "$O/all"

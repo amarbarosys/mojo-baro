@@ -68,3 +68,13 @@ Any change to bars, arms or N after the first run: old value, new value, reason.
    differences are one answer a prefix of the other (a repetition loop cut at 4096 on llama only). Added arm L8x =
    L8 + `--override-kv qwen3.context_length=int:32768` (equal limits). Bar unchanged; reported on L8 (as frozen) and
    on L8x. Parts are resumable (`RESUME=1`) because brain rows outran the 300 s cap.
+2. (L8x) row 42 (tg-brain-12, "What do our notes say about board vs reality?") failed 3 times at the 300 s cap: at
+   full context llama writes one message with hundreds of brain_ask calls (223 at 4096). It gets a placeholder row in
+   L8x, and B vs L8x is judged on the other 55 rows with the same rule scaled: same_calls >= 53/55, used within 1.
+3. (19:4x, boss port-collision audit) every toolgate part above ran on the shared default PORT 8795 after 17:40, where
+   another lane's llama-server answered health checks (aa5d6d2). All 13 parts are INVALID (`.work/parity/INVALID-8795.txt`);
+   render and gen checks bound their own ports (logs show both servers listening) and stay valid. Rerun of L8, B, L8x,
+   L8b on PORT 8861 with the busy-port refusal and model read-back on both engines (9ab7029). Stuck-row rule, fixed
+   before the rerun: a part whose row count does not grow over 2 tries in a row gets a placeholder for that row, the
+   row is listed in `skipped.txt` and left out of every comparison (N shrinks, same_calls >= N-2). L (F32) is not rerun
+   (reported-only arm).
