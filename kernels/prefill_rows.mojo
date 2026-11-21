@@ -53,6 +53,11 @@ def pf_head_rms[HD_: Int](x: P32, g: P32, eps: Float32, n: Int32):
     var h = Int(global_idx.x)
     if h >= Int(n):
         return
+    head_rms_row[HD_](x, g, eps, h)
+
+
+@always_inline
+def head_rms_row[HD_: Int](x: P32, g: P32, eps: Float32, h: Int):
     var b = h * HD_
     var s: Float32 = 0
     for d in range(HD_):
