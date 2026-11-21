@@ -58,7 +58,7 @@ elif [ "$ENGINE" = baro ]; then  # start spark: engine + pack built once per sha
 elif [ "$ENGINE" != llama ]; then
   fail engine "ENGINE=$ENGINE (baro | llama)"
 else
-  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c "${CTX:-0}" > "$LOG" 2>&1 &
+  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja ${TEMPLATE:+--chat-template-file "$TEMPLATE"} -ngl "$NGL" --port "$PORT" -c "${CTX:-0}" ${LLAMA_ARGS:-} > "$LOG" 2>&1 &  # LLAMA_ARGS: extra server flags, unquoted
   SRV=$!
 fi
 HL=$HOME/iTools/.archive/py/browser-cdp/cdp-headless/cdp-headless.py

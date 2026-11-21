@@ -100,12 +100,14 @@ tg)  # tg ARM OUT_DIR [js|bw|all]: metis-toolgate of one prereg arm (L8 | L | B)
   case $arm in
     L8) export ENGINE=llama Q8=1 NGL=99 CTX=32768; M=$G/metis-73m-x4096.q8_0.gguf ;;
     L) export ENGINE=llama Q8=0 NGL=99 CTX=32768; M=$G/metis-73m-x4096.gguf ;;
+    L8x)  # L8 with llama-server's slot clamp lifted: n_ctx_slot = min(-c, n_ctx_train) = 4096 otherwise, baro runs to TMAX
+      export ENGINE=llama Q8=1 NGL=99 CTX=32768 LLAMA_ARGS="--override-kv qwen3.context_length=int:32768"; M=$G/metis-73m-x4096.q8_0.gguf ;;
     B) export ENGINE=baro; M=${BAKE:-$HOME/Projects/mojo/mojo-baro/.work/spark-mx/metis-73m-x4096.baro.gguf} ;;
     *) fail args "arm $arm (L8 | L | B)" ;;
   esac
   case $part in js) n=(30 0 0 0) ;; bw) n=(0 20 10 0) ;; br) n=(0 20 0 0) ;; web) n=(0 0 10 0) ;; all) n=(30 20 10 0) ;;
     *) fail args "part $part (js | bw | br | web | all)" ;; esac
-  echo "arm=$arm part=$part model=$M sha256=$(sha256sum "$M" | cut -c1-64) $(env | grep -E '^(ENGINE|Q8|NGL|CTX)=' | sort | tr '\n' ' ')" > "$O/arms.txt"
+  echo "arm=$arm part=$part model=$M sha256=$(sha256sum "$M" | cut -c1-64) $(env | grep -E '^(ENGINE|Q8|NGL|CTX|LLAMA_ARGS)=' | sort | tr '\n' ' ')" > "$O/arms.txt"
   "$H/metis-toolgate.sh" "$M" "$D" "$O" "${n[@]}"
   grep -E '^(receipt:|engine pool ready|build:)|BARO_NEURONS' "$R/.work/metis-chat-server.log" | cut -c1-300 >> "$O/arms.txt" || true
   ;;

@@ -63,3 +63,8 @@ Runner: `metis-parity.sh tg ARM OUT js|bw`, then `join`, then `toolcmp REF CAND 
 
 ## Deviations
 Any change to bars, arms or N after the first run: old value, new value, reason.
+1. (after the L8/L8b/L/B runs) llama arms ran at n_ctx_slot 4096, not `-c 32768`: llama-server clamps a slot to
+   n_ctx_train (log: `n_ctx_slot = 4096`). baro ran at TMAX 32768, max_tokens 16000. 17 of the 29 B-vs-L8 final-text
+   differences are one answer a prefix of the other (a repetition loop cut at 4096 on llama only). Added arm L8x =
+   L8 + `--override-kv qwen3.context_length=int:32768` (equal limits). Bar unchanged; reported on L8 (as frozen) and
+   on L8x. Parts are resumable (`RESUME=1`) because brain rows outran the 300 s cap.
