@@ -18,7 +18,7 @@ case "${1:?train | export | bpb | toolgate}" in
 train)
   D=${2:?DIR} I=${3:?INIT.f32} E=${4:?EPIS.u16} S=${5:?SEED} N=${6:-600}
   [ -s "$I" ] && [ -s "$E" ] || fail input "$I / $E"
-  SHARED=1 VRAM=13 SEQ=2048 BIN=$R/.work/sleep/bin/${SLEEPBIN:-q2048s} VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
+  PRIO=80 SHARED=1 VRAM=13 SEQ=2048 BIN=$R/.work/sleep/bin/${SLEEPBIN:-q2048s} VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
     XARGS="init=$I ecorp=$E emix=${EMIX:-0.3} emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
   [ -s "$D/m/params.f32" ] || fail train "no $D/m/params.f32"
   rm -rf "$D/ckpt.gguf" "$D/resume"  # one chunk per arm: the 832 MB checkpoint is not resumed (disk cap 4 GB)
@@ -38,7 +38,7 @@ bpb)
   local_runs="1 2"; [ -s "$O/bpb.log" ] && local_runs=2
   for k in $local_runs; do
     lg=$O/bpb.log; [ "$k" = 2 ] && lg=$O/bpb2.log
-    gpu-wait run --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
+    gpu-wait run --priority 80 --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
       seq=4096 lr=0 warmup=0 init=$P > $lg 2>&1" || fail bpb "see $lg"
     rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
   done

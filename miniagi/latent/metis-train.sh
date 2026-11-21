@@ -38,7 +38,7 @@ fi
 mkdir -p "$D/m"
 LOOP=${LOOP:-1}  # LOOP=K: K chunks back to back inside ONE gpu-wait job (no queue wait between chunks)
 if [ "${INJOB:-0}" = 0 ]; then
-  gpu-wait run ${SHARED:+--shared} --vram "${VRAM:-22}" --mem 16 --timeout "$TIMEOUT" -- env INJOB=1 SEQ="$SEQ" BIN="$BIN" B="$B" CHUNK="$CHUNK" SAVE="$SAVE" \
+  gpu-wait run ${PRIO:+--priority "$PRIO"} ${SHARED:+--shared} --vram "${VRAM:-22}" --mem 16 --timeout "$TIMEOUT" -- env INJOB=1 SEQ="$SEQ" BIN="$BIN" B="$B" CHUNK="$CHUNK" SAVE="$SAVE" \
     VOCAB="$VOCAB" LOOP="$LOOP" LR="$LR" WARMUP="$WARMUP" SEED="$SEED" XARGS="$XARGS" bash "$PWD/miniagi/latent/metis-train.sh" "$D" "$C" "$N" \
     || fail train "see $D/train.log (rerun the same command to resume from the last save)"
   grep -E '^(params|RESUME|STEADY|RESULT|CKPT)' "$D/train.log" | tail -4
