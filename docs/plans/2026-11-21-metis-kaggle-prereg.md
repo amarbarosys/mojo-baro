@@ -29,8 +29,20 @@ above its clip (base q > 0, within 16 nats of the max).
 Top-1 agreement over all 8,160 forced positions is the teacher-forced form of greedy agreement (CLAUDE.md: identity gates
 are teacher-forced, never free greedy past a few hundred ids). A missed bar stays missed.
 
-## Step 3 training parity
-Bars frozen in this file by a separate commit before its first run.
+## Step 3 training parity (frozen before the first run of either side)
+Same start (`.work/mx/run/m/params.f32`, exported F32 to the start gguf), same data: `.work/kaggle/parity/windows.py`
+replays run.mojo's xorshift streams (train dseed 30001 over ids [0, nc - nc/100), test 20001 over the last 0.5%) and
+writes the exact windows, so PyTorch reads the batches the Mojo trainer draws. 200 updates, S 2048, b 8 (16,384 ids),
+AdamW 0.9/0.999 eps 1e-8, wd 0.01 on every tensor (decoupled, as adamw_k), clip 1.0, lr 3e-4, warmup 30 (t = it + 1),
+WSD cool 0.2, seed 1. Mojo arm: `q2048k1` (bf16 WMMA GEMMs, fp32 master) on the XTX. Torch arms on the T4: f32, and
+fp16 autocast with a grad scaler.
+
+| measure | bar (torch f32 vs Mojo) | torch fp16 |
+|---|---|---|
+| loss at it 0 (start params, batch 0): the data-replay receipt | abs diff <= 0.01 | <= 0.02 |
+| start test_bpb (Mojo: N 1, lr 0) | abs diff <= 0.002 | <= 0.004 |
+| logged batch loss, it 0, 20, ..., 180, 199 | max abs diff <= 0.05 | <= 0.08 |
+| test_bpb after 200 updates | rel diff <= 0.5% | <= 0.5% |
 
 ## Results
 (filled after runs)
