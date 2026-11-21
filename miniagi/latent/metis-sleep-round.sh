@@ -43,7 +43,7 @@ arm)
   if [ "$A" = A6 ]; then  # amendment 3: K5a = frozen base + rank-64 expert, KL 1/3 to the start, folded into merged.f32
     a=a1
     [ -f "$D/DONE.train" ] || { SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/a1.u16 "$SD" 600 \
-      && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train"; }
+      && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train"; } || fail train "A6 s$SD (no dense fallback)"
     cmp -s "$D/m/base.f32" $START && echo "A6 s$SD base unchanged (frozen): OK" || fail frozen "A6 s$SD base params moved"
   fi
   [ -f "$D/DONE.train" ] || { EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/$a.u16 "$SD" 600 && touch "$D/DONE.train"; }
