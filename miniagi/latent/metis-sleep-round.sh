@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # metis-sleep-round: the arms of the Metis sleep round, one seed per call (prereg docs/plans/2026-11-21-metis-sleep-prereg.md).
 #   metis-sleep-round.sh corpora              A1 = W episodes the filter keeps; A0 = the same number drawn from all W episodes
-#   metis-sleep-round.sh arm A0|A1 SEED       600 updates from the x4096 params, then export + gates
+#   metis-sleep-round.sh arm A0|A1|A3 SEED    600 updates from the x4096 params, then export + gates (A3, UNREGISTERED:
+#                                             episodes = A1's + the app-toolset rows of apptoolgen.sh; the app check runs
+#                                             in both tool sets for every arm)
 #   metis-sleep-round.sh a2 SEED              from A1 SEED: up to 3 dream rounds (writer = the round's frozen model, answers
 #                                             by the frozen start model, same checker and filter), 200 updates each, a round
 #                                             kept only if the dev split (16 rows) rises, else rolled back; then gates
@@ -11,17 +13,19 @@
 set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 cd "$(dirname "$0")/../.."
-L=miniagi/latent; S=.work/sleep; START=.work/mx/run/m/params.f32; SQ8=.work/mx/gate/metis-73m-x4096.q8_0.gguf
+L=miniagi/latent; S=.work/sleep; PO=${PORTOFF:-0};  # PORTOFF: parallel drivers use disjoint server ports
+ START=.work/mx/run/m/params.f32; SQ8=.work/mx/gate/metis-73m-x4096.q8_0.gguf
 
 gates() {  # DIR
   local D=$1 G=$1/gate; mkdir -p "$G"
   [ -f "$D/DONE.export" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$G/metis.gguf" && touch "$D/DONE.export"; }
   [ -f "$D/DONE.bpb" ] || { $L/metis-sleep.sh bpb "$D/m/params.f32" "$G/bpb" && touch "$D/DONE.bpb"; }
-  [ -f "$D/DONE.tool" ] || { $L/metis-sleep.sh toolgate "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }
-  [ -f "$D/DONE.dev" ] || { PORT=8794 $L/metis-sleep.sh toolgate "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
-  [ -f "$D/DONE.app" ] || { PORT=8799 $L/metis-appcheck.sh "$G/metis.gguf" "$G/app" > /dev/null && touch "$D/DONE.app"; }
+  [ -f "$D/DONE.tool" ] || { PORT=$((8795 + PO)) $L/metis-sleep.sh toolgate "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }
+  [ -f "$D/DONE.dev" ] || { PORT=$((8794 + PO)) $L/metis-sleep.sh toolgate "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
+  [ -f "$D/DONE.app" ] || { PORT=$((8799 + PO)) $L/metis-appcheck.sh "$G/metis.gguf" "$G/app" > /dev/null && touch "$D/DONE.app"; }
+  [ -f "$D/DONE.appx" ] || { TOOLSET=app PORT=$((8798 + PO)) $L/metis-appcheck.sh "$G/metis.gguf" "$G/appx" > /dev/null && touch "$D/DONE.appx"; }
   rm -f "$G/metis.gguf"  # F32 export, remade from m/params.f32 on demand; the Q8_0 copy stays (writer, phone)
-  echo "GATES $D bpb $(cut -d' ' -f2 "$G/bpb/bpb.txt") tool $(cat "$G/tool/gate.txt") dev $(cat "$G/dev/gate.txt") app $(cut -d' ' -f2- "$G/app/summary.txt")"
+  echo "GATES $D bpb $(cut -d' ' -f2 "$G/bpb/bpb.txt") tool $(cat "$G/tool/gate.txt") dev $(cat "$G/dev/gate.txt") app $(cut -d' ' -f2- "$G/app/summary.txt") | $(cut -d' ' -f2- "$G/appx/summary.txt")"
 }
 
 case "${1:?corpora | arm | a2 | gates}" in
@@ -30,9 +34,11 @@ corpora)
   $L/metis-wake.sh corpus $S/wake/chk.jsonl '.keep' $S/a1.u16
   n=$(wc -l < $S/a1.u16.rows)
   $L/metis-wake.sh corpus $S/wake/chk.jsonl 'true' $S/a0.u16 "$n" 1
-  jq -s '{rows: length, keep: (map(select(.keep)) | length), pass: (map(select(.pass)) | length)}' -c $S/a0.u16.rows ;;
+  jq -s '{rows: length, keep: (map(select(.keep)) | length), pass: (map(select(.pass)) | length)}' -c $S/a0.u16.rows
+  [ -s $S/approws/app.u16 ] || fail input "$S/approws/app.u16 (apptoolgen.sh rows + render + metis-wake corpus)"
+  cat $S/a1.u16 $S/approws/app.u16 > $S/a3.u16; echo "a3 $(( $(stat -c %s $S/a3.u16) / 2 )) ids (a1 + app rows)" ;;
 arm)
-  A=${2:?A0|A1} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
+  A=${2:?A0|A1|A3} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
   [ -f "$D/DONE.train" ] || { $L/metis-sleep.sh train "$D" $START $S/$a.u16 "$SD" 600 && touch "$D/DONE.train"; }
   gates "$D" ;;
 a2)
@@ -50,7 +56,7 @@ a2)
     [ -f "$D/DONE.train" ] || { $L/metis-sleep.sh train "$D" "$prev/m/params.f32" "$D/d.u16" "$SD" 200 && touch "$D/DONE.train"; }
     mkdir -p "$D/gate"
     [ -f "$D/DONE.export" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$D/gate/metis.gguf" && touch "$D/DONE.export"; }
-    [ -f "$D/DONE.dev" ] || { PORT=8794 $L/metis-sleep.sh toolgate "$D/gate/metis.gguf" "$D/gate/dev" dev && touch "$D/DONE.dev"; }
+    [ -f "$D/DONE.dev" ] || { PORT=$((8794 + PO)) $L/metis-sleep.sh toolgate "$D/gate/metis.gguf" "$D/gate/dev" dev && touch "$D/DONE.dev"; }
     [ -s "$D/gate/metis.q8_0.gguf" ] || LD_LIBRARY_PATH=$HOME/Models/llama.cpp/build/bin $HOME/Models/llama.cpp/build/bin/llama-quantize \
       "$D/gate/metis.gguf" "$D/gate/metis.q8_0.gguf" Q8_0 > "$D/gate/q8.log" 2>&1
     rm -f "$D/gate/metis.gguf"
