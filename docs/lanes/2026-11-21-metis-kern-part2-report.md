@@ -2,8 +2,9 @@
 
 **Result.** K1 landed: the trainer's flash forward and dq kernels are 22 to 24% and 17% faster per launch, with
 parameters byte-equal to main's trainer. The plan's goal for flash (30 to about 18 ms per update) is not reached:
-flash time under the profiler went from 35.1 to 30.2 ms per update (-14%). K2 (spark decode megakernel): the baseline
-and the design are done and the kernel file is written; it has not been built or run. See "K2" for the exact state.
+flash time under the profiler went from 35.1 to 30.2 ms per update (-14%). K2 landed as an opt-in path: one persistent
+kernel decodes Metis on spark at 2,633 tok/s against 1,766 for the launch path, byte-equal, in one-shot runs; serve
+mode is not wired.
 
 ## Trainer for the next Metis run
 
@@ -106,49 +107,92 @@ backward kernel" did not carry this arithmetic; it is withdrawn. No GPU run stan
 - `bench/preflight.sh`, `run-tests.sh`: not run. flash-gate and grad-gate not rerun: the parameters are byte-equal to
   the binary that passed them.
 
-## K2: Metis decode kernel in spark. Baseline and design done, kernel written, NOT built, NOT run
+## K2: Metis decode kernel in spark (commit 42aba1d, opt-in `BARO_SP_MEGA=1`)
 
-- Baseline (receipt `.work/spark-m400/gate.out`, 2026-11-20, `bench/dense-run.sh`, launch path, q8 pack, real engine):
-  20-prompt median 1,518 tok/s_gen (min 1,078, max 1,995), forced agreement vs llama.cpp min 96.2%, mean 99.7%. The
-  reference arm from the brief: llama.cpp GPU 1,330 (F32) / 1,403 (Q8_0), CPU 8t Q8_0 1,909. Each run is 64 steps
-  (42 ms). This is yesterday's receipt, not rerun today.
-- Cache: the q8 pack is 110.7 MB, of which the f32 embedding table is 33.5 MB (one row read per token). A token reads
-  about 77 MB of q8 weights and scales: under the 96 MB Infinity Cache. Our arm and llama.cpp's Q8_0 arm (74 MB) are
-  both IC-resident; llama.cpp F32 (277 MB) is not.
-- Launches per token on the launch path, counted from `serve/spark.mojo`: 1 embed + 5 x 12 (rms, qkv, 2 head norms,
-  rope + KV, attention, o, rms, gate, up, down) + rms + head + 2 argmax, about 64. At 659 us per token that is about
-  10 us per launch. Not yet counted with rocprofv3.
-- Design (`kernels/spark_mega.mojo`, uncommitted in the worktree): one persistent kernel, 96 blocks x 256 threads,
-  the bounded grid barrier with a fail word (`mega.grid_barrier`), the token loop on the device (`ntok` tokens per
-  launch, forced ids from a device buffer). Each phase calls the launch kernels' own bodies: `gemv_q8_row` and
-  `head_rms_row` (split out of `amar_gemv_q8` and `pf_head_rms`, same code), `rope_plain_body`, `rope_kv_body`,
-  `attn_head_span`, `amar_rmsnorm_cast`, `amar_argmax_part` / `amar_argmax_final`. 50 grid barriers per token in this
-  first form.
-- Open: build, ISA receipt, residency check, the host wiring in `serve/spark.mojo`, the byte test (logits and KV state
-  against the launch path), the BARO_FORCE gate, `bench/ww.sh`. Split attention (T >= 128) and serve mode are not in
-  the first form: the launch path stays for them.
+**Result.** One persistent kernel decodes Metis at 2,633 tok/s_gen (20-prompt median, 2,539 to 2,776) against 1,766
+(1,699 to 2,041) for the launch path of the same binary in the same job: 1.49x, per prompt 1.28 to 1.61. Its bytes are
+equal to the launch path's. Real engine (sha 831082ac42465ae2; the final-source build 76628803e7c0d112 has the identical
+megakernel instruction stream), q8 pack f572b26658f6b41e, 64 tokens per prompt, one timed gpu-wait job, arm order
+flipped per prompt, LACT Training-Metis 290 W. Tool for the speed numbers: the engine's own `tok/s_gen` line.
+
+| arm | tok/s_gen | note |
+|---|---|---|
+| spark megakernel (`BARO_SP_MEGA=1`, 1 launch for 64 tokens) | 2,633 | IC-resident (77 MB of q8 weights per token) |
+| spark launch path (about 64 launches per token) | 1,766 | same job; the 2026-11-20 receipt read 1,518 |
+| llama.cpp GPU Q8_0 / F32 (brief, llama-bench 2026-11-19, not rerun) | 1,403 / 1,330 | Q8_0 74 MB is IC-resident, F32 277 MB is not |
+| llama.cpp CPU 8 threads Q8_0 (brief, not rerun) | 1,909 | |
+
+The reference arm was not rerun in this job, so the ratios to llama.cpp (1.88x GPU Q8_0, 1.38x CPU) compare two days'
+receipts; the launch-path ratio is same-job.
+
+**What it is** (`kernels/spark_mega.mojo`, 237 lines): 96 blocks x 256 threads, the bounded grid barrier with a fail
+word (`mega.grid_barrier`, reused), the token loop on the device (forced ids from a device buffer, argmax writes the
+next id). Each phase calls the launch path's own bodies: `gemv_q8_row` and `head_rms_row` (split out of
+`amar_gemv_q8` and `pf_head_rms` in 989058e; those kernels' ISA is instruction-identical before and after),
+`rope_plain_body`, `rope_kv_body`, `attn_head_span`, `amar_rmsnorm_cast`, `amar_argmax_part` / `_final`.
+
+**Gate** `bench/spark-mega-gate.sh` (`k2-gate-summary.txt`, `k2-gate-rows.tsv`), bars frozen in 09ce3d2 before the
+first run: PASS.
+- Bytes: K and V rows of all layers for every position, the last logits row, the last x and the predicted ids are
+  byte-equal to the launch path on 20 of 20 prompts (teacher-forced).
+- Agreement vs the pinned llama.cpp oracle's tokens: megakernel equal to the launch path on 20 of 20 prompts (min 96.2%,
+  mean 99.7%; the launch path is the same-arm control). The reference tokens are the 2026-11-20 gate arm's
+  (`.work/spark-m400/arm`, same GGUF, same ids); the oracle did not run again.
+- Fail word 0 on every megakernel run; read-back of `BARO_SP_MEGA: 1` and the launch count on every run.
+- Mutant (`-D BARO_SM_MUTANT=1`, FFN epilogue operands swapped): differs.
+- ISA: 216 VGPR, 8 spills, 2 KB LDS. Residency ceiling 144 blocks (7 waves per SIMD) for a grid of 96.
+- wavewait (`bench/ww.sh`, warm dispatch 12, `k2-ww-*.txt`): barrier 69.4% of traced cycles, vmcnt wait 16.7%, valu
+  6.2%. One barrier site takes 55% (89.6k cycles per layer). 4 waves were traced: a small sample.
+
+**The first build was wrong on rare tokens, and the byte test caught it.** Tokens and agreement were equal, the bytes
+were not. Per-stage checksums put the first difference after an rmsnorm on about 1 token in 5. Cause: my kernel knew N,
+eps, the rope base and the attention scale at compile time; the launch kernels get them as arguments. `total / N`
+became a multiply by 2^-10 in the megakernel and the hardware division sequence in the launch kernel, and the two
+differ by one ulp on rare inputs. Those four values are kernel arguments now; 960 of 960 stage checksums over 64
+tokens then matched. A token gate alone would have passed the wrong build.
+
+**Prediction** (09ce3d2): 2,500 to 5,000 tok/s_gen. Measured 2,633, the low end, with the stated reason: 50 grid barriers
+per token bind.
+
+**Not done in K2**
+- Serve mode. The megakernel runs in one-shot greedy runs only (bench, BARO_FORCE gates). `tools/baro serve` still
+  decodes on the launch path: a user of the server does not get this speed yet. UNVERIFIED for serve.
+- Context of 128 tokens and more (the launch path switches to split attention there; the megakernel hands back to it),
+  sampling, grammar, logprobs, steer, implants: launch path.
+- Fewer barriers: rms and the head norms folded into their consumers, attention spread over all 96 blocks (it uses 16).
+  The trace says this is the next step; the barrier site was not mapped to its phase.
+- Launches per token by rocprofv3 (counted from the source: about 64; the megakernel run prints 1 launch for 64 tokens).
+- `bench/preflight.sh`, `run-tests.sh`, Q8_0 vs F32 pack comparison, J per token. `tools/ci-checks.sh` was run: the
+  five new settings and the kernel census are documented (KERNELS.md, settings, OPERATE-AUDIT regenerated); 1 check
+  still fails, `docs/phone-adreno.md` -> `docs/DEVICES.md` (a wavewait path), unchanged from main.
 
 ## Window floor
 
-Not exercised: no spark run was made in part 2. The existing Metis profile was generated with `--tmax 16384`, so
-`bench/min16k.sh` passes; Metis ctx is 4096.
+Runs used the existing Metis profile (`.work/spark-m400/src/profile.mojo`, `TMAX 16384`), so `bench/min16k.sh` was
+not hit and no floor was edited. Metis ctx is 4096; prompts were 16 to 37 ids plus 64 generated.
 
 ## Gates and cost
 
 - `flash8-ab.sh`: `p2-ab5-summary.txt` (b0, y7, y15 == q2048r; mutant differs), `p2-ab6-summary.txt` (z15, z11 == b0;
   mutant differs), real trainer binaries, 400M corpus, 6 updates, 290,529,280 bytes. Default builds:
   `p2-identity-default-s2048-s4096.txt`.
-- GPU: about 17 minutes (estimate: 2 gate jobs, 3 identity smokes, 8 captures). Code: `lops.mojo` +290 lines (three
-  kernels and helpers; the old kernels stay as the A/B base and the RDNA4 path), `flash8-ab.sh` 1 line.
+- `spark-mega-gate.sh`: `k2-gate-summary.txt` (20 prompts, PASS).
+- GPU: about 22 minutes (estimate: 3 gate jobs, 3 identity smokes, 9 captures, 6 short K2 debug runs). The K2 debug
+  runs ran between another session's training chunks. Code: `lops.mojo` +290 lines (three kernels and helpers; the
+  old kernels stay as the A/B base and the RDNA4 path), `spark_mega.mojo` 237, `spark.mojo` +81, gate 71 lines.
 - Skills loaded before the first write: mojo-baro, latent-hub, gpu-kernels (+ references inference, persistent,
   isa-rdna3, parity, rules), wavewait, mojo-dev, mojo-baro-operate, memory-optimization, bench-gates (+ gate-authoring,
   gpu-budget), training (+ protocol README, rules), lanes, ops (+ gpu-jobs), article-craft (for this report). Not
   opened: `~/Brain/LocalTraining/README.md` body, bench-gates benchmark-method.
 - Mistakes (in `docs/rules.md`): the LDS count taken from source in part 1; an arm read for spills but not against the
-  register steps; the gate's summary did not know the new kernel names.
+  register steps; the gate's summary did not know the new kernel names; a megakernel that folded the launch
+  kernels' runtime arguments into constants; two block removals that joined two source lines.
 
 ## What would overturn the landed change
 
 A run where `LAT_FY=11` and `LAT_FY=0` differ in `params.f32`, or a quiet-card series where `flash_fwd8t_k` and
 `flash_dq8t_k` are not faster than `flash_fwd8_k` and `flash_dq8_k`:
 `miniagi/latent/flash8-ab.sh OUT CORPUS VOCAB BASE ARM -- MUTANT` (arms from `.work/mk/build2.sh NAME FX FY`).
+
+For K2: one prompt where `BARO_SP_BYTES` of the two paths differs, a non-zero fail word, or a quiet-card run where the
+megakernel is not faster: `bench/spark-mega-gate.sh ENGINE PACKDIR REFDIR OUT MUTANT_ENGINE`.
