@@ -1039,6 +1039,8 @@ struct Model[exact: Bool = False](Movable):
                     self.add(ctx, self.ctmp, gw.wo, DD)
                 else:
                     self.mm[True, False](ctx, p, a.o.unsafe_offset(o), dx, gw.wo, D, D, n, True)
+            if self.frz and l == 0:  # frozen base: layer 0's attention backward only feeds the embedding gradient (none)
+                continue
             comptime if FLASH:
                 var sc = Float32(HD) ** -0.5
                 comptime if Self.exact:
