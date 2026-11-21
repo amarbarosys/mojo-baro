@@ -34,14 +34,24 @@ else                               # models trained on the original Qwen3-style 
   SYS='You are Metis, a small reasoning model. Think step by step inside <think></think>, then give the final answer.'
   TOOLS='[{"type": "function", "function": {"name": "calc", "description": "Evaluate an arithmetic expression (+ - * / parentheses, decimals).", "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}]'
 fi
+req() {  # $1 = messages JSON -> the request body, the same bytes on every engine; neurons:false = no BARO_NEURONS notes
+  # even on a baro server started with them on (llama-server ignores the field)
+  jq -n --slurpfile m <(printf '%s' "$1") --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m[0], tools: $t, max_tokens: $n, temperature: $T, neurons: false}'
+}
+if [ "${1:-}" = "--req" ]; then  # --req "QUESTION": print the first-turn request body only (metis-parity.sh cases)
+  req "$(jq -n --arg s "$SYS" --arg u "${2:?QUESTION}" '[{role: "system", content: $s}, {role: "user", content: $u}]')"; exit 0
+fi
 LOG=$R/.work/metis-chat-server.log
 SRV=""
 if [ -n "${BARO_PORT:-}" ]; then  # chat through a running mojo-baro baro-serve (spark engine) instead of llama-server
   PORT=$BARO_PORT
 elif [ "$ENGINE" = baro ]; then  # start spark: engine + pack built once per shape, cached in ~/.cache/baro
-  # baro serve rejects prompt + max_tokens > n_ctx (16384); llama-server clamps instead. Metis was trained at 4096, so
-  # the 16K floor does not apply (spark-qwen3 prereg): leave room for a ~2k-token tool conversation.
-  [ "$MAXTOK" -gt 14000 ] && MAXTOK=14000
+  # Retrieval off: tools/baro defaults BARO_NEURONS=1, which appends ~1.2 KB of notes to every user turn (609 prompt
+  # tokens for llama's 84: spark toolgate 0/56, 2026-11-21). llama-server has no retrieval, so parity needs it off.
+  # baro serve rejects prompt + max_tokens > TMAX; llama-server clamps. 16K floor: TMAX 32768 (a -t32768 engine slot,
+  # built once) keeps max_tokens 16000 room for a ~16k-token tool conversation.
+  export BARO_NEURONS=0 BARO_TMAX=${BARO_TMAX:-32768}
+  [ "$MAXTOK" -le $((BARO_TMAX - 2048)) ] || MAXTOK=$((BARO_TMAX - 2048))
   "$R/tools/baro" receipts "$M" > /dev/null 2>&1 || fail engine "ENGINE=baro needs a baked BARO gguf (tools/bake.sh); $M is a plain export"
   "$R/tools/baro" serve "$M" --port "$PORT" ${TEMPLATE:+--chat-template-file "$TEMPLATE"} > "$LOG" 2>&1 &
   SRV=$!; BARO_PORT=$PORT
@@ -65,7 +75,7 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
   MSGS=$(jq --arg u "$1" '. + [{role: "user", content: $u}]' <<< "$MSGS")
   for turn_i in $(seq 8); do  # turn_i: the assistant message a call came from (calls per message)
     local req resp msg
-    req=$(jq -n --slurpfile m <(printf '%s' "$MSGS") --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m[0], tools: $t, max_tokens: $n, temperature: $T}')
+    req=$(req "$MSGS")
     resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' --data-binary @<(printf '%s' "$req")) \
       || { printf '%s' "$req" > "$R/.work/metis-chat-failed-req.json"; fail request "server error (request in .work/metis-chat-failed-req.json, log $LOG)"; }
     msg=$(jq '.choices[0].message | if .tool_calls then .tool_calls |= map(.function.arguments |= (if type == "string" then (fromjson? // {}) else . end)) else . end' <<< "$resp")
