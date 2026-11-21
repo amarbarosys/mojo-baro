@@ -26,7 +26,7 @@ paste -d' ' "$O/want.txt" <(jq -c . "$O/out.jsonl") | while read -r kind tool ro
     | ([.answer | ascii_downcase | scan("[a-z0-9_./-]{4,}|[0-9]+")] | unique) as $w
     | {kind: $k, called: ($c != null), valid: ($c != null and ($c.result | startswith("error") | not)),
        used: ($c != null and ($c.result | startswith("error") | not) and ([$w[] as $x | ($c.result | ascii_downcase | contains($x))] | any)),
-       ncalls: (.calls | length)}' <<< "$row"
+       ncalls: (.calls | length), maxmsg: ([.calls | group_by(.msg)[] | length] | max // 0)}' <<< "$row"
 done > "$O/score.jsonl"
-jq -rs 'group_by(.kind)[] | "\(.[0].kind) n=\(length) called=\(map(select(.called)) | length) valid=\(map(select(.valid)) | length) used=\(map(select(.used)) | length) calls=\(map(.ncalls) | add)"' "$O/score.jsonl" | tee "$O/summary.txt"
+jq -rs 'group_by(.kind)[] | "\(.[0].kind) n=\(length) called=\(map(select(.called)) | length) valid=\(map(select(.valid)) | length) used=\(map(select(.used)) | length) calls=\(map(.ncalls) | add) max_per_msg=\(map(.maxmsg) | max)"' "$O/score.jsonl" | tee "$O/summary.txt"
 echo "TOTAL used=$(jq -s 'map(select(.used)) | length' "$O/score.jsonl") of $(wc -l < "$O/score.jsonl")" | tee -a "$O/summary.txt"

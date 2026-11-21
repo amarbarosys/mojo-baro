@@ -63,7 +63,7 @@ curl -sf "localhost:$PORT/health" > /dev/null || fail server "$ENGINE server did
 MSGS=$(jq -n --arg s "$SYS" '[{role: "system", content: $s}]')
 turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
   MSGS=$(jq --arg u "$1" '. + [{role: "user", content: $u}]' <<< "$MSGS")
-  for _ in $(seq 8); do
+  for turn_i in $(seq 8); do  # turn_i: the assistant message a call came from (calls per message)
     local req resp msg
     req=$(jq -n --slurpfile m <(printf '%s' "$MSGS") --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" '{messages: $m[0], tools: $t, max_tokens: $n, temperature: $T}')
     resp=$(curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' --data-binary @<(printf '%s' "$req")) \
@@ -82,7 +82,7 @@ turn() {  # $1 user text -> prints the final answer; runs up to 8 tool calls
       args=$(jq -c ".tool_calls[$i].function.arguments" <<< "$msg")
       val=$("$H/metis-tools.sh" "$name" "$args" 2>&1) || val="error: ${val#FAIL }"
       echo "[$name] $args -> ${val:0:200}" >&2
-      CALLS=$(jq -c --arg n "$name" --slurpfile a <(printf '%s' "$args") --rawfile v <(printf '%s' "$val") '. + [{name: $n, args: $a[0], result: $v}]' <<< "$CALLS"); printf '%s' "$CALLS" > "$R/.work/metis-chat.calls"
+      CALLS=$(jq -c --arg n "$name" --slurpfile a <(printf '%s' "$args") --rawfile v <(printf '%s' "$val") --argjson m "$turn_i" '. + [{name: $n, args: $a[0], result: $v, msg: $m}]' <<< "$CALLS"); printf '%s' "$CALLS" > "$R/.work/metis-chat.calls"
       MSGS=$(jq --arg id "$id" --rawfile v <(printf '%s' "$val") '. + [{role: "tool", tool_call_id: $id, content: $v}]' <<< "$MSGS")
     done
   done
