@@ -5,7 +5,7 @@
 Weights: every layer matrix is stored [in, out] in params (the forward multiplies x W), ggml wants [out, in] rows: transposed.
 Embedding [V, D] is row-per-token and tied (no output.weight). q_norm / k_norm are ones (the recipe has no QK-norm; qwen3
 requires the tensors). Rope NEOX pairs (e, e + HD / 2), theta 10000, rms eps 1e-6, attention scale 1 / sqrt(HD).
-Tokenizer: gpt2 BPE with bpeq's vocab and merges, pre-type qwen2; specials control; chat template = TOKCFG's (Qwen3).
+Tokenizer: gpt2 BPE with bpeq's vocab and merges, pre-type qwen2 (superbpe when TOK.json carries bpeq's stage-2 split); specials control; chat template = TOKCFG's (Qwen3).
 """
 from std.sys import argv
 from std.memory import bitcast
@@ -162,7 +162,8 @@ def main() raises:
     w.kv_f32("qwen3.rope.freq_base", 10000)
     w.kv_f32("qwen3.attention.layer_norm_rms_epsilon", 1e-6)
     w.kv_str("tokenizer.ggml.model", "gpt2")
-    w.kv_str("tokenizer.ggml.pre", "qwen2")
+    var xword = open(String(a[2]), "r").read().find("(?=(") >= 0  # bpeq stage 2 writes the superbpe digit-group split
+    w.kv_str("tokenizer.ggml.pre", "superbpe" if xword else "qwen2")
     var toks = List[String]()
     var types = List[Int]()
     for i in range(len(tk.tokens)):

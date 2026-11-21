@@ -29,7 +29,13 @@ specs=$(awk -F'\t' -v ws="$WS" -v mb="$MB" -v h="$HOLD" -v c="$C" -v dd="$DD" 'N
   END {printf "%s/src/wiki.txt:%d", c, ws * mb * 1e6; for (p in w) printf " %s/src/%s.txt:%d%s", c, p, (1 - ws) * mb * 1e6 * w[p] / tot, (dd == "tpl" && p ~ /^(mm|gsmt|tools)$/ ? ":dup" : ""); print ""}' "$C/inventory.tsv")
 # shellcheck disable=SC2086
 env $([ "$DD" = nodedup ] && echo BPEQ_NODEDUP=1 || echo BPEQ_DD=1) "$Q" prep "$O/$N/sample.txt" "$HOLD" $specs > "$O/$N/prep.log" || fail prep "$N"
-"$Q" train "$T" "$O/$N/sample.txt" "$VS" "$O/$N/tok{V}.json" > "$O/$N/train.log" || fail train "$N (see $O/$N/train.log)"
+X2=()  # X2T=T: bpeq stage 2 from T ids on, pieces cut by the llama.cpp superbpe split (digit groups only)
+if [ -n "${X2T:-}" ]; then
+  jq -c --argjson s "[$(split '\p{N}+'),$(split '(?=(\d{3})+(?!\d))'),$(bl false)]" '.normalizer = null | .pre_tokenizer = {type: "Sequence", pretokenizers: $s}' \
+    "$BASE" > "$O/tpl/superbpe.json"
+  X2=("$O/tpl/superbpe.json" "$X2T")
+fi
+"$Q" train "$T" "$O/$N/sample.txt" "$VS" "$O/$N/tok{V}.json" "${X2[@]}" > "$O/$N/train.log" || fail train "$N (see $O/$N/train.log)"
 [ "${KEEP:-0}" = 1 ] || rm -f "$O/$N/sample.txt"
 : > "$O/$N/score.tsv"
 for V in ${VS//,/ }; do

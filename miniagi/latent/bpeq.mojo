@@ -7,6 +7,12 @@ tokenizes exactly as we do. bpe8k re-spelled dropped tokens greedily, which no B
                                                tokens + specials = V, same id layout as cut (2026-11-20 tokenizer test).
                                                V may be a list "8192,16384": one training, OUT's "{V}" names each size
                                                (the smaller vocabulary is a merge prefix of the larger one). V <= 65536.
+    bpeq train SRC.json TEXT.txt V OUT.json SRC2.json T
+                                               two stages (SuperBPE idea): SRC's splits until the vocabulary has T ids,
+                                               then the text is cut by SRC2's splits (pre-type superbpe: digit groups only,
+                                               so pieces span spaces), each piece is encoded with the merges so far, and
+                                               training goes on over the pieces; a stage-2 token is at most BPEQ_XMAX
+                                               bytes (24). Sizes >= T are written with SRC2's pre-tokenizer.
     bpeq prep OUT.txt HOLD SRC.txt:BYTES ...   training sample: about BYTES of every SRC in 1 MiB pieces spread evenly over
                                                the file minus its last HOLD bytes (the held-out tail), whole lines only;
                                                drops lines >= 32 bytes already taken (any source; SRC.txt:BYTES:dup keeps
@@ -228,12 +234,34 @@ def hpop(mut h: List[Int]) -> Int:
     return top
 
 
-def train(src: String, txt: String, vs: List[Int], dst: String) raises:
+def index(words: List[List[Int]], wc: List[Int], mut pc: Dict[Int, Int], mut where: Dict[Int, List[Int]], mut h: List[Int]) raises:
+    """Pair counts, the words holding each pair, and the heap, from scratch."""
+    pc = Dict[Int, Int]()
+    where = Dict[Int, List[Int]]()
+    h = List[Int]()
+    for w in range(len(words)):
+        for i in range(len(words[w]) - 1):
+            var p = words[w][i] << 16 | words[w][i + 1]
+            pc[p] = pc.get(p, 0) + wc[w]
+            if p not in where:
+                where[p] = List[Int]()
+            where[p].append(w)
+    for e in pc.items():
+        h.append(e.value << 32 | e.key)
+        hup(h, len(h) - 1)
+
+
+def train(src: String, txt: String, vs: List[Int], dst: String, src2: String = "", t2: Int = 0) raises:
     """Byte-level BPE trained on txt, pre-tokenized by src's splits, specials cut out first. Pair key
-    a << 16 | b (ids < 65536); heap entry count << 32 | pair, stale entries skipped on pop. vs ascending: the
-    tokenizer of every size is written when the vocabulary reaches it (dst with {V} replaced)."""
+    a << 16 | b (ids < 65536); heap entry count << 32 | pair, stale entries skipped on pop. A merge updates only the
+    pairs next to the positions it joins (line-long stage-2 pieces stay cheap); the merge order equals a full recount.
+    vs ascending: the tokenizer of every size is written when the vocabulary reaches it (dst with {V} replaced).
+    src2 / t2: the second stage of the module text."""
     var tk = Tokenizer(src)
+    var two = src2 != ""
+    var tk2 = Tokenizer(src2 if two else src)
     var cnt = Dict[String, Int]()
+    var ucnt = Dict[String, Int]()  # stage-2 pieces
     var sp = specials()
     var nb = 0
     for line in open(txt, "r").read().split("\n"):
@@ -256,6 +284,15 @@ def train(src: String, txt: String, vs: List[Int], dst: String) raises:
                 ws = nx^
             for w in ws:
                 cnt[w] = cnt.get(w, 0) + 1
+            if two:
+                var us: List[String] = [g]
+                for spl in tk2.splits:
+                    var nx = List[String]()
+                    for u in us:
+                        nx.extend(spl.split_keep(u))
+                    us = nx^
+                for u in us:
+                    ucnt[u] = ucnt.get(u, 0) + 1
     var words = List[List[Int]]()
     var wc = List[Int]()
     for e in cnt.items():
@@ -266,39 +303,52 @@ def train(src: String, txt: String, vs: List[Int], dst: String) raises:
         wc.append(e.value)
     var pc = Dict[Int, Int]()
     var where = Dict[Int, List[Int]]()
-    for w in range(len(words)):
-        for i in range(len(words[w]) - 1):
-            var p = words[w][i] << 16 | words[w][i + 1]
-            pc[p] = pc.get(p, 0) + wc[w]
-            if p not in where:
-                where[p] = List[Int]()
-            where[p].append(w)
     var h = List[Int]()
-    for e in pc.items():
-        h.append(e.value << 32 | e.key)
-        hup(h, len(h) - 1)
+    index(words, wc, pc, where, h)
     var names = List[String]()
     var nid = Dict[String, Int]()
+    var ln = List[Int]()  # token length in bytes
     for b in range(256):
         names.append(tk.bstr[b])
         nid[tk.bstr[b]] = b
+        ln.append(1)
     var merges = List[String]()
     var vi = 0
     var want = vs[len(vs) - 1] - NSP - RESV
     var stamp = List[Int](length=len(words), fill=-1)
-    while len(names) < want and len(h) > 0:
+    var stage2 = False
+    var xmax = Int(getenv("BPEQ_XMAX", "24"))
+    while len(names) < want:
+        if two and not stage2 and len(names) >= t2 - NSP - RESV:
+            stage2 = True
+            var tmp = dst.replace("{V}", "stage1")
+            _ = write_tok(src2, names, merges, len(names) + NSP, tmp)
+            var te = Tokenizer(tmp)
+            words = List[List[Int]]()
+            wc = List[Int]()
+            for e in ucnt.items():
+                words.append(te.encode(e.key))
+                wc.append(e.value)
+            index(words, wc, pc, where, h)
+            stamp = List[Int](length=len(words), fill=-1)
+            print("bpeq train: stage 2 at", len(names), "tokens,", len(ucnt), "distinct pieces, xmax", xmax)
+        if len(h) == 0:
+            break
         var top = hpop(h)
         var p = top & ((1 << 32) - 1)
         if pc.get(p, 0) != top >> 32 or top >> 32 == 0:
             continue
         var a = p >> 16
         var b = p & 65535
+        if stage2 and ln[a] + ln[b] > xmax:
+            continue
         var nm = names[a] + names[b]
         var m = nid.get(nm, -1)
         if m < 0:  # two merge paths can spell one token: the later merge reuses its id
             m = len(names)
             names.append(nm)
             nid[nm] = m
+            ln.append(ln[a] + ln[b])
         merges.append(esc(names[a]) + " " + esc(names[b]))
         var k = len(merges)
         var touched = Dict[Int, Bool]()
@@ -306,27 +356,35 @@ def train(src: String, txt: String, vs: List[Int], dst: String) raises:
             if stamp[w] == k:
                 continue
             stamp[w] = k
-            var s = words[w].copy()
-            for i in range(len(s) - 1):
-                var q = s[i] << 16 | s[i + 1]
-                pc[q] = pc[q] - wc[w]
-                touched[q] = True
-            var ns = List[Int]()
+            var c = wc[w]
+            var n = len(words[w])
+            var ns = List[Int](capacity=n)
+            var fresh = List[Int]()  # positions in ns of the tokens this merge made
+            var rm = -1  # last pair index of the old word already taken out
             var i = 0
-            while i < len(s):
-                if i + 1 < len(s) and s[i] == a and s[i + 1] == b:
+            while i < n:
+                if i + 1 < n and words[w][i] == a and words[w][i + 1] == b:
+                    for j in range(max(i - 1, rm + 1), min(i + 2, n - 1)):
+                        var q = words[w][j] << 16 | words[w][j + 1]
+                        pc[q] = pc[q] - c
+                        touched[q] = True
+                    rm = min(i + 1, n - 2)
+                    fresh.append(len(ns))
                     ns.append(m)
                     i += 2
                 else:
-                    ns.append(s[i])
+                    ns.append(words[w][i])
                     i += 1
-            for j in range(len(ns) - 1):
-                var q = ns[j] << 16 | ns[j + 1]
-                pc[q] = pc.get(q, 0) + wc[w]
-                touched[q] = True
-                if q not in where:
-                    where[q] = List[Int]()
-                where[q].append(w)
+            var ad = -1  # last pair index of the new word already added
+            for j0 in fresh:
+                for j in range(max(j0 - 1, ad + 1), min(j0 + 1, len(ns) - 1)):
+                    var q = ns[j] << 16 | ns[j + 1]
+                    pc[q] = pc.get(q, 0) + c
+                    touched[q] = True
+                    if q not in where:
+                        where[q] = List[Int]()
+                    where[q].append(w)
+                ad = min(j0, len(ns) - 2)
             words[w] = ns^
         for q in touched.keys():
             var v = pc.get(q, 0)
@@ -335,7 +393,7 @@ def train(src: String, txt: String, vs: List[Int], dst: String) raises:
                 hup(h, len(h) - 1)
         if len(names) == vs[vi] - NSP - RESV:
             var out = dst.replace("{V}", String(vs[vi]))
-            var base = write_tok(src, names, merges, vs[vi], out)
+            var base = write_tok(src2 if stage2 else src, names, merges, vs[vi], out)
             print("bpeq train:", nb, "bytes,", len(cnt), "distinct words, tokens", len(names), "merges", len(merges), "specials", NSP,
                   "reserved", vs[vi] - base, "V", vs[vi], "->", out)
             vi += 1
@@ -452,7 +510,8 @@ def main() raises:
         var vs = List[Int]()
         for v in String(a[4]).split(","):
             vs.append(Int(String(v)))
-        train(String(a[2]), String(a[3]), vs, String(a[5]))
+        var two = len(a) > 7
+        train(String(a[2]), String(a[3]), vs, String(a[5]), String(a[6]) if two else "", Int(String(a[7])) if two else 0)
         return
     if mode == "prep":
         var specs = List[String]()

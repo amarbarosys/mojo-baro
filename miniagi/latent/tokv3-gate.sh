@@ -82,7 +82,8 @@ for f in "${files[@]}"; do
   [ -s "$O/$p.ll.u16" ] || { say "FAIL llama parity $p: no ids ($O/$p.ll.u16.err)"; bad=1; continue; }
   cmp -s "$O/$p.u16" "$O/$p.ll.u16" || { say "FAIL llama parity $p: $(cmp "$O/$p.u16" "$O/$p.ll.u16" 2>&1 | head -1)"; bad=1; }
 done
-[ $bad = 0 ] && say "PASS llama.cpp parity on $n files (llama-tokenize whole file == bpeq line by line, vocab $V, pre-type qwen2)"
+PRE=qwen2; grep -qF '(?=(' "$TK" && PRE=superbpe  # the rule gguf_qwen3 writes into tokenizer.ggml.pre
+[ $bad = 0 ] && say "PASS llama.cpp parity on $n files (llama-tokenize whole file == bpeq line by line, vocab $V, pre-type $PRE)"
 
 # 5 the serving engine's tokenizer on the same GGUF
 (cd "$R" && rm -f "$O/baro-tokenize" && ./.venv/bin/mojo build tools/baro-tokenize.mojo -I . -I serve -o "$O/baro-tokenize") > "$O/barotok-build.log" 2>&1 \
