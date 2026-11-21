@@ -1723,10 +1723,11 @@ def go[exact: Bool]() raises:
         var xc = meta.get("baro.x.cfg", String(""))
         if xc != (m.xe.cfg() if xr > 0 else String("")):
             raise Error("FAIL resume: checkpoint experts '" + xc + "' != this run's '" + (m.xe.cfg() if xr > 0 else String("")) + "'")
-        if xr > 0 and resume != "":
+        if xr > 0:  # the experts the checkpoint was saved with (closure= scores them too); moments only to resume
             m.xe.upload(ctx, read_f32(rd + "/experts.bin", m.xe.NX))
-            upload_raw(ctx, m.xe.xm, rd + "/xadam_m.bin")
-            upload_raw(ctx, m.xe.xv, rd + "/xadam_v.bin")
+            if resume != "":
+                upload_raw(ctx, m.xe.xm, rd + "/xadam_m.bin")
+                upload_raw(ctx, m.xe.xv, rd + "/xadam_v.bin")
         if resume != "":
             upload_raw(ctx, mb, rd + "/adam_m.bin")
             upload_raw(ctx, vb, rd + "/adam_v.bin")
