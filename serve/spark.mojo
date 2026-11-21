@@ -2,7 +2,7 @@ from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
 from std.math import log, exp
 from std.os import getenv, setenv
-from std.sys import has_accelerator, get_defined_int
+from std.sys import has_accelerator, get_defined_int, size_of
 from std.time import perf_counter_ns
 from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
@@ -27,6 +27,7 @@ from q4x_kernels import UP
 from prefill_rows import pf_dequant_kq, pf_dequant_q8, pf_cast16, pf_qkv_split, pf_add, pf_act_mul, pf_head_rms
 from gemv_kq import amar_gemv_kq, amar_gemv_kq_gateup, amar_gemv_kq_splitk, GT_Q4K, GT_Q6K
 from moe import Q4K_BYTES, Q6K_BYTES
+from spark_mega import amar_spark_mega, SM_OK, SM_G, SM_T, SM_LS
 from spark_kernels import (
     amar_embed_lookup_f32, amar_gemv_q8, amar_argmax_part, amar_argmax_final, amar_rope_kv_append, amar_attn_decode_swa_gated, amar_rope_plain, amar_bias_add,
     amar_trace_sum, amar_attn_split_part, amar_attn_split_merge, amar_rope_qkv, att_span_len, ATT_NSMAX,
@@ -1114,6 +1115,31 @@ def main() raises:
     var dump_dir = getenv("BARO_DUMP_LOGITS_DIR", "")
     var OutNorm = wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l)
     var ffp = rope_ff(wbuf, off)
+    # BARO_SP_MEGA=1: greedy one-shot decode steps run in one persistent kernel (kernels/spark_mega.mojo), BARO_SP_MEGA_N
+    # tokens per launch (0 = all that fit below the split-attention length). q8 packs without bias, gate or SWA only.
+    var sm_on = False
+    var sm_n = atol(getenv("BARO_SP_MEGA_N", "0"))
+    var sm_off_h = ctx.enqueue_create_host_buffer[DType.int64](len(off))
+    var sm_off_d = ctx.enqueue_create_buffer[DType.int64](len(off))
+    var sm_ctr_h = ctx.enqueue_create_host_buffer[DType.uint32](4)
+    var sm_ctr_d = ctx.enqueue_create_buffer[DType.uint32](4)
+    var sm_force_h = ctx.enqueue_create_host_buffer[DType.int32](TMAX)
+    var sm_force_d = ctx.enqueue_create_buffer[DType.int32](TMAX)
+    var sm_amv_d = ctx.enqueue_create_buffer[f32](SM_G)
+    var sm_ami_d = ctx.enqueue_create_buffer[DType.int32](SM_G)
+    comptime if SM_OK:
+        comptime assert SM_LS == LSTRIDE and OFF_O == 2
+        sm_on = getenv("BARO_SP_MEGA", "0") == "1"
+        for i in range(len(off)):
+            sm_off_h[i] = Int64(off[i])
+            if kq[3 * i] != 0:
+                sm_on = False
+        for i in range(4):
+            sm_ctr_h[i] = 0
+        ctx.enqueue_copy(dst_buf=sm_off_d, src_buf=sm_off_h)
+        ctx.enqueue_copy(dst_buf=sm_ctr_d, src_buf=sm_ctr_h)
+        ctx.synchronize()
+    print("BARO_SP_MEGA:", 1 if sm_on else 0, " grid:", SM_G, " tokens per launch:", sm_n)
     var grt: Optional[GrammarRuntime] = None
 
     if serve:
@@ -1391,6 +1417,8 @@ def main() raises:
         ctx.synchronize()
         var t_pf_start = perf_counter_ns()
         var start = 0
+        var sm_done = 0
+        var sm_launches = 0
         if n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
             # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
@@ -1401,6 +1429,26 @@ def main() raises:
                 ctx.synchronize()
                 t_gen_start = perf_counter_ns()
                 print("prefill_s:", Float64(t_gen_start - t_pf_start) / 1e9, " prefill rows:", n_prompt - 1, " chunk: 0")
+            comptime if SM_OK:
+                if (sm_on and not serve and pos >= n_prompt - 1 and not semantic_input.active and not ablate and not steer_now and not imp_loaded
+                        and cap_dir == "" and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == ""):
+                    if pos < sm_done:
+                        continue
+                    var nt = min(n_total - 1 - pos, att_split_min - 1 - pos)
+                    if sm_n > 0:
+                        nt = min(nt, sm_n)
+                    if nt >= 1:
+                        for j in range(nt):
+                            var fj = pos + 1 + j - n_prompt
+                            sm_force_h[pos + 1 + j] = Int32(force[fj]) if fj < len(force) else Int32(-1)
+                        ctx.enqueue_copy(dst_buf=sm_force_d, src_buf=sm_force_h)
+                        ctx.enqueue_function[amar_spark_mega[ADT]](wbuf.unsafe_ptr(), sm_off_d.unsafe_ptr(), x_d.unsafe_ptr(), xb_d.unsafe_ptr(),
+                            qkv_d.unsafe_ptr(), kc_d.unsafe_ptr(), vc_d.unsafe_ptr(), kvtab_d.unsafe_ptr(), aob_d.unsafe_ptr(), fgb_d.unsafe_ptr(),
+                            logits_d.unsafe_ptr(), sm_amv_d.unsafe_ptr(), sm_ami_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(),
+                            sm_force_d.unsafe_ptr(), sm_ctr_d.unsafe_ptr(), ffp, trace_d.unsafe_ptr(), NORM_EPS, BASE_FULL, ATTN_SCALE, Int32(H), Int32(pos), Int32(nt), grid_dim=SM_G, block_dim=SM_T)
+                        sm_done = pos + nt
+                        sm_launches += 1
+                        continue
             if semantic_input.active and pos < n_sem:
                 for i in range(H):
                     semantic_hidden_h[i] = semantic_input.values[pos * H + i]
@@ -1483,6 +1531,9 @@ def main() raises:
                     for gi in range(len(gain_l)):
                         if gain_l[gi] == i:
                             ctx.enqueue_function[amar_scale_one](fgb_d.unsafe_ptr(), Int32(gain_n[gi]), gain_k[gi], grid_dim=1, block_dim=1)
+                comptime if TRACE_SUM and ADT == f32:
+                    if getenv("BARO_TRACE_FGB", "") == "1":  # debug: slot 3 i holds the FFN activation instead of qkv
+                        ctx.enqueue_function[amar_trace_sum](fgb_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(FFN), Int32(pos * TRACE_STRIDE + 3 * i), grid_dim=1, block_dim=1)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
@@ -1646,6 +1697,35 @@ def main() raises:
         ctx.synchronize()
         var dt = Float64(perf_counter_ns() - t_gen_start) / 1e9
         var n_gen = len(generated_ids) if serve else gen_n
+        if sm_on:
+            ctx.enqueue_copy(dst_buf=sm_ctr_h, src_buf=sm_ctr_d)
+            ctx.synchronize()
+            print("spark mega launches:", sm_launches, " fail word:", sm_ctr_h[2], "" if sm_ctr_h[2] == 0 else " NOT-RESIDENT: a grid barrier timed out, tokens after it are invalid")
+        var sp_bytes = getenv("BARO_SP_BYTES", "")
+        if sp_bytes != "" and not serve:
+            # byte test of a decode path: every K and V row written by this request (all layers), the last logits row and the last x
+            var tv = n_prompt + n_gen - 1
+            var kn = ((tv - 1) // KVPAGE + 1) * N_LAYERS * NKVH * KVHSTR
+            var kh = ctx.enqueue_create_host_buffer[KVT](kn)
+            var vh = ctx.enqueue_create_host_buffer[KVT](kn)
+            var lh = ctx.enqueue_create_host_buffer[f32](VOCAB)
+            var xh = ctx.enqueue_create_host_buffer[f32](H)
+            ctx.enqueue_copy(dst_buf=kh, src_buf=DeviceBuffer[KVT](ctx, kc_d.unsafe_ptr(), kn, owning=False))
+            ctx.enqueue_copy(dst_buf=vh, src_buf=DeviceBuffer[KVT](ctx, vc_d.unsafe_ptr(), kn, owning=False))
+            ctx.enqueue_copy(dst_buf=lh, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
+            ctx.enqueue_copy(dst_buf=xh, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+            ctx.synchronize()
+            comptime ES = size_of[Scalar[KVT]]()
+            with open(sp_bytes, "w") as f:
+                for t in range(tv):
+                    for li in range(N_LAYERS):
+                        for hh in range(NKVH):
+                            var o = (((t // KVPAGE) * N_LAYERS + li) * NKVH + hh) * KVHSTR + (t % KVPAGE) * HD
+                            f.write_bytes(Span[UInt8](unsafe_ptr=kh.unsafe_ptr().unsafe_offset(o).unsafe_bitcast[UInt8](), length=HD * ES))
+                            f.write_bytes(Span[UInt8](unsafe_ptr=vh.unsafe_ptr().unsafe_offset(o).unsafe_bitcast[UInt8](), length=HD * ES))
+                f.write_bytes(Span[UInt8](unsafe_ptr=lh.unsafe_ptr().unsafe_bitcast[UInt8](), length=VOCAB * 4))
+                f.write_bytes(Span[UInt8](unsafe_ptr=xh.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
+            print("BARO_SP_BYTES:", tv, "positions,", tv * N_LAYERS * NKVH * 2 * HD * ES + VOCAB * 4 + H * 4, "bytes ->", sp_bytes)
         ctx.enqueue_copy(dst_buf=toks_h, src_buf=toks_d)
         ctx.synchronize()
         var s = String("")

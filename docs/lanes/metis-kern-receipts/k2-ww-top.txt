@@ -1,0 +1,24 @@
+    pc    avg   max   n  cause         instruction
+0x3b60 89592.3 90135  20  barrier       s_barrier
+0x314c  511.9   888 160  mem           s_waitcnt vmcnt(5)
+0x57c8  507.8   926 160  mem           s_waitcnt vmcnt(5)
+0x469c 3849.9  8352  20  barrier       s_barrier
+0x5b78  479.8   572 160  mem           s_waitcnt vmcnt(5)
+0x70fc 2833.1  5942  20  barrier       s_barrier
+0x4548 2227.4  4562  20  barrier       s_barrier
+0x7b84  485.1   794  88  mem           s_waitcnt vmcnt(5)
+0x35a0 1833.8  2587  20  barrier       s_barrier
+0x60f4 1830.4  4597  20  barrier       s_barrier
+(10 of 2250 rows, by charged cycles; --top 0 prints all)
+
+cycles by cause (all traced waves):
+ 2248684  69%  barrier
+  598282  18%  mem
+  195482   6%  issue
+   86116   2%  salu dep
+   45127   1%  vmem issue
+   30685   0%  valu dep
+   23053   0%  lds/smem
+    7218   0%  lds queue
+    4049   0%  depctr
+    2078   0%  wave start

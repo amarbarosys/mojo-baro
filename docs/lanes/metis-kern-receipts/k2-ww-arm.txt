@@ -1,0 +1,1 @@
+regex spark_mega engine /home/mario/Projects/mojo/mojo-baro/.work/lanes/metis-kern/.work/k2/spark-final sha256 76628803e7c0d112 pack /home/mario/Projects/mojo/mojo-baro/.work/spark-m400/pack knobs BARO_TMAX=16384 BARO_SP_MEGA=1 BARO_SP_MEGA_N=1 wavewait 927b2b3 iter 12
