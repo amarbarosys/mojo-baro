@@ -13,7 +13,8 @@
 # 0.2, zinit=1 (WIN -0.053 bpb); QK-norm on (the qwen3 export needs it); Muon family closed (LOSS). Env overrides:
 # BIN (.work/latent63m/q4096r: run.mojo with save/resume, -D LAT_S=4096 LAT_QKN=1 LAT_D=1024 LAT_H=16 LAT_L=5 LAT_FF=2816
 # LAT_V=8192 LAT_EC=2048 LAT_OPT=7864319), SEQ (4096), B (16384 / SEQ), SAVE (200), VOCAB (.work/tokq/q.vocab), TIMEOUT (7200 s),
-# LR (3e-4), WARMUP (30), SEED (1), XARGS (more k=v trainer args, e.g. init=PARAMS.f32 ecorp=MIX.u16 emix=0.3 emixall=1).
+# SHARED=1 VRAM=13: co-run beside other --shared jobs (S2048 b8 peaks at 11.7 GB; an exclusive 22 GB job starves on a
+# busy card). LR (3e-4), WARMUP (30), SEED (1), XARGS (more k=v trainer args, e.g. init=PARAMS.f32 ecorp=MIX.u16 emix=0.3 emixall=1).
 set -euo pipefail
 fail() { echo "FAIL $1: $2"; exit 1; }
 cd "$(dirname "$0")/../.."
@@ -37,7 +38,7 @@ fi
 mkdir -p "$D/m"
 LOOP=${LOOP:-1}  # LOOP=K: K chunks back to back inside ONE gpu-wait job (no queue wait between chunks)
 if [ "${INJOB:-0}" = 0 ]; then
-  gpu-wait run --vram 22 --mem 16 --timeout "$TIMEOUT" -- env INJOB=1 SEQ="$SEQ" BIN="$BIN" B="$B" CHUNK="$CHUNK" SAVE="$SAVE" \
+  gpu-wait run ${SHARED:+--shared} --vram "${VRAM:-22}" --mem 16 --timeout "$TIMEOUT" -- env INJOB=1 SEQ="$SEQ" BIN="$BIN" B="$B" CHUNK="$CHUNK" SAVE="$SAVE" \
     VOCAB="$VOCAB" LOOP="$LOOP" LR="$LR" WARMUP="$WARMUP" SEED="$SEED" XARGS="$XARGS" bash "$PWD/miniagi/latent/metis-train.sh" "$D" "$C" "$N" \
     || fail train "see $D/train.log (rerun the same command to resume from the last save)"
   grep -E '^(params|RESUME|STEADY|RESULT|CKPT)' "$D/train.log" | tail -4

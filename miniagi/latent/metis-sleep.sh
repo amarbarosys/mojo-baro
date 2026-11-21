@@ -18,7 +18,7 @@ case "${1:?train | export | bpb | toolgate}" in
 train)
   D=${2:?DIR} I=${3:?INIT.f32} E=${4:?EPIS.u16} S=${5:?SEED} N=${6:-600}
   [ -s "$I" ] && [ -s "$E" ] || fail input "$I / $E"
-  SEQ=2048 BIN=$R/.work/sleep/bin/${SLEEPBIN:-q2048s} VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
+  SHARED=1 VRAM=13 SEQ=2048 BIN=$R/.work/sleep/bin/${SLEEPBIN:-q2048s} VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
     XARGS="init=$I ecorp=$E emix=${EMIX:-0.3} emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
   [ -s "$D/m/params.f32" ] || fail train "no $D/m/params.f32"
   rm -rf "$D/ckpt.gguf" "$D/resume"  # one chunk per arm: the 832 MB checkpoint is not resumed (disk cap 4 GB)
