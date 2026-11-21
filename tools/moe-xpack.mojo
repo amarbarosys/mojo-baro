@@ -21,6 +21,7 @@ def part(k: Int) -> String:
 
 
 struct Geo(Movable):
+    var ix: ShardIndex
     var nl: Int
     var ne: Int
     var arch: String
@@ -33,10 +34,12 @@ struct Geo(Movable):
     var hdr: Int
     var total: Int
 
-    def __init__(out self, ix: ShardIndex) raises:
-        self.arch = ix.gguf.arch
-        self.nl = ix.gguf.ints.get(self.arch + ".block_count", 0)
-        self.ne = ix.gguf.ints.get(self.arch + ".expert_count", 0)
+    def __init__(out self, shard: String) raises:
+        """Owns the shard mappings: the part addresses stay valid as long as the Geo lives."""
+        self.ix = ShardIndex(shard)
+        self.arch = self.ix.gguf.arch
+        self.nl = self.ix.gguf.ints.get(self.arch + ".block_count", 0)
+        self.ne = self.ix.gguf.ints.get(self.arch + ".expert_count", 0)
         if self.nl < 1 or self.ne < 1:
             raise Error("moe-xpack: " + self.arch + " has block_count " + String(self.nl) + " expert_count " + String(self.ne) + ": not a MoE GGUF")
         self.stride = List[Int]()
@@ -52,12 +55,12 @@ struct Geo(Movable):
             var have = 0
             for k in range(3):
                 var name = "blk." + String(il) + "." + part(k)
-                if name not in ix.t:
+                if name not in self.ix.t:
                     self.pb.append(0)
                     self.pt.append(0)
                     self.addr.append(0)
                     continue
-                var r = ix[name]
+                var r = self.ix[name]
                 if len(r.dims) != 3 or r.dims[2] != self.ne or r.nbytes % self.ne != 0:
                     raise Error("moe-xpack: " + name + " is not [row, rows, " + String(self.ne) + " experts]")
                 self.pb.append(r.nbytes // self.ne)
@@ -92,8 +95,7 @@ def fail(step: String, why: String):
 
 
 def info(shard: String) raises:
-    var ix = ShardIndex(shard)
-    var g = Geo(ix)
+    var g = Geo(shard)
     var lo = 0
     var hi = 0
     for il in range(g.nl):
@@ -105,8 +107,7 @@ def info(shard: String) raises:
 
 
 def build(shard: String, pack: String) raises:
-    var ix = ShardIndex(shard)
-    var g = Geo(ix)
+    var g = Geo(shard)
     var hb = List[UInt8](length=g.hdr, fill=0)
     var magic = "BAROXP01"
     for i in range(8):
@@ -175,8 +176,7 @@ def verify(pack: String, shard: String) raises:
     var src = Int(alloc[UInt64](xp.max_stride // 8))
     var n = 0
     if shard != "":
-        var ix = ShardIndex(shard)
-        var g = Geo(ix)
+        var g = Geo(shard)
         if g.nl != xp.nl or g.ne != xp.ne or g.arch != xp.arch or g.total != xp.file_bytes:
             fail("geometry", "pack " + xp.arch + " " + String(xp.nl) + "x" + String(xp.ne) + " " + String(xp.file_bytes) + " B, GGUF " + g.arch + " " + String(g.nl) + "x" + String(g.ne) + " " + String(g.total) + " B")
         for il in range(xp.nl):

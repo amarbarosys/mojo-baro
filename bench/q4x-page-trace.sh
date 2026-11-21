@@ -3,13 +3,14 @@
 # Routing is exact and does not depend on the cache, so the small safe cache here (Q4X_ECACHE_GB, Q4X_ZC=0: no
 # pinned mmap) changes speed only. One resident process, every token a T=1 step (prompt tokens too): 48 lines a token.
 # usage: bench/q4x-page-trace.sh OUT "PROMPT_GLOB" [NG=128]     runs itself under gpu-wait (<= 300 s, RAM capped)
-#   env ENGINE (default .work/moe-paging/q4x-base)  ECACHE_GB (4)  VRAM_GB (11)  MEM_GB (20)  GPU_DRY=1 stops before the engine
+#   env ENGINE (default .work/moe-paging/q4x-base)  ECACHE_GB (4)  VRAM_GB (11)  MEM_GB (12)  PRIO (gpu-wait priority, default none)
+#       GPU_DRY=1 stops before the engine
 # Output: OUT/trace.experts ("il id0 .. id9"), OUT/requests.txt ("TAG NG ids"), OUT/tokens.txt ("TAG prompt_ids steps"),
 #   OUT/mem.txt (vram_used gtt_used per second), OUT/arm.txt. Ends "trace PASS" or "FAIL <step>: <reason>".
 set -euo pipefail
 OUT=${1:?usage: q4x-page-trace.sh OUT PROMPT_GLOB [NG]}; GLOB=${2:?prompt glob}; NG=${3:-128}
 REPO=$(cd "$(dirname "$0")/.." && pwd); . "$REPO/bench/min16k.sh"; min16k 16640 16000
-ENGINE=$(realpath "${ENGINE:-$REPO/.work/moe-paging/q4x-base}"); ECACHE_GB=${ECACHE_GB:-4}; VRAM_GB=${VRAM_GB:-11}; MEM_GB=${MEM_GB:-20}
+ENGINE=$(realpath "${ENGINE:-$REPO/.work/moe-paging/q4x-base}"); ECACHE_GB=${ECACHE_GB:-4}; VRAM_GB=${VRAM_GB:-11}; MEM_GB=${MEM_GB:-12}
 GGUF=${Q4X_GGUF:-$HOME/Models/qwen3.8-flash-next/UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-BARO-d37ec15-00001-of-00003.gguf}
 fail() { echo "FAIL $1: $2"; exit 1; }
 if [ -z "${Q4X_TRACE_INNER:-}" ]; then
@@ -24,7 +25,7 @@ if [ -z "${Q4X_TRACE_INNER:-}" ]; then
   done
   echo "cost: 1 arm x $(wc -l < "$OUT/requests.txt") prompts, $tot T=1 steps, timeout 300 s, vram $VRAM_GB GB shared, mem cap $MEM_GB GB"
   [ -z "${GPU_DRY:-}" ] || { echo "dry PASS: requests built, engine not started"; exit 0; }
-  exec gpu-wait run --label q4x-page-trace --shared --vram "$VRAM_GB" --mem "$MEM_GB" --timeout 300 -- env Q4X_TRACE_INNER=1 HOME="$HOME" PATH="$PATH" \
+  exec gpu-wait run --label q4x-page-trace ${PRIO:+--priority "$PRIO"} --shared --vram "$VRAM_GB" --mem "$MEM_GB" --timeout 300 -- env Q4X_TRACE_INNER=1 HOME="$HOME" PATH="$PATH" \
     ENGINE="$ENGINE" ECACHE_GB="$ECACHE_GB" Q4X_GGUF="$GGUF" bash "$REPO/bench/q4x-page-trace.sh" "$OUT" "$GLOB" "$NG"
 fi
 cd "$REPO"

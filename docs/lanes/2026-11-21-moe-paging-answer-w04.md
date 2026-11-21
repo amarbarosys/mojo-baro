@@ -8,7 +8,7 @@ plus the two blockers (small MoE, trace path).
 - Arch `qwen4exp`, 48 layers, 512 routed experts per layer, top-10, one shared expert per layer.
 - Routed expert types, read with `moe-xpack info` (receipt `.work/moe-paging/xpack-info.txt` in this lane):
   24 layers gate/up IQ1_M (ggml 29) + down IQ4_NL (ggml 20), record 1,638,400 B;
-  24 layers gate/up IQ2_XXS (ggml 16) + down IQ4_NL, record 1,769,472 B. hidden 2560, expert width 640.
+  24 layers gate/up IQ2_XXS (ggml 16) + down IQ4_NL, record stride 1,769,472 B (payload 1,766,400). hidden 2560, expert width 640.
   Zero-hit token = 817.9 MB. `experts.bin` = 39.0 GiB. PLE 26.82 GiB and 3.62 GiB of other tensors stay in the GGUF.
 - P1 layout: `docs/moe-xpack.md` in this lane (field table, little endian, 4096 align, per-record checksum).
   Reader to port: `serve/xpack.mojo` (`XPack`, about 100 lines, no GPU import). Builder: `tools/moe-xpack.mojo`
@@ -40,7 +40,9 @@ reference for the expert math on CPU: `serve/q4x_cpu.mojo` (Q2_0 only) and the k
 
 ## Trace for S0
 
-- Recorder: `bench/q4x-page-trace.sh` (this lane). Job A (10 prompts, 1446 decode steps) is queued on the GPU room.
+- Recorder: `bench/q4x-page-trace.sh` (this lane). Correction 18:55: the first job failed. The q4x engine on main was
+  validated on the GSQ Q2_0 GGUF (deleted 2026-11-15) and could not run UD-IQ1_M (F32 router, inject, SSM alpha/beta).
+  Fixed in this lane (rounded to BF16 on load); the trace is recorded after the agreement gate against llama.cpp.
 - Path when done: `/home/mario/Projects/mojo/mojo-baro-lanes/moe-paging/.work/moe-paging/trace-a/trace.experts`
   Format: one line per layer per token, `il id0 .. id9`, 48 lines a token, tokens in order; every prompt token is a
   T=1 step. `tokens.txt` beside it: `TAG prompt_ids steps` per request, in file order. Job B (10 more prompts) follows

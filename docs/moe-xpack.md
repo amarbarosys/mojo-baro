@@ -67,6 +67,7 @@ layout it does not know.
 ## Qwen3.8-Flash-Next UD-IQ1_M (qwen4exp), from `moe-xpack info`
 
 48 layers x 512 experts, top-10 routed. 24 layers have records of 1,638,400 bytes (gate and up IQ1_M 358,400 each,
-down IQ4_NL 921,600), 24 layers have 1,769,472 bytes (gate and up IQ2_XXS 422,400 each, down IQ4_NL 921,600). Both are
-exact multiples of 4096. File: 41,876,131,840 bytes (39.0 GiB), header 200,704 bytes. One token with no resident
-expert reads 10 x (24 x 1,638,400 + 24 x 1,769,472) = 817.9 MB.
+down IQ4_NL 921,600; no padding), 24 layers have a stride of 1,769,472 bytes for 1,766,400 payload bytes (gate and up
+IQ2_XXS 422,400 each, down IQ4_NL 921,600; 3,072 bytes of padding). File: 41,876,131,840 bytes (39.0 GiB), header
+200,704 bytes. One token with no resident expert reads 10 x (24 x 1,638,400 + 24 x 1,769,472) = 817.9 MB.
+Build 66 s (602 MiB/s), verify against the GGUF bytes 43 s, both under a 10 GB memory cap (2026-11-21).

@@ -166,6 +166,10 @@ struct XPack(Movable):
         if self.fd < 0:
             raise Error("xpack: cannot open " + path + (" with O_DIRECT" if direct else ""))
 
+    def payload(self, il: Int) -> Int:
+        """Bytes of one record of layer il without its padding (gate + up + down)."""
+        return self.pb[3 * il] + self.pb[3 * il + 1] + self.pb[3 * il + 2]
+
     def rec_off(self, il: Int, e: Int) -> Int:
         return self.off[il] + e * self.stride[il]
 
