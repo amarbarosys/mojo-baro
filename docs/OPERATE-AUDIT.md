@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-217 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+220 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -269,6 +269,9 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_SP_BYTES` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
 | `BARO_TRACE_FGB` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
 | `BARO_SM_MUTANT` | build | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_BRAIN_DIR` | server-env | `~/Brain/baro-agent` | yes | experimental | none recorded | Front tab, Advanced toggle | - |
+| `BARO_CRAWL4AI` | server-env | `http://127.0.0.1:11235` | yes | experimental | none recorded | Front tab, Advanced toggle | - |
+| `BARO_CRAWL4AI_TOKEN` | server-env | unset | yes | experimental | none recorded | Front tab, Advanced toggle | - |
 
 ## 3. Command-line flags
 

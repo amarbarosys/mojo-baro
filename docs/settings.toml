@@ -3284,3 +3284,44 @@ models = ["spark"]
 sources = ["kernels/spark_mega.mojo"]
 summary = "Spark megakernel, gate mutant only: -D BARO_SM_MUTANT=1 swaps the FFN epilogue operands; never for serving."
 help = """Spark megakernel, gate mutant only: -D BARO_SM_MUTANT=1 swaps the FFN epilogue operands so that bench/spark-mega-gate.sh can prove its byte test sees a wrong kernel; never for serving."""
+[[setting]]
+key = "BARO_BRAIN_DIR"
+group = "front"
+label = "BARO_BRAIN_DIR"
+type = "path"
+kind = "server-env"
+default = "~/Brain/baro-agent"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/brain.rs"]
+summary = "baro-serve: the Baro phone app's Agent-Brain folder, served by GET /brain/pull."
+help = """baro-serve: the Baro phone app's Agent-Brain folder, served by GET /brain/pull."""
+[[setting]]
+key = "BARO_CRAWL4AI"
+group = "front"
+label = "BARO_CRAWL4AI"
+type = "string"
+kind = "server-env"
+default = "http://127.0.0.1:11235"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/tool.rs"]
+summary = "baro-serve: crawl4ai base URL for POST /tool/crawl (the Baro phone app's page fetch)."
+help = """baro-serve: crawl4ai base URL for POST /tool/crawl (the Baro phone app's page fetch)."""
+[[setting]]
+key = "BARO_CRAWL4AI_TOKEN"
+group = "front"
+label = "BARO_CRAWL4AI_TOKEN"
+type = "string"
+kind = "server-env"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/tool.rs"]
+summary = "baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."
+help = """baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."""
