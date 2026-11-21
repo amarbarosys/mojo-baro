@@ -55,7 +55,7 @@ tasks() {
 server() {  # $1 model: llama-server with P slots of SLOT ids each; sets SRV
   local M=$1 LB=${LLAMA_BIN:-$HOME/Models/llama.cpp/build/bin}
   ! curl -sf "localhost:$PORT/health" > /dev/null 2>&1 || fail port "$PORT already serves (another sampler?)"
-  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja -ngl "${NGL:-99}" --port "$PORT" -np "$P" -c $((SLOT * P)) \
+  LD_LIBRARY_PATH=$LB "$LB/llama-server" -m "$M" --jinja -ngl "${NGL:-99}" --port "$PORT" -np "$P" -c $((SLOT * P)) --cache-ram "${CACHE_RAM:-1024}" \
     > "$OUT.server.log" 2>&1 &
   SRV=$!
   for _ in $(seq 600); do curl -sf "localhost:$PORT/health" > /dev/null 2>&1 && return 0; kill -0 "$SRV" 2>/dev/null || break; sleep 0.5; done

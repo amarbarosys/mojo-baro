@@ -58,7 +58,9 @@ print("\n".join(l.strip() for l in t.split("\n") if len(l.split()) >= 8))'
 case "$N" in
   calc) out=$("$R/.work/calc" "$(arg expr)" 2>/dev/null || echo error) ;;
   brain_ask) q=$(arg query); [ -n "$q" ] || fail args "brain_ask needs query"
-             out=$(brain-ask --brief "$q" 2>/dev/null | sed -E 's/^([^ ]+) [0-9.]+ \| /\1 | /') ;;
+             # a runaway query (hundreds of words of model text) costs cois recall 2.5-3.7 GB and minutes: 60 s cap
+             out=$(timeout 60 brain-ask --brief "$q" 2>/dev/null | sed -E 's/^([^ ]+) [0-9.]+ \| /\1 | /') || out=""
+             [ -n "$out" ] || out="error: brain_ask timed out" ;;
   web_fetch) u=$(arg url); [[ "$u" =~ ^https?:// ]] || fail args "web_fetch needs an http(s) url"
              out=$(timeout 45 python3 -c "$FETCH" "${DEVTOOLS:-$HOME/Projects/tools/amarbaro-devtools}" "$u" "${CDP_PORT:-9333}" 2>/dev/null || echo "error: fetch failed") ;;
   run_js) c=$(arg code); [ -n "$c" ] || fail args "run_js needs code"
