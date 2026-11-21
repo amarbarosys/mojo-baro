@@ -13,6 +13,6 @@ wavewait's wwk), `phone/speed.sh` (decode tok/s, arms rotated), `phone/cl/` (rac
 | token gate, 20 prompts x 32 ids | exact vs CPU ref 17/20 = llama.cpp OpenCL control 17/20; vs llama.cpp OpenCL 20/20 |
 | read ceiling (any pattern) | 65.5 GB/s; token floor 70.4 ms, measured 72.0 ms (~98 %) |
 
-GEMV race and the ceiling table: wavewait `docs/DEVICES.md`. Full report with receipts:
+GEMV race and the ceiling table: `~/Projects/mojo/wavewait/docs/DEVICES.md`. Full report with receipts:
 `.work/briefs/2026-11-20-adreno-runner.report.md` (local) and `~/Brain/mojo/mojo-baro/2026-11-20-adreno-runner.md`.
 Rules learned (vendor LD_LIBRARY_PATH, pkill -f self-match, ww-phone on the Xiaomi): `docs/rules.md`.
