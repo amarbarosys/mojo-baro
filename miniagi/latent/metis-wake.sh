@@ -194,6 +194,9 @@ dream() {  # MODEL.gguf W_DIR OUT_TASKS.jsonl N SEED: Metis writes N new tasks (
   # that kind, or "How do I" for the app's skill_read kind) up to <|im_end|>. Kinds round-robin: calc, skill, brain, web, js
   # (calc and skill = the app's tool set, answered through calc and brain_ask). Kept: one line, 12..200 bytes, no "<",
   # not a held-out, dev or app question (lower case), not seen before in this file. Counts on stderr.
+  # WEIGHTS=families.tsv (sleep-select.sh: family TAB turns TAB fragile TAB fail_rate TAB weight): kinds drawn in
+  # proportion to the families that failed in the day's sessions (calc -> calc, skill_read -> skill, brain_ask -> brain,
+  # web_fetch -> web, run_js -> js; other families have no dream kind in this tool set and are counted, then dropped).
   local M=${1:?MODEL.gguf} W=${2:?W_DIR} TO=${3:?OUT_TASKS.jsonl} N=${4:?N} SD=${5:?SEED}
   OUT=$TO; P=${P:-8}; SLOT=${SLOT:-16384}; PORT=${PORT:-8797}; TEMP=${TEMP:-0.7}
   TOOLS=$(jq -c . "$H/metis-tools.json")
@@ -206,8 +209,15 @@ dream() {  # MODEL.gguf W_DIR OUT_TASKS.jsonl N SEED: Metis writes N new tasks (
       "fetch https://example.com and summarize" "save a note titled todo with text buy milk" "battery?" \
       "remember that my favourite colour is green" "how do I research a topic"; } | tr 'A-Z' 'a-z' | sort -u > "$TO.ban"
   local kinds=(calc skill brain web js) i k hint want seed q bad=0 dup=0 ban=0; : > "$TO"; : > "$TO.seen"
+  local plan=()
+  if [ -n "${WEIGHTS:-}" ]; then  # stratified: kind i = the weight quantile (i + 0.5) / N, so counts follow the weights
+    mapfile -t plan < <(awk -F'\t' -v n="$N" 'BEGIN {m["calc"] = "calc"; m["skill_read"] = "skill"; m["brain_ask"] = "brain"; m["web_fetch"] = "web"; m["run_js"] = "js"}
+      ($1 in m) {k[++c] = m[$1]; w[c] = $5; s += $5; next} {drop += $5; print "dream WEIGHTS: no dream kind for " $1 " (" $5 ")" > "/dev/stderr"}
+      END {if (s <= 0) exit 1; for (i = 0; i < n; i++) {q = (i + 0.5) / n * s; a = 0; for (j = 1; j <= c; j++) {a += w[j]; if (q <= a) {print k[j]; break}}}}' "$WEIGHTS") \
+      || fail weights "no family of $WEIGHTS has a dream kind"
+  fi
   for i in $(seq 0 $((N - 1))); do
-    k=${kinds[$((i % 5))]}; seed=$((SD * 100003 + i))
+    if [ ${#plan[@]} -gt 0 ]; then k=${plan[$i]}; else k=${kinds[$((i % 5))]}; fi; seed=$((SD * 100003 + i))
     case "$k" in
       skill) hint="How do I"; want=brain_ask ;;
       *) hint=$(jq -r --arg k "$k" 'select(.kind == $k) | .q' "$W/tasks.jsonl" | awk -v s="$seed" 'BEGIN {srand(s)} {a[NR] = $0} END {print a[int(rand() * NR) + 1]}' | awk '{print $1, $2, $3}')
