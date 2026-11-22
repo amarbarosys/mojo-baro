@@ -87,3 +87,4 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
   0-1/8. **Verdict: the KL anchor is not what blocks the stop behaviour.** Next suspects: the expert's capacity and place
   (rank 64, FFN only), and the data (the A1 line teaches one call per turn but toolgate row 42's context is out of
   distribution). Mistake->repair rows still need a loss mask.
+- **A3 result (UNREGISTERED, 2026-11-22, seeds 1-3, dense, A1 episodes + app rows):** bpb 1.30668 / 1.30636 / 1.30685 (+0.9%, MISS), toolgate 52 / 52 / 51, runaway max 1 (PASS), app check with app names final 6/8 in all 3 seeds (PASS vs >= 3/8; start 0/8), dev 16 / 16 / 13. First arm that passes the app bar; P1 continued pretraining with tool rows (docs/plans/2026-11-22-metis-p1-prereg.md) reaches 7/8 at bpb 1.2330 without a sleep arm.
