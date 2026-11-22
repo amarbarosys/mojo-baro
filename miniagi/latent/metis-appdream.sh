@@ -140,5 +140,39 @@ check() {  # IN OUT
     (group_by(.kind)[] | "  \(.[0].kind) rows \(length) pass \(map(select(.pass)) | length) keep \(map(select(.keep)) | length)")' "$2"
 }
 
-cmd=${1:?dream | sample | check}; shift
-case "$cmd" in dream) dream "$@" ;; sample) sample "$@" ;; check) check "$@" ;; *) fail cmd "$cmd" ;; esac
+one() {  # Q KIND -> one checked row (server already on PORT; greedy answer; banned / malformed rows get pass false + why)
+  local q=$1 k=$2 lq=${1,,} b; b=$(mktemp -d "${TMPDIR_R:-$R/.work/r2}/one.XXXXXX")
+  { cut -f1 "$H/phonegate/all.tsv"; } | tr 'A-Z' 'a-z' > "$b/ban"
+  if [ ${#q} -lt 8 ] || [ ${#q} -gt 200 ] || [[ "$q" == *"<"* ]] || [ "$(printf '%s' "$q" | wc -l)" -gt 0 ]; then
+    jq -nc --arg q "$q" --arg k "$k" '{q: $q, kind: $k, pass: false, why: "malformed (one line, 8-200 bytes, no <)"}'
+  elif grep -qxF "$lq" "$b/ban"; then jq -nc --arg q "$q" --arg k "$k" '{q: $q, kind: $k, pass: false, why: "equals a held-out phonegate question"}'
+  else
+    TEMP=0 episode "$(jq -nc --arg k "$k" --arg w "${WANT[$k]}" --arg q "$q" '{kind: $k, want: $w, q: $q}')" 1 "$b/st" > "$b/ep.jsonl"
+    check "$b/ep.jsonl" "$b/chk.jsonl" > /dev/null
+    jq -c '{q, kind, want, pass: .keep, why: (if .keep then "kept" else "answer model failed: \([.cards[] | "\(.name)(\(.args|tojson)) -> \(.result[0:80])"] | join("; ")) | final: \(.answer[0:120])" end)}' "$b/chk.jsonl"
+  fi
+  rm -rf "$b"
+}
+
+dreamchat() {  # MODEL SKILL.md OUT N SEED: like dream, but the writer gets SKILL.md as its system turn and a chat request
+  local M=$1 SK=$2 TO=$3 N=$4 SD=$5; server "$M" "$TO.server.log"
+  read -ra kinds <<< "${KINDS:-now battery location clipboard calc note_save note_list memory_add web_search skill_read}"
+  local i k hint seed q dup=0; : > "$TO"; : > "$TO.seen"
+  for i in $(seq 0 $((N - 1))); do
+    k=${kinds[$((i % ${#kinds[@]}))]}; seed=$((SD * 100003 + i))
+    hint=$(jq -r --arg k "$k" 'select(.kind == $k) | .q' "$ROWS" | awk -v s="$seed" 'BEGIN {srand(s)} {a[NR] = $0} END {print a[int(rand() * NR) + 1]}' | awk '{print $1, $2, $3}')
+    q=$(jq -nc --rawfile s "$SK" --arg u "$(writer_user "$k" "$hint")" --argjson T "$TEMP" --argjson sd "$seed" \
+      '{messages: [{role: "system", content: $s}, {role: "user", content: $u}], max_tokens: 16000, temperature: $T, seed: $sd}' \
+      | curl -sf "localhost:$PORT/v1/chat/completions" -H 'Content-Type: application/json' --data-binary @- | jq -r '.choices[0].message.content // ""' | sed '/^[[:space:]]*$/d' | tail -1) || q=""
+    grep -qxF "${q,,}" "$TO.seen" && { dup=$((dup + 1)); continue; }; printf '%s\n' "${q,,}" >> "$TO.seen"
+    jq -nc --arg k "$k" --arg w "${WANT[$k]}" --arg q "$q" '{fam: ("appdream:" + $k + ":" + ($q | ascii_downcase)), kind: $k, want: $w, q: $q}' >> "$TO"
+  done
+  echo "dreamchat written $N kept $(wc -l < "$TO") dup $dup -> $TO" >&2
+}
+writer_user() {  # KIND HINT: the writer's user turn (SkillOpt env metis_dream sends the same text)
+  printf 'Write one new question a phone user could ask you that needs the %s tool. Start it with: %s\nReply with the question only, on one line.' "${WANT[$1]}" "$2"
+}
+
+cmd=${1:?dream | dreamchat | sample | check | one}; shift
+case "$cmd" in dream) dream "$@" ;; dreamchat) dreamchat "$@" ;; sample) sample "$@" ;; check) check "$@" ;;
+  one) one "$@" ;; *) fail cmd "$cmd" ;; esac
