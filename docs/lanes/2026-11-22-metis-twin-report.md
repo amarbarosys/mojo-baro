@@ -32,3 +32,27 @@ Against the frozen predictions:
   the hand-rendered chat format (B arms share it, so arm-to-arm comparisons stand; absolute numbers read 3 low).
 Reading: at 73M, a planner/caller split through KV does not help tool calling; the content of A's plan is not used
 (empty and shuffled match kv). Limiter named: B's turn format, not the KV mechanism (byte-proven in S1).
+
+## v2 results (amendment 2: B turn leaves think open), one gpu-wait job, 2026-11-22
+Baseline toolgate (A8, spark, 56 distinct): used 55/56 (brain 19/20, js 30/30, web 6/6).
+
+| arm | task 1 used /56 | task 2b exact /40 |
+|---|---|---|
+| single | 52 | 8 |
+| kv | 45 | 5 |
+| empty kv | 46 | 4 |
+| shuffled kv | 44 | 2 |
+| text | 34 | 4 |
+| corrupted kv | 20 | 0 |
+
+B prefill mean, positions: task 1 kv 211.1 vs text 219.7; task 2b kv 47.2 vs text 167.0.
+
+Verdict against the frozen predictions:
+- P1: task 1 MISS (kv - text = +11, bar 3); task 2b PASS (+1, bar 4).
+- P2 MISS on both: kv prefill is 96% of text on task 1 (B's own turn dominates) and 28% on task 2b (bar 25%).
+- P3 MISS: task 1 kv vs empty -1, vs shuffled +1; task 2b +1 / +3 (bar 3 and 4).
+- P4 MISS: task 1 kv - single = -7 (predicted -2..+4); task 2b -3 (predicted 0..+6).
+- P5 PASS on both tasks (corrupted lowest: 20/56, 0/40).
+Reading: the open think block raised the single arm 45 -> 52 (near toolgate 55); B now plans for itself and A's plan
+or answer adds nothing measurable. Same-weight role handoff does not pay on these tasks. The limiter is not the KV
+path (text handoff is worse still). Next lever: a B trained to read a handoff (role rows), or a different-weight pair.
