@@ -12,11 +12,15 @@ tr.ix-hit td{background:rgba(157,174,81,.10)}
 #ix-panel h3{font:700 13px var(--font-mono,monospace);color:var(--accent,#9DAE51);margin-bottom:8px;text-transform:uppercase}
 #ix-panel li{font-size:13px}#ix-panel .x{float:right;cursor:pointer;color:var(--text-3,#77879E)}`
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st)
-  const rows = () => [...document.querySelectorAll('table tr')].filter(r => r.querySelector('td'))
-  const status = r => { const c = r.querySelector('.pass,.miss,.wait'); return c ? c.className.match(/pass|miss|wait/)[0] : '' }
+  // rows = table rows with cells, and timeline rows (.tl .row) of the NN network pages
+  const rows = () => [...document.querySelectorAll('table tr, .tl .row')].filter(r => r.matches('.row') || r.querySelector('td'))
+  const status = r => {
+    const c = r.querySelector('.pass,.miss,.wait,.kill'); if (!c) return ''
+    const s = c.className.match(/pass|miss|wait|kill/)[0]; return s === 'kill' ? 'miss' : s
+  }
   // bar: search + status filter
   const bar = document.createElement('div'); bar.className = 'ix-bar'
-  bar.innerHTML = '<input placeholder="search every table (arm, number, word)"><button data-s="">all</button><button data-s="pass">pass</button><button data-s="miss">miss</button><button data-s="wait">pending</button>'
+  bar.innerHTML = '<input placeholder="search every table and timeline (arm, number, word)"><button data-s="">all</button><button data-s="pass">pass / keep</button><button data-s="miss">miss / kill</button><button data-s="wait">pending</button>'
   const head = document.querySelector('header'); head && head.after(bar)
   let want = '', q = ''
   const apply = () => rows().forEach(r => {
@@ -55,7 +59,7 @@ tr.ix-hit td{background:rgba(157,174,81,.10)}
     hits.forEach(r => r.classList.add('ix-hit'))
     const detail = [...n.querySelectorAll('p,.t')].map(e => e.textContent).join(' · ')
     panel.innerHTML = `<span class="x">close</span><h3>${title}</h3><p>${detail}</p><ul>${hits.slice(0, 14).map(r =>
-      `<li>${[...r.children].map(c => c.textContent).join(' | ')}</li>`).join('') || '<li>no table row names this stage</li>'}</ul>`
+      `<li>${[...r.children].map(c => c.textContent.replace(/[<>&]/g, '')).join(' | ')}</li>`).join('') || '<li>no table row names this stage</li>'}</ul>`
     panel.style.display = 'block'
     panel.querySelector('.x').addEventListener('click', () => { panel.style.display = 'none'; hits.forEach(r => r.classList.remove('ix-hit')) })
   }))
