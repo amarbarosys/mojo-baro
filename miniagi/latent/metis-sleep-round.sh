@@ -21,8 +21,8 @@ gates() {  # DIR
   local D=$1 G=$1/gate; mkdir -p "$G"
   [ -f "$D/DONE.export" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$G/metis.gguf" && touch "$D/DONE.export"; }
   [ -f "$D/DONE.bpb" ] || { $L/metis-sleep.sh bpb "$D/m/params.f32" "$G/bpb" && touch "$D/DONE.bpb"; }
-  [ -f "$D/DONE.tool" ] || { $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }  # GPU default again (2026-11-22, card free); GATE_MODE=toolgate-cpu for CPU F32
-  [ -f "$D/DONE.dev" ] || { $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
+  [ -f "$D/DONE.tool" ] || { PORT=$((8795 + PO)) $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }  # GPU default again (2026-11-22, card free); GATE_MODE=toolgate-cpu for CPU F32
+  [ -f "$D/DONE.dev" ] || { PORT=$((8795 + PO)) $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
   [ -f "$D/DONE.app" ] || { PORT=$((8799 + PO)) $L/metis-appcheck.sh "$G/metis.gguf" "$G/app" > /dev/null && touch "$D/DONE.app"; }
   [ -f "$D/DONE.appx" ] || { TOOLSET=app PORT=$((8798 + PO)) $L/metis-appcheck.sh "$G/metis.gguf" "$G/appx" > /dev/null && touch "$D/DONE.appx"; }
   rm -f "$G/metis.gguf"  # F32 export, remade from m/params.f32 on demand; the Q8_0 copy stays (writer, phone)
