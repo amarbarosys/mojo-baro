@@ -19,7 +19,7 @@ L=miniagi/latent; S=.work/sleep; PO=${PORTOFF:-0};  # PORTOFF: parallel drivers 
 
 gates() {  # DIR
   local D=$1 G=$1/gate; mkdir -p "$G"
-  [ -f "$D/DONE.export" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$G/metis.gguf" && touch "$D/DONE.export"; }
+  [ -f "$D/DONE.export" ] && [ -s "$G/metis.gguf" ] || { $L/metis-sleep.sh export "$D/m/params.f32" "$G/metis.gguf" && touch "$D/DONE.export"; }
   [ -f "$D/DONE.bpb" ] || { $L/metis-sleep.sh bpb "$D/m/params.f32" "$G/bpb" && touch "$D/DONE.bpb"; }
   [ -f "$D/DONE.tool" ] || { PORT=$((8795 + PO)) $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/tool" && touch "$D/DONE.tool"; }  # GPU default again (2026-11-22, card free); GATE_MODE=toolgate-cpu for CPU F32
   [ -f "$D/DONE.dev" ] || { PORT=$((8795 + PO)) $L/metis-sleep.sh ${GATE_MODE:-toolgate} "$G/metis.gguf" "$G/dev" dev && touch "$D/DONE.dev"; }
