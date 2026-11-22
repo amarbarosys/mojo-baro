@@ -70,3 +70,15 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
   router-free (XE 1), lr 1e-4, no warmup, cool 0.2, 600 updates, seeds 1-3. Gated like A1 on the folded
   `m/merged.f32` (merge bar of the sleep-trainer lane: max |dlogit| <= 1e-3). Runs after the dense arms; trainer
   binary built from main (the dense arms keep the pre-merge q2048s, f558b30cbfa69d4b).
+
+## Amendment 4 (2026-11-22 01:5x, after the queue of A0/A1/A4/A5/A6 seeds 1-3; before any A7 update; bars unchanged)
+- **Result that motivates it:** A6 (expert, KL 1/3 to the start) kept bpb (+0.06%) but runaway stayed 223 and toolgate
+  49-50/56; dense A1/A4/A0 removed runaway (max 1) and reached up to 55/56 but rose +0.9% bpb.
+- **Hypothesis:** the KL term pulls the expert back toward the start model, which IS the runaway policy; the frozen base,
+  not the KL, protects bpb.
+- **Arm A7, UNREGISTERED:** A6 exactly (same a1.u16 line, rank-64 expert w1/w3/w2, frozen base, lr 1e-4, 600 updates,
+  seeds 1-3, folded merged.f32) with **KL weight 0** (`xkd=0`, read back from the train log before the arm counts).
+- **Predictions (frozen):** runaway max_per_msg <= 2 in >= 2 of 3 seeds; toolgate >= 53/56 median; test_bpb rise <= 0.5%.
+  If runaway stays > 2 with KL 0, the expert's capacity/placement (FFN only, rank 64) is the next suspect, not the KL.
+- **Not done, and why:** mistake->repair ("nightmare") rows. The trainer has no loss mask, so mistake tokens in a row
+  would be trained as targets; rows need a mask in the corpus format first (M effort).

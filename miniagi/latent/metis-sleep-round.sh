@@ -40,11 +40,12 @@ corpora)
 arm)
   A=${2:?A0|A1|A3|A4|A5} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
   EM=0.3; [ "$A" = A5 ] && EM=0.5  # A5: rehearsal 50%, its episode corpus = A1 + golden reference rows at 3:2 (amendment 1)
-  if [ "$A" = A6 ]; then  # amendment 3: K5a = frozen base + rank-64 expert, KL 1/3 to the start, folded into merged.f32
+  if [ "$A" = A6 ] || [ "$A" = A7 ]; then  # amendment 3: K5a = frozen base + rank-64 expert, KL 1/3 to the start, folded into merged.f32; A7 (amendment 4) = same, KL 0
+    KD=0.3333333; [ "$A" = A7 ] && KD=0
     a=a1
-    [ -f "$D/DONE.train" ] || { SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/a1.u16 "$SD" 600 \
-      && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train"; } || fail train "A6 s$SD (no dense fallback)"
-    cmp -s "$D/m/base.f32" $START && echo "A6 s$SD base unchanged (frozen): OK" || fail frozen "A6 s$SD base params moved"
+    [ -f "$D/DONE.train" ] || { SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=$KD XMERGE=1 EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/a1.u16 "$SD" 600 \
+      && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train"; } || fail train "$A s$SD (no dense fallback)"
+    cmp -s "$D/m/base.f32" $START && echo "$A s$SD base unchanged (frozen): OK" || fail frozen "$A s$SD base params moved"
   fi
   [ -f "$D/DONE.train" ] || { EMIX=$EM $L/metis-sleep.sh train "$D" $START $S/$a.u16 "$SD" 600 && touch "$D/DONE.train"; }
   gates "$D" ;;
