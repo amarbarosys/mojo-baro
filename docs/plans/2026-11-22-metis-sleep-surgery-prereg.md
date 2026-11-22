@@ -49,3 +49,7 @@ Misses: wrong tool (memory_add -> now/phone, skill_read -> web_search, web_searc
   writer (hint continuation, metis-appdream dream) keeps 651 of 1,600 episodes. D5 arms not trained.
   Next form, if tried: SkillOpt on the completion prefix (hint words / few-shot lines before the user turn), not on a
   system prompt.
+- S1 surgery alone (no sleep), A8 s1 with the top-k "fire more on failure" units zeroed (kind-matched rank, real 444
+  vs null 3 units at t>3; .work/r2/s1-ksweep.txt, serial gates): k16 test 41, k64 41, k173 39 (A8 s1 42); toolgate 55 / 54 / 54,
+  dev 16. Zeroing failure-correlated units does not help by itself; the units carry signal the model uses. S1 proper
+  (k16 start + X0 sleep) is the next test: does the sleep re-learn those paths better.
