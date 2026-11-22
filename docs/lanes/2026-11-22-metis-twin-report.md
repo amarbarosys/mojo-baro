@@ -56,3 +56,7 @@ Verdict against the frozen predictions:
 Reading: the open think block raised the single arm 45 -> 52 (near toolgate 55); B now plans for itself and A's plan
 or answer adds nothing measurable. Same-weight role handoff does not pay on these tasks. The limiter is not the KV
 path (text handoff is worse still). Next lever: a B trained to read a handoff (role rows), or a different-weight pair.
+
+## Merge receipts
+- bench/preflight.sh: PASS preflight 11be9169f8c2 (after d5b06fb registered BARO_TWINS / BARO_PACK_B).
+- run-tests.sh under gpu-wait: PASS run-tests, rc=0 (exchange/receipts/metis-twin/run-tests.txt). First try failed only on a full /home (test_http build: No space left on device).
