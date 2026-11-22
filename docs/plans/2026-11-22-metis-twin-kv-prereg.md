@@ -41,3 +41,16 @@ differs 20/20). So a handoff with no role change cannot differ from one model; e
   task 2 KV arm vs single arm: predicted 0 to +6. No adoption bar (repo rule): any same-job gain with identity lands.
 - P5 (corruption): corrupted KV is the lowest arm on both tasks.
 A miss is stated as a miss with its number; the next step is to find the limiter, not to drop the lane.
+
+## Amendment 1 (2026-11-22, before the first scored run; predictions unchanged)
+- Task 2 calibration (`bench/metis-twin-task2.sh calib`, 100 seeded text items, 5 bands): 0/20 in every band, even 1-digit
+  addition. Without tools Metis writes invented run_js / brain lines instead of a number. Task 2 as written is NOT EXERCISED.
+  `arithgen.mojo` builds token sequences for another toy model, so the items came from a seeded awk generator instead.
+- Task 2b replaces it: solver -> checker with the tools rendered, 40 held-out calc rows (odd lines, never in toolgate),
+  truth = the row's calc result; A runs the full agent (may call calc), B gets A's whole conversation as KV plus
+  "Question: q / Check the work above. Give the final number." and may call calc again. Same arms and controls.
+- B's turn carries the question in every arm (task 1 and 2b), so shuffled KV differs from the KV arm only in the KV.
+- Text arm: A's plan (task 1) or A's answer (2b) goes into B's own user turn as "Plan: ...", never in A's layout (that
+  re-tokenizes to the KV arm's exact ids). Same-compute single arm dropped: byte-equal to the KV arm by the twin gate.
+- Prefill is reported as positions prefilled per B arm, summed over its tool rounds.
+- Driver smoke (6 rows, not scored): single 6/6 used, so the hand-rendered chat format keeps toolgate-level accuracy.
