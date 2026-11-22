@@ -114,7 +114,8 @@
 <tr><td><b>X0 dreams 2x</b></td><td class="n">45 44 44</td><td class="n">44.3</td><td class="n">54 54 53</td><td class="n">1,293</td><td class="pass">PASS +2.3, lowest seed 44 vs 41</td></tr>
 <tr><td>X1 twins cross-dream</td><td class="n">43 41 41</td><td class="n">41.7</td><td class="n">55 55 53</td><td class="n">1,304</td><td class="miss">NOT EXERCISED (3-gram 0.144 vs 0.154, rule within 0.02)</td></tr>
 <tr><td>X4 dreams 4x</td><td class="n">44 43 44</td><td class="n">43.7</td><td class="n">53 54 54</td><td class="n">2,565</td><td class="miss">peak at 2x</td></tr>
-<tr><td>S1 ablate top-k</td><td class="n">k 16 / 64 / 173</td><td class="n">running</td><td class="n">n/a</td><td class="n">n/a</td><td class="wait">pending</td></tr>
+<tr><td>S1 ablate top-k, alone</td><td class="n">k16 41 · k64 41 · k173 39</td><td class="n">vs A8 s1 42</td><td class="n">tool 55 / 54 / 54</td><td class="n">dev 16</td><td class="miss">ablation alone hurts</td></tr>
+<tr><td>S1 proper: k16 + X0 sleep</td><td class="n">45 44 44</td><td class="n">44.3</td><td class="n">tool 52 54 53</td><td class="n">dev 16</td><td class="miss">ties X0, no gain</td></tr>
 <tr><td>S2 grow units</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="wait">equals C0 path</td></tr>
 <tr><td>S3 implant / D3 nightmares</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="wait">not built</td></tr></table>
 <p class="src">D4 reading: shuffled final answers lose nothing, so the gain is call rehearsal, not answer text. D1 to D4 and X1 predicted at least C0+2 except D4 (below C0 by 3). Guards for every arm: toolgate at least 53, dev at least 15/16, bpb within +0.5% of A8. Sources: docs/plans/2026-11-22-metis-sleep-surgery-prereg.md (Result), .work/r2/. Card facts x0 s1: toolgate 54/56, dev 16/16, bpb 1.2338, phonegate all 57/64, test 45/48. Seed note: A8 test 45 in D0 s1 vs 41 in s2 and s3 shows seed spread of 4.</p></div>
@@ -188,7 +189,7 @@
 
 <div class="card w3"><div class="step">next</div><h2>Open and pending</h2><table>
 <tr><th>item</th><th>state</th></tr>
-<tr><td>S1 k sweep 16 / 64 / 173</td><td class="wait">pending, one-model-at-a-time gates, bars frozen first</td></tr>
+<tr><td>S1 k sweep + S1 proper</td><td class="miss">done: alone 41/41/39, with sleep 44.3 = X0; ablation closed, S3 implant left</td></tr>
 <tr><td>S3 two-position implant (keys round 2 on CPU replica)</td><td class="wait">not built</td></tr>
 <tr><td>D3 nightmares and mistake-to-repair rows</td><td class="wait">blocked: trainer needs loss mask in corpus format (M effort)</td></tr>
 <tr><td>Twin X1 in new roles; two-Metis KV handoff with trained roles</td><td class="wait">pending</td></tr>
