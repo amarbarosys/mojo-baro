@@ -54,7 +54,7 @@ agent() {  # ENGINE CTX_CSV [KV_FROM KV_KEEP] -> ROW (json), CTX (final context 
   PFS=0
   for ((r = 0; r < MAXROUND; r++)); do
     if [ -n "$kf" ]; then ask "$e" "$ctx" $END "$kf" "$kk"; else ask "$e" "$ctx" $END; fi
-    PFS=$((PFS + PF)); txt=$(deck "$G"); ctx="$ctx${G:+,$G},$END"
+    PFS=$((PFS + PF)); txt=$(deck "$G"); ctx="$ctx${G:+,$G},$END"; printf "=== %s e%s r%s\n%s\n" "${ARM:-?}" "$e" "$r" "$txt" >> "$O/raw.txt"
     [ "$(len "$ctx")" -lt $((TMAX - 512)) ] || { ROW=$(jq -nc --argjson c "$calls" '{answer: "", calls: $c}'); CTX=$ctx; return; }
     if [[ $txt != *'<tool_call>'* ]]; then
       local ans=${txt##*</think>}; ans=${ans#$'\n'}
@@ -106,15 +106,15 @@ fi
 mapfile -t Q < "$O/q.txt"; NI=${#Q[@]}; [ "$NI" -gt 0 ] || fail items "no questions"
 declare -a ACTX APLAN
 for i in "${!Q[@]}"; do  # pass 1: single arm (full agent) and A's context for the B arms
-  p=$(PRE "${Q[$i]}"); agent 0 "$p"; echo "$ROW" >> "$O/out-single.jsonl"
-  if [ "$MODE" = task1 ]; then ask 0 "$p" $ETHINK; ACTX[$i]="$p,$G"; APLAN[$i]=$(deck "$G"); APLAN[$i]=${APLAN[$i]%</think>*}
+  p=$(PRE "${Q[$i]}"); ARM=single agent 0 "$p"; echo "$ROW" >> "$O/out-single.jsonl"
+  if [ "$MODE" = task1 ]; then ask 0 "$p" $ETHINK; ACTX[$i]="$p,$G"; APLAN[$i]=$(deck "$G"); APLAN[$i]=${APLAN[$i]%</think>*}; printf "=== plan %s\n%s\n" "$i" "${APLAN[$i]}" >> "$O/raw.txt"
   else ACTX[$i]=$CTX; APLAN[$i]=$(jq -r .answer <<< "$ROW"); fi
 done
 for i in "${!Q[@]}"; do  # pass 2: B arms; engine 0 KV refilled (n=1) before each handoff
   q=${Q[$i]}; c=${ACTX[$i]}; j=$(( (i + 1) % NI )); b=$(bturn "$q" "$INSTR")
   [ "$MODE" = task1 ] && b=$(enc "
 <|im_end|>"),$b
-  ask 0 "$c" $END; agent 1 "$c,$b" 0 $(( $(len "$c") - 1 )); echo "$ROW" >> "$O/out-kv.jsonl"; echo "$i kv $PFS" >> "$O/pf.txt"
+  ask 0 "$c" $END; ARM=kv agent 1 "$c,$b" 0 $(( $(len "$c") - 1 )); echo "$ROW" >> "$O/out-kv.jsonl"; echo "$i kv $PFS" >> "$O/pf.txt"
   t=$(enc "<|im_start|>system
 $SYSB<|im_end|>
 <|im_start|>user
@@ -124,11 +124,11 @@ $INSTR<|im_end|>
 <|im_start|>assistant
 <think>
 </think>
-"); agent 1 "$t"; echo "$ROW" >> "$O/out-text.jsonl"; echo "$i text $PFS" >> "$O/pf.txt"
-  e="$(PRE "$q"),$ETHINK"; ask 0 "$e" $END; agent 1 "$e,$b" 0 $(( $(len "$e") - 1 )); echo "$ROW" >> "$O/out-empty.jsonl"
-  cs=${ACTX[$j]}; ask 0 "$cs" $END; agent 1 "$cs,$b" 0 $(( $(len "$cs") - 1 )); echo "$ROW" >> "$O/out-shuffled.jsonl"
+"); ARM=text agent 1 "$t"; echo "$ROW" >> "$O/out-text.jsonl"; echo "$i text $PFS" >> "$O/pf.txt"
+  e="$(PRE "$q"),$ETHINK"; ask 0 "$e" $END; ARM=empty agent 1 "$e,$b" 0 $(( $(len "$e") - 1 )); echo "$ROW" >> "$O/out-empty.jsonl"
+  cs=${ACTX[$j]}; ask 0 "$cs" $END; ARM=shuffled agent 1 "$cs,$b" 0 $(( $(len "$cs") - 1 )); echo "$ROW" >> "$O/out-shuffled.jsonl"
   rr=$(awk -v n="$(len "$c")" -v s="$i" 'BEGIN{srand(900+s); for(k=0;k<n;k++) printf "%s%d", (k?",":""), int(rand()*8000)}')
-  ask 0 "$rr" $END; agent 1 "$rr,$b" 0 $(( $(len "$rr") - 1 )); echo "$ROW" >> "$O/out-corrupted.jsonl"
+  ask 0 "$rr" $END; ARM=corrupted agent 1 "$rr,$b" 0 $(( $(len "$rr") - 1 )); echo "$ROW" >> "$O/out-corrupted.jsonl"
 done
 for a in $ARMS; do
   if [ "$MODE" = task1 ]; then
