@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Metis Sleep Pipeline</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+@media (max-width:900px){.grid{grid-template-columns:1fr}.w2,.w3{grid-column:auto}.flow{flex-direction:column}.arrow{transform:rotate(90deg)}.page{padding:24px 16px}h1{font-size:32px}}
+.flow{flex-wrap:wrap}.node{min-width:150px}.node .t{font-family:var(--font-mono);font-size:12px;color:var(--text-3);margin-top:6px}
+.lane{margin-top:14px}.lane .lab{font-family:var(--font-mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3);margin-bottom:8px}
+</style></head><body><div class="page">
+<header><div><div class="kicker">amarbaro · metis · training + sleep pipeline · updated 2026-11-22 22:40</div><h1>Metis <em>wake → dream → sleep → gate</em></h1><div class="meta">current model x4096-p1-a8-r2x0 · params edb46b32 · 72.6M · private</div></div><div class="group"><div class="n">45/48<small> phone</small></div><div class="t">phonegate test (A8 42)</div></div></header>
+
+<div class="grid">
+<div class="card w3"><div class="step">pipeline</div><h2>One sleep round</h2>
+<div class="lane"><div class="lab">wake / train (GPU, gpu-wait)</div><div class="flow">
+<div class="node"><h3>base</h3><p>x4096 337M tok → P1 +1.1B tok → A8 expert sleep</p><div class="t">params 277 MB F32</div></div><div class="arrow">→</div>
+<div class="node"><h3>wake episodes</h3><p>toolgen + app rows, checked</p><div class="t">.work/sleep/wake</div></div></div></div>
+<div class="lane"><div class="lab">REM: dreams (llama-server, A8 s1 Q8_0)</div><div class="flow">
+<div class="node hot"><h3>dream</h3><p>writer continues its system turn + 3 hint words, 400 per pool</p><div class="t">metis-appdream dream</div></div><div class="arrow">→</div>
+<div class="node"><h3>sample</h3><p>frozen answer model, real app tools, T 0.7, K 4</p><div class="t">1,600 episodes / pool</div></div><div class="arrow">→</div>
+<div class="node"><h3>check</h3><p>phonegate scorer + one call per turn, closed turns</p><div class="t">651 kept / pool</div></div><div class="arrow">→</div>
+<div class="node"><h3>corpus</h3><p>kept texts → u16 ids (x4096 BPE)</p><div class="t">2× = 541,560 ids</div></div></div></div>
+<div class="lane"><div class="lab">NREM: consolidate (GPU)</div><div class="flow">
+<div class="node hot"><h3>expert sleep</h3><p>frozen base, rank-64 expert, KL 1/3, lr 1e-4, 600 updates, 30% dreams / 70% rehearsal</p><div class="t">107 s solo · 197 s paired</div></div><div class="arrow">→</div>
+<div class="node"><h3>fold</h3><p>expert folded into params; base checked unchanged (cmp)</p><div class="t">experts.gguf 14 MB</div></div><div class="arrow">→</div>
+<div class="node"><h3>export</h3><p>params → F32 gguf → Q8_0</p><div class="t">277 / 74 MB</div></div></div></div>
+<div class="lane"><div class="lab">gates (serial, one model at a time)</div><div class="flow">
+<div class="node"><h3>toolgate 56</h3><p>js 30 · brain 20 · web 6</p><div class="t">49 s</div></div><div class="arrow">·</div>
+<div class="node"><h3>dev 16</h3><p>held-out families</p><div class="t">13 s</div></div><div class="arrow">·</div>
+<div class="node hot"><h3>phonegate 64</h3><p>dev 16 / test 48, app tools</p><div class="t">~30 s</div></div><div class="arrow">·</div>
+<div class="node"><h3>bpb</h3><p>test bpb, +0.5% guard</p><div class="t">22 s</div></div><div class="arrow">→</div>
+<div class="node"><h3>keep / roll back</h3><p>3 seeds vs control, frozen bars</p></div></div></div>
+<div class="lane"><div class="lab">side paths</div><div class="flow">
+<div class="node"><h3>S1 surgery</h3><p>spark capture FFN input → rank units fail vs kept (kind-matched) → zero top-k</p><div class="t">444 vs null 3 · k-sweep running</div></div>
+<div class="node"><h3>twins</h3><p>2 engines in one spark process, KV handoff</p><div class="t">handoff did not pay</div></div>
+<div class="node dash"><h3>D5 SkillOpt</h3><p>tunes the writer prompt (claude_code_exec)</p><div class="t">no signal: 73M ignores system turn</div></div>
+<div class="node dash"><h3>D3 / S3</h3><p>nightmares (unlikelihood) · two-position implant</p><div class="t">not built</div></div></div></div>
+</div>
+
+<div class="card w2"><div class="step">results</div><h2>Sleep round 2, phonegate test /48 (3 seeds)</h2><table>
+<tr><th>arm</th><th>seeds</th><th>mean</th><th>verdict</th></tr>
+<tr><td>A8 baseline</td><td class="n">42 44 42</td><td class="n">42.7</td><td class="wait">start</td></tr>
+<tr><td>C0 recipe again</td><td class="n">43 42 41</td><td class="n">42.0</td><td class="wait">control</td></tr>
+<tr><td>D0 plain dreams 1×</td><td class="n">45 41 41</td><td class="n">42.3</td><td class="miss">flat</td></tr>
+<tr><td>D1 failure replay</td><td class="n">43 42 41</td><td class="n">42.0</td><td class="miss">miss</td></tr>
+<tr><td>D2 counterfactual</td><td class="n">44 44 43</td><td class="n">43.7</td><td class="miss">+1.7</td></tr>
+<tr><td>D4 shuffled answers</td><td class="n">42 44 42</td><td class="n">42.7</td><td class="miss">control did not lose</td></tr>
+<tr><td><b>X0 dreams 2×</b></td><td class="n">45 44 44</td><td class="n">44.3</td><td class="pass">PASS +2.3</td></tr>
+<tr><td>X4 dreams 4×</td><td class="n">44 43 44</td><td class="n">43.7</td><td class="miss">peak at 2×</td></tr>
+<tr><td>X1 twins cross-dream</td><td class="n">43 41 41</td><td class="n">41.7</td><td class="miss">not exercised</td></tr>
+<tr><td>S1 ablate top-k</td><td class="n">k 16 / 64 / 173</td><td class="n">running</td><td class="wait">pending</td></tr></table></div>
+
+<div class="card"><div class="step">memory</div><h2>Bytes and seconds</h2><table>
+<tr><th>item</th><th>value</th></tr>
+<tr><td>sleep dirs (78 arms)</td><td class="n">26 GiB → 19 GiB</td></tr>
+<tr><td>params.f32 / arm</td><td class="n">277 MB (expert 14 MB)</td></tr>
+<tr><td>diet pass</td><td class="n">−7.1 GiB (dup base, q8)</td></tr>
+<tr><td>paired training</td><td class="n">+8% throughput only</td></tr>
+<tr><td>gates / model</td><td class="n">~2 min serial</td></tr>
+<tr><td>open win</td><td class="n">store expert only: 20× less</td></tr></table></div>
+
+<div class="card w3"><div class="step">lessons</div><h2>What the round taught</h2><ul>
+<li><b>Dream count before dream content:</b> 2× dreams +2.0; failure weighting 0; shuffled answers did not hurt, so the gain is call rehearsal.</li>
+<li><b>Gate serially:</b> parallel gates read toolgate 26 for a model that scores 56 alone.</li>
+<li><b>Twins add no diversity</b> when they differ only by seed (distinct 3-grams 0.144 vs 0.154).</li>
+<li><b>A 73M writer ignores a system-turn instruction;</b> prompt tuning has to target the completion prefix.</li>
+<li><b>Kind-match every contrast</b> and run a shuffled null beside it.</li></ul></div>
+</div>
+<footer><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>pass / measured</span><span><i class="sw" style="background:var(--warn)"></i>control / pending</span><span><i class="sw" style="background:var(--alert)"></i>miss</span></div><div class="foot-r">receipts: <b>mojo-baro</b> · docs/plans/2026-11-22-metis-sleep-surgery-prereg.md · .work/r2/</div></footer>
+</div></body></html>
