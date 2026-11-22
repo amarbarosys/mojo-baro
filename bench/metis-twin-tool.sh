@@ -88,18 +88,21 @@ $2<|im_end|>
 <think>
 </think>
 "; }
+sel() {  # N FILE: odd lines (first phrasing), each question once, first N (same rule as metis-toolgate.sh)
+  jq -c -s --argjson n "$1" '[.[range(0; length; 2)]] | reduce .[] as $r ([]; if any(.[]; .q == $r.q) then . else . + [$r] end) | .[:$n][]' "$2"
+}
 ARMS="single kv text empty shuffled corrupted"
 for a in $ARMS; do : > "$O/out-$a.jsonl"; done; : > "$O/pf.txt"
 if [ "$MODE" = task1 ]; then
   : > "$O/q.txt"; : > "$O/want.txt"
   for k in js:${7:-30}:run_js brain:${8:-20}:brain_ask web:${9:-10}:web_fetch; do
     IFS=: read -r kind n tool <<< "$k"; [ "$n" -gt 0 ] || continue
-    awk -v n="$n" 'NR % 2 && ++c <= n' "$TD/$kind.heldout.jsonl" | jq -r .q >> "$O/q.txt"
-    awk -v n="$n" 'NR % 2 && ++c <= n' "$TD/$kind.heldout.jsonl" | jq -r --arg t "$tool" --arg k "$kind" '"\($k) \($t)"' >> "$O/want.txt"
+    sel "$n" "$TD/$kind.heldout.jsonl" | jq -r .q >> "$O/q.txt"
+    sel "$n" "$TD/$kind.heldout.jsonl" | jq -r --arg t "$tool" --arg k "$kind" '"\($k) \($t)"' >> "$O/want.txt"
   done
   INSTR="Call the one tool that answers it."
 else
-  awk -v n="${7:-40}" 'NR % 2 && ++c <= n' "$TD/calc.heldout.jsonl" > "$O/items.jsonl"
+  sel "${7:-40}" "$TD/calc.heldout.jsonl" > "$O/items.jsonl"
   jq -r .q "$O/items.jsonl" > "$O/q.txt"; jq -r '.steps[0].result' "$O/items.jsonl" > "$O/truth.txt"
   INSTR="Check the work above. Give the final number."
 fi
