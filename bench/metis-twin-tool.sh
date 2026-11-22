@@ -86,7 +86,6 @@ Question: $1
 $2<|im_end|>
 <|im_start|>assistant
 <think>
-</think>
 "; }
 sel() {  # N FILE: odd lines (first phrasing), each question once, first N (same rule as metis-toolgate.sh)
   jq -c -s --argjson n "$1" '[.[range(0; length; 2)]] | reduce .[] as $r ([]; if any(.[]; .q == $r.q) then . else . + [$r] end) | .[:$n][]' "$2"
@@ -126,7 +125,6 @@ Plan: ${APLAN[$i]}
 $INSTR<|im_end|>
 <|im_start|>assistant
 <think>
-</think>
 "); ARM=text agent 1 "$t"; echo "$ROW" >> "$O/out-text.jsonl"; echo "$i text $PFS" >> "$O/pf.txt"
   e="$(PRE "$q"),$ETHINK"; ask 0 "$e" $END; ARM=empty agent 1 "$e,$b" 0 $(( $(len "$e") - 1 )); echo "$ROW" >> "$O/out-empty.jsonl"
   cs=${ACTX[$j]}; ask 0 "$cs" $END; ARM=shuffled agent 1 "$cs,$b" 0 $(( $(len "$cs") - 1 )); echo "$ROW" >> "$O/out-shuffled.jsonl"

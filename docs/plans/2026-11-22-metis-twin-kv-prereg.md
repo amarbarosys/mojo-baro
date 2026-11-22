@@ -54,3 +54,12 @@ A miss is stated as a miss with its number; the next step is to find the limiter
   re-tokenizes to the KV arm's exact ids). Same-compute single arm dropped: byte-equal to the KV arm by the twin gate.
 - Prefill is reported as positions prefilled per B arm, summed over its tool rounds.
 - Driver smoke (6 rows, not scored): single 6/6 used, so the hand-rendered chat format keeps toolgate-level accuracy.
+
+## Amendment 2 (2026-11-22, after task 1 v1 and task 2b; predictions unchanged)
+- Task 1 v1 limiter, read from raw turns (probe, 4 rows): A's plan is right (vocab row: "Grep bench for vocab, file names
+  only."), B ignores it and emits Metis's commonest js template (read a file, count lines) with an invented path. B's
+  turn forced an empty `<think>\n</think>` before the call; in training every call follows its own plan in the same
+  think block. v2: B's turn (and the text arm) end with an open `<think>\n`, B writes its own plan.
+- Toolgate pick de-duplicated (e4c1914): task 1 v2 runs on 56 distinct rows; v1 numbers are reported on 49 distinct.
+- Task 2b result (v1 B turn, 40 calc rows, scored): single 8, kv 14, text 8, empty 16, shuffled 8, corrupted 0;
+  24 window-full turns. Task 2b reruns with the v2 B turn too.
