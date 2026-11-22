@@ -10,3 +10,16 @@ Part of docs/plans/2026-11-22-metis-overnight.md. Clean-room: NCM paper idea onl
   `<tool_call>` 8172 and its close 8173).
 - **Bars:** tool blocks exact (all 64 ids) >= 99%; text tokens >= 99.9%. A miss => fallback: tool calls stay on the
   AR head, NCM only for thinking blocks; also report how exactness moves with more full-length levels.
+
+## F1 results so far
+- r1 (restart every update): text tok 99.98% PASS, tool blocks 54.2% MISS (unstable 100 -> 74 -> 95 -> 54%: codebook churn).
+- r2 (restart every 200 updates, none after 2000, lr decay): text tok 99.98% PASS, tool blocks 85.5% MISS.
+- r3 (r2 + 3 more full-length levels, 12 total): running.
+
+## F0: warm vs cold generator (prototype `.work/ncm-f1/f0_gen.py`, frozen before the run)
+- Generator = Metis qwen3 shape (5 x d1024, QK-norm, NEOX rope); warm = x4096 GGUF weights (torch copy checked:
+  3.436 nats at T=2048 on the x4096 test tail, trending to the trainer's figure with context), cold = same init code
+  without the copy. 64 prefix ids (causal) + one slot per code of every level (level-causal mask), slot input =
+  proj(coarser reconstruction) + level embedding; per-level heads to 8192 codes; frozen VQ = F1 r2.
+- AdamW 3e-4, batch 32, 8 minutes each, same seed and data order.
+- **Bar:** warm test code-CE < cold test code-CE at the end, and warm finest-level accuracy >= cold.
