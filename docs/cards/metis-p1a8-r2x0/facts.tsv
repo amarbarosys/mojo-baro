@@ -1,0 +1,13 @@
+field	value	source	status
+params	72632320	model config	MEASURED
+params_sha	edb46b32	sha256 .work/sleep/r2-x0.s1/m/params.f32	MEASURED
+phonegate_test	45/48	.work/r2/regate.txt	MEASURED
+phonegate_all	57/64	.work/r2/regate.txt	MEASURED
+toolgate	54/56	.work/r2/regate.txt	MEASURED
+dev	16/16	.work/r2/regate.txt	MEASURED
+bpb	1.2338	.work/r2/arm-x0.s1.log	MEASURED
+q8_size	73.9 MiB	ls	MEASURED
+flip4_decode	295 (A8 shape)	Brain 2026-11-22-metis-a8-flip4	CLAIMED
+appcheck	not run serially	-	MISSING
+q4_0	not built	-	MISSING
+license	not set	-	MISSING
