@@ -20,3 +20,7 @@ Part of docs/plans/2026-11-22-metis-overnight.md. Fallback line: AR Metis, same 
 4. ARC-E >= 0.315, LAMBADA acc >= 0.108 (no drop vs start).
 5. Trainer test_bpb reported (new tail = gold, not comparable to 1.2951).
 No kill line; a miss means find the limiter.
+
+## Amendment 1 (02:3x, before any update: chunk 1 failed at arg parse, 0 updates)
+q4096k1 (kernel lane) predates `emixall` (FAIL arg). P1 runs on `.work/sleep/bin/q2048s` (main build, used by every sleep
+arm with emixall) at S2048 b8 (16,384 ids per update, 142 ms steady), chunks of 4200 updates. Bars unchanged.
