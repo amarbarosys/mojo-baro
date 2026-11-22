@@ -40,3 +40,18 @@ A per-token router is input-dependent and cannot fold into dense weights: the me
 - K5b / K6b: the routed version as written above. Merge bar NOT APPLICABLE; evaluated in PyTorch with the router; a phone
   or spark path needs a router in the engine (not in scope). All other bars apply to both.
 - Toolgate runs on the XTX (llama.cpp / local tools), not Kaggle CUDA: the tool executors are local.
+
+## Amendment 2 (lane metis-kaggle, 2026-11-21, before any K5 run on either side; boss DO k5_split)
+Split: K5a on the XTX = sleep arm A6 (Mojo, f932b88: XR=64 FREEZE=1 XKD=1/3, router-free, A1's data line: rehearsal +
+`a1.u16` sha256 dcbcea73ebd51ad6 at emixall 0.3, lr 1e-4, no warmup, cool 0.2, 600 updates, seeds 1-3). Kaggle keeps
+K5b/K6b (routed) and ONE seed of a PyTorch K5a twin. No arm runs on both sides except that twin.
+
+K5a twin check (seed 1, Kaggle default GPU, fp16 autocast; batches replayed exactly by
+`.work/kaggle/parity/windows-mix.py` from A6's stream; expert init differs: A drawn by torch, B = 0 on both sides):
+| measure | bar (twin vs A6 seed 1) |
+|---|---|
+| loss at it 0 (B = 0, so the KL term is 0) vs A6's it-0 line | abs diff <= 0.01 (replay receipt: A1 it-0 2.69505 on the same batch is the CE) |
+| logged loss, it 0, 60, ..., 540, 599 | max abs diff <= 0.08 |
+| test_bpb after 600 updates | rel diff <= 0.5% |
+| twin's merged weights vs its expert forward | max abs logit diff <= 1e-3 |
+The card name comes from `nvidia-smi -L` printed in the run.

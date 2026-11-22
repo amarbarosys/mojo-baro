@@ -18,7 +18,7 @@ case "${1:?train | export | bpb | toolgate}" in
 train)
   D=${2:?DIR} I=${3:?INIT.f32} E=${4:?EPIS.u16} S=${5:?SEED} N=${6:-600}
   [ -s "$I" ] && [ -s "$E" ] || fail input "$I / $E"
-  SEQ=2048 BIN=$R/.work/sleep/bin/q2048s VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
+  PRIO=80 SHARED=1 VRAM=13 SEQ=2048 BIN=$R/.work/sleep/bin/${SLEEPBIN:-q2048s} VOCAB=$X/q.vocab LR=1e-4 WARMUP=0 SEED=$S SAVE=$N TIMEOUT=900 \
     XARGS="init=$I ecorp=$E emix=${EMIX:-0.3} emixall=1" miniagi/latent/metis-train.sh "$D" $X/mx.u16 "$N"
   [ -s "$D/m/params.f32" ] || fail train "no $D/m/params.f32"
   rm -rf "$D/ckpt.gguf" "$D/resume"  # one chunk per arm: the 832 MB checkpoint is not resumed (disk cap 4 GB)
@@ -32,11 +32,20 @@ export)
 bpb)
   P=${2:?PARAMS.f32} O=${3:?OUT_DIR}; mkdir -p "$O/m"
   B=$R/.work/lanes/metis-kern/.work/mk/bin/q4096k1
-  gpu-wait run --vram 16 --mem 8 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
-    seq=4096 lr=0 warmup=0 init=$P > $O/bpb.log 2>&1" || fail bpb "see $O/bpb.log"
-  rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
-  grep -E '^RESULT' "$O/bpb.log" | awk '{print "test_bpb", $4}' | tee "$O/bpb.txt"
-  [ -s "$O/bpb.txt" ] || fail bpb "no RESULT in $O/bpb.log" ;;
+  # q4096k1 eval-only runs fault or return NaN rarely (1 fault + 2 NaN in 190, fix lane w0X:pA): until fixed every
+  # eval runs twice in one job and counts only when both are finite and bit-equal; a second call on a dir that has
+  # bpb.log verifies that result (bpb2.log) before it is trusted
+  local_runs="1 2"; [ -s "$O/bpb.log" ] && local_runs=2
+  for k in $local_runs; do
+    lg=$O/bpb.log; [ "$k" = 2 ] && lg=$O/bpb2.log
+    gpu-wait run --priority 80 --vram 16 --mem 4 --timeout 600 -- bash -c "cd $R && $B toks 1 4 1 $O/m 256 corpus=$X/mx.u16 vocab=$X/q.vocab \
+      seq=4096 lr=0 warmup=0 init=$P > $lg 2>&1" || fail bpb "see $lg"
+    rm -f "$O/m/params.f32"  # an lr 0 copy of the input (disk: 277 MB)
+  done
+  b1=$(awk '/^RESULT/ {print $4}' "$O/bpb.log"); b2=$(awk '/^RESULT/ {print $4}' "$O/bpb2.log")
+  [[ "$b1" =~ ^[0-9]+\.[0-9]+$ ]] && [[ "$b2" =~ ^[0-9]+\.[0-9]+$ ]] || fail bpb "not finite: '$b1' / '$b2' ($O)"
+  [ "$b1" = "$b2" ] || fail bpb "two evals differ: $b1 vs $b2 ($O)"
+  echo "test_bpb $b1" | tee "$O/bpb.txt" ;;
 toolgate)
   M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
   if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns=(7 6 3); else hd=.work/tooldata; ns=(30 20 10); fi
@@ -44,10 +53,17 @@ toolgate)
   : > "$O/score.jsonl"; : > "$O/summary.txt"
   for k in 0 1 2; do
     a=(0 0 0); a[$k]=${ns[$k]}; mkdir -p "$O/k$k"
-    gpu-wait run --shared --vram 2 --mem 8 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
+    gpu-wait run --shared --vram 2 --mem 4 --timeout 600 -- bash -c "cd $R && env CTX=16384 MAXTOK=16000 PORT=${PORT:-8795} \
       miniagi/latent/metis-toolgate.sh $M $hd $O/k$k ${a[*]} 0 > $O/k$k/gate.log 2>&1" || fail toolgate "see $O/k$k/gate.log"
+    grep -q "^metis-chat model $M " "$O/k$k/gate.log" || fail receipt "$O/k$k/gate.log names no served model $M (port collision guard)"
     cat "$O/k$k/score.jsonl" >> "$O/score.jsonl"; head -1 "$O/k$k/summary.txt" >> "$O/summary.txt"
   done
+  jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
+toolgate-cpu)  # the same rows on CPU F32 (start dev: per-row identical to the GPU run), for a starved GPU queue
+  M=${2:?MODEL.gguf} O=${3:?OUT_DIR}; mkdir -p "$O"
+  if [ "${4:-}" = dev ]; then hd=.work/sleep/w/dev; ns="7 6 3 0"; else hd=.work/tooldata; ns="30 20 10 0"; fi
+  env NGL=0 Q8=0 CTX=16384 MAXTOK=16000 PORT=${PORT:-8761} miniagi/latent/metis-toolgate.sh "$M" $hd "$O" $ns > "$O/gate.log" 2>&1 || fail toolgate "see $O/gate.log"
+  grep -q "^metis-chat model $M " "$O/gate.log" || fail receipt "$O/gate.log names no served model $M"
   jq -s '{used: (map(select(.used)) | length), n: length, max_per_msg: (map(.maxmsg) | max)}' -c "$O/score.jsonl" | tee "$O/gate.txt" ;;
 *) fail cmd "$1" ;;
 esac

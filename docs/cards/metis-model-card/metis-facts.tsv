@@ -1,0 +1,38 @@
+field	value	source	status
+params exact	72632320 (np in train args; params.f32 290529280 B)	.work/mx/run/args.txt	MEASURED
+layers	5	.work/mx/gate/metis-73m-x4096.q8_0.log:qwen3.block_count	MEASURED
+d_model	1024	q8_0.log embedding_length	MEASURED
+heads / kv heads	16 / 16 (head dim 64, QK-norm, rope base 10000)	q8_0.log kv 7-11; prereg QK-norm	MEASURED
+ffn	2816	q8_0.log feed_forward_length	MEASURED
+context length	4096 (gguf context_length; trained S2048 to update 16476 then S4096; llama-server clamps to 4096, override-kv lifts)	q8_0.log; docs/plans/2026-11-21-metis-tokx-prereg.md; tool-parity report	MEASURED
+vocab	8192 (merges 7911)	q8_0.log kv 15-17	MEASURED
+tokenizer version	x4096 = byte-level BPE across spaces (superbpe), lane-tokv3 bpeq stage 2 from 4096; tokenizer.json sha256 36fbde8c0a73b36c; pre-type superbpe; no normalizer	docs/plans/2026-11-21-metis-tokx-prereg.md	MEASURED
+arch family	qwen3 (dense, tied? not checked), gguf general.architecture=qwen3	q8_0.log kv 0	MEASURED
+training tokens seen	337,429,611 ids in corpus; 20595 updates x 16384 ids = 337.4M (about 1 epoch)	tokx prereg; train.log RESULT rows_per_step 16384	MEASURED
+dataset mix	tokq wiki ids [100M,430M) decoded 1.17 GB text + proto2 mix last (MetaMath 40MB, GSM8K-tool, toolgen rows, prototype wiki/Brain/transcript parts); share about 82% wiki / 18% mix in the 400M round, x4096 share not stated	tokx prereg; 400m prereg:10-11; proto2 prereg:11-12	CLAIMED
+recipe: optimizer	AdamW wd 0.01 betas .9/.999 clip 1.0, muon 0, QK-norm, zinit	.work/mx/run/train.log:2 header; prereg	MEASURED
+recipe: lr/schedule	lr 3e-4, warmup 30, WSD cool 0.2	.work/mx/run/args.txt	MEASURED
+recipe: batch	16384 ids per update (4 x 4096)	train.log RESULT; args.txt	MEASURED
+recipe: steps	20595 updates, one seed; 11 chunks of about 300 s resumed byte-identically	tokx prereg	MEASURED
+recipe: seq len	S2048 to update 16476 then S4096	tokx prereg	MEASURED
+hardware + wall time	RX 7900 XTX (box HW); 52.2 GPU-min (3132 s) 2026-11-21 05:27-06:22; 163-169 ms/update	tokx prereg Results; CLAUDE.md HW	MEASURED
+training method	from-scratch pretrain on wiki + tool-format mix (tool rows in mix); NO sleep/SFT/distill applied to this checkpoint (sleep arms and Kaggle arms start from it, results separate)	tokx prereg; ~/Brain/mojo/mojo-baro/2026-11-21-metis-sleep-wake.md	CLAIMED
+test_bpb	1.2950694415526935 (last 0.5% ids, proto2 tail); closure_bpb 1.1039	train.log last lines; prereg	MEASURED
+llama-perplexity proto2 tail	28.1741 +/- 0.20680 (c 4096, 72 chunks; per token, not comparable across tokenizers)	.work/mx/gate/ppl.log	MEASURED
+benchmarks	ARC-E acc 0.3152 (norm 0.3186), ARC-C 0.1664 (0.2150), PIQA 0.5424 (0.5190), LAMBADA acc 0.1083 ppl/tok 21.50; untrained control 0.242/0.206/0.526/0.0	.work/mx/gate/bench.log	MEASURED
+toolgate score	used 50/56 (brain 19/20, js 26/30, web 5/6); bar was 55; llama Q8_0 GPU 50/56, control 50/56	.work/mx/gate/B.log; tool-parity report:37-42	MEASURED
+dev gate	16 rows (js 7, brain 6, web 3); start model 15/16	docs/plans/2026-11-21-metis-sleep-prereg.md:51	CLAIMED
+app gate	valid calls 6-7/8, right tool 2/8, final answers 0/8 (Xiaomi, host replica, Flip4 alike); app maps run_js->calc, brain_ask->skill_read, unlike training	Brain 2026-11-22-metis-tok-x-round.md:43; 2026-11-21-metis-sleep-wake.md:14-16	CLAIMED
+tool-call parity vs llama.cpp	FAIL: baro serve 52/56 same calls vs llama Q8_0 (bar 54); 52/55 on 55 rows (bar 53); misses: 2 decode divergences on equal prompt ids, 1 parser (unclosed call), 1 loop row; prompt ids equal 119/119 host vs Flip4 vs Xiaomi; spark BARO_FORCE agreement min 98.4 mean 99.7 (19 prompts)	tool-parity report (lane tool-parity, worktree) :37-49,:65-69; tok-x-round note	MEASURED
+file size F32	290778336 B	ls -l .work/mx/gate/metis-73m-x4096.gguf (not in ~/Models/metis)	MEASURED
+file size Q8_0	77475104 B	ls -l .work/mx/gate/metis-73m-x4096.q8_0.gguf (symlinked from ~/Models/metis)	MEASURED
+file size Q4_0	41168160 B (q4_0-pure, built 07:20 after the 06:25 params)	ls -l ~/Models/metis/metis-73m-x4096-q4_0-pure.gguf	MEASURED
+tok/s spark GPU	1762 tok/s_gen launch path, 2618 with BARO_SP_MEGA=1 (1.49x, one-shot only, not in serve); earlier proto2 q8 pack 1478 median/20 prompts	Brain tok-x-round:25; LocalTraining README:205	MEASURED
+tok/s spark CPU		.	MISSING
+tok/s llama.cpp x4096	none for this model; proto2-era: Q8_0 CPU 1909, GPU 1403, F32 GPU 1330, F32 CPU 221	LocalTraining README:203-204	MISSING
+tok/s baro.apk OnePlus			MISSING
+tok/s Flip4 R5CTB2LHPDE			MISSING
+tok/s Xiaomi 6d344501	decode 332 -> 518 tok/s with prompt adapter, Q8_0 ARM port; device not named in note	Brain 2026-11-22-metis-tok-x-round.md:43	CLAIMED
+license / privacy	license MISSING; private everywhere (Kaggle amarbaro/metis private), public only on Mario go	memory metis-private-until-confident.md	CLAIMED
+chat template	ChatML (<|im_start|>/<|im_end|>) + <think></think> + <tool_call>{json}</tool_call>, tool_response as user turn; default system 'You are Metis, an agent on our Puter desktop through cua'; template parity 2/2 PASS; eos id 8169, no bos	miniagi/latent/metis.jinja; .work/mx/gate/template.log	MEASURED
+known failures	runaway repeated tool calls in one message (row 42: 223 brain_ask, max 280 calls, 378 runaways in sleep data, history 79k tokens > 4096 ctx); app finals 0/8; misses 4 of 7 prereg bars; repeats at greedy when undertrained; spark serve needs neurons:false	tokx prereg Results; sleep-wake.md:8-16; README:144	MEASURED

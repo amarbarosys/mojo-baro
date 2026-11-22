@@ -1,0 +1,116 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=block" rel="stylesheet">
+<style>
+/* amarbaro basic card style (from amarbaroHQ domain card, 2026-11-22): copy this block for any card */
+:root{--font-mono:"JetBrains Mono",ui-monospace,monospace;--font-sans:"Inter",system-ui,sans-serif;
+--bg:#080B10;--surface:#0F141D;--surface-2:#121926;--border:#1E2736;--accent:#9DAE51;--accent-light:#B5C862;--accent-soft:rgba(157,174,81,.12);
+--text-1:#F3F6FA;--text-2:#94A3B8;--text-3:#77879E;--alert:#EF4444;--warn:#E0A44A;--muted:#4b566b;--grid-dot:rgba(157,174,81,.16)}
+*{box-sizing:border-box;margin:0}
+body{width:2000px;background:var(--bg);color:var(--text-1);font-family:var(--font-sans)}
+.page{padding:56px 64px 44px;background:radial-gradient(1100px 480px at 92% -8%,rgba(157,174,81,.14),transparent 62%),radial-gradient(var(--grid-dot) 1px,transparent 1.4px) 0 0/22px 22px,var(--bg)}
+header{display:flex;align-items:center;gap:36px;padding-bottom:30px;border-bottom:1px solid var(--border)}
+header img{width:150px;height:150px;mix-blend-mode:screen;flex:none}
+.kicker{font-family:var(--font-mono);font-size:15px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:50px;font-weight:800;letter-spacing:-.02em;line-height:1.08;margin-top:10px}h1 em{font-style:normal;color:var(--accent-light)}
+.meta{font-family:var(--font-mono);font-size:14px;color:var(--text-3);margin-top:12px}
+.group{margin-left:auto;text-align:right;flex:none}.group .n{font-family:var(--font-mono);font-size:56px;font-weight:800;color:var(--accent);line-height:1}
+.group .n small{font-size:24px;color:var(--text-3)}.group .t{font-family:var(--font-mono);font-size:14px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;margin-top:28px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:20px 22px}.w2{grid-column:span 2}.w3{grid-column:1/-1}
+.step{font-family:var(--font-mono);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h2{font-size:22px;font-weight:700;margin:6px 0 12px}
+p,li{font-size:14.5px;color:var(--text-2);line-height:1.5}b{color:var(--text-1);font-weight:600}ul{padding-left:18px}li{margin:3px 0}
+code,.m{font-family:var(--font-mono);font-size:12.5px;color:var(--accent-light)}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid #141B24;color:var(--text-2)}td.n{font-family:var(--font-mono);color:var(--text-1);white-space:nowrap}
+.pass{color:var(--accent-light);font-weight:700}.miss{color:var(--alert);font-weight:700}.wait{color:var(--warn);font-weight:700}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:10px}.node{flex:1;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:12px}
+.node.hot{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-soft) inset}.node.dash{border-style:dashed}
+.node h3{font-family:var(--font-mono);font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.node p{font-size:13px}.arrow{align-self:center;color:var(--accent);font-family:var(--font-mono);font-size:22px}
+.bar{height:10px;border-radius:3px;background:var(--accent)}.barw{background:#141B24;border-radius:3px;width:100%}
+footer{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;font-family:var(--font-mono);font-size:13px;color:var(--text-3)}
+.legend span{margin-right:22px}.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:7px;vertical-align:-1px}
+.foot-r{text-align:right;line-height:1.6}.foot-r b{color:var(--accent)}
+</style></head><body><div class="page">
+<header><img src="logo.png" alt="">
+<div><div class="kicker">amarbaro · metis sleep · 2026-11-21 → 22</div>
+<h1>Metis sleeps <em>without forgetting</em>, not yet smarter</h1>
+<div class="meta">72.6M qwen3 Metis x4096 · arXiv 2606.03979 "Language Models Need Sleep" adapted · mojo-baro trainer on RX 7900 XTX + PyTorch twin on Kaggle T4 · prereg docs/plans/2026-11-21-metis-sleep-prereg.md (+3 amendments)</div></div>
+<div class="group"><div class="n">+0.05%<small> bpb</small></div><div class="t">A6 grown expert · toolgate 50/56 unchanged</div></div></header>
+
+<div class="grid">
+
+<div class="card w3"><div class="step">1 · the loop</div><h2>Wake → select → cut → sleep → gate → back to the phones</h2>
+<div class="flow">
+<div class="node"><h3>Active phase</h3><p><b>baro.apk</b> on Xiaomi 6d344501 + Flip4 R5CTB2LHPDE · Metis Q8_0 · harness H2+H3+H4+H6 shipped (runaways 1→0, tokens −73%) · 11 app tools in the system turn (9172c90) · <b>session export</b> jsonl (verdict ok=null when unchecked, 1a57799)</p></div><div class="arrow">→</div>
+<div class="node"><h3>sleep-select</h3><p>fragile turn = failed verdict, tool error, user correction, repeated call · <code>families.tsv</code> dream weights, floor 0.02 · gate PASS 4/7, 4 mutants (b85b71c)</p></div><div class="arrow">→</div>
+<div class="node"><h3>sleep-cut (scissors)</h3><p>CUT when night 1-6 h, phones powered ≥50%, GPU idle, ≥40 fragile or 3 days · real battery read on both phones</p></div><div class="arrow">→</div>
+<div class="node hot"><h3>Sleep</h3><p><b>Wake set</b>: Metis answers its own tasks, checker + one-call + closed filter keeps 40% · calc keeps 1.1% (59/5,696) → <b>consolidate</b> (dense arms or grown expert) → <b>dreams</b> (A2, gated)</p></div><div class="arrow">→</div>
+<div class="node"><h3>Gates</h3><p>test_bpb (bar rise ≤0.5%) · toolgate 56 (GPU again 2026-11-22, d2e1020) · dev 16 · app replica 8 · every eval run twice, bit-equal</p></div><div class="arrow">→</div>
+<div class="node dash"><h3>Back to phones</h3><p>merged Q8_0 gguf → w04 8-case check on both phones → <code>model-push.sh</code> with rollback · nightly only after 2 manual cycles</p></div>
+</div></div>
+
+<div class="card w2"><div class="step">2 · arms and results (start test_bpb 1.29507)</div><h2>Dense fine-tunes forget; the grown expert does not</h2>
+<table><tr><th>arm</th><th>what it trains on</th><th>seeds</th><th>test_bpb</th><th>rise</th><th>bar ≤0.5%</th><th>toolgate</th></tr>
+<tr><td class="n">A0</td><td>own wake episodes, unfiltered (control)</td><td class="n">3</td><td class="n">1.312 / 1.351 / 1.334</td><td class="n">+1.3…4.3%</td><td class="miss">MISS</td><td>…</td></tr>
+<tr><td class="n">A1</td><td>own episodes, checker-filtered, 70% rehearsal</td><td class="n">3</td><td class="n">1.3075 / 1.3070 / 1.3072</td><td class="n">+0.9%</td><td class="miss">MISS</td><td>…</td></tr>
+<tr><td class="n">A4</td><td>A1 + checked reference rows for weak families</td><td class="n">3</td><td class="n">1.3069 / 1.3066 / 1.3068</td><td class="n">+0.9%</td><td class="miss">MISS</td><td>…</td></tr>
+<tr><td class="n">A4b</td><td>A1 + Kaggle teacher calc rows (gpt-oss-120b, 2,133 rows, $0.14)</td><td class="n">1</td><td class="n">1.3070</td><td class="n">+0.9%</td><td class="miss">MISS</td><td>…</td></tr>
+<tr><td class="n">A5</td><td>50% text + 20% reference + 30% episodes</td><td class="n">3</td><td class="n">1.342 / 1.357 / 1.318</td><td class="n">+1.8…4.8%</td><td class="miss">MISS</td><td>…</td></tr>
+<tr><td class="n"><b>A6</b></td><td><b>frozen base + rank-64 FFN expert, KL 1/3 to start, merged</b></td><td class="n">2 of 3</td><td class="n"><b>1.29577 / 1.29579</b></td><td class="n"><b>+0.05%</b></td><td class="pass">PASS</td><td class="n">50/56 · runaway 223</td></tr>
+<tr><td class="n">A2</td><td>A1 + up to 3 gated dream rounds</td><td colspan="5" class="wait">not run · dream falsifier first (100 dreams, &gt;70% in 4 templates kills it)</td></tr>
+<tr><td class="n">A3</td><td>A1 + app-toolset rows (3,000, web_fetch held out)</td><td colspan="5" class="wait">not run</td></tr>
+<tr><td class="n">A7</td><td>nightmares: mistake → repair rows into the expert</td><td colspan="5" class="wait">planned after A6 s3</td></tr></table>
+<p style="margin-top:10px">A0/A5 rows are the last test_bpb line in folders without all DONE markers (UNVERIFIED as final). A6 trainer log reads 1.3427 for s2 vs gate 1.2958 on the merged model (different eval); the gate is the prereg number.</p></div>
+
+<div class="card"><div class="step">3 · bpb rise per arm</div><h2>Forgetting, best seed</h2>
+<p class="m">A0 +1.3%</p><div class="barw"><div class="bar" style="width:27%;background:var(--alert)"></div></div>
+<p class="m">A1 +0.9%</p><div class="barw"><div class="bar" style="width:19%;background:var(--alert)"></div></div>
+<p class="m">A4 +0.9%</p><div class="barw"><div class="bar" style="width:19%;background:var(--alert)"></div></div>
+<p class="m">A4b +0.9%</p><div class="barw"><div class="bar" style="width:19%;background:var(--alert)"></div></div>
+<p class="m">A5 +1.8%</p><div class="barw"><div class="bar" style="width:37%;background:var(--alert)"></div></div>
+<p class="m">A6 +0.05%</p><div class="barw"><div class="bar" style="width:1.5%"></div></div>
+<p class="m" style="margin-top:8px">bar +0.5% ─ scale 0…5%</p>
+<p style="margin-top:10px"><b>Filtering halves the damage</b> (A1 vs A0, seeds agree to 0.01%). <b>Teacher rows do not move bpb</b>. <b>Growth stops forgetting.</b></p></div>
+
+<div class="card"><div class="step">4 · the trainer</div><h2>sleep-trainer, merged f932b88</h2>
+<ul><li><code>FREEZE=1</code> frozen base, no base Adam state (−581 MB)</li><li><code>XR XE XT</code> rank-r experts on gate/up/down, B=0 start</li><li><code>XRT XNULL XTOPK</code> per-token router (K5b)</li><li><code>XKD</code> CE + KL to the frozen start model, same update</li><li><code>XINIT XMERGE</code> save/load experts, fold into a plain gguf (max |dlogit| 3.4e-5)</li><li>speed: 163 ms dense · <b>142 ms</b> LoRA · 208 ms with KL · VRAM 11.2 GB</li><li>gates: 50 updates byte-equal to main with knobs off; B=0 step-0 logits equal; resume byte-identical</li></ul></div>
+
+<div class="card"><div class="step">5 · the paper, box by box</div><h2>Figure 1 mapped</h2>
+<table><tr><th>box</th><th>ours</th></tr>
+<tr><td>input streams</td><td class="pass">phones + session export</td></tr>
+<tr><td>fast memory (KV)</td><td class="wait">turn-level fragile select; token-level not built</td></tr>
+<tr><td>scissors</td><td class="pass">sleep-cut.sh</td></tr>
+<tr><td>low rank → MoE</td><td class="pass">rank-64 expert (A6), router (K5b)</td></tr>
+<tr><td>knowledge seeding</td><td class="pass">KL to start (XKD)</td></tr>
+<tr><td>imitation RL term</td><td class="miss">not built</td></tr>
+<tr><td>synaptic pruning</td><td class="wait">= XMERGE fold</td></tr>
+<tr><td>dreams, random experts</td><td class="wait">A2/K6 frozen, not run</td></tr>
+<tr><td>RL refinement</td><td class="wait">ReST keep filter; GRPO later</td></tr></table></div>
+
+<div class="card"><div class="step">6 · reviews and amendments</div><h2>Two partners, three amendments</h2>
+<ul><li><b>codex</b>: dev gate 15/16 with no app rows → A2 can keep one round at most; report A1−A0, A2−A1 per seed; 0.2%/night compounds to ~6%/30 nights → anchor vs original release</li><li><b>agy</b>: dreams from the failing model add nothing; 16-row gate is noise (1 row = 6.25 pp)</li><li>Amend 1: dream falsifier, A3/A4/A5 · Amend 2: A4b teacher rows · Amend 3: A6 expert arm</li><li>DeepSeek (search + DeepThink) cited per claim</li></ul></div>
+
+<div class="card"><div class="step">7 · twin and data sources</div><h2>Kaggle, teacher, phones</h2>
+<ul><li>PyTorch twin vs Mojo trainer (same replayed windows, T4): loss Δ ≤ 0.0015 over 200 updates, test_bpb −0.053% → <span class="pass">PASS</span>; XTX 6.8× a T4</li><li>K5a twin: merge 2.48e-5 PASS; it-0 loss gap open</li><li>Kaggle AI credits: 38 models priced; teacher calc 2,133/2,136 kept for $0.14</li><li>Restart at lr 3e-4 raised bpb +2.1% in both trainers → sleep lr ≤ 1e-4</li></ul></div>
+
+<div class="card"><div class="step">8 · infrastructure that bit us</div><h2>GPU room and gates</h2>
+<ul><li><b>4+ co-running HIP processes corrupt results</b> (8/15 bad: NaN, page faults, silent wrong values) → gpu-wait cap 2 → 203 runs clean</li><li>every eval twice, bit-equal; 180 stored evals re-audited</li><li>port 8795 collision scored another lane's server → own port + /props identity readback</li><li>gates CPU F32 during the starved queue, back to GPU on 22nd</li></ul></div>
+
+<div class="card w2"><div class="step">9 · what did not work, and what was not tried</div><h2>Failed · open · not tried</h2>
+<table><tr><th>failed / missed</th><th>open next</th><th>not tried yet</th></tr>
+<tr><td>dense fine-tunes forget +0.9% or more (A0, A1, A4, A4b, A5)</td><td>A6 seed 3, tool scores of A1/A4/A4b</td><td>A2 dreams (falsifier first)</td></tr>
+<tr><td>A5 golden-rehearsal mix: worse, not better</td><td>A7 nightmares into the expert (mistake → repair)</td><td>chosen-vs-rejected (DPO-style) loss, unlikelihood on loop tokens</td></tr>
+<tr><td>no arm moved the tool score yet (A6 50/56, runaway 223)</td><td>48-row app-native dev gate (next prereg)</td><td>imitation RL term, GRPO</td></tr>
+<tr><td>neuron surgery + ablation could not stop the loops (grammar trigger)</td><td>Kaggle bpb reruns, K5b/K6b routed</td><td>token-level fragile selection, nightly automation</td></tr>
+<tr><td>self-distill without a gate: no signal twice before (P5a, fly-connectome)</td><td>phone gguf of the best arm → w04 8-case</td><td>sleep kernel (fused expert + teacher), est. 208→~120 ms/update</td></tr></table></div>
+
+<div class="card"><div class="step">10 · where it stands</div><h2>Verdict so far</h2>
+<p><b>Growth works:</b> A6 keeps everything Metis knew (+0.05% bpb on two seeds).</p><p style="margin-top:6px"><b>Learning has not happened:</b> tools 50/56, the row-42 runaway still makes 223 calls, phone finals 0/8.</p><p style="margin-top:6px"><b>Next:</b> train the new skill <i>into the expert</i>: nightmares (A7) and app-tool rows (A3), gated on the toolgate + phone check.</p></div>
+
+</div>
+<footer><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>pass / built</span><span><i class="sw" style="background:var(--warn)"></i>open / not run</span><span><i class="sw" style="background:var(--alert)"></i>miss / failed</span></div>
+<div class="foot-r">receipts: <b>mojo-baro</b> .work/sleep · docs/plans/2026-11-21-metis-sleep-*.md · docs/lanes/2026-11-21-sleep-trainer-report.md<br>Brain mojo/mojo-baro/2026-11-21-metis-lane-eod.md · rendered 2026-11-22</div></footer>
+</div></body></html>
