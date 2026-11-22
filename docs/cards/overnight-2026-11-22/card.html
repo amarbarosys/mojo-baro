@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=block" rel="stylesheet">
+<style>
+/* amarbaro basic card style (from amarbaroHQ domain card, 2026-11-22): copy this block for any card */
+:root{--font-mono:"JetBrains Mono",ui-monospace,monospace;--font-sans:"Inter",system-ui,sans-serif;
+--bg:#080B10;--surface:#0F141D;--surface-2:#121926;--border:#1E2736;--accent:#9DAE51;--accent-light:#B5C862;--accent-soft:rgba(157,174,81,.12);
+--text-1:#F3F6FA;--text-2:#94A3B8;--text-3:#77879E;--alert:#EF4444;--warn:#E0A44A;--muted:#4b566b;--grid-dot:rgba(157,174,81,.16)}
+*{box-sizing:border-box;margin:0}
+body{width:2000px;background:var(--bg);color:var(--text-1);font-family:var(--font-sans)}
+.page{padding:56px 64px 44px;background:radial-gradient(1100px 480px at 92% -8%,rgba(157,174,81,.14),transparent 62%),radial-gradient(var(--grid-dot) 1px,transparent 1.4px) 0 0/22px 22px,var(--bg)}
+header{display:flex;align-items:center;gap:36px;padding-bottom:30px;border-bottom:1px solid var(--border)}
+header img{width:150px;height:150px;mix-blend-mode:screen;flex:none}
+.kicker{font-family:var(--font-mono);font-size:15px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:50px;font-weight:800;letter-spacing:-.02em;line-height:1.08;margin-top:10px}h1 em{font-style:normal;color:var(--accent-light)}
+.meta{font-family:var(--font-mono);font-size:14px;color:var(--text-3);margin-top:12px}
+.group{margin-left:auto;text-align:right;flex:none}.group .n{font-family:var(--font-mono);font-size:56px;font-weight:800;color:var(--accent);line-height:1}
+.group .n small{font-size:24px;color:var(--text-3)}.group .t{font-family:var(--font-mono);font-size:14px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;margin-top:28px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:20px 22px}.w2{grid-column:span 2}.w3{grid-column:1/-1}
+.step{font-family:var(--font-mono);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h2{font-size:22px;font-weight:700;margin:6px 0 12px}
+p,li{font-size:14.5px;color:var(--text-2);line-height:1.5}b{color:var(--text-1);font-weight:600}ul{padding-left:18px}li{margin:3px 0}
+code,.m{font-family:var(--font-mono);font-size:12.5px;color:var(--accent-light)}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid #141B24;color:var(--text-2)}td.n{font-family:var(--font-mono);color:var(--text-1);white-space:nowrap}
+.pass{color:var(--accent-light);font-weight:700}.miss{color:var(--alert);font-weight:700}.wait{color:var(--warn);font-weight:700}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:10px}.node{flex:1;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:12px}
+.node.hot{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-soft) inset}.node.dash{border-style:dashed}
+.node h3{font-family:var(--font-mono);font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.node p{font-size:13px}.arrow{align-self:center;color:var(--accent);font-family:var(--font-mono);font-size:22px}
+.bar{height:10px;border-radius:3px;background:var(--accent)}.barw{background:#141B24;border-radius:3px;width:100%}
+footer{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;font-family:var(--font-mono);font-size:13px;color:var(--text-3)}
+.legend span{margin-right:22px}.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:7px;vertical-align:-1px}
+.foot-r{text-align:right;line-height:1.6}.foot-r b{color:var(--accent)}
+</style></head><body><div class="page">
+<header><img src="logo.png" alt=""><div><div class="kicker">amarbaro · metis overnight · 2026-11-22</div><h1>Metis learned the app tools <em>without forgetting</em></h1><div class="meta">x4096 → P1 (+1.1B tokens) → A8 expert sleep · 3 seeds per arm · bars frozen by commit before each run</div></div><div class="group"><div class="n">56<small>/56</small></div><div class="t">toolgate, A8 s1</div></div></header>
+<div class="grid">
+<div class="card w2"><div class="step">results</div><h2>Every gate, start vs tonight</h2><table>
+<tr><th>model</th><th>test bpb</th><th>toolgate</th><th>runaway</th><th>dev</th><th>app finals</th><th>verdict</th></tr>
+<tr><td class="n">x4096 (start)</td><td class="n">1.2951</td><td class="n">50/56</td><td class="n">223</td><td class="n">15/16</td><td class="n">0/8</td><td>baseline</td></tr>
+<tr><td class="n">A6 / A7 expert</td><td class="n">1.2958-1.2975</td><td class="n">49-50</td><td class="n">223</td><td class="n">15-16</td><td class="n">0-1/8</td><td class="miss">runaway stays</td></tr>
+<tr><td class="n">A1/A4/A0 dense</td><td class="n">1.3066-1.3078</td><td class="n">50-55</td><td class="n">1</td><td class="n">15-16</td><td class="n">0/8</td><td class="miss">bpb +0.9%</td></tr>
+<tr><td class="n">A3 dense + app rows</td><td class="n">1.3064-1.3069</td><td class="n">51-52</td><td class="n">1</td><td class="n">13-16</td><td class="n">6/8</td><td class="wait">app fixed, bpb +0.9%</td></tr>
+<tr><td class="n">P1 +1.1B tokens</td><td class="n">1.2330</td><td class="n">55/56</td><td class="n">1</td><td class="n">9/16</td><td class="n">7/8</td><td class="wait">dev regressed</td></tr>
+<tr><td class="n">A3 on P1</td><td class="n">1.2513-1.2521</td><td class="n">51-54</td><td class="n">1</td><td class="n">16/16</td><td class="n">6-7/8</td><td class="wait">bpb +1.5%</td></tr>
+<tr><td class="n"><b>A8 on P1</b></td><td class="n">1.2334-1.2335</td><td class="n">54-56</td><td class="n">1</td><td class="n">16/16</td><td class="n">6-7/8</td><td class="pass">ALL PASS, 3 seeds</td></tr></table></div>
+<div class="card"><div class="step">recipe</div><h2>What worked</h2><div class="flow" style="flex-direction:column"><div class="node"><h3>P1 · pretrain</h3><p>1.1B fresh tokens: never-seen wiki + papers, arXiv, code, Brain, scrubbed transcripts; tool + app rows in 10% of every batch; lr 1e-4; 157 GPU-min.</p></div><div class="arrow">↓</div><div class="node hot"><h3>A8 · expert sleep</h3><p>Base frozen; rank-64 expert learns episodes + app rows; folded back. Keeps bpb (+0.03%), fixes dev 9→16.</p></div></div></div>
+<div class="card"><div class="step">block-NCM</div><h2>F1 pass, F0 miss</h2><ul><li>F1 VQ, 12 levels: tool blocks <b>2048/2048 exact</b>, text 99.995% (1 seed)</li><li>F0 warm Metis vs cold: warm worse twice (2.29 vs 2.20; 3.05 vs 2.48)</li><li>Mojo build parked; skills carry over by distillation, not weights</li></ul></div>
+<div class="card"><div class="step">lessons</div><h2>Rules added</h2><ul><li>Search transcripts and Brain before calling work lost</li><li>Long trainers stay exclusive unless co-runners have hard VRAM caps</li><li>Rare tool tokens lose VQ codes to dead-code restarts</li><li>KL anchor is not what blocked the stop behaviour (A7)</li></ul></div>
+<div class="card"><div class="step">open</div><h2>Not done tonight</h2><ul><li>Phone speed of P1/A8 (Flip4 bench lives in a worktree)</li><li>Surgery/implants during sleep, dream manipulation, SkillOpt</li><li>Two-Metis KV handoff, grow variant (P2)</li><li>F1 second seed</li></ul></div>
+</div>
+<footer><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>pass</span><span><i class="sw" style="background:var(--warn)"></i>partial</span><span><i class="sw" style="background:var(--alert)"></i>miss</span></div><div class="foot-r">receipts: <b>mojo-baro</b> · docs/plans/2026-11-22-metis-p1-prereg.md · 2026-11-21-metis-sleep-prereg.md (amendments 4-5) · 2026-11-22-metis-ncm-prereg.md<br>weights ~/Models/metis/metis-73m-p1a8 · rendered 2026-11-22</div></footer>
+</div></body></html>
