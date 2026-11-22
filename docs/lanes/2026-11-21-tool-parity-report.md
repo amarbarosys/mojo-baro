@@ -99,3 +99,12 @@ chunked launches with host stop checks and split attention past 128: kernel work
   and reads the model back (llama `/props`, baro `port bound` in its own log).
 - The Xiaomi (Mario's phone, keep state by policy) was used by w04 for the phone column.
 - Commits: 26bdafa, ce4cd1c, bdfcf74, 8e7cfaf, eb12ba1, 9ab7029, 05fd156, and the report commit.
+
+## run-tests (2026-11-22, after merging main, b3a9277)
+`./run-tests.sh` under `gpu-wait run --timeout 1500 --vram 22 --mem 16`: `PASS run-tests: all tests, pack .work/engine-pack-q4`, EXIT=0. Last lines of the log:
+```
+PASS: 5 (test_liblatentos.mojo (memfd seal/map + LatentHeader round trip) test_latent_engine.mojo (checkpoint + KV page mint/seal/ingest) test_identity.mojo (U3: identity refusal, one negative control per field) test_latent_c_abi.c (C/NDK ABI contract) gpt.mojo vs Python oracle)
+FAIL: 0 (none)
+PASS run-tests: all tests, pack .work/engine-pack-q4
+EXIT=0
+```
