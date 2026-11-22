@@ -42,3 +42,10 @@ Misses: wrong tool (memory_add -> now/phone, skill_read -> web_search, web_searc
 - Dream-count sweep (same writer A8 s1, serial gates, .work/r2/sweep-x4.txt): 1x D0 651 kept 42.3; 2x X0 1,293 kept 44.3;
   4x X4 2,565 kept 44 43 44 = 43.7 (toolgate 53 54 54, dev 16). 4x is not better than 2x: the curve peaks at 2x.
   Seeds 1-2 of 4x first crashed on a full /home (write() failed) and were retrained; their pre-crash gates were set aside.
+- D5 SkillOpt dream writer (fork d002f8b env metis_dream, optimizer claude_code_exec, target A8 s1 on /v1, 1 epoch,
+  4 steps): NO SIGNAL. Selection 7/40 kept with the initial skill; every candidate rejected (best 0.175 = initial;
+  train batches 2/20). In chat mode Metis answers the writing instruction with a tool call (`</tool_call>` as the
+  "question") or a sentence about the tool, so a system-turn prompt does not steer a 73M writer. The completion-mode
+  writer (hint continuation, metis-appdream dream) keeps 651 of 1,600 episodes. D5 arms not trained.
+  Next form, if tried: SkillOpt on the completion prefix (hint words / few-shot lines before the user turn), not on a
+  system prompt.
