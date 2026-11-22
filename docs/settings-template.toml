@@ -1694,3 +1694,19 @@ default = ""
 doc = "baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."
 models = ["all"]
 group = "front"
+
+[settings.BARO_TWINS]
+kind = "env"
+type = "int"
+default = "1"
+doc = "spark: 1 or 2 engines in one process; requests pick one with \"engine\", kv_from/kv_keep copy KV between them. Twin gate 20/20 byte-equal (bench/metis-twin-gate.sh)."
+models = ["spark"]
+group = "engine"
+
+[settings.BARO_PACK_B]
+kind = "env"
+type = "path"
+default = ""
+doc = "spark twins: pack for engine 1 (default = BARO_PACK); layout checked against engine 0 at load."
+models = ["spark"]
+group = "engine"

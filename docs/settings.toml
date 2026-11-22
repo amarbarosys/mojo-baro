@@ -3325,3 +3325,33 @@ models = ["all"]
 sources = ["serve/src/tool.rs"]
 summary = "baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."
 help = """baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."""
+
+[[setting]]
+key = "BARO_TWINS"
+group = "engine"
+label = "BARO_TWINS"
+type = "int"
+kind = "env"
+default = 1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "spark: 1 or 2 engines in one process; requests pick one with \"engine\", kv_from/kv_keep copy KV between them."
+help = """spark: 1 or 2 engines in one process; requests pick one with "engine": 0|1, and "kv_from"/"kv_keep" copy KV pages from the other engine. Twin gate 20/20 byte-equal to one engine (bench/metis-twin-gate.sh)."""
+
+[[setting]]
+key = "BARO_PACK_B"
+group = "engine"
+label = "BARO_PACK_B"
+type = "path"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "spark twins: pack for engine 1 (default = BARO_PACK); layout must match engine 0."
+help = """spark twins: pack for engine 1 (default = BARO_PACK); layout is checked against engine 0 at load."""
