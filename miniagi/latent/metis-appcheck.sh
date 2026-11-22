@@ -123,10 +123,7 @@ while IFS=$'\t' read -r q want; do
   good=$(jq --arg w "$want" '[.[] | select(.name == $w and (.invalid | not) and (.failed | not))] | length > 0' <<< "$cards")
   fo=false; [ "$good" = true ] && final_ok "$want" "$answer" && fo=true
   if [ -n "${CASES:-}" ]; then  # phonegate score: final shares a word (>= 4 chars) or number with the good call's result
-    fo=$(jq -n --arg w "$want" --argjson c "$cards" --arg a "$answer" '([$a | ascii_downcase | scan("[a-z0-9_./-]{4,}|[0-9]+")] | unique) as $x
-      | ($a | test("<tool_call>|Stopped after|does not fit the tool") | not) and
-        ([$c[] | select(.name == $w and (.invalid | not) and (.failed | not)) | .result | ascii_downcase] as $r
-         | [$x[] as $t | $r[] | contains($t)] | any)')
+    fo=$(jq -n --arg q "$q" --arg w "$want" --argjson c "$cards" --arg a "$answer" '{q: $q, want: $w, cards: $c, answer: $a}' | jq -f "$H/phonegate/score.jq")
   fi
   jq -nc --arg q "$q" --arg w "$want" --argjson c "$cards" --arg a "$answer" --argjson f "$fo" \
     '{q: $q, want: $w, cards: $c, valid: ([$c[] | select(.invalid | not)] | length > 0), right: ([$c[] | select(.name == $w and (.invalid | not))] | length > 0), final_ok: $f, answer: $a}' >> "$O/rows.jsonl"
