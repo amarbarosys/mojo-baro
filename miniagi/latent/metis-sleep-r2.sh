@@ -69,14 +69,15 @@ sweep)  # dream count 4x: two more A8 s1 pools (seeds 41, 51), union with t1 + x
   echo "x4 kept $(jq -s 'map(select(.keep)) | length' $S/pool/x4/chk.jsonl) ids $(( $(stat -c %s $S/pool/x4/d.u16) / 2 ))" | tee -a $S/pool/summary.txt ;;
 arm)
   A=${2:?arm} SD=${3:?SEED}; D=.work/sleep/r2-${A}.s$SD; C=$S/pool/${A}/d.u16; [ "$A" = d0 ] && C=$S/pool/t1/d.u16
+  P0=${START_PARAMS:-$A1/m/params.f32}; [ -n "${CORPUS:-}" ] && C=$CORPUS  # S1: START_PARAMS = ablated A8 s1, CORPUS = x0 pool
   [ -s "$C" ] || fail input "$C (run pools first)"
   if [ ! -f "$D/DONE.train" ]; then
-    SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=0.3 $L/metis-sleep.sh train "$D" $A1/m/params.f32 "$C" "$SD" 600 \
+    SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=0.3 $L/metis-sleep.sh train "$D" $P0 "$C" "$SD" 600 \
       && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train" || fail train "$A s$SD"
-    cmp -s "$D/m/base.f32" $A1/m/params.f32 || fail frozen "$A s$SD base moved"
+    cmp -s "$D/m/base.f32" $P0 || fail frozen "$A s$SD base moved"
   fi
   [ -n "${NOGATE:-}" ] && { echo "R2 $A s$SD trained (gates later, serial)"; exit 0; }
-  PORTOFF=$(( SD * 20 )) START=$A1/m/params.f32 .work/r2/sleep-round.sh gates "$D" | tail -1
+  PORTOFF=$(( SD * 20 )) START=$P0 .work/r2/sleep-round.sh gates "$D" | tail -1
   [ -s "$D/gate/pg/rows.jsonl" ] || TOOLSET=app CASES=$L/phonegate/all.tsv NGL=99 PORT=$((8860 + SD)) $L/metis-appcheck.sh "$D/gate/metis.q8_0.gguf" "$D/gate/pg" > /dev/null
   echo "R2 $A s$SD pg $(jq -f $L/phonegate/score.jq "$D/gate/pg/rows.jsonl" | grep -c true)/64 test $(tail -n +17 "$D/gate/pg/rows.jsonl" | jq -f $L/phonegate/score.jq | grep -c true)/48" ;;
 *) fail cmd "$1" ;;
