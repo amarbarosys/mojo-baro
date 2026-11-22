@@ -2,6 +2,7 @@ from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
 from std.math import log, exp
 from std.os import getenv, setenv
+from std.os.path import getsize
 from std.sys import has_accelerator, get_defined_int, size_of
 from std.time import perf_counter_ns
 from max.algorithm import parallelize
@@ -992,7 +993,25 @@ def main() raises:
 
     var off = List[Int]()
     var kq = List[Int]()
-    var wbuf = load_pack(ctx, packdir, off, kq)
+    var wbuf_a = load_pack(ctx, packdir, off, kq)
+    # BARO_TWINS=2: a second model in this process with its own copy of the pack (BARO_PACK_B, default BARO_PACK) and
+    # its own KV pool; a request picks it with "engine": 1. wbuf / kc_d / vc_d are non-owning views re-bound per request.
+    var twins = getenv("BARO_TWINS", "1") == "2"
+    var packdir_b = getenv("BARO_PACK_B", packdir)
+    var off_b = List[Int]()
+    var kq_b = List[Int]()
+    var wbuf_b = load_pack(ctx, packdir_b, off_b, kq_b) if twins else ctx.enqueue_create_buffer[DType.uint8](1)
+    if twins:
+        if len(off_b) != len(off) or len(kq_b) != len(kq):
+            raise Error("BARO_PACK_B layout differs from BARO_PACK")
+        for i in range(len(off)):
+            if off_b[i] != off[i]:
+                raise Error("BARO_PACK_B offset " + String(i) + " differs from BARO_PACK")
+        for i in range(len(kq)):
+            if kq_b[i] != kq[i]:
+                raise Error("BARO_PACK_B quant table differs from BARO_PACK")
+    var wsize = Int(getsize(packdir + "/pack.bin"))
+    var wbuf = DeviceBuffer[DType.uint8](ctx, wbuf_a.unsafe_ptr(), wsize, owning=False)
 
     # Buffers allocated once (serve/PROTOCOL.md); a served request refills
     # toks_h/toks_d from position 0 and every kernel below only ever reads a
@@ -1047,8 +1066,12 @@ def main() raises:
             persistent_adapter.value().forward_batch_in_place(semantic_input.values, semantic_input.positions)
             print("semantic adapter: applied non-linear MLP (rank 256) in-place from", adapter_dir)
         print("semantic binding:", semantic_input.binding_id(), "positions:", semantic_input.positions, "dim:", semantic_input.dim)
-    var kc_d = ctx.enqueue_create_buffer[KVT](KVPOOL)
-    var vc_d = ctx.enqueue_create_buffer[KVT](KVPOOL)
+    var kc_a = ctx.enqueue_create_buffer[KVT](KVPOOL)
+    var vc_a = ctx.enqueue_create_buffer[KVT](KVPOOL)
+    var kc_b = ctx.enqueue_create_buffer[KVT](KVPOOL if twins else 1)
+    var vc_b = ctx.enqueue_create_buffer[KVT](KVPOOL if twins else 1)
+    var kc_d = DeviceBuffer[KVT](ctx, kc_a.unsafe_ptr(), KVPOOL, owning=False)
+    var vc_d = DeviceBuffer[KVT](ctx, vc_a.unsafe_ptr(), KVPOOL, owning=False)
     var kvtab_h = ctx.enqueue_create_host_buffer[DType.int32](TPAGES)
     for i in range(TPAGES):
         kvtab_h[i] = Int32(i)
@@ -1143,7 +1166,7 @@ def main() raises:
     var grt: Optional[GrammarRuntime] = None
 
     if serve:
-        print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"" + packdir + "\"}")
+        print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"" + packdir + "\",\"twins\":" + String(2 if twins else 1) + ",\"pack_b\":\"" + (packdir_b if twins else String("")) + "\"}")
 
     # No cancel support this milestone (M4, briefs/2026-09-15-wiring-lane.md):
     # spark has no draft head and no spec decode, so a request always runs to
@@ -1173,6 +1196,9 @@ def main() raises:
         var sp_semantic_values_path = String("")
         var sp_semantic_positions = 0
         var sp_semantic_now_s = Int64(0)
+        var eng = 0
+        var kv_from = -1
+        var kv_keep = 0
         if serve:
             var line_in = read_line(0)
             if not line_in:
@@ -1301,6 +1327,23 @@ def main() raises:
                 imp_scale = Float32(fsc)
                 if imp_klim >= 0 and imp_lo > imp_klim:
                     perr = "implants_lo " + String(imp_lo) + " is above implants_k " + String(imp_klim) + ": empty row range"
+            # "engine": 0|1 picks the model; "kv_from": S + "kv_keep": N reuse KV positions 0..N of engine S's last request
+            # (copied when S != engine) and prefill only prompt[N:], token by token. The caller owns that prompt[:N]
+            # equals what engine S held at those positions.
+            var tkeys: List[Int] = [json_key(ln, "engine"), json_key(ln, "kv_from"), json_key(ln, "kv_keep")]
+            var tvals: List[Int] = [0, -1, 0]
+            for ti in range(3):
+                if perr == "" and tkeys[ti] >= 0 and not json_int(ln, tkeys[ti], tvals[ti]):
+                    perr = "engine / kv_from / kv_keep must be integers"
+            eng = tvals[0]
+            kv_from = tvals[1]
+            kv_keep = tvals[2]
+            if perr == "" and (eng < 0 or eng > (1 if twins else 0)):
+                perr = "engine " + String(eng) + " not loaded (BARO_TWINS=2 loads engine 1)"
+            if perr == "" and kv_keep != 0 and (kv_from < 0 or kv_from > (1 if twins else 0) or kv_keep < 0 or kv_keep > len(prompt) - 1):
+                perr = "kv_keep needs kv_from of a loaded engine and 0 < kv_keep < prompt length"
+            if perr == "" and kv_keep > 0 and semantic_input.active:
+                perr = "kv_keep does not combine with a semantic binding"
             if perr == "" and len(prompt) < 1:
                 perr = "empty prompt"
             if perr == "" and req_n < 1:
@@ -1391,6 +1434,20 @@ def main() raises:
                     ps += String(prompt[i]) + " "
             else:
                 prompt = read_prompt(getenv("BARO_PROMPT", packdir + "/prompt-tokens.txt"))
+        wbuf = DeviceBuffer[DType.uint8](ctx, wbuf_a.unsafe_ptr() if eng == 0 else wbuf_b.unsafe_ptr(), wsize, owning=False)
+        kc_d = DeviceBuffer[KVT](ctx, kc_a.unsafe_ptr() if eng == 0 else kc_b.unsafe_ptr(), KVPOOL, owning=False)
+        vc_d = DeviceBuffer[KVT](ctx, vc_a.unsafe_ptr() if eng == 0 else vc_b.unsafe_ptr(), KVPOOL, owning=False)
+        Kc = TileTensor(kc_d, cache_l)
+        Vc = TileTensor(vc_d, cache_l)
+        Emb = wf(ctx, wbuf, off[0], VOCAB * H, emb_l)
+        OutNorm = wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l)
+        ffp = rope_ff(wbuf, off)
+        if kv_keep > 0 and kv_from != eng:
+            var kn = ceildiv(kv_keep, KVPAGE) * (KVPOOL // TPAGES)
+            ctx.enqueue_copy(dst_buf=DeviceBuffer[KVT](ctx, kc_d.unsafe_ptr(), kn, owning=False),
+                src_buf=DeviceBuffer[KVT](ctx, kc_a.unsafe_ptr() if kv_from == 0 else kc_b.unsafe_ptr(), kn, owning=False))
+            ctx.enqueue_copy(dst_buf=DeviceBuffer[KVT](ctx, vc_d.unsafe_ptr(), kn, owning=False),
+                src_buf=DeviceBuffer[KVT](ctx, vc_a.unsafe_ptr() if kv_from == 0 else vc_b.unsafe_ptr(), kn, owning=False))
         var n_sem = semantic_input.positions if semantic_input.active else 0
         var n_prompt = len(prompt) + n_sem
         var n_total = n_prompt + gen_n
@@ -1419,7 +1476,9 @@ def main() raises:
         var start = 0
         var sm_done = 0
         var sm_launches = 0
-        if n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
+        if kv_keep > 0:
+            start = kv_keep
+        elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
             # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
             prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV)

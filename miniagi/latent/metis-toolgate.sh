@@ -15,7 +15,9 @@ for k in js:${4:-30}:run_js brain:${5:-20}:brain_ask web:${6:-10}:web_fetch calc
   IFS=: read -r kind n tool <<< "$k"
   [ "$n" -gt 0 ] || continue
   [ -s "$D/$kind.heldout.jsonl" ] || fail data "$D/$kind.heldout.jsonl missing"
-  awk -v n="$n" 'NR % 2 && ++c <= n' "$D/$kind.heldout.jsonl" > "$O/$kind.q.jsonl"  # no head: SIGPIPE under pipefail
+  # odd lines (first phrasing), each question once: the old odd-line pick put one js question in 8 of 56 slots (2026-11-22)
+  jq -c -s --argjson n "$n" '[.[range(0; length; 2)]] | reduce .[] as $r ([]; if any(.[]; .q == $r.q) then . else . + [$r] end) | .[:$n][]' \
+    "$D/$kind.heldout.jsonl" > "$O/$kind.q.jsonl"
   jq -r .q "$O/$kind.q.jsonl" >> "$O/q.txt"
   jq -r --arg t "$tool" --arg k "$kind" '"\($k) \($t)"' "$O/$kind.q.jsonl" >> "$O/want.txt"
 done
