@@ -53,3 +53,6 @@ Misses: wrong tool (memory_add -> now/phone, skill_read -> web_search, web_searc
   vs null 3 units at t>3; .work/r2/s1-ksweep.txt, serial gates): k16 test 41, k64 41, k173 39 (A8 s1 42); toolgate 55 / 54 / 54,
   dev 16. Zeroing failure-correlated units does not help by itself; the units carry signal the model uses. S1 proper
   (k16 start + X0 sleep) is the next test: does the sleep re-learn those paths better.
+- S1 proper (k16 ablated A8 s1 + X0 sleep, 3 seeds, serial gates, .work/r2/s1x0.txt): test 45 44 44 = 44.3, equal to X0
+  (45 44 44); toolgate 52 54 53 (X0 54 54 53), dev 16. MISS vs X0: the sleep re-learns the ablated paths and gains no
+  more. Surgery by failure-correlated ablation is closed for this target; an implant (S3) is the remaining surgery form.
