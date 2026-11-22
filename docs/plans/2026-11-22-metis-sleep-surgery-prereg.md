@@ -23,3 +23,19 @@ Misses: wrong tool (memory_add -> now/phone, skill_read -> web_search, web_searc
 - C0 predicted test 43 to 46. D4 (shuffled labels) predicted below C0 by >= 3 (content control).
 - D1, D2, D5, X1 predicted >= C0 + 2. D3, S1, S2, S3: no direction predicted (exploratory, stated as such).
 - X1 NOT EXERCISED if the twins' kept dream sets have distinct 3-gram ratio within 0.02 of each other's union.
+
+## Result (2026-11-22, serial regate .work/r2/regate.txt; parallel gates were corrupted, see docs/rules.md)
+| arm | test /48 s1 s2 s3 | mean | toolgate /56 | dev /16 | kept dreams |
+|---|---|---|---|---|---|
+| C0 A8 recipe again | 43 42 41 | 42.0 | 56 56 55 | 16 16 16 | none |
+| D0 plain dreams (T1 pool) | 45 41 41 | 42.3 | 54 54 53 | 16 16 16 | 651 |
+| D1 failure replay | 43 42 41 | 42.0 | 54 55 55 | 16 16 15 | pool d1 |
+| D2 counterfactual | 44 44 43 | 43.7 | 54 54 53 | 16 16 16 | pool d2 |
+| D4 shuffled answers | 42 44 42 | 42.7 | 54 54 53 | 16 16 16 | 651 |
+| X0 own writer, 2 pools | 45 44 44 | 44.3 | 54 54 53 | 16 16 16 | 1293 |
+| X1 twins' union | 43 41 41 | 41.7 | 55 55 53 | 16 16 16 | 1304 |
+- X0 PASS (mean C0 + 2.3, lowest seed 44 >= 41). D2 MISS (+1.7). D1 MISS (0). Guard rails pass in every run.
+- D4 content control FAILED: shuffled final answers lose nothing vs D0 (42.7 vs 42.3). The gain is not in the answer text.
+- X1 NOT EXERCISED: union distinct 3-gram ratio 0.144 vs X0 0.154 (rule: within 0.02); and lowest arm.
+- Reading: X0 vs D0 is the same writer at 2x dreams: +2.0. Dream count (call rehearsal) is the lever seen here;
+  the twins' second writer (X1) did not add diversity. Next: dream count sweep (1x / 2x / 4x) on D2-style edits.
