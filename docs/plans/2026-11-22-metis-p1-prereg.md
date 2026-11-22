@@ -29,7 +29,7 @@ arm with emixall) at S2048 b8 (16,384 ids per update, 142 ms steady), chunks of 
 | # | prediction | bar | result | verdict |
 |---|---|---|---|---|
 | 1 | llama-perplexity tail.txt | <= 26.5 | not run; substitute: gate test_bpb on the x4096 test set **1.2330** vs 1.2951 (-4.8%) | NOT RUN (substitute better) |
-| 2 | toolgate | >= 50/56 | first run collided on port 8795 (fixed f0e6d55), rerunning | OPEN |
+| 2 | toolgate | >= 50/56 | **55/56**, runaway max_per_msg **1** (start 223); dev gate 9/16 (start 15/16: regression) | PASS (dev regressed) |
 | 3 | app check, app names, valid | >= 4/8 | valid 8/8, right 7/8, **final 7/8** (start 0/8) | PASS |
 | 4 | ARC-E >= 0.315, LAMBADA >= 0.108 | | ARC-E 0.3152, LAMBADA 0.1281 (ppl/tok 19.85 vs 21.50); ARC-C 0.184 (0.166), PIQA 0.535 (0.542) | PASS (PIQA -0.7 pt) |
 | 5 | trainer test_bpb (new tail) | report | 1.7737 after chunk 1 -> 1.6454 final | reported |
