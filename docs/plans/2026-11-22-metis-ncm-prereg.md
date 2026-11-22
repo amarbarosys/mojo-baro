@@ -14,7 +14,7 @@ Part of docs/plans/2026-11-22-metis-overnight.md. Clean-room: NCM paper idea onl
 ## F1 results so far
 - r1 (restart every update): text tok 99.98% PASS, tool blocks 54.2% MISS (unstable 100 -> 74 -> 95 -> 54%: codebook churn).
 - r2 (restart every 200 updates, none after 2000, lr decay): text tok 99.98% PASS, tool blocks 85.5% MISS.
-- r3 (r2 + 3 more full-length levels, 12 total): running.
+- r3 (r2 + 3 more full-length levels, 12 total; ran beside P1, 2,389 updates): text tok 99.995% PASS, tool blocks 2048/2048 = 100% PASS. **F1 PASS on one seed**; a second seed is still owed before it counts as confirmed.
 
 ## F0: warm vs cold generator (prototype `.work/ncm-f1/f0_gen.py`, frozen before the run)
 - Generator = Metis qwen3 shape (5 x d1024, QK-norm, NEOX rope); warm = x4096 GGUF weights (torch copy checked:
@@ -23,3 +23,4 @@ Part of docs/plans/2026-11-22-metis-overnight.md. Clean-room: NCM paper idea onl
   proj(coarser reconstruction) + level embedding; per-level heads to 8192 codes; frozen VQ = F1 r2.
 - AdamW 3e-4, batch 32, 8 minutes each, same seed and data order.
 - **Bar:** warm test code-CE < cold test code-CE at the end, and warm finest-level accuracy >= cold.
+- **F0 amendment (before any F0 number):** frozen VQ = F1 r3 (the passing 12-level VQ, 447 slots), batch 16 under bf16 autocast (OOM at 32 in fp32 beside P1); bar unchanged.
