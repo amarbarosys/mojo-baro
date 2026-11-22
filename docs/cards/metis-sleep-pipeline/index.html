@@ -3,67 +3,204 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <style>
-@media (max-width:900px){.grid{grid-template-columns:1fr}.w2,.w3{grid-column:auto}.flow{flex-direction:column}.arrow{transform:rotate(90deg)}.page{padding:24px 16px}h1{font-size:32px}}
+@media (max-width:900px){.grid{grid-template-columns:1fr}.w2,.w3{grid-column:auto}.flow{flex-direction:column}.arrow{transform:rotate(90deg)}.page{padding:24px 16px}h1{font-size:32px}table{display:block;overflow-x:auto}}
 .flow{flex-wrap:wrap}.node{min-width:150px}.node .t{font-family:var(--font-mono);font-size:12px;color:var(--text-3);margin-top:6px}
 .lane{margin-top:14px}.lane .lab{font-family:var(--font-mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3);margin-bottom:8px}
+.src{font-family:var(--font-mono);font-size:11px;color:var(--text-3)}
 </style></head><body><div class="page">
-<header><div><div class="kicker">amarbaro · metis · training + sleep pipeline · updated 2026-11-22 22:40</div><h1>Metis <em>wake → dream → sleep → gate</em></h1><div class="meta">current model x4096-p1-a8-r2x0 · params edb46b32 · 72.6M · private</div></div><div class="group"><div class="n">45/48<small> phone</small></div><div class="t">phonegate test (A8 42)</div></div></header>
+<header><div><div class="kicker">amarbaro · metis · training + sleep pipeline · full record · updated 2026-11-22</div><h1>Metis <em>data → pretrain → wake → dream → sleep → gate</em></h1><div class="meta">current best x4096-p1-a8 (params c4f37558, card 46e3a9c) · bpb 1.2335 · toolgate 56/56 · dev 16/16 · app 7/8 · 72,632,320 params · latest round-2 card x4096-p1-a8-r2x0 (params edb46b32, phonegate test 45/48) · private until Mario says go</div></div><div class="group"><div class="n">44.3<small> /48</small></div><div class="t">phonegate test, X0 dreams 2x mean (C0 42.0, A8 42.7)</div></div></header>
 
 <div class="grid">
-<div class="card w3"><div class="step">pipeline</div><h2>One sleep round</h2>
-<div class="lane"><div class="lab">wake / train (GPU, gpu-wait)</div><div class="flow">
-<div class="node"><h3>base</h3><p>x4096 337M tok → P1 +1.1B tok → A8 expert sleep</p><div class="t">params 277 MB F32</div></div><div class="arrow">→</div>
-<div class="node"><h3>wake episodes</h3><p>toolgen + app rows, checked</p><div class="t">.work/sleep/wake</div></div></div></div>
-<div class="lane"><div class="lab">REM: dreams (llama-server, A8 s1 Q8_0)</div><div class="flow">
-<div class="node hot"><h3>dream</h3><p>writer continues its system turn + 3 hint words, 400 per pool</p><div class="t">metis-appdream dream</div></div><div class="arrow">→</div>
-<div class="node"><h3>sample</h3><p>frozen answer model, real app tools, T 0.7, K 4</p><div class="t">1,600 episodes / pool</div></div><div class="arrow">→</div>
+
+<div class="card w3"><div class="step">pipeline</div><h2>Full pipeline, stage by stage</h2>
+
+<div class="lane"><div class="lab">1 data</div><div class="flow">
+<div class="node"><h3>tokenizer v3</h3><p>BPE V 8192, Qwen pre-tokenizer (single digits), 70% wiki sample knee, no normalizer, Unigram rejected. Cost vs 8192: 12288 1.028, 16384 1.036, 24576 1.074</p><div class="t">sha 617993800f0bf982</div></div><div class="arrow">→</div>
+<div class="node"><h3>x4096 (superbpe)</h3><p>BPE across spaces, t2 4096, V 8192: -11.0% tokens (HF oracle, 20 MB), -14.0% corpus ids vs tokv3, gate 7/7 (lane-tokv3 03e8cd1)</p><div class="t">337,429,611 ids (-16% vs 400M round)</div></div><div class="arrow">→</div>
+<div class="node"><h3>400M corpus</h3><p>wiki6g ids [100M,430M) + proto2 mix, 401.5M ids (.work/m400.u16); proto2 round saw only 39M tokens</p><div class="t">24,400 updates x 16,384 ids</div></div><div class="arrow">→</div>
+<div class="node hot"><h3>P1 corpus</h3><p>fresh wiki6g (first 9 of 16 parts, ~615M ids, never trained) + gold 625,394,726 ids (papers, arXiv, code, docs, Brain notes, wiki formulas, scrubbed transcripts), dedup by hash. Scrub: gitleaks + patterns, 150 lines redacted, 0 key patterns left, Mario email replaced</p><div class="t">1,238,570,579 ids (.work/ov/p1.u16)</div></div><div class="arrow">+</div>
+<div class="node"><h3>tool rows</h3><p>ecorp .work/ov/tools.u16: proto2 tool/math mix + app rows with app names; emix 0.1, emixall 1 (10% of every batch)</p><div class="t">55.4M ids</div></div></div>
+<div class="flow" style="margin-top:10px">
+<div class="node dash"><h3>transcript scan</h3><p>opus-5-5 148,433 msgs, 105.7M output tokens, 69,850 tool calls, thinking stored in 7,058 msgs (~5%); fable-5-1 3,645 msgs; fable-5-2 3,144; opus-4-8 801. Narrow cut 1,002 episodes; call-mapping keeps 336 (254 reads, 82 run_js). Replay of 200 keeps 6 (7 drifted, 12 error, 175 unmapped): wrong filter</p><div class="t">Bash 53,926 calls, Metis has no shell tool</div></div></div></div>
+
+<div class="lane"><div class="lab">2 pretrain</div><div class="flow">
+<div class="node"><h3>model</h3><p>qwen3-arch D1024 H16 L5 FF2816 V8192, tied embed, QK-norm, rope base 10000</p><div class="t">72,632,320 params · F32 277 MB</div></div><div class="arrow">→</div>
+<div class="node"><h3>400M round</h3><p>AdamW lr 3e-4, warmup 30, WSD cool 0.2, 14 chunks, S2048 145.8 ms/update, 278 W of 290 W, 40.5 J/update, 46% MFU (56 TFLOPS)</p><div class="t">bpb 1.664 → 1.294 · toolgate 22 → 55/56</div></div><div class="arrow">→</div>
+<div class="node hot"><h3>x4096 start</h3><p>re-encoded same text, 11 chunks of ~300 s, 52.2 GPU-min (3,132 s, bar under 61), 20,595 updates, S4096 ~169 ms</p><div class="t">bpb 1.2951 · toolgate 50/56 · runaway 223 · dev 15/16 · app 0/8</div></div><div class="arrow">→</div>
+<div class="node hot"><h3>P1 continue</h3><p>67,140 updates x 16,384 ids = 1.1B new ids, S2048 b8 (q2048s, emixall), lr 1e-4, warmup 30, WSD cool 0.2, 141 ms/update, chunks of 4,200 updates, 4 relaunches with byte-identical resumes</p><div class="t">bpb 1.2330 (-4.8%) · toolgate 55/56 · runaway 1 · dev 9/16 · app 7/8</div></div></div></div>
+
+<div class="lane"><div class="lab">3 wake (GPU, frozen start model)</div><div class="flow">
+<div class="node"><h3>sample</h3><p>frozen start F32, T 0.7, 8 samples x 1,388 train families; held-out toolgate 56 and app 8 never in W, dedup by family</p><div class="t">11,104 episodes</div></div><div class="arrow">→</div>
+<div class="node"><h3>check + teacher filter</h3><p>checker pass 4,875; teacher keeps 4,481 (40%). Kept: calc 65 of 5,696 (hole), js 2,249/2,704, brain 1,474/1,832, web 699/872. 343 of 378 runaways are calc (max 280 calls)</p><div class="t">4,481 kept</div></div><div class="arrow">→</div>
+<div class="node"><h3>dev split</h3><p>16 train families held out of W (js 7, brain 6, web 3); start scores 15/16, so keep-if-dev-rises has 1 row of room</p><div class="t">dev 16</div></div><div class="arrow">→</div>
+<div class="node dash"><h3>app replica</h3><p>Metis.kt adapter 2563f13: start valid 7/8, right tool 2/8, final 0/8; model never closes think block under the app tool list</p><div class="t">wake run 38 min on shared XTX (300 s rule broken)</div></div></div></div>
+
+<div class="lane"><div class="lab">4 REM: dreams (llama-server, A8 s1 Q8_0)</div><div class="flow">
+<div class="node hot"><h3>dream</h3><p>completion-mode writer continues its system turn + 3 hint words, 400 per pool, T 0.7, K 4; tasks in app tools (calc, skill_read) and four trained tools</p><div class="t">metis-appdream dream</div></div><div class="arrow">→</div>
+<div class="node"><h3>sample</h3><p>frozen answer model (A8 s1), real app tools, same checker and filter</p><div class="t">1,600 episodes / pool</div></div><div class="arrow">→</div>
 <div class="node"><h3>check</h3><p>phonegate scorer + one call per turn, closed turns</p><div class="t">651 kept / pool</div></div><div class="arrow">→</div>
-<div class="node"><h3>corpus</h3><p>kept texts → u16 ids (x4096 BPE)</p><div class="t">2× = 541,560 ids</div></div></div></div>
-<div class="lane"><div class="lab">NREM: consolidate (GPU)</div><div class="flow">
-<div class="node hot"><h3>expert sleep</h3><p>frozen base, rank-64 expert, KL 1/3, lr 1e-4, 600 updates, 30% dreams / 70% rehearsal</p><div class="t">107 s solo · 197 s paired</div></div><div class="arrow">→</div>
-<div class="node"><h3>fold</h3><p>expert folded into params; base checked unchanged (cmp)</p><div class="t">experts.gguf 14 MB</div></div><div class="arrow">→</div>
-<div class="node"><h3>export</h3><p>params → F32 gguf → Q8_0</p><div class="t">277 / 74 MB</div></div></div></div>
-<div class="lane"><div class="lab">gates (serial, one model at a time)</div><div class="flow">
-<div class="node"><h3>toolgate 56</h3><p>js 30 · brain 20 · web 6</p><div class="t">49 s</div></div><div class="arrow">·</div>
-<div class="node"><h3>dev 16</h3><p>held-out families</p><div class="t">13 s</div></div><div class="arrow">·</div>
-<div class="node hot"><h3>phonegate 64</h3><p>dev 16 / test 48, app tools</p><div class="t">~30 s</div></div><div class="arrow">·</div>
-<div class="node"><h3>bpb</h3><p>test bpb, +0.5% guard</p><div class="t">22 s</div></div><div class="arrow">→</div>
-<div class="node"><h3>keep / roll back</h3><p>3 seeds vs control, frozen bars</p></div></div></div>
+<div class="node"><h3>corpus</h3><p>kept texts to u16 ids (x4096 BPE)</p><div class="t">2x = 541,560 ids · 1,293 kept</div></div></div>
+<div class="flow" style="margin-top:10px">
+<div class="node"><h3>dream-count sweep</h3><p>1x D0 651 kept 42.3 · 2x X0 1,293 kept 44.3 · 4x X4 2,565 kept 43.7 (4x seeds 1-2 crashed on full /home, retrained)</p><div class="t">peak at 2x</div></div>
+<div class="node wait"><h3>falsifier</h3><p>100 dreams (seed 99): REM falsified if top-4 normalised questions cover over 70% of kept dreams; distinct 3-gram ratio beside it</p><div class="t">result not recorded in sources</div></div></div></div>
+
+<div class="lane"><div class="lab">5 NREM: expert sleep (GPU)</div><div class="flow">
+<div class="node hot"><h3>recipe (A8)</h3><p>frozen base, rank-64 expert on w1/w3/w2, router-free, KL 1/3 to start model, lr 1e-4, no warmup, cool 0.2, 600 updates at S2048, 30% dreams/episodes and 70% rehearsal, seeds 1 2 3</p><div class="t">107 s solo · 197 s paired (+8% only)</div></div><div class="arrow">→</div>
+<div class="node"><h3>speed</h3><p>split-K 2 on expert dW: frozen+r64 142.2 ms vs dense 163.4 ms (-13%); with KL 208.2; VRAM 11,233 vs 11,706 MiB. Frozen base alone saves only 31-35 ms of 157; expert ops ~40 ms; KL forward ~60 ms</p><div class="t">3 seeds</div></div></div></div>
+
+<div class="lane"><div class="lab">6 fold / export</div><div class="flow">
+<div class="node"><h3>fold</h3><p>expert folded into params in fp64: max |dlogit| 3.4e-5, argmax 2048/2048 (merge bar 1e-3); base checked unchanged with cmp</p><div class="t">experts.gguf 14 MB</div></div><div class="arrow">→</div>
+<div class="node"><h3>export</h3><p>params to F32 gguf to Q8_0 (llama-quantize)</p><div class="t">277 MB / 74 MB (73.9 MiB; 77.5 MB on Flip4)</div></div><div class="arrow">→</div>
+<div class="node"><h3>spark bake</h3><p>A8 baked for spark (65d5cc1): forced agreement vs llama.cpp min 98.4%, mean 99.7% (18 prompts), toolgate 55/56</p><div class="t">verify exit 0</div></div></div></div>
+
+<div class="lane"><div class="lab">7 gates (serial, one model at a time)</div><div class="flow">
+<div class="node"><h3>toolgate 56</h3><p>js 30 · brain 20 · web 6; bar 53/56 median of 3</p><div class="t">~49 s</div></div><div class="arrow">·</div>
+<div class="node"><h3>dev 16</h3><p>held-out families (js 7, brain 6, web 3)</p><div class="t">~13 s</div></div><div class="arrow">·</div>
+<div class="node hot"><h3>phonegate 64</h3><p>dev 16 / test 48, app tools, GPU llama-server Q8_0 greedy, 16K ctx, 16000 max_tokens</p><div class="t">~30 s · repeats byte-identical</div></div><div class="arrow">·</div>
+<div class="node"><h3>bpb</h3><p>test bpb, rise bar +0.5%</p><div class="t">~22 s</div></div><div class="arrow">·</div>
+<div class="node"><h3>appcheck</h3><p>8 cases, app final bar 3/8; runaway max calls bar 2</p><div class="t">8 cases</div></div></div></div>
+
+<div class="lane"><div class="lab">8 keep / roll back</div><div class="flow">
+<div class="node"><h3>keep rule</h3><p>keep if bpb rise at most 0.5%; arm beats C0 when 3-seed mean on test 48 is at least C0+2 and no seed below C0 lowest; guards toolgate at least 53, dev at least 15/16, bpb within +0.5% of A8; no minimum-gain kill line</p><div class="t">one seed = ~107 s train + ~140 s gates</div></div><div class="arrow">→</div>
+<div class="node"><h3>roll back</h3><p>failing arm: old gate dirs moved aside, params sha in every gate dir, best checkpoint kept (A8 s1 c4f375584e0c5435)</p><div class="t">checkpoints deleted after arm</div></div></div></div>
+
 <div class="lane"><div class="lab">side paths</div><div class="flow">
-<div class="node"><h3>S1 surgery</h3><p>spark capture FFN input → rank units fail vs kept (kind-matched) → zero top-k</p><div class="t">444 vs null 3 · k-sweep running</div></div>
-<div class="node"><h3>twins</h3><p>2 engines in one spark process, KV handoff</p><div class="t">handoff did not pay</div></div>
-<div class="node dash"><h3>D5 SkillOpt</h3><p>tunes the writer prompt (claude_code_exec)</p><div class="t">no signal: 73M ignores system turn</div></div>
-<div class="node dash"><h3>D3 / S3</h3><p>nightmares (unlikelihood) · two-position implant</p><div class="t">not built</div></div></div></div>
+<div class="node"><h3>S1 surgery</h3><p>spark capture of FFN input, rank units fail vs kept wake episodes (kind-matched): zero top-k 444 vs shuffled null 3. Tools ffn-unit-rank and params-ablate (b0e3e9f). Earlier 485 units were partly kind detectors (calc 55 failed vs 30 kept)</p><div class="t">k sweep 16 / 64 / 173 pending</div></div>
+<div class="node"><h3>twins</h3><p>BARO_TWINS=2 in spark (2ed5ac4): two engines, own pack copy and KV pool, per-request engine/kv_from/kv_keep, ~60 LOC. Gate 57d9f5b: twin0 20/20, twin1 20/20, handoff 20/20 byte-equal; reverse stale KV differs 20/20. Merged 6a8ba7e</p><div class="t">same-weight handoff did not pay</div></div>
+<div class="node dash"><h3>D5 SkillOpt</h3><p>uv skillopt 0.2.0, optimizer claude_code_exec, target A8 s1 on /v1, 1 epoch, 4 steps, objective kept-dream rate x distinct 3-gram. Selection 7/40 with initial skill, every candidate rejected (best 0.175 = initial)</p><div class="t">no signal: 73M writer ignores system turn</div></div>
+<div class="node"><h3>Flip4 phone</h3><p>R5CTB2LHPDE (Claude's free test phone), baro.apk ARM engine, q8_0 77.5 MB, layout 48: prefill 1,279 tok/s, decode 295 tok/s, TTFT 351 ms, VmHWM 128 MB. Layout 44: 1,075 / 294 tok/s, 417 ms. Layout 86 init failed. Ids equal host spark F32 256/256</p><div class="t">decode 295 tok/s</div></div>
+<div class="node dash"><h3>D3 / S3</h3><p>nightmares (unlikelihood, trainer has no loss mask) · two-position implant (keys round 2 on CPU replica first) · S2 grow equals rank-64 expert path C0</p><div class="t wait">not built</div></div></div></div>
 </div>
 
-<div class="card w2"><div class="step">results</div><h2>Sleep round 2, phonegate test /48 (3 seeds)</h2><table>
-<tr><th>arm</th><th>seeds</th><th>mean</th><th>verdict</th></tr>
-<tr><td>A8 baseline</td><td class="n">42 44 42</td><td class="n">42.7</td><td class="wait">start</td></tr>
-<tr><td>C0 recipe again</td><td class="n">43 42 41</td><td class="n">42.0</td><td class="wait">control</td></tr>
-<tr><td>D0 plain dreams 1×</td><td class="n">45 41 41</td><td class="n">42.3</td><td class="miss">flat</td></tr>
-<tr><td>D1 failure replay</td><td class="n">43 42 41</td><td class="n">42.0</td><td class="miss">miss</td></tr>
-<tr><td>D2 counterfactual</td><td class="n">44 44 43</td><td class="n">43.7</td><td class="miss">+1.7</td></tr>
-<tr><td>D4 shuffled answers</td><td class="n">42 44 42</td><td class="n">42.7</td><td class="miss">control did not lose</td></tr>
-<tr><td><b>X0 dreams 2×</b></td><td class="n">45 44 44</td><td class="n">44.3</td><td class="pass">PASS +2.3</td></tr>
-<tr><td>X4 dreams 4×</td><td class="n">44 43 44</td><td class="n">43.7</td><td class="miss">peak at 2×</td></tr>
-<tr><td>X1 twins cross-dream</td><td class="n">43 41 41</td><td class="n">41.7</td><td class="miss">not exercised</td></tr>
-<tr><td>S1 ablate top-k</td><td class="n">k 16 / 64 / 173</td><td class="n">running</td><td class="wait">pending</td></tr></table></div>
+<div class="card w3"><div class="step">results</div><h2>Sleep round 1 (arms A0 to A8, pretrain bars and starts)</h2>
+<p>Bars (prereg 6d544e88, source arXiv 2606.03979 Language Models Need Sleep): A2 toolgate at least 53/56 median of 3 seeds; row-42 runaway at most 2 (start 223); app check at least 3/8 (start 0/8); test bpb rise at most 0.5% vs 1.2951; A2 minus A0 toolgate above 0 in every seed. Prior: plain self-distill P5a +2.30 pp, below +4 bar, parked.</p>
+<table>
+<tr><th>arm</th><th>definition</th><th>bpb</th><th>toolgate /56</th><th>runaway</th><th>app final /8</th><th>dev /16</th><th>verdict</th></tr>
+<tr><td>A0</td><td>control: rehearsal + unfiltered own episodes</td><td class="n">dense, up</td><td class="n">up to 55</td><td class="n">1</td><td class="n">n/r</td><td class="n">n/r</td><td class="wait">control (dense removed runaway)</td></tr>
+<tr><td>A1</td><td>consolidate: teacher filter, one round</td><td class="n">+0.96% (single runs)</td><td class="n">up to 55</td><td class="n">1</td><td class="n">n/r</td><td class="n">n/r</td><td class="miss">bpb MISS (bar 0.5%)</td></tr>
+<tr><td>A2</td><td>A1 + up to 3 dream rounds, keep if dev rises</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="wait">superseded by A6 to A8 route</td></tr>
+<tr><td>A3 (x4096)</td><td>A1 episodes + 3,000 app-tool rows, dense (933b3b0)</td><td class="n">1.30668 / 1.30636 / 1.30685 (+0.9%)</td><td class="n">52 / 52 / 51</td><td class="n">max 1</td><td class="n">6 / 6 / 6</td><td class="n">16 / 16 / 13</td><td class="miss">bpb MISS, rest PASS</td></tr>
+<tr><td>A4</td><td>template rows (verified reference rows)</td><td class="n">up</td><td class="n">up to 55</td><td class="n">1</td><td class="n">n/r</td><td class="n">n/r</td><td class="miss">dense bpb +0.9%</td></tr>
+<tr><td>A4b</td><td>2,133 calc rows from gpt-oss-120b (Kaggle teacher)</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="wait">unregistered arm, no verdict in sources</td></tr>
+<tr><td>A5</td><td>mix: 50% rehearsal, 20% reference, 30% A1</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td class="wait">no verdict in sources</td></tr>
+<tr><td>A6</td><td>expert, KL 1/3, from x4096 (amendment 3)</td><td class="n">+0.06%</td><td class="n">49 to 50</td><td class="n">223</td><td class="n">n/r</td><td class="n">n/r</td><td class="miss">MISS (toolgate, runaway)</td></tr>
+<tr><td>A7</td><td>expert, KL weight 0 (xkd=0 read back)</td><td class="n">1.29722 / 1.29728 / 1.29751 (+0.17 to 0.19%)</td><td class="n">49 / 50 / 49</td><td class="n">223 x3</td><td class="n">n/r</td><td class="n">n/r</td><td class="miss">MISS: KL is not what blocks stop behaviour</td></tr>
+<tr><td>A3 on P1</td><td>dense, from P1</td><td class="n">1.2521 / 1.2519 / 1.2513 (+1.5%)</td><td class="n">51 to 54</td><td class="n">1</td><td class="n">6 to 7</td><td class="n">16 / 16</td><td class="miss">bpb MISS</td></tr>
+<tr><td><b>A8 on P1</b></td><td>A6 path on A3 data, from P1 (788126a)</td><td class="n">1.23353 / 1.23338 / 1.23337 (+0.03%)</td><td class="n">56 / 55 / 54</td><td class="n">max 1</td><td class="n">7 / 7 / 6</td><td class="n">16 / 16 / 16</td><td class="pass">PASS every prediction, every seed</td></tr>
+</table>
+<p class="src">n/r = not recorded in the sources read. Sources: docs/plans/2026-11-21-metis-sleep-prereg.md (amendments 1 to 5), Brain 2026-11-22-metis-overnight-session.md. Restart lr note: lr 3e-4 with fresh warmup raised bpb 1.3254 to 1.3531 (+2.1%) in both trainers, so continue at lr 1e-4 or less.</p></div>
 
-<div class="card"><div class="step">memory</div><h2>Bytes and seconds</h2><table>
+<div class="card w3"><div class="step">results</div><h2>Model trajectory (overnight table)</h2><table>
+<tr><th>model</th><th>test bpb</th><th>toolgate /56</th><th>runaway max calls</th><th>dev /16</th><th>app final /8</th><th>other</th></tr>
+<tr><td>400M round final</td><td class="n">1.294</td><td class="n">55</td><td class="n">n/r</td><td class="n">n/r</td><td class="n">n/r</td><td>LAMBADA ppl 80.2 to 17.45 (acc 0.026 to 0.099), ARC-E 0.280 to 0.322, proto2 tail ppl 72.0 to 20.48, PIQA 0.547 <span class="miss">missed bar 0.57</span>, 5 of 6 predictions met</td></tr>
+<tr><td>x4096 start</td><td class="n">1.2951</td><td class="n">50</td><td class="n">223</td><td class="n">15</td><td class="n">0</td><td>3 of 7 bars pass; <span class="miss">bpb 1.2951 vs 1.294 miss by 0.0011</span>, ARC-E 0.315, PIQA 0.542, LAMBADA 0.108; reproduces 1.2950694415526935 exactly</td></tr>
+<tr><td>P1</td><td class="n">1.2330</td><td class="n">55</td><td class="n">1</td><td class="n">9</td><td class="n">7</td><td>ARC-E 0.3152, LAMBADA 0.1281, ARC-C 0.184 (was 0.166), PIQA 0.535 (was 0.542); gold-tail bpb 1.7737 to 1.6454 (not comparable); llama-perplexity prediction not run, bpb substituted</td></tr>
+<tr><td>A3 on P1</td><td class="n">1.2513 to 1.2521</td><td class="n">51 to 54</td><td class="n">1</td><td class="n">16</td><td class="n">6 to 7</td><td>dense, +1.5% bpb</td></tr>
+<tr><td><b>A8 on P1</b></td><td class="n">1.2334 to 1.2335</td><td class="n">54 to 56</td><td class="n">1</td><td class="n">16</td><td class="n">6 to 7</td><td>current best, 46e3a9c</td></tr>
+</table>
+<p class="src">400M trajectory: 1.848 (1,780) to 1.622 (3,560) to 1.446 (10,680) to 1.383 (17,800) to 1.375 (19,520), cooldown 1.337, 1.308, 1.294. Disagreement: x4096 toolgate runaway 223 is row 42 (223 brain_ask calls in one message); harness fix 51ca2cd. Sources: Brain 2026-11-20-metis-400m-round, 2026-11-22-metis-tok-x-round, overnight-session.</p></div>
+
+<div class="card w2"><div class="step">results</div><h2>Sleep round 2, phonegate test /48 (3 seeds)</h2>
+<p>Frozen by 4e96025. Phonegate baseline (two repeats, byte-identical, noise 0): A8 s1 54 all / 12 dev / 42 test; s2 55/11/44; s3 54/12/42; P1 53/12/41. Predicted C0 43 to 46.</p>
+<table>
+<tr><th>arm</th><th>seeds</th><th>mean</th><th>toolgate /56</th><th>kept</th><th>verdict</th></tr>
+<tr><td>A8 baseline</td><td class="n">42 44 42</td><td class="n">42.7</td><td class="n">56 / 55 / 54</td><td class="n">n/a</td><td class="wait">start</td></tr>
+<tr><td>C0 recipe again</td><td class="n">43 42 41</td><td class="n">42.0</td><td class="n">56 56 55</td><td class="n">none</td><td class="wait">control</td></tr>
+<tr><td>D0 plain dreams 1x</td><td class="n">45 41 41</td><td class="n">42.3</td><td class="n">54 54 53</td><td class="n">651</td><td class="miss">flat</td></tr>
+<tr><td>D1 failure replay</td><td class="n">43 42 41</td><td class="n">42.0</td><td class="n">54 55 55</td><td class="n">pool d1</td><td class="miss">MISS (delta 0), dev 16/16/15</td></tr>
+<tr><td>D2 counterfactual edits</td><td class="n">44 44 43</td><td class="n">43.7</td><td class="n">54 54 53</td><td class="n">n/r</td><td class="miss">MISS +1.7 (predicted C0+2)</td></tr>
+<tr><td>D4 shuffled answers</td><td class="n">42 44 42</td><td class="n">42.7</td><td class="n">54 54 53</td><td class="n">651</td><td class="miss">control did not lose (predicted C0-3)</td></tr>
+<tr><td>D5 SkillOpt writer</td><td class="n">not trained</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">7/40 sel.</td><td class="miss">NO SIGNAL</td></tr>
+<tr><td><b>X0 dreams 2x</b></td><td class="n">45 44 44</td><td class="n">44.3</td><td class="n">54 54 53</td><td class="n">1,293</td><td class="pass">PASS +2.3, lowest seed 44 vs 41</td></tr>
+<tr><td>X1 twins cross-dream</td><td class="n">43 41 41</td><td class="n">41.7</td><td class="n">55 55 53</td><td class="n">1,304</td><td class="miss">NOT EXERCISED (3-gram 0.144 vs 0.154, rule within 0.02)</td></tr>
+<tr><td>X4 dreams 4x</td><td class="n">44 43 44</td><td class="n">43.7</td><td class="n">53 54 54</td><td class="n">2,565</td><td class="miss">peak at 2x</td></tr>
+<tr><td>S1 ablate top-k</td><td class="n">k 16 / 64 / 173</td><td class="n">running</td><td class="n">n/a</td><td class="n">n/a</td><td class="wait">pending</td></tr>
+<tr><td>S2 grow units</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="wait">equals C0 path</td></tr>
+<tr><td>S3 implant / D3 nightmares</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="n">n/a</td><td class="wait">not built</td></tr></table>
+<p class="src">D4 reading: shuffled final answers lose nothing, so the gain is call rehearsal, not answer text. D1 to D4 and X1 predicted at least C0+2 except D4 (below C0 by 3). Guards for every arm: toolgate at least 53, dev at least 15/16, bpb within +0.5% of A8. Sources: docs/plans/2026-11-22-metis-sleep-surgery-prereg.md (Result), .work/r2/. Card facts x0 s1: toolgate 54/56, dev 16/16, bpb 1.2338, phonegate all 57/64, test 45/48. Seed note: A8 test 45 in D0 s1 vs 41 in s2 and s3 shows seed spread of 4.</p></div>
+
+<div class="card"><div class="step">results</div><h2>Twin KV handoff</h2><table>
+<tr><th>task, version</th><th>single</th><th>KV</th><th>text</th><th>empty</th><th>shuffled</th><th>corrupted</th></tr>
+<tr><td>task 1 v1 /56 planner to tool caller</td><td class="n">52</td><td class="n">39</td><td class="n">35</td><td class="n">38</td><td class="n">42</td><td class="n">27</td></tr>
+<tr><td>task 1 v2 /56 (B leaves think open)</td><td class="n">52</td><td class="n">45</td><td class="n">34</td><td class="n">46</td><td class="n">44</td><td class="n">20</td></tr>
+<tr><td>task 2b v2 /40 calc solver to checker</td><td class="n">8</td><td class="n">5</td><td class="n">4</td><td class="n">4</td><td class="n">2</td><td class="n">0</td></tr></table>
+<p>Prefill positions: task 1 KV 211.1 vs text 219.7; task 2b KV 47.2 vs text 167.0. Verdict: P1 to P4 <span class="miss">MISS</span>, P5 <span class="pass">PASS</span> (corrupted KV lowest). Same-weight full-context KV handoff equals one model continuing (byte-proven), so the limiter is B's turn format. Next: role-trained B or a different-weight pair. Plan: greedy, max_tokens 16000, TMAX 16384; task 2 band 30 to 70% single accuracy over 80 items. Merge receipts: preflight PASS 11be9169f8c2, run-tests.sh PASS rc=0 (first try failed on full /home).</p></div>
+
+<div class="card"><div class="step">results</div><h2>Phones and speed</h2><table>
+<tr><th>device / build</th><th>value</th></tr>
+<tr><td>Flip4 A8 q8_0 layout 48</td><td class="n">1,279 pf / 295 dec tok/s, TTFT 351 ms, 128 MB</td></tr>
+<tr><td>Flip4 layout 44</td><td class="n">1,075 / 294 tok/s, 417 ms</td></tr>
+<tr><td>Flip4 layout 86</td><td class="n miss">init failed</td></tr>
+<tr><td>Xiaomi ARM port (8e4dd9d, daa37d3)</td><td class="n">ids 3/3 equal, decode 332 to 518 tok/s with adapter (before sleep arms)</td></tr>
+<tr><td>Xiaomi adapter 2563f13</td><td class="n">valid 6/8, right tool 2/8, final 0/8</td></tr>
+<tr><td>Phone harness table, per transcript</td><td class="n">Xiaomi 7/8 valid, 2/8 right, 0/8 final; Flip4 H2+H3+H4+H6 7/8, 2/8, 0/8; decode 0.32 vs 0.74 at equal rows</td></tr>
+<tr><td>Harness before weights</td><td class="n">runaways 1 to 0, invented results 6 to 3, tokens 3201 to 866 on 8 cases; final_ok stays 0/8 (5/8 cases need untrained tools)</td></tr>
+<tr><td>Q4_0 Metis</td><td class="n miss">garbage on phone 0/6, dropped</td></tr>
+<tr><td>spark K2 megakernel (opt-in)</td><td class="n">2,633 vs 1,766 tok/s (1.49x), bytes equal 20/20</td></tr></table>
+<p class="src">Sources disagree on Xiaomi valid calls: 7/8 (transcript harness table) vs 6/8 (tok-x-round note). Shown both. Flip4 prompt trap: old 4-tool p.txt makes Metis answer from memory and run past im_end; phone tool tests need the metis-chat render. Xiaomi 6d344501 is Mario's, keep state.</p></div>
+
+<div class="card w2"><div class="step">side results</div><h2>Tokenizer, kernels, NCM, Kaggle</h2><table>
+<tr><th>item</th><th>result</th></tr>
+<tr><td>Kernels part 1 (flash)</td><td>LDS-bound (55 to 68% of wave cycles); masked-tile skip flash_fwd8_k -7.7 / -6.2 / -4.3%; 16 waves per tile falsified +16.9%</td></tr>
+<tr><td>Kernels part 2</td><td>flash_fwd8t_k -22 to -24%, flash_dq8t_k -17%, byte-equal params; VGPR steps 192 to 8 waves, 216 to 7, 240 to 6; fused backward and dkv8t closed</td></tr>
+<tr><td>Step time</td><td>163 to 143 ms over chunks 1 to 4 with no code change (warm-up); S2048 GEMM 82 TFLOPS, flash ~34 (weakest), norm/rope/qkn 16.3 ms</td></tr>
+<tr><td>Kaggle twin parity</td><td>F32 max abs logprob 0.0116, top-1 99.95%; 200 updates bpb 1.352435 vs Mojo 1.353147 (-0.053%); XTX 143.7 ms/update = 6.8x T4 fp16; K5a sleep-trainer merge PASS; lr K0 3e-5, K1/K2/K4 1e-4; bpb seed spread ~0.04</td></tr>
+<tr><td>Kaggle prune scan</td><td class="miss">87 groups all raise val bpb (+0.001 to +0.0076); 64 selected cost more than random; P1 regrow fork VOID (bpb moved 3.5e-6 with zero rows)</td></tr>
+<tr><td>NCM F0 warm vs cold</td><td class="miss">code-CE 2.286 warm vs 2.205 cold, acc 0.506 vs 0.508: FAIL, F2/F3 parked</td></tr>
+<tr><td>NCM F1 VQ exactness</td><td>r1 text 99.98% / tool blocks 54.2% MISS; r2 85.5% MISS; r3 12 levels tool 2048/2048, text 99.995% PASS; seed 2 text 99.997%, tool 100%</td></tr>
+<tr><td>Spark tool parity</td><td>0/56 was BARO_NEURONS=1; fixed neurons:false: 52/56 vs llama Q8_0 (bar 54, <span class="miss">miss</span>); later twin build spark 55/56</td></tr>
+<tr><td>Eval flake</td><td>NaN or page fault from 4+ HIP processes (8 of 15 evals bad); gpu-wait cap 2; 70 of 70 bit-equal with at most one co-runner</td></tr></table></div>
+
+<div class="card"><div class="step">memory</div><h2>Bytes, disk and files</h2><table>
 <tr><th>item</th><th>value</th></tr>
-<tr><td>sleep dirs (78 arms)</td><td class="n">26 GiB → 19 GiB</td></tr>
+<tr><td>sleep dirs (78 arms)</td><td class="n">26 GiB to 19 GiB</td></tr>
+<tr><td>diet pass</td><td class="n">-7.1 GiB (dup base, q8)</td></tr>
 <tr><td>params.f32 / arm</td><td class="n">277 MB (expert 14 MB)</td></tr>
-<tr><td>diet pass</td><td class="n">−7.1 GiB (dup base, q8)</td></tr>
+<tr><td>Q8_0 model</td><td class="n">74 MB</td></tr>
+<tr><td>.work/sleep</td><td class="n">7.4 GB</td></tr>
+<tr><td>/home incidents</td><td class="n miss">full twice in a day (1.5 TB); 832 MB write left 192 KiB free; 99% used, 22 GB free after overnight</td></tr>
 <tr><td>paired training</td><td class="n">+8% throughput only</td></tr>
 <tr><td>gates / model</td><td class="n">~2 min serial</td></tr>
-<tr><td>open win</td><td class="n">store expert only: 20× less</td></tr></table></div>
+<tr><td>energy</td><td class="n">~0.27 kWh per 400M run</td></tr>
+<tr><td>open win</td><td class="n wait">store expert only: 20x less</td></tr></table>
+<p class="src">Services paused overnight (crawl4ai, gpu-room-watch, scrcpy-panel, coios-analytics, baro-embed, brain-ask daemons); restore: ~/Brain/OS/2026-11-22-overnight-resource-pause.md. Diet script: .work/ops/pipeline-diet.sh. .work is not storage; rebuild packs into ~/.cache/baro. Weights: ~/Models/metis/metis-73m-p1a8/. Cards: docs/cards/metis-p1a8-card, metis-p1a8-r2x0, overnight-2026-11-22. This page: docs/cards/metis-sleep-pipeline (publish.sh, same id). Brain notes in ~/Brain/mojo/mojo-baro/: 2026-11-20 400m-round, tokenizer-v3; 2026-11-21 sleep-wake, sleep-trainer-experts; 2026-11-22 sleep-r2-start, overnight-session, tok-x-round, transcript-scan, a8-flip4, twins, next-untried. Policy: Metis and Kaggle items stay private until Mario go.</p></div>
 
-<div class="card w3"><div class="step">lessons</div><h2>What the round taught</h2><ul>
-<li><b>Dream count before dream content:</b> 2× dreams +2.0; failure weighting 0; shuffled answers did not hurt, so the gain is call rehearsal.</li>
-<li><b>Gate serially:</b> parallel gates read toolgate 26 for a model that scores 56 alone.</li>
+<div class="card w3"><div class="step">lessons</div><h2>What the rounds taught, and the rules that came out</h2><ul>
+<li><b>Dream count before dream content:</b> 2x dreams +2.0 over D0; failure weighting 0; shuffled answers did not hurt, so the gain is call rehearsal.</li>
+<li><b>Gate serially:</b> parallel gates read toolgate 26 for a model that scores 56 alone (C0 s2); a 4x sweep first regate scored crashed-run weights, so gate dirs carry the params sha and gates quantize from their own export.</li>
 <li><b>Twins add no diversity</b> when they differ only by seed (distinct 3-grams 0.144 vs 0.154).</li>
-<li><b>A 73M writer ignores a system-turn instruction;</b> prompt tuning has to target the completion prefix.</li>
-<li><b>Kind-match every contrast</b> and run a shuffled null beside it.</li></ul></div>
+<li><b>A 73M writer ignores a system-turn instruction;</b> prompt tuning must target the completion prefix.</li>
+<li><b>Kind-match every contrast</b> and run a shuffled null beside it (485 units were kind detectors; matched 444 vs null 3).</li>
+<li><b>Weight edits do not fix runaway loops;</b> harness and training data do. A7 shows KL is not the blocker; dense data and app rows were.</li>
+<li><b>Toolgate pick bug:</b> odd-line pick put one js question in 8 of 56 slots (49 distinct); the twin arm drop of 13 was mostly that row. Fixed e4c1914, gates print distinct rows.</li>
+<li><b>Spark toolgate 0/56</b> was blamed on the template; real cause was BARO_NEURONS=1 default. Harnesses that compare baro serve with llama-server send neurons:false. Judge a checkpoint on one engine only.</li>
+<li><b>Tokenizer pre-type superbpe</b> missing from the pack tokenizer.json writer gave 503 on every text request (fixed fc00071): a new pre-type lands in every writer and reader.</li>
+<li><b>Port collision:</b> A1 seed 1 ran on port 8795 held by another lane and scored 26/30 vs real 29/30; refuse ports already answering and read /props back.</li>
+<li><b>Disk:</b> check df before queueing a multi-arm round; delete rebuildable copies and per-arm checkpoints after the arm.</li>
+<li><b>Long trainings run alone:</b> P1 lost ~25 min when side torch runs (8.4 GB cap) OOM'd it twice; wake job ran 38 min shared against the 300 s rule; sampler OOM came from brain_ask recall on runaway text (2.5 to 3.7 GB each), now capped at 60 s.</li>
+<li><b>Harness hygiene:</b> metis-tools.sh without CDP_PORT opened tabs in Mario's browser (refuse 9333); setsid forks fool a monitor on $! (watch by output marker); a gate script without exec bit exits 126; no head after a producer under pipefail (SIGPIPE 141).</li>
+<li><b>Tool parity passed with two empty call lists:</b> validate the arm/case manifest and oracle health bar, with negative fixtures. Smoke-call the exact request first (json_object gave 400 on all 712 teacher calls, 573 s lost).</li>
+<li><b>Surgery tools print touched count:</b> params-ablate zeroed 0 units (Mojo split ignores tabs); f16 bytes must be bitcast.</li>
+<li><b>Measure before timing claims:</b> read the queue log (100 s chunk overhead was queue wait); a step-time arm is one draw (183 vs 217 ms), take 8 process starts; one SQTT capture read 25.6% memory wait vs quiet 3.1%.</li>
+<li><b>Search transcripts and Brain before calling work lost</b> (NCM port); re-run find and git log --all in the same turn as an absence claim.</li>
+<li><b>Frozen predictions can be wrong:</b> restart at lr 3e-4 raised bpb 2.1%; the P1 dev regression (9/16) was repaired by A8 expert data at +0.03% bpb.</li>
+<li><b>Other:</b> trainer build needs -I miniagi/latent -I miniagi/train; use stat -L on symlinks; Kaggle default GPU is T4 and scripts print nvidia-smi -L; metis-torch CPU crash on numpy int32 json.dump, cast and run once on CPU first; adb: LD_LIBRARY_PATH breaks ls on Flip4, pkill -f in adb shell kills itself.</li></ul></div>
+
+<div class="card w3"><div class="step">next</div><h2>Open and pending</h2><table>
+<tr><th>item</th><th>state</th></tr>
+<tr><td>S1 k sweep 16 / 64 / 173</td><td class="wait">pending, one-model-at-a-time gates, bars frozen first</td></tr>
+<tr><td>S3 two-position implant (keys round 2 on CPU replica)</td><td class="wait">not built</td></tr>
+<tr><td>D3 nightmares and mistake-to-repair rows</td><td class="wait">blocked: trainer needs loss mask in corpus format (M effort)</td></tr>
+<tr><td>Twin X1 in new roles; two-Metis KV handoff with trained roles</td><td class="wait">pending</td></tr>
+<tr><td>SkillOpt on completion prefix (hint words / few-shot lines before user turn); 48-row app-native family-disjoint dev split</td><td class="wait">next prereg</td></tr>
+<tr><td>Read-only bash tool for Metis from transcript Bash episodes (53,926 calls)</td><td class="wait">proposed</td></tr>
+<tr><td>Queue: wake gates, SkillOpt system prompt, sleep (A8-style expert on new rows), wake; Metis in amarbaro-cua</td><td class="wait">handoff queue</td></tr>
+<tr><td>Larger Metis variant (P2 grow vs P1 at equal GPU minutes); NCM F2/F3 (parked after F0 FAIL, carry-over must be distillation)</td><td class="wait">untried</td></tr>
+<tr><td>Card rows: spark CPU, llama.cpp GPU/CPU, Flip4 and OnePlus decode, Xiaomi 332 to 518 re-measure, Q4_0 build, RAM at 4096, license; baro.apk tool calls never compared; Flip4 A8 Q8_0 parity in baro.apk (SweepTest in AB-Android worktree)</td><td class="wait">pending</td></tr>
+<tr><td>Spark vs llama toolgate parity 52/56 vs bar 54; overnight gating reconciliation of x4096 harness; first Kaggle K5 it-0 loss 1.7967 vs receipt 2.69505</td><td class="miss">open</td></tr>
+<tr><td>Superbpe bit-exact A/B; store-expert-only disk win</td><td class="wait">pending</td></tr></table>
+<p class="src">Coverage gap: sources did not include the full SINDEX mojo-baro 2026-11-21 and 2026-11-22 block, the LocalTraining README tail past line 132, or the whole docs/rules.md block; arms A0, A2, A4b, A5 numbers are only partly recorded (marked n/r).</p></div>
 </div>
-<footer><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>pass / measured</span><span><i class="sw" style="background:var(--warn)"></i>control / pending</span><span><i class="sw" style="background:var(--alert)"></i>miss</span></div><div class="foot-r">receipts: <b>mojo-baro</b> · docs/plans/2026-11-22-metis-sleep-surgery-prereg.md · .work/r2/</div></footer>
-</div></body></html>
+<footer><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>pass / measured</span><span><i class="sw" style="background:var(--warn)"></i>control / pending</span><span><i class="sw" style="background:var(--alert)"></i>miss</span></div><div class="foot-r">receipts: <b>mojo-baro</b> · docs/plans/2026-11-22-metis-sleep-surgery-prereg.md · docs/plans/2026-11-21-metis-sleep-prereg.md · docs/plans/2026-11-22-metis-p1-prereg.md · docs/lanes/2026-11-22-metis-twin-report.md · .work/r2/</div></footer>
+</div><script src="interact.js"></script>
+</body></html>
