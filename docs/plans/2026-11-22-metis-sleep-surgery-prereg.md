@@ -39,3 +39,6 @@ Misses: wrong tool (memory_add -> now/phone, skill_read -> web_search, web_searc
 - X1 NOT EXERCISED: union distinct 3-gram ratio 0.144 vs X0 0.154 (rule: within 0.02); and lowest arm.
 - Reading: X0 vs D0 is the same writer at 2x dreams: +2.0. Dream count (call rehearsal) is the lever seen here;
   the twins' second writer (X1) did not add diversity. Next: dream count sweep (1x / 2x / 4x) on D2-style edits.
+- Dream-count sweep (same writer A8 s1, serial gates, .work/r2/sweep-x4.txt): 1x D0 651 kept 42.3; 2x X0 1,293 kept 44.3;
+  4x X4 2,565 kept 44 43 44 = 43.7 (toolgate 53 54 54, dev 16). 4x is not better than 2x: the curve peaks at 2x.
+  Seeds 1-2 of 4x first crashed on a full /home (write() failed) and were retrained; their pre-crash gates were set aside.
