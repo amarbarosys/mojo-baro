@@ -95,3 +95,4 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
 - Prediction: bpb within +0.5% of P1 (1.2330), dev >= 15/16, app finals >= 6/8, toolgate >= 53/56.
 - Context: A3 on P1 (dense) gave dev 16/16 and app 6-7/8 at bpb +1.5% (seeds 1-3: 1.2521 / 1.2519 / 1.2513);
   P1 alone dev 9/16.
+- **A8 result (2026-11-22 06:48, seeds 1-3, from P1):** bpb 1.23353 / 1.23338 / 1.23337 (+0.03% vs P1, PASS), toolgate 56 / 55 / 54 (PASS), dev 16 / 16 / 16 (PASS), app names final 7 / 7 / 6 (PASS), runaway max 1, base frozen (cmp OK) in all seeds. **Every prediction met in every seed.** Recipe: continued pretraining with tool rows (P1), then the frozen-base expert on episodes + app rows. Best checkpoint: s1 (params sha c4f375584e0c5435).
