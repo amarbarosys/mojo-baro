@@ -14,7 +14,8 @@ set -euo pipefail
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 cd "$(dirname "$0")/../.."
 L=miniagi/latent; S=.work/sleep; PO=${PORTOFF:-0};  # PORTOFF: parallel drivers use disjoint server ports
- START=.work/mx/run/m/params.f32; SQ8=.work/mx/gate/metis-73m-x4096.q8_0.gguf
+ START=${START:-.work/mx/run/m/params.f32};  # START + TAG env: an arm from another checkpoint into arm-TAG dirs
+ SQ8=.work/mx/gate/metis-73m-x4096.q8_0.gguf
 
 gates() {  # DIR
   local D=$1 G=$1/gate; mkdir -p "$G"
@@ -38,7 +39,7 @@ corpora)
   [ -s $S/approws/app.u16 ] || fail input "$S/approws/app.u16 (apptoolgen.sh rows + render + metis-wake corpus)"
   cat $S/a1.u16 $S/approws/app.u16 > $S/a3.u16; echo "a3 $(( $(stat -c %s $S/a3.u16) / 2 )) ids (a1 + app rows)" ;;
 arm)
-  A=${2:?A0|A1|A3|A4|A5} SD=${3:?SEED}; D=$S/${A,,}.s$SD; a=${A,,}
+  A=${2:?A0|A1|A3|A4|A5} SD=${3:?SEED}; D=$S/${A,,}${TAG:-}.s$SD; a=${A,,}
   EM=0.3; [ "$A" = A5 ] && EM=0.5  # A5: rehearsal 50%, its episode corpus = A1 + golden reference rows at 3:2 (amendment 1)
   if [ "$A" = A6 ] || [ "$A" = A7 ]; then  # amendment 3: K5a = frozen base + rank-64 expert, KL 1/3 to the start, folded into merged.f32; A7 (amendment 4) = same, KL 0
     KD=0.3333333; [ "$A" = A7 ] && KD=0
