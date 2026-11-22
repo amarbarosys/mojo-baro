@@ -1,0 +1,22 @@
+# Metis P1: continued pretraining on 1.1B fresh tokens, prereg (2026-11-22, frozen before the first update)
+
+Part of docs/plans/2026-11-22-metis-overnight.md. Fallback line: AR Metis, same shape (72,632,320 params).
+
+## Fixed
+- Start: `.work/mx/run/m/params.f32` (x4096, 2026-11-21 06:25) via `init=`; fresh AdamW state.
+- Corpus `.work/ov/p1.u16` = 1,238,570,579 ids: fresh wiki6g bytes [1,545,431,235, ...) never trained (first 9 of 16
+  line-aligned parts, ~615M ids) then gold 625,394,726 ids (coios-brain leads: papers, arXiv, code, docs; Brain notes;
+  wiki formulas; transcript user/assistant text), dedup by hash, gitleaks + pattern scrub (150 lines redacted, 0 key
+  patterns left), Mario's email replaced. x4096 tokenizer (bpeq encode, sha 36fbde8c).
+- Tool rows every update: `ecorp=.work/ov/tools.u16` (proto2 tool/math mix + app rows with app names, 55.4M ids) `emix=0.1 emixall=1`.
+- lr 1e-4 (restart rule: 3e-4 raised bpb 2.1%), warmup 30, WSD cool 0.2, 67,140 updates x 16,384 ids = 1.1B ids, S4096
+  (q4096k1), seed 1, chunks of ~10 min, resumed byte-identically.
+- Parameters read back from train.log args line before the first chunk counts (init, ecorp, emix, lr).
+
+## Predictions (frozen)
+1. llama-perplexity on `.work/proto2-gate/tail.txt` (the same file as the x4096 gate, 28.17) <= 26.5.
+2. toolgate used >= 50/56 (no drop) and runaway max_per_msg reported.
+3. App check (app tool names) valid calls >= 4/8 (start 0-1/8).
+4. ARC-E >= 0.315, LAMBADA acc >= 0.108 (no drop vs start).
+5. Trainer test_bpb reported (new tail = gold, not comparable to 1.2951).
+No kill line; a miss means find the limiter.
