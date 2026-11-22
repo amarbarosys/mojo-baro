@@ -82,3 +82,8 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
   If runaway stays > 2 with KL 0, the expert's capacity/placement (FFN only, rank 64) is the next suspect, not the KL.
 - **Not done, and why:** mistake->repair ("nightmare") rows. The trainer has no loss mask, so mistake tokens in a row
   would be trained as targets; rows need a mask in the corpus format first (M effort).
+- **A7 result (2026-11-22 02:05):** xkd=0 read back from the train log. bpb 1.29722 / 1.29728 / 1.29751 (+0.17-0.19%, PASS),
+  toolgate 49 / 50 / 49 (MISS vs 53), runaway max_per_msg 223 in all 3 seeds (MISS vs <= 2), app final 0/8, app-name valid
+  0-1/8. **Verdict: the KL anchor is not what blocks the stop behaviour.** Next suspects: the expert's capacity and place
+  (rank 64, FFN only), and the data (the A1 line teaches one call per turn but toolgate row 42's context is out of
+  distribution). Mistake->repair rows still need a loss mask.
