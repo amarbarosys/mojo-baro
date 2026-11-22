@@ -1,0 +1,48 @@
+what weekday is it	now
+battery level please	phone
+what is my location	phone
+what's on the clipboard	phone
+how much is 7.25 * 18	calc
+subtract 845 from 2310	calc
+what is 15% of 640	calc
+multiply 64 by 64	calc
+what is 3.14 times 2.5	calc
+add 19.99 and 4.75	calc
+what is 1000 minus 387	calc
+divide 144 by 12	calc
+what day of the month is it	now
+is it morning or evening now	now
+what year is it	now
+what is today's date and time	now
+how much battery is left	phone
+is my phone charging	phone
+battery status	phone
+give me my coordinates	phone
+roughly where is this phone	phone
+what did I copy last	phone
+write a note called meeting with text standup at 10	note_save
+create a note titled ideas saying build a kite	note_save
+make a note "pay rent on friday" titled rent	note_save
+store a note named books: dune and solaris	note_save
+save note packing with text passport, charger	note_save
+list my notes	note_list
+show all saved notes	note_list
+do I have any notes	note_list
+remember that my sister's birthday is in may	memory_add
+please remember I am allergic to peanuts	memory_add
+memorise that the office door code is 4512	memory_add
+remember my favourite food is ramen	memory_add
+search the internet for jetpack compose tutorials	web_search
+web search: best android coroutine practices	web_search
+search online for kotlin multiplatform	web_search
+google kotlin channels for me	web_search
+what does your research skill say	skill_read
+read the web-research skill	skill_read
+how should I research something on the web	skill_read
+what is 81 squared	calc
+compute 250 * 4.2	calc
+what's 7 to the power of 3	calc
+what's the time	now
+check my phone battery	phone
+remember that I parked near gate b	memory_add
+find info on kotlin sealed classes online	web_search

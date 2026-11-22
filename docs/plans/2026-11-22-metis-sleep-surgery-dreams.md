@@ -19,7 +19,15 @@ from memory. So step 0 builds a held-out phone eval large enough to read a 3-ite
 2. Dream arms (same dream count, same checker, same updates as C0):
    D1 failure replay (dreams weighted by wake fail rate per family); D2 counterfactual edits (kept dreams with changed
    values, truth recomputed by the real tool); D3 nightmares (runaway / wrong-tool dreams as unlikelihood negatives);
-   D4 shuffled-label control (answers shuffled across items, must lose to C0).
+   D4 shuffled-label control (answers shuffled across items, must lose to C0);
+   D5 SkillOpt dream writer (Mario 2026-11-22): skillopt-train tunes the dream writer's prompt (target_backend
+   openai_compatible -> Metis /v1), objective = kept-dream rate x distinct 3-gram ratio on dev families only.
+   Twin sharing (Mario 2026-11-22, both options):
+   T1 one shared pool: one writer per round, the checked pool feeds C0 and D1-D5 (only the manipulation differs);
+   X1 cross-dream: two twins on different seeds write in one spark process (engine 0/1, temperature > 0), each trains
+   on the union; control X0 = same dream count from its own writer only. Falsifier: the twins' sets must differ
+   (distinct 3-gram ratio, amendment-1 rule) or X1 is NOT EXERCISED.
+   Speed: 2 gpu-wait training jobs at once (cap 2), gates on CPU (GATE_MODE=toolgate-cpu) while the GPU trains.
 3. Surgery arms (on C0's data):
    S1 ablate failure units (FFN units by fire-rate difference failed vs passed wake episodes, top-k zeroed before sleep,
    k from a 3-point sweep on dev); S2 grow fresh units (zero-init FFN width, function-preserving, only new units train);

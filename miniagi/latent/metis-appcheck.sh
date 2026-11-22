@@ -122,9 +122,15 @@ while IFS=$'\t' read -r q want; do
   [ -n "$stop" ] && answer=$stop
   good=$(jq --arg w "$want" '[.[] | select(.name == $w and (.invalid | not) and (.failed | not))] | length > 0' <<< "$cards")
   fo=false; [ "$good" = true ] && final_ok "$want" "$answer" && fo=true
+  if [ -n "${CASES:-}" ]; then  # phonegate score: final shares a word (>= 4 chars) or number with the good call's result
+    fo=$(jq -n --arg w "$want" --argjson c "$cards" --arg a "$answer" '([$a | ascii_downcase | scan("[a-z0-9_./-]{4,}|[0-9]+")] | unique) as $x
+      | ($a | test("<tool_call>|Stopped after|does not fit the tool") | not) and
+        ([$c[] | select(.name == $w and (.invalid | not) and (.failed | not)) | .result | ascii_downcase] as $r
+         | [$x[] as $t | $r[] | contains($t)] | any)')
+  fi
   jq -nc --arg q "$q" --arg w "$want" --argjson c "$cards" --arg a "$answer" --argjson f "$fo" \
     '{q: $q, want: $w, cards: $c, valid: ([$c[] | select(.invalid | not)] | length > 0), right: ([$c[] | select(.name == $w and (.invalid | not))] | length > 0), final_ok: $f, answer: $a}' >> "$O/rows.jsonl"
-done <<'EOF'
+done < "${CASES:-/dev/fd/3}" 3<<'EOF'
 what is 17.3*41.9	calc
 what day is it	now
 search the web for kotlin coroutines	web_search
@@ -134,4 +140,4 @@ battery?	phone
 remember that my favourite colour is green	memory_add
 how do I research a topic	skill_read
 EOF
-jq -rs '"REPLICA valid \(map(select(.valid)) | length)/8 right \(map(select(.right)) | length)/8 final_ok \(map(select(.final_ok)) | length)/8 toolset '"$TOOLSET"'"' "$O/rows.jsonl" | tee "$O/summary.txt"
+jq -rs '"REPLICA valid \(map(select(.valid)) | length)/\(length) right \(map(select(.right)) | length)/\(length) final_ok \(map(select(.final_ok)) | length)/\(length) toolset '"$TOOLSET"'"' "$O/rows.jsonl" | tee "$O/summary.txt"
