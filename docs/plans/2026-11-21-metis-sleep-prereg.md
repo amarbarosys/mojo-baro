@@ -88,3 +88,10 @@ Reviews: agy `2026-11-21-metis-sleep-loop.agy.md`, codex `2026-11-21-metis-sleep
   (rank 64, FFN only), and the data (the A1 line teaches one call per turn but toolgate row 42's context is out of
   distribution). Mistake->repair rows still need a loss mask.
 - **A3 result (UNREGISTERED, 2026-11-22, seeds 1-3, dense, A1 episodes + app rows):** bpb 1.30668 / 1.30636 / 1.30685 (+0.9%, MISS), toolgate 52 / 52 / 51, runaway max 1 (PASS), app check with app names final 6/8 in all 3 seeds (PASS vs >= 3/8; start 0/8), dev 16 / 16 / 13. First arm that passes the app bar; P1 continued pretraining with tool rows (docs/plans/2026-11-22-metis-p1-prereg.md) reaches 7/8 at bpb 1.2330 without a sleep arm.
+
+## Amendment 5 (2026-11-22 06:4x, before any A8 update; bars unchanged)
+- **Arm A8, UNREGISTERED:** the A6 expert path (frozen base, rank-64 expert w1/w3/w2, KL 1/3, lr 1e-4, 600 updates,
+  folded) on the A3 data line (A1 episodes + app rows), started from **P1** (`.work/ov/p1/m/params.f32`, TAG -p1), seeds 1-3.
+- Prediction: bpb within +0.5% of P1 (1.2330), dev >= 15/16, app finals >= 6/8, toolgate >= 53/56.
+- Context: A3 on P1 (dense) gave dev 16/16 and app 6-7/8 at bpb +1.5% (seeds 1-3: 1.2521 / 1.2519 / 1.2513);
+  P1 alone dev 9/16.
