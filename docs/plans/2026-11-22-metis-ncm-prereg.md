@@ -24,3 +24,5 @@ Part of docs/plans/2026-11-22-metis-overnight.md. Clean-room: NCM paper idea onl
 - AdamW 3e-4, batch 32, 8 minutes each, same seed and data order.
 - **Bar:** warm test code-CE < cold test code-CE at the end, and warm finest-level accuracy >= cold.
 - **F0 amendment (before any F0 number):** frozen VQ = F1 r3 (the passing 12-level VQ, 447 slots), batch 16 under bf16 autocast (OOM at 32 in fp32 beside P1); bar unchanged.
+- **F0 result (one seed, 8 min, 2,800 updates):** warm test code-CE 2.286 vs cold 2.205, finest-level acc 0.506 vs 0.508 -> **MISS**. Coarse levels 0-5 near chance in both arms.
+- **F0b (frozen before run):** same as F0 with split lr: backbone 5e-5, new parts (proj, level emb, heads) 1e-3, both arms. Bar unchanged (warm CE < cold CE).
