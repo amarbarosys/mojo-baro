@@ -87,9 +87,9 @@ night)  # NIGHT K: consecutive sleep from r2x0 (night 1 = r2-x0.s1); writer + sa
   SAMPLER=$W pool n${K}a $W $((100 * K + 1)); SAMPLER=$W pool n${K}b $W $((100 * K + 2))
   mkdir -p $S/pool/n$K; cat $S/pool/n${K}{a,b}/chk.jsonl > $S/pool/n$K/chk.jsonl; corpus n$K $S/pool/n$K/chk.jsonl
   START_PARAMS=$PREV/m/params.f32 CORPUS=$S/pool/n$K/d.u16 "$0" arm n$K 1 ;;
-star)  # self-STaR (docs/plans/2026-11-23-metis-self-star-prereg.md): n2 failures retried with / without the tool hint
-  W=.work/sleep/r2-x0.s1/gate/metis.q8_0.gguf; Q=$S/pool/star; mkdir -p $Q
-  jq -c 'select(.keep | not) | {fam, kind, want, q}' $S/pool/n2/chk.jsonl | sort -u > $Q/fail.jsonl
+star)  # self-STaR (docs/plans/2026-11-23-metis-self-star-prereg.md): POOLS (n2) failures retried with / without the tool hint, TAG names the round
+  W=.work/sleep/r2-x0.s1/gate/metis.q8_0.gguf; T=${TAG:-star}; Q=$S/pool/$T; mkdir -p $Q; PL=$(for p in ${POOLS:-n2}; do echo $S/pool/$p/chk.jsonl; done)
+  jq -c 'select(.keep | not) | {fam, kind, want, q}' $PL | sort -u > $Q/fail.jsonl
   jq -c '. + {hint: "the right tool is \(.want)."}' $Q/fail.jsonl > $Q/hint.jsonl
   for a in hint fail; do
     [ -s $Q/$a.chk.jsonl ] && continue
@@ -102,10 +102,10 @@ star)  # self-STaR (docs/plans/2026-11-23-metis-self-star-prereg.md): n2 failure
   [ "$kh" -gt "$kf" ] || echo "star R NOT EXERCISED: hinted keep $kh <= unhinted $kf" | tee -a $Q/summary.txt
   for a in r c; do
     f=hint; [ $a = c ] && f=fail; mkdir -p $Q/$a
-    { jq -c 'select(.keep)' $S/pool/n2/chk.jsonl
+    { jq -c 'select(.keep)' $PL
       jq -c 'select(.keep)' $Q/$f.chk.jsonl | awk 'BEGIN {srand(7)} {print rand() "\t" $0}' | sort -k1,1 | cut -f2- | head -n $n; } > $Q/$a/chk.jsonl
     [ -s $Q/$a/d.u16 ] || $L/metis-wake.sh corpus $Q/$a/chk.jsonl '.keep' $Q/$a/d.u16 > $Q/$a/corpus.txt
   done
-  for a in r c; do START_PARAMS=.work/sleep/r2-x0.s1/m/params.f32 CORPUS=$Q/$a/d.u16 "$0" arm star$a 1; done ;;
+  for a in r c; do START_PARAMS=.work/sleep/r2-x0.s1/m/params.f32 CORPUS=$Q/$a/d.u16 "$0" arm $T$a 1; done ;;
 *) fail cmd "$1" ;;
 esac

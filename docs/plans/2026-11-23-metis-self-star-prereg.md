@@ -20,3 +20,7 @@ Frozen before the run:
   nothing) and the arm verdict is void.
 - Hint-leak check: no kept R text contains "Hint:" (grep count must be 0).
 - Verdict: works (R > C on test or all, guard met), null (R = C within 1), harms (R < C by 2+ or guard broken).
+
+## Round 2: pooled failures (TAG=starall, POOLS="n2 n3 n4"), frozen before round 1 numbers
+Same arms R / C, but base = kept episodes of nights 2-4 pooled, retries = failed tasks of all three nights (sampler r2x0).
+Start r2x0, seed 1, 600 updates. Prediction: R test >= 46/48 and R all > C all; guard and checks as round 1.
