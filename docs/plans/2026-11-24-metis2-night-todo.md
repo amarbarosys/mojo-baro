@@ -24,6 +24,8 @@ Kaggle ($10 credits): CPU/NVIDIA side jobs (data prep, tokenizing); our trainer 
 13. Housekeeping between steps; monitors over gpu-wait; no stuck jobs.
 14. Use toolscript (run_js) for read batches and chains.
 15. Ask questions up front, then work without waiting.
+16. Training runs in chunks of 10 minutes, checked between chunks (loss, bpb, NaN, step time, VRAM).
+17. Sleep rounds and neuron surgeries may run between training chunks.
 
 ## Resources (mapped 2026-11-24)
 | resource | use tonight |
