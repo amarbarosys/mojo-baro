@@ -91,7 +91,8 @@ $hint" --argjson T "$TEMP" --argjson s "$seed" '{prompt: $p, n_predict: 16000, t
 episode() {  # TASK SEED STATE_DIR -> row
   local task=$1 seed=$2 ST=$3 q msgs cards='[]' per='[]' fin='[]' answer=""
   mkdir -p "$ST/notes"; : > "$ST/memory.txt"
-  q=$(jq -r .q <<< "$task"); msgs=$(jq -nc --arg s "$SYS" --arg u "$q" '[{role: "system", content: $s}, {role: "user", content: $u}]')
+  local hs; hs=$(jq -r 'if .hint then " Hint: \(.hint)" else "" end' <<< "$task")
+  q=$(jq -r .q <<< "$task"); msgs=$(jq -nc --arg s "$SYS$hs" --arg u "$q" '[{role: "system", content: $s}, {role: "user", content: $u}]')
   for _ in $(seq 8); do
     local resp msg n fr
     resp=$(jq -nc --argjson m "$msgs" --argjson t "$TOOLS" --argjson n "$MAXTOK" --argjson T "$TEMP" --argjson s "$seed" \
@@ -114,7 +115,7 @@ episode() {  # TASK SEED STATE_DIR -> row
   local text cut=$'<|im_start|>user\n@@SENTINEL@@<|im_end|>\n'
   text=$(jq -nc --argjson m "$msgs" --argjson t "$TOOLS" '{messages: ($m + [{role: "user", content: "@@SENTINEL@@"}]), tools: $t}' \
     | curl -sf "localhost:$PORT/apply-template" -H 'Content-Type: application/json' --data-binary @- | jq -r .prompt) || text=""
-  text=${text%%"$cut"*}
+  text=${text%%"$cut"*}; [ -n "$hs" ] && text=${text/"$hs"/}
   jq -nc --argjson t "$task" --argjson s "$seed" --argjson c "$cards" --argjson p "$per" --argjson f "$fin" --arg a "$answer" --arg x "$text" \
     '$t + {seed: $s, cards: $c, per_msg: $p, finish: $f, answer: $a, msgs_text: ($x + "<|endoftext|>\n")}'
 }
