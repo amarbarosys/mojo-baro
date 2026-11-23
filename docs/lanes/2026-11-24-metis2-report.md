@@ -60,6 +60,11 @@ Every row under the app system turn, base frozen (byte-equal after), rank-64 exp
 5/64 (miss, bar 20), asks 0/20 under the app system turn (miss). S2 is now the Metis 2 checkpoint
 (`.work/metis2/s2/run/m/params.f32`, GGUF sha 7c0dbca953b7cc81). Asks stay at 0 because replies are empty: the model
 thinks without closing `</think>`. That is the next blocker, not the ask data.
+Checked without training: S2 served with thinking off (`--reasoning-budget 0`) still asks 0/20, with and without the app
+system turn; most replies stay empty, the rest are calc calls or a call to a tool that is not in the app list
+("baseline"). So a think cap alone does not fix asking. Empty replies with thinking off suggest the served render and the
+training render differ (the model ends its turn at once); the next step compares the two renders byte for byte before
+any more training.
 
 ## Why, and what next
 - Held-out text is the older source types. Metis 2 spent a quarter of its ids on new chat data; 2.4x the parameters on
