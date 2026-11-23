@@ -64,3 +64,15 @@ grades), AmbigQA ask episodes x4, 4 MB oasst2; shuffled. 600 updates, lr 1e-4, w
 experts). Gates rerun: ask check, toolgate, phonegate, held-out bpb. Prediction: ask >= 5/20 with clear <= 1/5, phonegate
 >= 20/64, toolgate max calls per message <= 8, held-out bpb within +0.05 of 1.3337. Not a champion bid; a probe of whether
 a short stage fixes the three behaviours.
+
+## S1 result (amendment 2): HARMS
+| gate | before S1 | after S1 | prediction | verdict |
+|---|---|---|---|---|
+| held-out bpb | 1.3337 | 1.4176 | within +0.05 | miss |
+| ask check (20 / clear 5) | 0 / 0 | 0 / 0 | >= 5 / <= 1 | miss |
+| toolgate used / max per message | 48 / 136 | 23 / 1 | max <= 8 | runaway fixed, use halved |
+| phonegate (64) | 3 | 0 | >= 20 | miss |
+Replies after S1 loop on template fragments (system-turn text, "<tool_call> assistant <think> This qu..."): the stage
+mixed three renders (app rows with their own system turn, ask episodes with mine, oasst2) at lr 1e-4 on 9.7M ids and
+broke the chat format. Verdict: S1 discarded; Metis 2 final (pre-S1) stays the checkpoint. Lesson: a behaviour stage
+uses ONE render (metis.jinja, the served system turn) for every row, and a lower lr or the expert recipe (frozen base, KL).
