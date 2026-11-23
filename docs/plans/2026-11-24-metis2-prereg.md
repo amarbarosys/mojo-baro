@@ -57,3 +57,10 @@ AmbigQA is 0.2% of the corpus; the model answers asks with calc / brain_ask tool
 without closing. (3) Tool runaway (136 calls in one message) is the x4096 failure mode, still present. Next levers: an
 SFT/sleep stage on ask + app-tool episodes (small, checkable), a cap-per-message in the data, and more tokens before the
 next size step.
+
+## Amendment 2 (after the gates, before any SFT update): S1 short fine-tune stage
+Start = Metis 2 final params. Data `.work/metis2/sft/sft.u16`: Baro app tool rows (one call per message, as phonegate
+grades), AmbigQA ask episodes x4, 4 MB oasst2; shuffled. 600 updates, lr 1e-4, warmup 0, seed 1 (the sleep recipe without
+experts). Gates rerun: ask check, toolgate, phonegate, held-out bpb. Prediction: ask >= 5/20 with clear <= 1/5, phonegate
+>= 20/64, toolgate max calls per message <= 8, held-out bpb within +0.05 of 1.3337. Not a champion bid; a probe of whether
+a short stage fixes the three behaviours.
