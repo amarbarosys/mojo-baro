@@ -84,3 +84,16 @@ sleep recipe: frozen base, rank-64 experts, KL 1/3 to the start, merge, 600 upda
 Gates: held-out bpb; toolgate; phonegate; ask check run under the same app system turn (ASKSYS = that turn; primary for S2,
 the no-system run reported beside it). Prediction: held-out bpb within +0.05 of 1.3337; phonegate >= 20/64; toolgate max
 calls per message <= 8 and used >= 40; ask >= 5/20 with clear <= 1/5.
+
+## S2 result (amendment 3): partial, kept as the Metis 2 checkpoint
+| gate | Metis 2 final | S2 | prediction | verdict |
+|---|---|---|---|---|
+| held-out bpb (x2, equal) | 1.3337 | 1.3348 | within +0.05 | pass |
+| toolgate used / max per message | 48 / 136 | 47 / 1 | >= 40 / <= 8 | pass |
+| phonegate (64 / test 48) | 3 / 3 | 5 / 4 | >= 20 | miss |
+| ask check, app system turn (20 / clear 5) | 0 / 0 | 0 / 0 | >= 5 / <= 1 | miss |
+Base frozen and byte-equal to the start (cmp). GGUF sha 7c0dbca953b7cc81. S2 fixes the tool runaway with no loss of bpb or
+tool use, so it replaces the pre-S2 params as the Metis 2 checkpoint; it does not replace the champion. Asks: replies are
+empty (the model thinks without closing </think>), so asking cannot show; the think block, not the ask data, is the
+blocker. Next lever: rows that close the think block early (short think, then the ask or the call), and a think-length cap
+in the served template, measured on the same ask check.
