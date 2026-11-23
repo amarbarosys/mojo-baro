@@ -1,5 +1,12 @@
 # Metis 2 night report (2026-11-24)
 
+> **Correction (found after the gates):** the shuffle step that built the Metis 2 new-data corpus (434 MB code, CoT,
+> dialogue, ask) and the S1 / S2 behaviour data used `tr` with `\x` escapes, which GNU tr does not support: every `e`
+> became a newline and every episode end was lost. Metis 2 trained on the clean 1.31 GB older text plus 434 MB of garbled
+> new text. Held-out bpb (older text types) stands; the skill gates (asks, phonegate) measured a model that never saw
+> readable skill data, so they say nothing yet about W3 or tok4. S2b reruns S2 on rebuilt data; the corpus is rebuilt
+> with a count gate (docs/rules.md, SINDEX tooling 2026-11-24).
+
 Live journal: https://claude.ai/artifact/KMjqSVDu4kk4Xaw7mWdKPv (art.amarbaro.com publish blocked: prod-art token
 missing in the container). Rules and todo: `docs/plans/2026-11-24-metis2-night-todo.md`. Prereg:
 `docs/plans/2026-11-24-metis2-prereg.md`. All numbers are real runs unless marked.
