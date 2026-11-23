@@ -36,3 +36,16 @@ Verdict: **null**. Every arm within 1% of x4 on every source; ids per call -15% 
 The app source is 2.4 MB of a 600 MB sample (0.4%): too small to earn merges. X2T 6144 trades call ids for app prose.
 Stage B not run (no candidate). Finding for the coder goal: code is the worst source at 2.50 bytes per id
 (wiki 4.03); a code-weighted sample is the tok4 lever left, judged after the code data is chosen.
+
+## Stage B result (2026-11-24): equal bytes (110.7 MB mixed slice), D1024 L5, 2 seeds
+Trainer test split (last 0.5% = templated GSM8K tail, not representative): x4 0.474/0.429, f12 0.438/0.463, c48 0.435/0.446.
+Seed spread 0.045 > tokenizer gaps: this split cannot decide. Held-out bpb (4 MB unseen wiki/code/brain/papers tails, lr 0,
+each value computed twice, bit-equal; `.work/tok4/stageB/eval/result.txt`):
+| tokenizer | s1 | s2 | mean | spread |
+|---|---|---|---|---|
+| x4096 (V 8192) | 1.6973 | 1.5276 | 1.612 | 0.170 |
+| open-reason f12 (V 12288) | 1.5663 | 1.6912 | 1.629 | 0.125 |
+| **c4-a8 (V 12288)** | **1.5583** | **1.5618** | **1.560** | **0.004** |
+Verdict: **c4-a8 adopted for Metis 2** (lowest mean, by far the tightest seeds; -9.5% ids on the Metis 2 mix; 6/6 tool
+names single ids; parity 7/7). Two seeds only, so the mean gap is a lead, not a proof; the spread difference is the
+stronger signal. Champion night 2 (72.6M, full training) on the same bytes: 1.1735.
