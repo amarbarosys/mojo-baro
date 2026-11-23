@@ -24,3 +24,15 @@ Frozen before the run:
 ## Round 2: pooled failures (TAG=starall, POOLS="n2 n3 n4"), frozen before round 1 numbers
 Same arms R / C, but base = kept episodes of nights 2-4 pooled, retries = failed tasks of all three nights (sampler r2x0).
 Start r2x0, seed 1, 600 updates. Prediction: R test >= 46/48 and R all > C all; guard and checks as round 1.
+## Result round 1 (2026-11-23, gpu-wait, `.work/r2/star.txt`)
+| arm | phonegate all | test /48 | toolgate /56 | bpb |
+|---|---|---|---|---|
+| night 2 (ref) | 57/64 | 45 | 53 | 1.23391 |
+| R hinted | 55/64 | 43 | 53 | 1.23391 |
+| C unhinted | 55/64 | 43 | 52 | 1.23391 |
+
+Retries: 70 distinct failed tasks x 4; kept hinted 191, unhinted 174 (exercised, margin 17); hint leak 0; extra rows 174 each.
+Verdict: **null** (R = C on test and all; prediction R >= 46 missed; C missed 45 +- 1). Both arms lost 2 test items
+to night 2, so the 174 retry rows themselves, hinted or not, cost about 2 items at this seed (seed noise on X0 was 1).
+The hint changes what is kept by 17 episodes of 280, too few to move a 1528-row corpus. App/appx gates did not run
+(appcheck `/dev/fd/3` under gpu-wait), same as the nights rows; phonegate and toolgate are the gate.
