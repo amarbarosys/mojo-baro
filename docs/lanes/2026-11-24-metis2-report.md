@@ -48,6 +48,12 @@ Champion night 2 on the same 4 MB: 1.1735. Steady 276 ms per update for 3.5 h, n
 **Verdict: Metis 2 does not replace the champion.** It stays a checkpoint (`.work/metis2/run-w3`, GGUF
 `.work/metis2/final/metis2.gguf`, sha d46cc51be7b27724), resumable.
 
+## S1 short fine-tune (tried after the gates): HARMS, discarded
+600 updates at lr 1e-4 on app-tool rows + ask episodes x4 + oasst2 (9.7M ids). Held-out bpb 1.334 -> 1.418, ask 0/20,
+phonegate 3 -> 0, toolgate 48 -> 23; only the runaway was fixed (max 1 call per message). Replies loop on template
+fragments: the stage mixed three chat renders. Rule: a behaviour stage uses one render (metis.jinja) and the frozen-base
+expert recipe.
+
 ## Why, and what next
 - Held-out text is the older source types. Metis 2 spent a quarter of its ids on new chat data; 2.4x the parameters on
   ~550M older-type ids did not pass a 72.6M model trained and slept on them.
