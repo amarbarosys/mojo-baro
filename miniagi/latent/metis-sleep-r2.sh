@@ -73,7 +73,7 @@ arm)
   P0=${START_PARAMS:-$A1/m/params.f32}; [ -n "${CORPUS:-}" ] && C=$CORPUS  # S1: START_PARAMS = ablated A8 s1, CORPUS = x0 pool
   [ -s "$C" ] || fail input "$C (run pools first)"
   if [ ! -f "$D/DONE.train" ]; then
-    SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=0.3 $L/metis-sleep.sh train "$D" $P0 "$C" "$SD" 600 \
+    SLEEPBIN=q2048x XR=64 FREEZE=1 XKD=0.3333333 XMERGE=1 EMIX=0.3 $L/metis-sleep.sh train "$D" $P0 "$C" "$SD" "${STEPS:-600}" \
       && [ -s "$D/m/merged.f32" ] && mv "$D/m/params.f32" "$D/m/base.f32" && mv "$D/m/merged.f32" "$D/m/params.f32" && touch "$D/DONE.train" || fail train "$A s$SD"
     cmp -s "$D/m/base.f32" $P0 || fail frozen "$A s$SD base moved"
   fi
