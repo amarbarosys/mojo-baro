@@ -54,6 +54,13 @@ phonegate 3 -> 0, toolgate 48 -> 23; only the runaway was fixed (max 1 call per 
 fragments: the stage mixed three chat renders. Rule: a behaviour stage uses one render (metis.jinja) and the frozen-base
 expert recipe.
 
+## S2 behaviour stage (one render, frozen-base experts): partial, kept
+Every row under the app system turn, base frozen (byte-equal after), rank-64 experts merged, 600 updates. Held-out bpb
+1.3348 (pass, +0.001), toolgate 47/56 with at most 1 call per message (pass: the runaway is fixed with no loss), phonegate
+5/64 (miss, bar 20), asks 0/20 under the app system turn (miss). S2 is now the Metis 2 checkpoint
+(`.work/metis2/s2/run/m/params.f32`, GGUF sha 7c0dbca953b7cc81). Asks stay at 0 because replies are empty: the model
+thinks without closing `</think>`. That is the next blocker, not the ask data.
+
 ## Why, and what next
 - Held-out text is the older source types. Metis 2 spent a quarter of its ids on new chat data; 2.4x the parameters on
   ~550M older-type ids did not pass a 72.6M model trained and slept on them.
