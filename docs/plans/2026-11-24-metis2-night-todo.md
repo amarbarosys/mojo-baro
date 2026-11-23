@@ -26,6 +26,11 @@ Kaggle ($10 credits): CPU/NVIDIA side jobs (data prep, tokenizing); our trainer 
 15. Ask questions up front, then work without waiting.
 16. Training runs in chunks of 10 minutes, checked between chunks (loss, bpb, NaN, step time, VRAM).
 17. Sleep rounds and neuron surgeries may run between training chunks.
+18. Invent new training methods; train Metis 2 like my own model. Candidates (each one A/B'd on a 10-minute chunk):
+    G-stack warm start (L10 = Metis 1's 5 layers each duplicated, function-near-preserving, tokens saved), embedding
+    transplant to tok4 (new ids = mean of old pieces), sequence curriculum (S512 -> S2048 -> S4096), ask-dreams
+    (ambiguous asks where the graded right move is a clarifying question), code-execution dreams (Mojo/py snippets
+    graded by running them), sleep + surgery between chunks.
 
 ## Resources (mapped 2026-11-24)
 | resource | use tonight |
@@ -49,4 +54,5 @@ Kaggle ($10 credits): CPU/NVIDIA side jobs (data prep, tokenizing); our trainer 
 - [ ] T6 Data: license + size check (crawl4ai) and download: code (The Stack v2 permissive / OpenCoder), CoT (NuminaMath,
       OpenMathInstruct-2), dialogue (OASST2), clarifying questions (AmbigQA/ClarQ); Kaggle for prep if useful
 - [ ] T7 Adopt tok4 (lane report + own check), build corpus, prereg Metis 2 (bars frozen)
-- [ ] T8 Train Metis 2 chunked + resumable (metis-train.sh), gates at the end; morning report
+- [ ] T8 Train Metis 2 in 10-minute chunks (metis-train.sh CHUNK), checked between; sleep rounds / neuron surgery between
+      chunks; SkillOpt on its prompts (dream writer, chat template); gates at the end; morning report
