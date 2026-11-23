@@ -2,6 +2,7 @@
 # metis-sleep-r2: dream arms of sleep round 2 (docs/plans/2026-11-22-metis-sleep-surgery-prereg.md), phone tools.
 #   metis-sleep-r2.sh pools          dream pools: T1 shared (writer A8 s1), D1 failure replay, D2 counterfactual, D4 shuffled,
 #                                    X1 union (writers A8 s1 + A8 s2, the twins), X0 own-writer control of X1's size
+#   metis-sleep-r2.sh night K        consecutive night K (2..): dreams + answers from night K-1, start = its merged params
 #   metis-sleep-r2.sh arm ARM SEED   A8 expert recipe (frozen base, rank-64, KL 1/3, 600 updates) from A8 s1 on the arm's
 #                                    pool corpus, then the sleep gates + phonegate (dev 16 / test 48)
 # Answers in every pool come from the frozen start model (A8 s1 Q8_0), TEMP 0.7, K 4; checker = phonegate score.jq.
@@ -16,7 +17,7 @@ pool() {  # NAME WRITER.gguf SEED [KINDS]: dream N + sample + check + corpus, on
   local P=$S/pool/$1
   mkdir -p "$P"; [ -f "$P/DONE" ] && return 0
   KINDS=${4:-} PORT=8870 $L/metis-appdream.sh dream "$2" "$P/t.jsonl" "$N" "$3" 2> "$P/dream.log"
-  PORT=8871 $L/metis-appdream.sh sample $SQ8 "$P/t.jsonl" "$P/ep.jsonl" 2> "$P/sample.log"
+  PORT=8871 $L/metis-appdream.sh sample ${SAMPLER:-$SQ8} "$P/t.jsonl" "$P/ep.jsonl" 2> "$P/sample.log"
   $L/metis-appdream.sh check "$P/ep.jsonl" "$P/chk.jsonl" > "$P/check.txt"
   touch "$P/DONE"
 }
@@ -80,5 +81,11 @@ arm)
   PORTOFF=$(( SD * 20 )) START=$P0 .work/r2/sleep-round.sh gates "$D" | tail -1
   [ -s "$D/gate/pg/rows.jsonl" ] || TOOLSET=app CASES=$L/phonegate/all.tsv NGL=99 PORT=$((8860 + SD)) $L/metis-appcheck.sh "$D/gate/metis.q8_0.gguf" "$D/gate/pg" > /dev/null
   echo "R2 $A s$SD pg $(jq -f $L/phonegate/score.jq "$D/gate/pg/rows.jsonl" | grep -c true)/64 test $(tail -n +17 "$D/gate/pg/rows.jsonl" | jq -f $L/phonegate/score.jq | grep -c true)/48" ;;
+night)  # NIGHT K: consecutive sleep from r2x0 (night 1 = r2-x0.s1); writer + sampler = night K-1, 2x dreams (2 pools), seed 1
+  K=${2:?night}; PREV=.work/sleep/r2-x0.s1; [ "$K" -gt 2 ] && PREV=.work/sleep/r2-n$((K - 1)).s1
+  [ -f "$PREV/DONE.train" ] || fail prev "$PREV"; W=$PREV/gate/metis.q8_0.gguf
+  SAMPLER=$W pool n${K}a $W $((100 * K + 1)); SAMPLER=$W pool n${K}b $W $((100 * K + 2))
+  mkdir -p $S/pool/n$K; cat $S/pool/n${K}{a,b}/chk.jsonl > $S/pool/n$K/chk.jsonl; corpus n$K $S/pool/n$K/chk.jsonl
+  START_PARAMS=$PREV/m/params.f32 CORPUS=$S/pool/n$K/d.u16 "$0" arm n$K 1 ;;
 *) fail cmd "$1" ;;
 esac
