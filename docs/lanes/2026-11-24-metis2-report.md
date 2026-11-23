@@ -30,11 +30,33 @@ missing in the container). Rules and todo: `docs/plans/2026-11-24-metis2-night-t
 | 2,200 | 2.725 |
 | 4,400 | 2.317 |
 | 6,600 | 1.946 |
-Champion night 2 on the same 4 MB: 1.1735.
+| 11,000 | 1.723 |
+| 22,000 | 1.524 |
+| 33,000 | 1.428 |
+| 35,200 | 1.428 (flat; cool-down from 36,000) |
+| 41,800 | 1.349 |
+| 45,000 (end) | **1.3337** |
+Champion night 2 on the same 4 MB: 1.1735. Steady 276 ms per update for 3.5 h, no NaN, no stuck chunk.
 
-## Gates
-Pending the end of training (prereg gates 1-3). Ask check baseline: champion asks 0 of 20 (it answers every prompt with a
-tool call).
+## Gates (prereg, frozen before training)
+| gate | Metis 2 | champion | verdict |
+|---|---|---|---|
+| 1 held-out bpb | 1.3337 | 1.1735 | **FAIL** |
+| toolgate (56) | 48, but up to 136 calls in one message | 53 | reported |
+| phonegate (64 / test 48) | 3 / 3 | 57 / 45 | reported (no phone sleep rounds yet) |
+| 3 ask check (20 ambiguous / 5 clear) | 0 / 0 | 0 / 0 | **FAIL** |
+**Verdict: Metis 2 does not replace the champion.** It stays a checkpoint (`.work/metis2/run-w3`, GGUF
+`.work/metis2/final/metis2.gguf`, sha d46cc51be7b27724), resumable.
+
+## Why, and what next
+- Held-out text is the older source types. Metis 2 spent a quarter of its ids on new chat data; 2.4x the parameters on
+  ~550M older-type ids did not pass a 72.6M model trained and slept on them.
+- Asking did not emerge: AmbigQA is 0.2% of the corpus. Metis 2 answers asks with calc / brain_ask calls (old tool rows)
+  or thinks without closing `</think>`.
+- Tool runaway (136 calls in one message) is still the x4096 failure mode.
+- Next, cheapest first: (1) a short SFT / sleep stage on Metis 2 with ask episodes, app-tool episodes and one-call-per-
+  message rows (checkable by the existing gates); (2) more tokens before any further size step; (3) the L10 depth arm to
+  45,000 updates for the width-vs-depth answer at full length.
 
 ## Also tonight
 - Self-STaR rounds 1 and 2: null / not exercised (system-turn hint does not steer 73M Metis).
