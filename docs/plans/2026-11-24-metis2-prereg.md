@@ -34,3 +34,11 @@ stays (Mario: report + keep both).
 `.work/metis2/askcheck.jsonl` = 20 ambiguous AmbigQA validation questions (seed 3) + 5 clear controls. Gate 3 passes
 only with >= 10/20 clarifying questions on the ambiguous set AND <= 1/5 on the clear set (a model that always asks fails).
 Scoring: the reply asks back (contains "?" and either a numbered option list or "which"/"do you mean") before answering.
+
+## Chunk 1 result (2026-11-24, 2,200 updates each, seed 1, c48 corpus, AI-2700)
+| arm | params | ms/update | held-out bpb (x2, equal) | closure bpb |
+|---|---|---|---|---|
+| L10 d1024 | 141.1M | 269.5 | 2.7778 | 2.2592 |
+| W3 d2048 | 175.2M | 275.9 | 2.7253 | 2.2571 |
+Pick by the frozen rule (lower held-out bpb): **W3** (-1.9%, larger than its +2.4% time). Risk: one seed, 36M ids; wide
+shallow models can lead early and lose later.
