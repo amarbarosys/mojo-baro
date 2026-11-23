@@ -23,3 +23,16 @@ spread -> stop, x4096 stays. Pass -> stage C.
 ## Stage C (GPU, real model)
 Transplant: current Metis (night 2) re-tokenized to the pick, new ids initialised as the mean of their x4096 piece
 embeddings, 600-update continue on the r2 mix; phonegate test, toolgate, bpb against night 2.
+
+## Stage A result (2026-11-23, `.work/tok4/table.tsv`, bpeq rebuilt from source: the `.work/bpeq` copy was stale)
+| arm | wiki | bench | app | tools | code | ids per call |
+|---|---|---|---|---|---|---|
+| x4 (control) | 4.034 | 3.714 | 4.180 | 4.440 | 2.503 | 14.58 |
+| x6 | 4.032 | 3.712 | 4.211 | 4.424 | 2.496 | 15.08 |
+| x4a | 4.035 | 3.715 | 4.179 | 4.436 | 2.503 | 14.58 |
+| x6a | 4.034 | 3.710 | 4.211 | 4.418 | 2.496 | 15.08 |
+
+Verdict: **null**. Every arm within 1% of x4 on every source; ids per call -15% predicted, got 0% (x4a) and +3% (x6a).
+The app source is 2.4 MB of a 600 MB sample (0.4%): too small to earn merges. X2T 6144 trades call ids for app prose.
+Stage B not run (no candidate). Finding for the coder goal: code is the worst source at 2.50 bytes per id
+(wiki 4.03); a code-weighted sample is the tok4 lever left, judged after the code data is chosen.
