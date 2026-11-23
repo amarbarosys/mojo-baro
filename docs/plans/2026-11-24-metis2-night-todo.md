@@ -5,6 +5,26 @@ before morning. Data: permissive + open-model synthetic only (no closed-model te
 (Brain OS note before/after, restore AI-2500-uv125). Tools: wavewait (GPU), corewait (host), heaptide (memory).
 Kaggle ($10 credits): CPU/NVIDIA side jobs (data prep, tokenizing); our trainer kernels are gfx1100-only.
 
+## Rules (Mario, 2026-11-23/24, binding all night)
+1. Never idle. Mario sleeps; decide alone, or build both options and test which is better.
+2. Goal: an evolved Metis by morning, smarter AND faster; the target is perfection.
+3. Trainer MFU target about 70% (now 46.5%): optimize every lever (shape, clocks, fusions, attention).
+4. Measure with our tools: wavewait (GPU), corewait (host), heaptide (memory).
+5. tok4 by codex gpt-6.2-astra + an agy partner: goal = mojo-baro and baro.apk maximum parity, CoT, dreams, neurons,
+   speed and quality. Codex, agy and I talk and advise each other in room `metis2`.
+6. Verify lane claims also with opencode / omp on OpenRouter.
+7. After near-70% MFU and a better tok4: train Metis 2 on tok4 with 2x params, on the tokens we have plus the best data
+   found. No oversize model: a big model without enough tokens is a small model that runs slower.
+8. Metis 2 skills: master coder, CoT, works with people and understands their needs, asks questions when unsure.
+9. Data: permissive + open-model synthetic only (no closed-model text).
+10. Budget: 6 h, until Mario wakes. If Metis 2 loses to the current Metis: report and keep both.
+11. Use every resource, creatively: this box, Kaggle (data prep + eval, $10 credits), the Flip4 at will (apk parity),
+    the free tiers in the compute index.
+12. LACT clock A/B allowed: Brain OS note before and after, restore AI-2500-uv125 at the end.
+13. Housekeeping between steps; monitors over gpu-wait; no stuck jobs.
+14. Use toolscript (run_js) for read batches and chains.
+15. Ask questions up front, then work without waiting.
+
 ## Resources (mapped 2026-11-24)
 | resource | use tonight |
 |---|---|
