@@ -103,3 +103,18 @@ S1, S2 and the Metis 2 new-data corpus were garbled by a tr pipeline (docs/rules
 0 episode ends, 0 ask episodes in the S2 text). S2b reruns S2 exactly (same start = Metis 2 final pre-S2, same expert
 recipe, same 600 updates, same gates) on the rebuilt `.work/metis2/s2/s2.txt` (21,996 episodes, 18,996 ask episodes,
 counts checked). Predictions unchanged from amendment 3. S1 and S2 results stand as measured on garbled data.
+
+## S2b result (amendment 4, corrected data): asking learnable, mix wrong
+| gate | S2 (garbled data) | S2b (corrected) | prediction | verdict |
+|---|---|---|---|---|
+| held-out bpb (x2, equal) | 1.3348 | 1.3418 | within +0.05 of 1.3337 | pass |
+| ask, app system turn (primary) | 0 / 0 | 12/20, clear 4/5 | >= 5 and clear <= 1 | **fail** (over-asks) |
+| ask, no system turn (side) | 0 / 0 | 18/20, clear 0/5 | same | pass |
+| toolgate used / max per message | 47 / 1 | 23 / 1 | >= 40 / <= 8 | used miss, max pass |
+| phonegate (64) | 5 | 0 | >= 20 | miss |
+GGUF sha 4666d441654265be; base byte-equal after. Replies take the trained form ("Your question can mean different things.
+Which one do you mean?") but the options are mostly wrong or repeated; clear questions get broken tool calls. Reading:
+asking is learnable in 600 frozen-base updates once the data is readable, but 86% ask rows (18,996 of 21,996), all under
+the app system turn and with no "clear question, just answer" rows, teach "ask" as the default and push out tool use.
+S2 (garbled) stays the Metis 2 checkpoint on tool use; S2b is kept as an arm. Next: S2c with ask rows at ~20%, matched
+"clear -> answer or call" rows under the same system turn, and the scorer extended to judge option relevance.
