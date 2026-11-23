@@ -97,3 +97,9 @@ tool use, so it replaces the pre-S2 params as the Metis 2 checkpoint; it does no
 empty (the model thinks without closing </think>), so asking cannot show; the think block, not the ask data, is the
 blocker. Next lever: rows that close the think block early (short think, then the ask or the call), and a think-length cap
 in the served template, measured on the same ask check.
+
+## Amendment 4 (before any update): S2b = S2 on corrected data
+S1, S2 and the Metis 2 new-data corpus were garbled by a tr pipeline (docs/rules.md 2026-11-24; every `e` became a newline,
+0 episode ends, 0 ask episodes in the S2 text). S2b reruns S2 exactly (same start = Metis 2 final pre-S2, same expert
+recipe, same 600 updates, same gates) on the rebuilt `.work/metis2/s2/s2.txt` (21,996 episodes, 18,996 ask episodes,
+counts checked). Predictions unchanged from amendment 3. S1 and S2 results stand as measured on garbled data.
