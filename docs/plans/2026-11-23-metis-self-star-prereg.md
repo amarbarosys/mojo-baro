@@ -36,3 +36,13 @@ Verdict: **null** (R = C on test and all; prediction R >= 46 missed; C missed 45
 to night 2, so the 174 retry rows themselves, hinted or not, cost about 2 items at this seed (seed noise on X0 was 1).
 The hint changes what is kept by 17 episodes of 280, too few to move a 1528-row corpus. App/appx gates did not run
 (appcheck `/dev/fd/3` under gpu-wait), same as the nights rows; phonegate and toolgate are the gate.
+## Result round 2 (pooled n2-n4, `.work/r2/starall.txt`)
+| arm | phonegate all | test /48 | toolgate /56 | bpb |
+|---|---|---|---|---|
+| R hinted | 56/64 | 43 | 54 | 1.23387 |
+| C unhinted | 58/64 | 44 | 52 | 1.23388 |
+
+133 failed tasks x 4: kept hinted 321, unhinted 328. **R NOT EXERCISED** (hint did not raise the keep rate), verdict void.
+Across both rounds the tool hint in the system turn does not steer the 73M model: it keeps at the unhinted rate.
+Self-STaR by system-turn hint is closed for Metis at this size; a hint the model can follow (forced first tool-call
+token, prefix-forced `<tool_call>{"name": "X"`) is the variant left open.
