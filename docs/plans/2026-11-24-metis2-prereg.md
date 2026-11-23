@@ -76,3 +76,11 @@ Replies after S1 loop on template fragments (system-turn text, "<tool_call> assi
 mixed three renders (app rows with their own system turn, ask episodes with mine, oasst2) at lr 1e-4 on 9.7M ids and
 broke the chat format. Verdict: S1 discarded; Metis 2 final (pre-S1) stays the checkpoint. Lesson: a behaviour stage
 uses ONE render (metis.jinja, the served system turn) for every row, and a lower lr or the expert recipe (frozen base, KL).
+
+## Amendment 3 (before any S2 update): S2 behaviour stage, one render, expert recipe
+Start = Metis 2 final (pre-S1). Data `.work/metis2/s2/s2.u16` (14.9M ids): Baro app tool rows + AmbigQA ask episodes x4,
+EVERY row under the one app system turn (metis-appdream SYS + tools line, as the app serves it); no oasst. Recipe = the A8
+sleep recipe: frozen base, rank-64 experts, KL 1/3 to the start, merge, 600 updates, lr 1e-4, seed 1.
+Gates: held-out bpb; toolgate; phonegate; ask check run under the same app system turn (ASKSYS = that turn; primary for S2,
+the no-system run reported beside it). Prediction: held-out bpb within +0.05 of 1.3337; phonegate >= 20/64; toolgate max
+calls per message <= 8 and used >= 40; ask >= 5/20 with clear <= 1/5.
