@@ -42,3 +42,18 @@ Scoring: the reply asks back (contains "?" and either a numbered option list or 
 | W3 d2048 | 175.2M | 275.9 | 2.7253 | 2.2571 |
 Pick by the frozen rule (lower held-out bpb): **W3** (-1.9%, larger than its +2.4% time). Risk: one seed, 36M ids; wide
 shallow models can lead early and lose later.
+
+## Result (2026-11-24, W3, 45,000 updates, 737M ids seen, c48 corpus 498M ids; GGUF sha d46cc51be7b27724)
+| gate | Metis 2 | champion night 2 | verdict |
+|---|---|---|---|
+| 1 held-out bpb (4 MB unseen) | 1.3337 | 1.1735 | **FAIL** |
+| 2 toolgate (56) | 48 (max 136 calls in one message) | 53 | reported |
+| 2 phonegate (64 / test 48) | 3 / 3 | 57 / 45 | reported (no phone sleep rounds yet) |
+| 3 ask check (20 ambiguous / 5 clear) | 0 / 0 | 0 / 0 | **FAIL** |
+Prediction (gate 1 passes, ask >= 10/20) missed on both. Verdict by the prereg: Metis 2 stays a checkpoint, champion stays.
+Readings: (1) the held-out sources are the older text types; Metis 2 spent a quarter of its ids on new chat data and saw
+~550M older-type ids with 2.4x the parameters, not enough to pass a 72.6M model trained plus slept on them. (2) Asking:
+AmbigQA is 0.2% of the corpus; the model answers asks with calc / brain_ask tool calls from the old tool rows or thinks
+without closing. (3) Tool runaway (136 calls in one message) is the x4096 failure mode, still present. Next levers: an
+SFT/sleep stage on ask + app-tool episodes (small, checkable), a cap-per-message in the data, and more tokens before the
+next size step.
