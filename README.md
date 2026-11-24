@@ -472,8 +472,7 @@ launch. When a pack does not fit, tier mode keeps MoE experts in host RAM.
 
 If you own an RDNA4 card, `bench/report.sh --rdna4` (no weights needed) writes one local
 text file: card, intrinsic table, a WMMA numeric check, kernel log. Paste it into a
-"hardware report" issue; a failing report is the most useful one. Free and paid compute
-for runs off this box: [`docs/compute-index.md`](docs/compute-index.md).
+"hardware report" issue; a failing report is the most useful one.
 
 ## Testing
 
