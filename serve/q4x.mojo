@@ -59,6 +59,17 @@ usage: q4x FIRST_SHARD N_GEN TOK...      env Q4X_DUMP=1 prints block sums
            BPE merges), the verify head always covers the full vocabulary
        Q4X_CPUMISS=N computes up to N missed experts per layer on the CPU from the mmap (Q2_0 experts) while the
            GPU runs the hits; the other misses are copied to VRAM as before (default 0: every miss is copied)
+       Q4X_PACK=experts.bin paged experts (lane moe-paging, docs/moe-xpack.md): the GGUF expert region is neither populated
+           nor pinned; a VRAM miss is served from a pinned-RAM tier, else by an O_DIRECT io_uring read of the expert's one
+           record (all SSD reads of a layer in flight together), then one host-to-device copy. Routing is unchanged.
+           Q4X_RAM_GB=N size of the pinned-RAM tier (fractions allowed, default 1; at least 64 slots)
+           Q4X_RAM_EXCL=1 exclusive victim tier: a VRAM eviction saves the expert to RAM with a device-to-host copy
+               (default 0: inclusive, every expert stays in the RAM slot it was read into, by recency, no copy back)
+           Q4X_PROFILE=path hot-expert profile (use counts): read at start to preload VRAM then RAM, hottest first,
+               rewritten after every request; Q4X_PRELOAD=0 reads and writes the profile without preloading
+           Q4X_PACK_CHECK=1 verifies the checksum of every record read from the SSD
+           prints one "paging" line per request: VRAM/RAM hit % per routed use, SSD reads and MB/token, disk wait
+       Q4X_PLE_PREFETCH=1 asks the kernel (madvise WILLNEED) for the per-layer embedding rows of a forward before layer 0
 """
 from std.sys import argv, get_defined_int
 from std.builtin.sort import sort
@@ -74,9 +85,12 @@ from max.gpu.host import DeviceContext, DeviceBuffer, DeviceEvent, HostBuffer
 from layout import TileTensor, TensorLayout, row_major, Idx
 from shard_index import ShardIndex, TensorRef, ggml_row_bytes
 from q4x_cpu import cpu_experts
+from xpack import XPack
+from xring import XRing, xr_pages
+from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
 from q4x_kernels import (
-    amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_delta, amar_q4x_fmv,
+    amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcup, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
     amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, Q4X_SEL,
@@ -147,6 +161,7 @@ comptime AM_NB = 64
 comptime COUNT_DISPATCH = get_defined_int["Q4X_COUNT_DISPATCH", 0]() != 0
 comptime LOGDE = get_defined_int["Q4X_LOG_DRAFT_EXPERTS", 0]() != 0
 comptime DOV_W = 9
+comptime PBIG = 1 << 62
 
 comptime Vec = List[Float32]
 comptime FPtr = MutPointer[Scalar[f32], MutAnyOrigin]
@@ -337,6 +352,18 @@ struct Q4X:
     var role: String
     var nofuse: Bool
     var pend_ffn: Bool
+    var paged: Bool
+    var xp: List[XPack]
+    var ring: List[XRing]
+    var pg: List[XPager]
+    var rp: HostBuffer[u8]
+    var rpa: Int
+    var pdone: Int
+    var victims: Bool
+    var pchk: Bool
+    var prof_path: String
+    var pc: List[Int]
+    var ple_pf: Bool
 
     def __init__(out self, shard: String) raises:
         self.ix = ShardIndex(shard)
@@ -357,6 +384,24 @@ struct Q4X:
                     hb[i] = bitcast[DType.uint16, 1](SIMD[bf16, 1](src[i].cast[bf16]()))[0]
                 self.keep.append(Int(hb))
                 self.ix.t[key] = TensorRef(Int(hb), nel * 2, 30, r.dims.copy(), r.shard, 0)
+        # A GGUF may store the router, the hyper-connection inject and the SSM alpha/beta projections as F32 (UD-IQ1_M does;
+        # the GSQ Q2_0 file had BF16). Default: fmv runs them as stored (amar_q4x_fmv32). Q4X_F2B=1 rounds them to BF16 on
+        # load instead (the first fix; it failed the agreement gate against llama.cpp, 95.31% vs control 98.44%).
+        var f2b = List[String]()
+        for e in self.ix.t.items():
+            if getenv("Q4X_F2B", "") == "1" and e.value.gtype == 0 and (e.key.endswith("ffn_gate_inp.weight") or e.key.endswith("ffn_gate_inp_shexp.weight") or e.key.endswith("_inject.weight") or e.key.endswith("ssm_alpha.weight") or e.key.endswith("ssm_beta.weight")):
+                f2b.append(e.key)
+        for key in f2b:
+            var r = self.ix[key]
+            var nel = r.nbytes // 4
+            var hb = alloc[UInt16](nel)
+            var src = FPtr(unsafe_from_address=r.addr)
+            for i in range(nel):
+                hb[i] = bitcast[DType.uint16, 1](SIMD[bf16, 1](src[i].cast[bf16]()))[0]
+            self.keep.append(Int(hb))
+            self.ix.t[key] = TensorRef(Int(hb), nel * 2, 30, r.dims.copy(), r.shard, 0)
+        if len(f2b) > 0:
+            print("q4x: F32 -> BF16 on load:", len(f2b), "tensors (router, inject, ssm alpha/beta)")
         self.spec = Int(getenv("Q4X_SPEC", "0"))
         if self.spec > 0 and not self.mtp:
             raise Error("q4x: Q4X_SPEC needs the MTP head (Q4X_MTP=path)")
@@ -503,8 +548,11 @@ struct Q4X:
         self.mpn = 0
         self.devarg = getenv("Q4X_DEVARG", "") != ""
         print("q4x: devarg", 1 if self.devarg else 0)
-        _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
-        if getenv("Q4X_ZC", "1") != "0":
+        var ppath = getenv("Q4X_PACK", "")
+        self.paged = ppath != ""
+        if not self.paged:
+            _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
+        if not self.paged and getenv("Q4X_ZC", "1") != "0":
             var lib = rt_lib()
             var rc = lib.get_function[Int32](rt_name("hipHostRegister"))(elo, ehi - elo, UInt32(0x0A))
             self.zc = rc == 0
@@ -519,9 +567,10 @@ struct Q4X:
         if self.zc:
             self.ev = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=elo), ehi - elo, owning=False)
         else:
-            _ = external_call["madvise", Int32](elo, ehi - elo, Int32(3))
+            if not self.paged:
+                _ = external_call["madvise", Int32](elo, ehi - elo, Int32(3))
             self.ev = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=Int(self.eh.unsafe_ptr())), 1, owning=False)
-        print("q4x: expert source", "registered mmap" if self.zc else "page cache + staging memcpy (madvise WILLNEED)", (ehi - elo) >> 20, "MB")
+        print("q4x: expert source", "paged pack " + ppath if self.paged else ("registered mmap" if self.zc else "page cache + staging memcpy (madvise WILLNEED)"), (ehi - elo) >> 20, "MB")
         self.cpumax = Int(getenv("Q4X_CPUMISS", "0"))
         self.cpun = 0
         self.cpuy = self.ctx.enqueue_create_host_buffer[f32](max(cap * TOPK * H, 1) if self.cpumax > 0 else 1)
@@ -699,10 +748,48 @@ struct Q4X:
         self.pend_ffn = False
         self.prof = List[Int](length=8, fill=0)
         self.ctx.synchronize()
+        self.xp = List[XPack]()
+        self.ring = List[XRing]()
+        self.pg = List[XPager]()
+        self.rpa = 0
+        self.pdone = -1
+        self.victims = False
+        self.pchk = getenv("Q4X_PACK_CHECK", "") != ""
+        self.prof_path = getenv("Q4X_PROFILE", "")
+        self.pc = List[Int](length=8, fill=0)
+        self.ple_pf = getenv("Q4X_PLE_PREFETCH", "") != ""
+        if self.paged:
+            var xp = XPack(ppath, True)
+            if xp.nl != NL or xp.ne != NE:
+                raise Error("q4x: " + ppath + " is not a pack of this model (layers, experts or record size differ)")
+            for il in range(NL):
+                var q = "blk." + String(il) + "."
+                var rg = self.ix[q + "ffn_gate_exps.weight"]
+                var ru = self.ix[q + "ffn_up_exps.weight"]
+                var rd = self.ix[q + "ffn_down_exps.weight"]
+                if xp.pb[3 * il] != ggml_row_bytes(rg.gtype, H) * FF or xp.pb[3 * il + 1] != ggml_row_bytes(ru.gtype, H) * FF or xp.pb[3 * il + 2] != ggml_row_bytes(rd.gtype, FF) * H or xp.pt[3 * il] != rg.gtype or xp.pt[3 * il + 1] != ru.gtype or xp.pt[3 * il + 2] != rd.gtype:
+                    raise Error("q4x: layer " + String(il) + " of " + ppath + " differs from the GGUF expert tensors (sizes or ggml types)")
+            var rslot = xp.max_stride
+            var nr = max(64, Int(atof(getenv("Q4X_RAM_GB", "1")) * Float64(1 << 30)) // rslot)
+            var excl = getenv("Q4X_RAM_EXCL", "0") == "1"
+            self.rpa = xr_pages(nr * rslot)
+            var tp = perf_counter_ns()
+            var rrc = rt_lib().get_function[Int32](rt_name("hipHostRegister"))(self.rpa, nr * rslot, UInt32(0x02))
+            if rrc != 0:
+                raise Error("q4x: hipHostRegister of the " + String(nr * rslot >> 20) + " MB RAM tier rc " + String(rrc))
+            self.rp = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=self.rpa), nr * rslot, owning=False)
+            self.victims = excl and nr >= 1024
+            self.pg.append(XPager(nslots, nr, NL * NE, self.victims))
+            self.ring.append(XRing(64))
+            print("q4x: paged vram_slots", nslots, "ram_slots", nr, "ram_mb", nr * rslot >> 20, "ram_tier", "exclusive" if self.victims else "inclusive", "pin_s", Float64(perf_counter_ns() - tp) / 1e9, "check", 1 if self.pchk else 0, "pack_gb", Float64(xp.file_bytes) / 1e9)
+            self.xp.append(xp^)
+            self.page_preload()
+        else:
+            self.rp = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=Int(self.eh.unsafe_ptr())), 1, owning=False)
         var warm = getenv("Q4X_WARM", "")
         if warm == "" and exists(shard + ".warm"):
             warm = shard + ".warm"
-        if warm != "" and warm != "0":
+        if warm != "" and warm != "0" and not self.paged:
             var keep = len(self.slot_key) - len(self.slot_key) * WARM_PCT // 100
             with open(warm, "r") as f:
                 for line in f.read().split("\n"):
@@ -965,10 +1052,27 @@ struct Q4X:
 
     def fmv(mut self, name: String, x: FPtr, xst: Int, y: FPtr, yst: Int, name2: String = "") raises:
         var r = self.ix[name]
-        if r.gtype != 30:
-            raise Error("q4x: " + name + " is not BF16")
         var k = r.dims[0]
         var n = r.dims[1] if len(r.dims) > 1 else 1
+        if r.gtype == 0:
+            # F32 rows as stored (UD-IQ1_M: router, inject, SSM alpha/beta); the BF16 kernel below is unchanged
+            var f = self.fp(name)
+            var f2 = f
+            var m1 = n
+            if name2 != "":
+                var q2 = self.ix[name2]
+                if q2.gtype != 0:
+                    raise Error("q4x: " + name + " is F32 but " + name2 + " is not")
+                f2 = self.fp(name2)
+                n += q2.dims[1] if len(q2.dims) > 1 else 1
+            self.cnt("fmv n" + String(n))
+            if self.T == 1:
+                self.ctx.enqueue_function[amar_q4x_fmv32[1]](f, f2, Int32(m1), x, Int32(xst), y, Int32(yst), Int32(k), Int32(n), Int32(self.T), grid_dim=((n + 7) // 8, 1), block_dim=256)
+            else:
+                self.ctx.enqueue_function[amar_q4x_fmv32[PF_R]](f, f2, Int32(m1), x, Int32(xst), y, Int32(yst), Int32(k), Int32(n), Int32(self.T), grid_dim=((n + 7) // 8, self.tc()), block_dim=256)
+            return
+        if r.gtype != 30:
+            raise Error("q4x: " + name + " is neither BF16 nor F32")
         var w = WPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[name])
         var w2 = w
         var n1 = n
@@ -1048,7 +1152,7 @@ struct Q4X:
         else:
             _ = self.gemv(pre + "down.weight", Xn, y, YW, 1, Int(self.xlo.unsafe_ptr()), H, Float32(1.0 / HC))
             if inj in self.ix.t:
-                if self.ix[inj].gtype == 30:
+                if self.ix[inj].gtype == 30 or self.ix[inj].gtype == 0:
                     self.fmv(inj, Self.da(self.xnb, 0), HCD, Self.da(self.injb, 0), HC)
                 else:
                     _ = self.gemv(inj, Xn, Self.da(self.injb, 0), HC)
@@ -1320,6 +1424,208 @@ struct Q4X:
             self.ctx.enqueue_copy(dst_buf=self.ec.create_sub_buffer[u8](sl * slot, gs + us + ds), src_buf=self.eh.create_sub_buffer[u8]((self.misses % TOPK) * slot, gs + us + ds))
         return sl
 
+    def ram_take(mut self, key: Int, busy: Int, fresh: Bool, pin: Int) raises -> Int:
+        """A RAM-tier slot for key. When every slot still has a copy pending, drains the stream once and retries."""
+        var rs = self.pg[0].r_take(key, self.pdone, busy, fresh)
+        if rs < 0:
+            self.ctx.synchronize()
+            self.pdone = pin
+            rs = self.pg[0].r_take(key, self.pdone, busy, fresh)
+        if rs < 0:
+            raise Error("q4x: the RAM tier (Q4X_RAM_GB) has no slot free of pending reads; raise it")
+        return rs
+
+    def page_keys(mut self, keys: List[Int], kuse: List[Int], pin: Int) raises:
+        """Makes every expert of `keys` (layer * NE + id) resident in a VRAM slot pinned at `pin` (in ffn the layer's
+        router sequence, which is also the stream epoch: everything enqueued before it has run when self.pdone says so).
+        Per wave: the SSD reads go out first and stay in flight while the VRAM slots are chosen, evicted experts are
+        saved (exclusive tier) and the RAM hits are uploaded; each read is uploaded as it lands."""
+        var slot = self.slot
+        var rslot = self.xp[0].max_stride
+        var miss = List[Int]()
+        for i in range(len(keys)):
+            var key = keys[i]
+            self.pg[0].cnt[key] += kuse[i]
+            self.pc[0] += kuse[i]
+            var sl = self.pg[0].v_get(key)
+            if sl >= 0:
+                self.pg[0].v_touch(sl, pin)
+                self.pc[1] += kuse[i]
+            else:
+                miss.append(key)
+                if self.pg[0].r_get(key) >= 0:
+                    self.pc[2] += kuse[i]
+        var wave = min(self.ring[0].entries, max(1, (self.pg[0].nr - 8) // 4))
+        var tags = List[Int]()
+        var res = List[Int]()
+        var w0 = 0
+        while w0 < len(miss):
+            var w1 = min(len(miss), w0 + wave)
+            if w0 > 0:
+                self.ctx.synchronize()
+                self.pdone = pin
+            for i in range(w0, w1):
+                var hs = self.pg[0].r_get(miss[i])
+                if hs >= 0:
+                    self.pg[0].r_up(hs, PBIG)
+            var t0 = perf_counter_ns()
+            var isread = List[Bool]()
+            var nread = 0
+            for i in range(w0, w1):
+                var key = miss[i]
+                isread.append(self.pg[0].r_get(key) < 0)
+                if isread[i - w0]:
+                    var rs = self.ram_take(key, PBIG, False, pin)
+                    var il = key // NE
+                    self.ring[0].read(Int(self.xp[0].fd), self.rpa + rs * rslot, self.xp[0].stride[il], self.xp[0].rec_off(il, key % NE), i)
+                    nread += 1
+            if nread > 0:
+                self.ring[0].enter(0)
+            for i in range(w0, w1):
+                var key = miss[i]
+                var st = self.xp[0].payload(key // NE)
+                var sl = self.pg[0].v_take(key, pin)
+                if sl < 0:
+                    raise Error("q4x: every VRAM expert slot is in use by this layer; raise Q4X_ECACHE_GB")
+                var x = self.pg[0].ev
+                if x >= 0:
+                    var xs = self.pg[0].r_get(x)
+                    if xs >= 0:
+                        self.pg[0].r_keep(xs)
+                    elif self.victims:
+                        var vs = self.ram_take(x, pin, True, pin)
+                        var xb = self.xp[0].payload(x // NE)
+                        self.ctx.enqueue_copy(dst_buf=self.rp.create_sub_buffer[u8](vs * rslot, xb), src_buf=self.ec.create_sub_buffer[u8](sl * slot, xb))
+                        self.pc[6] += xb
+                if not isread[i - w0]:
+                    var rs = self.pg[0].r_get(key)
+                    self.ctx.enqueue_copy(dst_buf=self.ec.create_sub_buffer[u8](sl * slot, st), src_buf=self.rp.create_sub_buffer[u8](rs * rslot, st))
+                    self.pg[0].r_busy[rs] = pin
+                    self.pc[5] += st
+                self.misses += 1
+                self.ebytes += st
+            var left = nread
+            while left > 0:
+                self.ring[0].enter(1)
+                tags.clear()
+                res.clear()
+                var n = self.ring[0].reap(tags, res)
+                for j in range(n):
+                    var key = miss[tags[j]]
+                    var il = key // NE
+                    var st = self.xp[0].stride[il]
+                    if res[j] != st:
+                        raise Error("q4x: read of layer " + String(il) + " expert " + String(key % NE) + " returned " + String(res[j]) + " of " + String(st) + " bytes")
+                    var rs = self.pg[0].r_get(key)
+                    if self.pchk and not self.xp[0].check(il, key % NE, self.rpa + rs * rslot):
+                        raise Error("q4x: checksum mismatch in the record of layer " + String(il) + " expert " + String(key % NE))
+                    var sl = self.pg[0].v_get(key)
+                    var pl = self.xp[0].payload(il)
+                    self.ctx.enqueue_copy(dst_buf=self.ec.create_sub_buffer[u8](sl * slot, pl), src_buf=self.rp.create_sub_buffer[u8](rs * rslot, pl))
+                    self.pg[0].r_busy[rs] = pin
+                    self.pc[3] += 1
+                    self.pc[4] += st
+                    self.pc[5] += pl
+                left -= n
+            if nread > 0:
+                self.pc[7] += Int(perf_counter_ns() - t0)
+            w0 = w1
+
+    def page_preload(mut self) raises:
+        """Reads the hot-expert profile; preloads VRAM (WARM_PCT of its slots), then the RAM tier, hottest first."""
+        if self.prof_path == "" or not exists(self.prof_path):
+            return
+        var cnt = xp_profile_read(self.prof_path, NL, NE)
+        var order = xp_rank(cnt, NL, NE)
+        self.pg[0].cnt = cnt.copy()
+        if getenv("Q4X_PRELOAD", "1") == "0":
+            print("q4x: profile", self.prof_path, len(order), "experts, preload off")
+            return
+        var t0 = perf_counter_ns()
+        var rslot = self.xp[0].max_stride
+        var keys = List[Int]()
+        var zero = List[Int]()
+        var i = 0
+        while i < len(order) and i < self.pg[0].nv * WARM_PCT // 100:
+            keys.append(order[i])
+            zero.append(0)
+            i += 1
+        self.page_keys(keys, zero, 0)
+        self.ctx.synchronize()
+        self.pdone = 0
+        var nrt = self.pg[0].nr - 64
+        var n = 0
+        var tags = List[Int]()
+        var res = List[Int]()
+        while i < len(order) and n < nrt:
+            var w = 0
+            while w < 64 and i < len(order) and n < nrt:
+                var key = order[i]
+                i += 1
+                if self.pg[0].resident(key) != 0:
+                    continue
+                var rs = self.ram_take(key, PBIG, True, 0)
+                self.ring[0].read(Int(self.xp[0].fd), self.rpa + rs * rslot, self.xp[0].stride[key // NE], self.xp[0].rec_off(key // NE, key % NE), rs)
+                w += 1
+                n += 1
+            tags.clear()
+            res.clear()
+            self.ring[0].drain(tags, res)
+            for j in range(len(tags)):
+                var key = self.pg[0].r_key[tags[j]]
+                if res[j] != self.xp[0].stride[key // NE]:
+                    raise Error("q4x: preload read of layer " + String(key // NE) + " expert " + String(key % NE) + " returned " + String(res[j]) + " bytes")
+                self.pg[0].r_busy[tags[j]] = 0
+                self.pc[4] += self.xp[0].stride[key // NE]
+        print("q4x: preload", len(keys), "VRAM +", n, "RAM experts from", self.prof_path, "ssd_gb", Float64(self.pc[4]) / 1e9, "s", Float64(perf_counter_ns() - t0) / 1e9)
+        for k in range(len(self.pc)):
+            self.pc[k] = 0
+        self.misses = 0
+        self.ebytes = 0
+
+    def page_report(mut self, ntok: Int) raises:
+        """One line per request (pass); rewrites the profile."""
+        if not self.paged:
+            return
+        var n = Float64(max(ntok, 1))
+        var u = Float64(max(self.pc[0], 1))
+        print("paging tokens", ntok, "vram_hit_pct", 100.0 * Float64(self.pc[1]) / u, "ram_hit_pct", 100.0 * Float64(self.pc[2]) / u, "ssd_reads", self.pc[3],
+            "ssd_mb_per_token", Float64(self.pc[4]) / 1048576.0 / n, "h2d_mb_per_token", Float64(self.pc[5]) / 1048576.0 / n, "d2h_mb_per_token", Float64(self.pc[6]) / 1048576.0 / n,
+            "disk_wait_ms_per_token", Float64(self.pc[7]) / 1e6 / n, "vram_used", self.pg[0].v_used, "ram_used", self.pg[0].r_used)
+        if self.prof_path != "":
+            xp_profile_write(self.prof_path, self.pg[0].cnt, NL, NE)
+
+    def ple_touch(self) raises:
+        """P5: the per-layer embedding rows of a forward depend on token ids only, so their pages are requested
+        (madvise WILLNEED, asynchronous) before layer 0 instead of faulting one by one in ple_rows."""
+        var g = self.ix.gguf.int_arrays.copy()
+        var mult = g["qwen4exp.ple.layer_multipliers"].copy()
+        var offs = g["qwen4exp.ple.head_offsets"].copy()
+        var voc = g["qwen4exp.ple.head_vocab_sizes"].copy()
+        var r = self.ix["per_layer_token_embd.weight"]
+        var rb = ggml_row_bytes(r.gtype, PLE_DIM)
+        var n0 = len(self.toks) - self.T
+        var sst = self.ssth.unsafe_ptr()
+        for t in range(self.T):
+            var end = n0 + t + 1
+            var start = Int(sst[t]) if self.S > 1 else 0
+            var ctxt = List[UInt64]()
+            ctxt.append(UInt64(self.toks[end - 1]))
+            var cut = False
+            for s in range(1, 3):
+                var tk = -1 if cut or end - 1 - s < start else self.toks[end - 1 - s]
+                cut = cut or tk < 0 or tk == PLE_EOS
+                ctxt.append(UInt64(PLE_EOS) if cut else UInt64(tk))
+            for ng in range(2, 4):
+                var mixed = ctxt[0] * UInt64(mult[0])
+                for j in range(1, ng):
+                    mixed ^= ctxt[j] * UInt64(mult[j])
+                for gi in range(8):
+                    var hi = (ng - 2) * 8 + gi
+                    var a = r.addr + (Int(mixed % UInt64(voc[hi])) + offs[hi]) * rb
+                    var p0 = a // 4096 * 4096
+                    _ = external_call["madvise", Int32](p0, (a + rb + 4095) // 4096 * 4096 - p0, Int32(3))
+
     def ffn(mut self, il: Int) raises:
         var p = "blk." + String(il) + "."
         var T = self.T
@@ -1405,6 +1711,17 @@ struct Q4X:
                 ym[fillp[e]] = Int32(t * TOPK + j)
                 fillp[e] += 1
         var f1 = self.tick_prof()
+        if self.paged:
+            if cpu:
+                raise Error("q4x: Q4X_CPUMISS does not run with Q4X_PACK")
+            var keys = List[Int]()
+            var kuse = List[Int]()
+            for e in range(NE):
+                if gi[e] >= 0:
+                    keys.append(il * NE + e)
+                    kuse.append(cnt[e + 1] - cnt[e])
+            self.pdone = Int(self.seq) - 1
+            self.page_keys(keys, kuse, Int(self.seq))
         var tl = IPtr(unsafe_from_address=sb + STG_TAB + 8 * G)
         var tb = LPtr(unsafe_from_address=sb)
         var nt = 0
@@ -1435,11 +1752,14 @@ struct Q4X:
                 nt += 1
             var key = il * NE + e
             var sl: Int
-            if key in self.slot_of:
+            if self.paged:
+                sl = self.pg[0].v_get(key)
+            elif key in self.slot_of:
                 sl = self.slot_of[key]
             else:
                 sl = self.fetch(il, e)
-            self.slot_ref[sl] = True
+            if not self.paged:
+                self.slot_ref[sl] = True
             tb[2 * gi[e]] = Int64(sl * self.slot)
             tb[2 * gi[e] + 1] = Int64(sl * self.slot + gs)
             tb[2 * NE + gi[e]] = Int64(sl * self.slot + gs + us)
@@ -1588,13 +1908,17 @@ struct Q4X:
         self.cnt("copy ids")
         self.ctx.enqueue_copy(dst_buf=self.idsd.create_sub_buffer[i32](0, T), src_buf=self.idsh.create_sub_buffer[i32](0, T))
         self.set_rows(T, seqlen)
+        if self.ple_pf:
+            self.ple_touch()
         self.embed()
         for il in range(NL):
             if il == PLE_L:
                 if self.pend_ffn:
                     self.ffn_sum()
                     self.pend_ffn = False
+                var tp0 = perf_counter_ns()
                 self.ple()
+                self.prof[7] += Int(perf_counter_ns() - tp0)
             var pre = "blk." + String(il) + "."
             var t0 = self.tick_prof()
             self.hc_mix(pre + "hc_attn_", il)
@@ -1780,6 +2104,8 @@ struct Q4X:
         self.misses = 0
         self.ebytes = 0
         self.cpun = 0
+        for i in range(len(self.pc)):
+            self.pc[i] = 0
         comptime if LOGDE:
             for i in range(len(self.dov_s)):
                 self.dov_s[i] = 0
@@ -2224,5 +2550,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         for k in keys:
             print("dispatch", k, Float64(eng.dc[k]) / Float64(max(eng.dn, 1)))
     print("prof ffn ms/token router+group", Float64(eng.prof[4]) / 1e6 / nt, "fetch+upload", Float64(eng.prof[5]) / 1e6 / nt, "gemms", Float64(eng.prof[6]) / 1e6 / nt)
+    print("prof ple host ms/token", Float64(eng.prof[7]) / 1e6 / nt, "prefetch", 1 if eng.ple_pf else 0)
+    eng.page_report(len(eng.toks))
     if rid >= 0:
         print("{\"id\":" + String(rid) + ",\"done\":true,\"n\":" + String(len(gen)) + ",\"prefill_s\":" + String(Float64(t1 - t0) / 1e9) + ",\"decode_s\":" + String(dt) + ",\"tok_s\":" + String(Float64(len(gen) - 1) / dt if len(gen) > 1 else 0.0) + ",\"finish\":\"" + finish + "\"}")
