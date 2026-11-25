@@ -19,8 +19,12 @@ rm -f .work/preflight.ok; mkdir -p .work/preflight
 # stamp the tree BEFORE checking it: a stamp taken at the end certified edits made while the builds ran
 # (latent-flash P1 2026-10-12: --check passed for a tree whose full run then failed twice).
 st0=$(stamp) || { echo "FAIL preflight stamp: file hashing failed" >&2; exit 1; }
-step() { echo "== $1"; }
+: > .work/preflight/times.tsv; t_cur=""; t_0=$(date +%s.%N)
+t_tick() { local t; t=$(date +%s.%N); [ -n "$t_cur" ] && awk -v n="$t_cur" -v a="$t_0" -v b="$t" 'BEGIN{printf "%.1f\t%s\n", b-a, n}' >> .work/preflight/times.tsv; t_0=$t; }
+trap 't_tick; t_cur=""' EXIT
+step() { t_tick; t_cur=$1; echo "== $1"; }
 fail() { echo "FAIL preflight $1: see $2" >&2; exit 1; }
+step fixtures;   tools/fixture-check.sh > .work/preflight/fixtures.log 2>&1 || fail fixtures .work/preflight/fixtures.log
 step ci-checks;  tools/ci-checks.sh > .work/preflight/ci.log 2>&1 || fail ci-checks .work/preflight/ci.log
 step rdna4-probe
 tools/rdna4-probe/rdna4-probe.sh > .work/preflight/rdna4-probe.log 2>&1 || fail rdna4-probe .work/preflight/rdna4-probe.log
