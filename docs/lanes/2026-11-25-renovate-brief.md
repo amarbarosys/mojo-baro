@@ -29,3 +29,10 @@ Per area, in this order: real bugs (with a repro or failing test first) -> dead 
 ## Deliverable
 
 `docs/lanes/2026-11-25-renovate-report.md`: per area: bugs fixed (repro, commit), dead code removed (lines, proof), bytes/LOC before/after, optimisations with numbers, items found but not fixed (why). Preflight before/after. Brain dated note in ~/Brain/mojo/mojo-baro/, whiteboard card ticked. Ask Mario before merging to main. Report back: `herd tell w12G:p1 "DONE renovate -> docs/lanes/2026-11-25-renovate-report.md"` (or BLOCK with a path).
+
+## Addendum (Mario, 2026-11-25): skills, SINDEX, tools
+
+- Keep the skills this lane uses current: a wrong or missing step in a skill (mojo-baro, gpu-kernels, bench-gates, mojo-dev, wavewait, corewait, heaptide, ...) is fixed in its SKILL.md under ~/Brain/Skills/ the same turn, then `skilldex`.
+- Every lesson or mistake -> `~/Brain/SINDEX/<domain>.md` lesson entry (Write/Edit, all fields) + docs/rules.md line.
+- iTools may be fixed or extended at will when the lane needs them: edit under ~/iTools/<cat>/<tool>/, header + tool.toml same commit, `./index-gen --write`; never edit a script a running process executes.
+- List the skill, SINDEX and tool changes in the report.
