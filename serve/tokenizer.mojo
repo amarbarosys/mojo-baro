@@ -194,11 +194,11 @@ struct Tokenizer(Movable):
     var merge_of: Dict[Int, Int]
     var merges: List[Int]
     var byte_id: List[Int]
-    var special_first: Set[Int]
+    var special_first: List[Bool]  # by first byte: can a special token start here
     var scores: List[Float32]
     var pre: String
     var patterns: List[Pattern]
-    var specials: List[List[Int]]
+    var specials: List[List[UInt8]]  # UTF-8 bytes of each control, user-defined or unknown token
     var special_ids: List[Int]
     var bos_id: Int
     var eos_id: Int
@@ -219,11 +219,11 @@ struct Tokenizer(Movable):
         self.merge_of = Dict[Int, Int]()
         self.merges = List[Int]()
         self.byte_id = List[Int]()
-        self.special_first = Set[Int]()
+        self.special_first = List[Bool](length=256, fill=False)
         self.scores = List[Float32]()
         self.pre = String("default")
         self.patterns = List[Pattern]()
-        self.specials = List[List[Int]]()
+        self.specials = List[List[UInt8]]()
         self.special_ids = List[Int]()
         self.bos_id = -1
         self.eos_id = -1
@@ -244,9 +244,13 @@ struct Tokenizer(Movable):
                 self.byte_id.append(self.tok2id.get(String(Codepoint.from_u32(UInt32(self.b2u[b])).value()), -1))
         for i in range(len(self.tokens)):
             if self.types[i] == T_CONTROL or self.types[i] == T_USER or self.types[i] == T_UNKNOWN:
-                self.specials.append(to_codepoints(self.tokens[i]))
-                if len(self.specials[len(self.specials) - 1]) > 0:
-                    self.special_first.add(self.specials[len(self.specials) - 1][0])
+                var sb = List[UInt8]()
+                for b in self.tokens[i].as_bytes():
+                    sb.append(b)
+                if len(sb) == 0:
+                    continue
+                self.special_first[Int(sb[0])] = True
+                self.specials.append(sb^)
                 self.special_ids.append(i)
 
     def _byte_maps(mut self):
@@ -627,18 +631,20 @@ struct Tokenizer(Movable):
                         out.append(self._byte_tok(b))
             i = j
 
-    def _match_special(self, cps: List[Int], at: Int) -> Int:
+    def _match_special(self, tb: Span[UInt8, _], at: Int) -> Int:
+        """Index of the longest special token whose bytes start at byte at, or -1. A special starts with a UTF-8
+        lead byte, so it never matches inside a character."""
         var best = -1
         var best_len = 0
-        if at < len(cps) and cps[at] not in self.special_first:
+        if not self.special_first[Int(tb[at])]:
             return -1
         for k in range(len(self.specials)):
             var n = len(self.specials[k])
-            if n <= best_len or at + n > len(cps):
+            if n <= best_len or at + n > len(tb):
                 continue
             var ok = True
             for j in range(n):
-                if cps[at + j] != self.specials[k][j]:
+                if tb[at + j] != self.specials[k][j]:
                     ok = False
                     break
             if ok:
@@ -653,21 +659,34 @@ struct Tokenizer(Movable):
         var out = List[Int]()
         if add_special and self.add_bos and self.bos_id >= 0:
             out.append(self.bos_id)
-        var cps = to_codepoints(text)
+        var tb = text.as_bytes()
+        var n = len(tb)
         var start = 0
         var i = 0
         var is_prev_special = True
-        while i <= len(cps):
-            var k = -1 if i == len(cps) else self._match_special(cps, i)
-            if k >= 0 or i == len(cps):
+        var memo = Dict[String, Int]()  # this call only: a short piece seen before -> (where its ids start in out) << 16 | count
+        while i <= n:
+            var k = -1 if i == n else self._match_special(tb, i)
+            if k >= 0 or i == n:
                 if i > start:
+                    var chunk = String(text[byte=start:i])
                     if self.is_spm:
-                        self._spm_encode(from_codepoints(cps, start, i), is_prev_special, out)
+                        self._spm_encode(chunk, is_prev_special, out)
                     elif self.is_g4:
-                        self._g4_encode(cps, start, i, out)
+                        var cps = to_codepoints(chunk)
+                        self._g4_encode(cps, 0, len(cps), out)
                     else:
-                        for piece in self._pieces(from_codepoints(cps, start, i)):
+                        for piece in self._pieces(chunk):
+                            var hit = memo.get(piece, -1)
+                            if hit >= 0:
+                                for j in range(hit & 0xFFFF):
+                                    var id = out[(hit >> 16) + j]
+                                    out.append(id)
+                                continue
+                            var p = len(out)
                             self._bpe(piece, out)
+                            if piece.byte_length() <= 32:
+                                memo[String(piece)] = (p << 16) | (len(out) - p)
                     is_prev_special = False
                 if k >= 0:
                     out.append(self.special_ids[k])

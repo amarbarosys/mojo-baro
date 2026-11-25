@@ -42,7 +42,7 @@ mutants() {
     case $m in
       drop-merge)       sed 's/^\( *\)self.merge_of\[(a << 32) | b\] = (i << 32) | ab$/\1if i != 300:\n\1    self.merge_of[(a << 32) | b] = (i << 32) | ab/' serve/tokenizer.mojo > "$d/tokenizer.mojo";;
       wrong-pre)        sed 's/\[\\p{L}\\p{M}\]+|\\p{N}| ?\[^\\s\\p{L}\\p{M}\\p{N}\]/\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]/' serve/tokenizer.mojo > "$d/tokenizer.mojo";;  # qwen35 gets the qwen2 regex (no \p{M}); a digit-run mutant is equivalent here, Qwen vocabs have no multi-digit token
-      no-specials)      sed 's/^\( *\)if at < len(cps) and cps\[at\] not in self.special_first:$/\1if at < len(cps):/' serve/tokenizer.mojo > "$d/tokenizer.mojo";;
+      no-specials)      sed 's/^\( *\)if not self.special_first\[Int(tb\[at\])\]:$/\1if True:/' serve/tokenizer.mojo > "$d/tokenizer.mojo";;
       decode-drop-byte) sed 's/^\( *\)if b >= 0:$/\1if b >= 0 and b != 195:/' serve/tokenizer.mojo > "$d/tokenizer.mojo";;
       spm-score)        sed 's/return self.score\[a\] > self.score\[b\] or/return self.score[a] < self.score[b] or/' serve/tokenizer.mojo > "$d/tokenizer.mojo";;
     esac
