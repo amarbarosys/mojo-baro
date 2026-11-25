@@ -367,3 +367,30 @@ here is the bench one), `tools/ci-checks.sh` for the new build flags. The lane i
 - `docs/rules.md`: three lines, 2026-11-25.
 - iTools: none changed.
 - Whiteboard: `~/Brain/mojo/mojo-baro/whiteboard.md` holds no card for this lane (grep `verify8-r2`: 0 lines), so none is ticked.
+
+## K7 (after the report-back; Mario 2026-11-25: use wavewait, corewait, heaptide)
+
+### Second capture: K2 with its loads hot (`.work/v8r2/att-abl`, tables in `exchange/receipts/verify8-r2/ww-abl/`, mism 0, open 0)
+
+Gate shape, cycles per traced wave: K2 58,517; planes and scales hot 28,002; all hot 23,765. The wave got 2.46x
+shorter, the kernel only 1.34x faster (89.2 -> 66.6 us). In the all-hot wave: waits on the (hot) loads 27.3%, wave
+start 12.4% (2,949 cycles before the first instruction issues, 524 in the full kernel), final barrier 11.6%,
+`v_dual_mov_b32` 9.9% (the zeroed C operands of the plane chain), WMMA 8.4% (120 per wave, 16.6 cycles each),
+`v_lshlrev` 7.9%. So in the hot regime the wave waits to issue, and the largest VALU items are the plane chain itself.
+
+### K7 kernel `amar_fewrow_iu4r`
+
+m <= 8 leaves A rows 8-15 of every WMMA unused. K7 puts a second nibble plane there: rows 0-7 plane 2s, rows 8-15
+plane 2s + 1 of the same tokens. All planes unsigned plus one sign-bit plane (two's complement), weights signed by
+`q ^ 0x88888888` (B operand signed), so the `-8 * sum` term and half the scale record go away. Per block at P = 3:
+4 WMMA (was 6), no chained zero operands, 5 loads of 16 B (was 7 loads, 98 B), 16 B scale (was 32). P = 4 costs
+6 WMMA (was 8). ISA receipt D=4: P3 84 to 122 VGPR over the instances, 0 spills.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K7.1 | correct at K2's error | host check P3 <= 4e-4, P4 <= 4e-5 of max, both shapes |
+| K7.2 | faster than K2 at P = 3 | IU4R P3 prepared <= 0.92 x IU4 P3 prepared, both shapes |
+| K7.3 | the hot floor falls | IU4R-HOT <= 0.88 x IU4-HOT, both shapes |
+| K7.4 | 16-bit activations at about K2's 12-bit cost | IU4R P4 prepared <= 1.03 x IU4 P3 prepared, both shapes |

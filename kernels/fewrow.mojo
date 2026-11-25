@@ -696,3 +696,115 @@ def amar_fewrow_iu4d[
         comptime for w in range(FW_WAVES):
             s += rebind[Float32](red[w * 256 + col * 32 + r])
         Cp[0, col, row0 + r] = rebind[Cp.ElementType](s)
+
+
+def amar_fw_prep4r[
+    P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout
+](
+    A: TileTensor[bf16, ALayout, MutAnyOrigin],
+    Aq: TileTensor[u8, QLayout, MutAnyOrigin],
+    Asc: TileTensor[f32, SLayout, MutAnyOrigin],
+    m: Int32,
+):
+    comptime assert A.flat_rank == 2 and Aq.flat_rank == 2 and Asc.flat_rank == 2
+    comptime QM = (1 << (4 * P - 1)) - 1
+    comptime NS = (P + 2) // 2
+    var row = Int(block_idx.x)
+    var blk = Int(block_idx.y)
+    var lane = Int(lane_id())
+    var x = rebind[Scalar[bf16]](A[row, blk * 32 + lane]).cast[f32]() if row < Int(m) else Float32(0)
+    var wmax = warp.max(abs(x))
+    var scale = wmax / Float32(QM) if wmax > 0 else Float32(1)
+    var v = x / scale
+    var q = Int32(v + Float32(0.5)) if v >= 0 else -Int32(-v + Float32(0.5))
+    q = max(min(q, Int32(QM)), Int32(-QM))
+    var o = warp.shuffle_xor(q, UInt32(16))
+    if lane < 16:
+        comptime for j in range(P + 1):
+            var nq = (q >> Int32(4 * j)) & 15 if j < P else (q >> 31) & 1
+            var no = (o >> Int32(4 * j)) & 15 if j < P else (o >> 31) & 1
+            Aq[row + 8 * (j % 2), (blk * NS + j // 2) * 16 + lane] = rebind[Aq.ElementType](UInt8(nq | (no << 4)))
+    if lane == 0:
+        Asc[blk, (row % 2) * 4 + row // 2] = rebind[Asc.ElementType](scale)
+
+
+@always_inline
+def wmma_iu4b(a: SIMD[DType.int32, 2], b: SIMD[DType.int32, 2], c: SIMD[DType.int32, 8]) -> SIMD[DType.int32, 8]:
+    return llvm_intrinsic["llvm.amdgcn.wmma.i32.16x16x16.iu4", SIMD[DType.int32, 8]](False, a, True, b, c, False)
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(FW_THREADS)))
+def amar_fewrow_iu4r[
+    N: Int, K: Int, D: Int, P: Int,
+    AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,
+    ABLA: Int = 0,
+](
+    Aq: TileTensor[u8, AQLayout, MutAnyOrigin],
+    Asc: TileTensor[f32, ASLayout, MutAnyOrigin],
+    Q: TileTensor[u8, QLayout, MutAnyOrigin],
+    S: TileTensor[f16, SLayout, MutAnyOrigin],
+    Cp: TileTensor[f32, PLayout, MutAnyOrigin],
+    m: Int32,
+):
+    comptime assert Aq.flat_rank == 2 and Asc.flat_rank == 2 and Q.flat_rank == 2 and S.flat_rank == 2 and Cp.flat_rank == 3
+    comptime NB = K // 32
+    comptime assert N % 16 == 0 and NB % (FW_WAVES * D) == 0 and not GFX12_ROWS
+    comptime NBW = NB // FW_WAVES
+    comptime NS = (P + 2) // 2
+    comptime i32 = DType.int32
+    var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[FW_WAVES * 128]())
+    var M = Int(m)
+    var tid = Int(thread_idx.x)
+    var wave = tid // WARP_SIZE
+    var lane = Int(lane_id())
+    var h = lane % 16
+    var half = lane // 16
+    var row = Int(block_idx.x) * 16 + h
+    var Qb = Q.vectorize[1, 16]()
+    var Av = Aq.vectorize[1, 16]()
+    var Sv = Asc.vectorize[1, 4]()
+    var tot = SIMD[f32, 4](0)
+    var b0 = wave * NBW
+    for c in range(0, NBW, D):
+        var qb = Array[SIMD[i32, 4], D](uninitialized=True)
+        var sd = Array[Scalar[f16], D](uninitialized=True)
+        var ap = Array[SIMD[i32, 4], D * NS](uninitialized=True)
+        var sc = Array[SIMD[f32, 4], D](uninitialized=True)
+        comptime for u in range(D):
+            var blk = b0 + c + u
+            qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row, b0 + u if ABLA == 2 else blk]))
+            sd[u] = rebind[Scalar[f16]](S[row, blk])
+            comptime for s in range(NS):
+                ap[u * NS + s] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[h, (u if ABLA >= 1 else blk) * NS + s]))
+            sc[u] = rebind[SIMD[f32, 4]](Sv[u if ABLA >= 1 else blk, half])
+        comptime for u in range(D):
+            var qs = qb[u] ^ SIMD[i32, 4](Int32(-2004318072))
+            var w1 = qs.slice[2, offset=0]()
+            var w2 = qs.slice[2, offset=2]()
+            var r = SIMD[i32, 4](0)
+            comptime for s in range(NS):
+                var acc = wmma_iu4b(ap[u * NS + s].slice[2, offset=0](), w1, SIMD[i32, 8](0))
+                acc = wmma_iu4b(ap[u * NS + s].slice[2, offset=2](), w2, acc)
+                comptime if s == 0:
+                    r = acc.slice[4, offset=0]() + (acc.slice[4, offset=4]() << SIMD[i32, 4](4))
+                else:
+                    comptime if 2 * s == P:
+                        r -= acc.slice[4, offset=0]() << SIMD[i32, 4](8 * s)
+                    else:
+                        r += acc.slice[4, offset=0]() << SIMD[i32, 4](8 * s)
+                        comptime if 2 * s + 1 == P:
+                            r -= acc.slice[4, offset=4]() << SIMD[i32, 4](8 * s + 4)
+                        else:
+                            r += acc.slice[4, offset=4]() << SIMD[i32, 4](8 * s + 4)
+            tot = fma(sc[u] * SIMD[f32, 4](sd[u].cast[f32]()), r.cast[f32](), tot)
+    comptime for i in range(4):
+        red[wave * 128 + (2 * i + half) * 16 + h] = tot[i]
+    barrier()
+    if tid < 128:
+        var col = tid // 16
+        var r = tid % 16
+        if col < M:
+            var s = Float32(0)
+            comptime for w in range(FW_WAVES):
+                s += rebind[Float32](red[w * 128 + col * 16 + r])
+            Cp[0, col, Int(block_idx.x) * 16 + r] = rebind[Cp.ElementType](s)
