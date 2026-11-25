@@ -158,6 +158,15 @@ struct JSONParser:
         v.s = text
         return doc.push(v^)
 
+    def _hex4(mut self) raises -> Int:
+        var cp = 0
+        for _ in range(4):
+            self.pos += 1
+            if self.pos >= len(self.data):
+                raise Error("json: bad \\u escape")
+            cp = cp * 16 + _hex_val(self.data[self.pos])
+        return cp
+
     def parse_string_raw(mut self) raises -> String:
         self.expect(34)
         var out: List[UInt8] = []
@@ -190,10 +199,15 @@ struct JSONParser:
                 elif e == 47:
                     out.append(47)
                 elif e == 117:
-                    var cp = 0
-                    for _ in range(4):
-                        self.pos += 1
-                        cp = cp * 16 + _hex_val(self.data[self.pos])
+                    var cp = self._hex4()
+                    if cp >= 0xD800 and cp < 0xDC00 and self.pos + 2 < len(self.data) and self.data[self.pos + 1] == 92 and self.data[self.pos + 2] == 117:
+                        self.pos += 2
+                        var lo = self._hex4()
+                        if lo >= 0xDC00 and lo < 0xE000:
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                        else:
+                            _append_utf8(out, cp)
+                            cp = lo
                     _append_utf8(out, cp)
                 else:
                     out.append(e)
