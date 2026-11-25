@@ -394,3 +394,28 @@ plane 2s + 1 of the same tokens. All planes unsigned plus one sign-bit plane (tw
 | K7.2 | faster than K2 at P = 3 | IU4R P3 prepared <= 0.92 x IU4 P3 prepared, both shapes |
 | K7.3 | the hot floor falls | IU4R-HOT <= 0.88 x IU4-HOT, both shapes |
 | K7.4 | 16-bit activations at about K2's 12-bit cost | IU4R P4 prepared <= 1.03 x IU4 P3 prepared, both shapes |
+
+### K7 result (`exchange/receipts/verify8-r2/k7-iu4r.log`, one gpu-wait job)
+
+| arm, m = 8, D = 4 | gate us | down us | error of max (gate, down) |
+|---|---|---|---|
+| K2 IU4 P3 incl. prep / prepared | 93.0 / 89.1 | 108.6 / 105.0 | 3.7e-4, 2.1e-4 |
+| K7 IU4R P3 incl. prep / prepared | 84.8 / 80.8 | 117.5 / 111.7 | 3.7e-4, 2.1e-4 |
+| K7 IU4R P4 incl. prep / prepared | 88.0 / 84.1 | 110.8 / 104.9 | 1.9e-5, 1.3e-5 |
+| K2 all loads hot | 66.7 | 61.2 | - |
+| K7 P3 all loads hot | 58.8 | 49.5 | - |
+
+K7.1 PASS. K7.2 gate PASS (0.907), down FAIL (1.064). K7.3 PASS (0.88 / 0.81). K7.4 PASS (0.94 / 1.00): 16-bit
+activations now cost what 12-bit did.
+
+Odd point: on the down shape P = 3 (two plane sets) is slower than P = 4 (three sets), with fewer WMMAs and loads. The
+plane buffer is row-major `[16, K/32 * NS * 16]`; at K = 17408 and NS = 2 the 16 lanes of one load read addresses
+17408 B apart, 1024 modulo 4096, so the 16 rows fall on 4 page offsets. Lead, not a finding. K7b tests it: plane
+buffer block-major `[K/32 * NS, 256]`, the 16 lanes of a load read one contiguous 256 B.
+
+### K7b predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K7b.1 | block-major planes remove the down-shape penalty | IU4R P3 prepared down <= 100 us |
+| K7b.2 | and help the gate shape | IU4R P3 prepared gate <= 78 us |

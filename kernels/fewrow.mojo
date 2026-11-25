@@ -723,7 +723,7 @@ def amar_fw_prep4r[
         comptime for j in range(P + 1):
             var nq = (q >> Int32(4 * j)) & 15 if j < P else (q >> 31) & 1
             var no = (o >> Int32(4 * j)) & 15 if j < P else (o >> 31) & 1
-            Aq[row + 8 * (j % 2), (blk * NS + j // 2) * 16 + lane] = rebind[Aq.ElementType](UInt8(nq | (no << 4)))
+            Aq[blk * NS + j // 2, (row + 8 * (j % 2)) * 16 + lane] = rebind[Aq.ElementType](UInt8(nq | (no << 4)))
     if lane == 0:
         Asc[blk, (row % 2) * 4 + row // 2] = rebind[Asc.ElementType](scale)
 
@@ -775,7 +775,7 @@ def amar_fewrow_iu4r[
             qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row, b0 + u if ABLA == 2 else blk]))
             sd[u] = rebind[Scalar[f16]](S[row, blk])
             comptime for s in range(NS):
-                ap[u * NS + s] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[h, (u if ABLA >= 1 else blk) * NS + s]))
+                ap[u * NS + s] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[(u if ABLA >= 1 else blk) * NS + s, h]))
             sc[u] = rebind[SIMD[f32, 4]](Sv[u if ABLA >= 1 else blk, half])
         comptime for u in range(D):
             var qs = qb[u] ^ SIMD[i32, 4](Int32(-2004318072))

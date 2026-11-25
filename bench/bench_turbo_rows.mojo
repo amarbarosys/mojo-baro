@@ -193,7 +193,7 @@ def launch[
         # K7 amar_fewrow_iu4r (two planes per WMMA): 35/37 = P 3/4 with amar_fw_prep4r timed, 36/38 = prepared A, 39 = P 3 all loads hot (timing only)
         comptime PR = 4 if ABL == 37 or ABL == 38 else 3
         comptime NSR = (PR + 2) // 2
-        comptime aq_l = row_major[16, (K // 32) * NSR * 16]()
+        comptime aq_l = row_major[(K // 32) * NSR, 256]()
         comptime as_l = row_major[K // 32, 8]()
         var base_p = p_d.unsafe_ptr().unsafe_offset(MMAX * N)
         var Aqr = TileTensor(DeviceBuffer[u8](ctx, base_p.unsafe_bitcast[UInt8](), 16 * (K // 32) * NSR * 16, owning=False), aq_l)
