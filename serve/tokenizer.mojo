@@ -656,6 +656,14 @@ struct Tokenizer(Movable):
         return self.tokens[id] if id >= 0 and id < len(self.tokens) else String("")
 
     def encode(self, text: String, add_special: Bool = True) raises -> List[Int]:
+        var pos = List[Int]()
+        var cnt = List[Int]()
+        return self.encode_cuts(text, add_special, False, pos, cnt)
+
+    def encode_cuts(self, text: String, add_special: Bool, record: Bool, mut pos: List[Int], mut cnt: List[Int]) raises -> List[Int]:
+        """encode; with record, also every byte position at an edge of a special token (and the end of the text) in
+        pos, with the number of ids before it in cnt. The text between two specials is encoded on its own, so
+        encode(text[:pos[k]]) is exactly the first cnt[k] ids."""
         var out = List[Int]()
         if add_special and self.add_bos and self.bos_id >= 0:
             out.append(self.bos_id)
@@ -688,11 +696,17 @@ struct Tokenizer(Movable):
                             if piece.byte_length() <= 32:
                                 memo[String(piece)] = (p << 16) | (len(out) - p)
                     is_prev_special = False
+                if record:
+                    pos.append(i)
+                    cnt.append(len(out))
                 if k >= 0:
                     out.append(self.special_ids[k])
                     i += len(self.specials[k])
                     start = i
                     is_prev_special = True
+                    if record:
+                        pos.append(i)
+                        cnt.append(len(out))
                 else:
                     i += 1
             else:
