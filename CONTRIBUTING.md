@@ -18,7 +18,7 @@ Needs an AMD GPU, ROCm, and about fifteen minutes. **No model weights are
 required**: the fp16 GEMM benchmark is self-contained.
 
 ```sh
-git clone https://github.com/amarbaro/mojo-baro && cd mojo-baro
+git clone https://github.com/amarbarosys/mojo-baro && cd mojo-baro
 uv sync                    # repo-local .venv, pinned Mojo/MAX; nothing machine-wide
 ./bench/report.sh --check  # preflight: GPU, ROCm, hipBLASLt, toolchain
 ./bench/report.sh          # the real run
