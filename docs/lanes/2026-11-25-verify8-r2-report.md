@@ -273,3 +273,23 @@ planes and scales that every lane of every wave reads again.
 |---|---|---|
 | K6.1 | the activation-side loads cost K2 at least 10 us on the gate shape | ABL-A (planes and scales always from blocks 0..3) <= K2 - 10 us |
 | K6.2 | with weights hot too the kernel is far below turbo m = 1 | ABL-AQ <= 45 us gate (the compute floor) |
+
+### K6 result (`exchange/receipts/verify8-r2/k6-abl.log`, one gpu-wait job): where K2's 89 us go
+
+| arm, m = 8, P = 3, D = 4, prepared A | gate us | down us |
+|---|---|---|
+| turbo m = 1 | 62.7 | 65.7 |
+| K2 as it is | 89.2 | 104.5 |
+| K2, planes and scales always from blocks 0..3 (hot) | 77.8 | 85.0 |
+| K2, weights hot too | 66.6 | 61.6 |
+
+K6.1 PASS: the activation-side loads cost 11.4 us (gate) and 19.5 us (down). K6.2 FAIL: with every load hot the kernel
+still takes 62 to 67 us, the whole budget of the 750 GB/s line.
+
+Split of K2 (gate / down): 67 / 62 us floor with hot memory, 11 / 23 us for the weights from DRAM, 11 / 20 us for
+planes and scales. So the 8-row kernel is not memory-bound first: its floor with no DRAM traffic already equals the
+1-row kernel's full time. Two levers follow, in this order:
+1. the hot floor (62 to 67 us): per-wave round trips and issue, to be read from a wavewait capture of arm 34, not guessed;
+2. activation-side bytes: signed weight nibbles (`q ^ 0x88888888`, B operand signed) remove the `-8 * sum` term and
+   halve the scale record (32 -> 16 B per lane per block); planes for 8 live tokens only.
+Neither is done in this lane round. K2 is wired as it is.
