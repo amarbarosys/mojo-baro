@@ -306,6 +306,27 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     ctx.enqueue_copy(dst_buf=a_d, src_buf=a_h)
     ctx.synchronize()
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
+    comptime if get_defined_int["VERIFY8", 0]() == 2:
+        # verify8-r2: the LDS-staged row kernels (exact and dot2) at m up to 8 against the WMMA routes.
+        host_check[N, K, 2, 50, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 2, 10, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 1, 50, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        var warm0 = perf_counter_ns()
+        while perf_counter_ns() - warm0 < 1_000_000_000:
+            for t in range(NT):
+                launch[N, K, 2, 3, 10](ctx, a_d, w_d, t, p_d)
+            ctx.synchronize()
+        for repeat in range(3):
+            print("repeat", repeat)
+            var base = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, 0)
+            _ = arm[N, K, 4, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 40](ctx, tensor + " IU8", a_d, w_d, p_d, base)
+            comptime for mr in [3, 4, 5, 6, 8]:
+                _ = arm[N, K, 2, mr, 50](ctx, tensor + " DOT2", a_d, w_d, p_d, base)
+            _ = arm[N, K, 1, 8, 50](ctx, tensor + " DOT2", a_d, w_d, p_d, base)
+            _ = arm[N, K, 2, 8, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, base)
+            _ = arm[N, K, 2, 8, 0](ctx, tensor + " FULL", a_d, w_d, p_d, base)
+        return
     comptime if get_defined_int["VERIFY8", 0]() != 0:
         # One-change ablations: identical math with transposed storage, or centered nibbles.
         var wt_h = ctx.enqueue_create_host_buffer[u8](NT * Sh.TB)
