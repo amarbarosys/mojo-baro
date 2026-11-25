@@ -30,3 +30,10 @@ Make speculative decode on the 27B q4 pack faster. Today: MTP k=2 + dot2 = 86.0 
 ## Deliverable
 
 `docs/lanes/2026-11-25-verify8-r2-report.md`: trace table, each change with before/after tok/s and GB/s, identity receipt, verdict per step (LANDED / UNVERIFIED / closed with why). Receipts copied under exchange/receipts/verify8-r2/. Report back: `herd tell w12G:p1 "DONE verify8-r2 -> docs/lanes/2026-11-25-verify8-r2-report.md"` (or BLOCK with the path of the blocker note).
+
+## Addendum (Mario, 2026-11-25): skills, SINDEX, tools
+
+- Keep the skills this lane uses current: a wrong or missing step in a skill (mojo-baro, gpu-kernels, bench-gates, mojo-dev, wavewait, corewait, heaptide, ...) is fixed in its SKILL.md under ~/Brain/Skills/ the same turn, then `skilldex`.
+- Every lesson or mistake -> `~/Brain/SINDEX/<domain>.md` lesson entry (Write/Edit, all fields) + docs/rules.md line.
+- iTools may be fixed or extended at will when the lane needs them: edit under ~/iTools/<cat>/<tool>/, header + tool.toml same commit, `./index-gen --write`; never edit a script a running process executes.
+- List the skill, SINDEX and tool changes in the report.
