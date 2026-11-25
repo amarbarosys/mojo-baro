@@ -147,9 +147,7 @@ struct JSONParser:
                 break
         if self.pos == start:
             raise Error("json: bad number at " + String(self.pos))
-        var text = String()
-        for i in range(start, self.pos):
-            text += String(chr(Int(self.data[i])))
+        var text = String(from_utf8=Span(self.data)[start : self.pos])
         var v = JSONValue()
         v.kind = JKindNumber
         v.n = Float64(text)
@@ -298,13 +296,7 @@ def parse_json_bytes(var data: List[UInt8]) raises -> JSONDoc:
 
 
 def read_file_bytes(path: String) raises -> List[UInt8]:
-    var f = open(path, "r")
-    var text = f.read()
-    var b = text.as_bytes()
-    var data: List[UInt8] = []
-    for i in range(len(b)):
-        data.append(b[i])
-    return data^
+    return open(path, "r").read_bytes()
 
 
 def parse_json_file(path: String) raises -> JSONDoc:
