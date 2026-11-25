@@ -575,3 +575,18 @@ GEN 256, TMAX 16384. FW1 = K7 (`BARO_FEWROW=3`), FW0 = the shipped route (same-a
 
 Decision rule: G1 and R1 PASS -> `BARO_FEWROW=3` becomes the default; G3 decides whether dflash2 becomes the default
 spec path. Any FAIL -> stays opt-in.
+
+### E4 result (`.work/v8r2/e4.log`, one gpu-wait job, nerkyor q4 pack, 20 prompts): PASS
+
+| arm | result |
+|---|---|
+| ref (m=1, no spec) | 39.79 tok/s_gen |
+| f1 K7 forced | agreement 0.99687 (5104/5120, min 0.961), 4.914 tokens/cycle |
+| f0 shipped forced (control) | agreement 1.00000, 4.969 tokens/cycle |
+| f1s reverse | 3.055 tokens/cycle, predicted ids equal f1 on 20/20 |
+| live dflash2 (K7) | 88.42 tok/s_gen, 4.009 tokens/cycle, ids != ref on 6/20 |
+| MTP k=2 (K7 binary) | 86.28 tok/s_gen |
+
+G1 PASS (0.99687 >= 0.995), R1 PASS, G3 PASS (1.025). Applied per the frozen rule: `BARO_FEWROW` default 3
+(serve/window.mojo), profile nerkyor27b = `BARO_SPEC=dflash2`, `BARO_MEGA=0` (the gated config). Not changed: the
+turbo27b-coder profile has no DFlash2 draft and runs MTP k=2 (3-row window), where K7 does not apply.
