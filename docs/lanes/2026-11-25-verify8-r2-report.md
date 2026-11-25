@@ -71,3 +71,23 @@ D=2, 0 spills; the compiler narrows the dword ops to 16-bit ops (`v_or_b16`, `v_
 | K1.2 | it does not reach the int8 route | NIB D=4 incl. prep >= IU8 on the gate shape |
 | K1.3 | the prep launch is small | NIB - NIBNOPREP <= 8 us, both shapes |
 | K1.4 | numerics in the dot2 class | host check vs fp64 max rel <= 2e-3 at m = 8 and m = 5 |
+
+## K2: `amar_fewrow_iu4`, the q4 nibbles enter `v_wmma_i32_16x16x16_iu4` with no unpack
+
+Idea: Q4_0 stores a block as 16 bytes of two nibbles; the iu4 WMMA takes 16 unsigned nibbles per lane in 2 VGPRs. The
+16 loaded bytes are two B operands as they are: zero VALU to unpack. Activations become P signed 4-bit planes per 32-block
+(`amar_fw_prep4`: per-block scale max/(2^(4P-1) - 1), nibbles in the Q4_0 byte order, block sum folded into
+`-8 * scale * sum(q)`), one WMMA pair per plane, planes chained through the C operand with a 4-bit shift. Integer exact
+for the quantized activations; the only error is the activation rounding (P = 2: int8, the IU8 class; P = 3: 12 bits;
+P = 4: 16 bits). ISA receipt (`tools/isa-receipt.py .work/v8r2/bench-iu4`, D = 4): 88 to 90 VGPR, 0 spills; per block
+2P WMMA, 4(P-1) shifts, 4 cvt, 8 fma. The bf16 route has about 125 VALU and 4 WMMA per block.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K2.1 | P = 2 beats the int8 route | IU4 P2 incl. prep <= 0.92 x IU8, both shapes |
+| K2.2 | P = 3 incl. prep beats the bf16 WMMA route by 25% | <= 0.75 x WMMA D=4, both shapes |
+| K2.3 | P = 3 on a prepared A reaches 600 GB/s | <= 83.5 us, both shapes; 750 GB/s (66.8 us) predicted NOT met |
+| K2.4 | error falls 16x per plane | max abs err / max abs ref: P2 <= 5e-3, P3 <= 4e-4, P4 <= 4e-5 |
+| K2.5 | each extra plane costs under 8 us | P4 - P3 and P3 - P2 <= 8 us (prepared A) |
