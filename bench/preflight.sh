@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 accel=${BARO_TARGET_ACCELERATOR:-gfx1100}
 # exchange/ holds reports and conference notes that other lanes write while a job is queued; nothing there feeds a build or a gate.
-stamp() { git ls-files -co --exclude-standard | grep -v '^exchange/' | sort | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done | tr '\n' '\0' | xargs -0 sha256sum -- | sha256sum | cut -c1-32; }
+stamp() { git ls-files -co --exclude-standard | grep -v '^exchange/' | sort | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done | tr '\n' '\0' | xargs -0 sha256sum -- | sha256sum | cut -c1-32; }
 if [ "${1:-}" = --check ]; then
   [ "$(cat .work/preflight.ok 2>/dev/null)" = "$(stamp)" ] && exit 0
   echo "FAIL preflight: no passing bench/preflight.sh for the current file contents; run it first" >&2

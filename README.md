@@ -548,6 +548,7 @@ for the method; expect to edit paths before it runs elsewhere.
 | `embed/` | bge-small-en-v1.5 in Mojo, the process `baro-serve` starts for `/v1/embeddings` |
 | `face/`, `imkit/` | the window (`tools/baro gui`) and the vendored immediate-mode GUI |
 | `grammar/`, `minja/`, `uregex/`, `toml/`, `json/` | JSON-schema grammar, chat-template renderer, regex engine, TOML and JSON readers (all Mojo) |
+| `aio/`, `bento/`, `posix/`, `systemd/` | vendored Mojo libraries the Mojo front imports (`serve/front/`); `tools/ci-checks.sh` compares each with its upstream |
 | `latentos/` | state handoff between engine processes (memfd and HIP IPC) |
 | `miniagi/` | a Mojo training stack on the same card: trainer, flash attention forward and backward, WMMA GEMM kernels, tokenizer tools |
 | `profiles/` | named settings sets for `tools/baro serve --profile` |
@@ -555,6 +556,8 @@ for the method; expect to edit paths before it runs elsewhere.
 | `shim/` | C++ hipBLASLt shim behind a C ABI, the vendor reference |
 | `tools/` | `baro` CLI, GGUF packer, reference implementations, gates, ZLUDA tooling |
 | `phone/` | Adreno tooling and OpenCL race kernels |
+| `results/`, `tests/` | hardware receipts (`bench/report.sh` writes `results/report-*.json`) and run logs; chat-template corpora and the GPU-runtime test |
+| `scripts/`, `assets/`, `skills/` | desktop-entry installer, icons, the `mojo-baro-operate` agent skill |
 | `docs/` | current truth: BASELINE, CAPABILITIES, KERNELS, settings, design notes |
 
 The tokenizer is Mojo, bit-equal to llama.cpp on the same GGUF

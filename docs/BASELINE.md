@@ -895,7 +895,7 @@ chain, bit-exact by order), the staging copy rate, and `moe_pairs_group` (one bl
 
 ## MoE expert cache capacity diagnostic (2026-10-21)
 
-A direct tier-only probe measured 22.35% expert misses and 0.1196 GiB fetched per decode step at ~5.5k context with cap64. Cap128 cut the long-request miss rate to 5.34% warm and used 10,443,816,960 B of cache. A/B token IDs matched, but the observed B/A 0.3753 speed ratio is void: this boot's PCIe root link was at 2.5 GT/s. `./run-tests.sh` stopped at a profile/pack mismatch in two attempts. No performance claim is supported; see [`exchange/lane-moe-miss-report.md`](../exchange/lane-moe-miss-report.md).
+A direct tier-only probe measured 22.35% expert misses and 0.1196 GiB fetched per decode step at ~5.5k context with cap64. Cap128 cut the long-request miss rate to 5.34% warm and used 10,443,816,960 B of cache. A/B token IDs matched, but the observed B/A 0.3753 speed ratio is void: this boot's PCIe root link was at 2.5 GT/s. `./run-tests.sh` stopped at a profile/pack mismatch in two attempts. No performance claim is supported; the lane report `exchange/lane-moe-miss-report.md` is not in this tree.
 
 ## MTP draft expert prefetch
 

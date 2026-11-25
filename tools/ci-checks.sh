@@ -6,8 +6,8 @@
 set -u
 cd "$(dirname "$0")/.."
 # Raise this when a rule is added to bench/PROTOCOL-RULES.md, so dropping any
-# existing rule fails the check. It read 6 while the file had grown to 20.
-PROTOCOL_RULES_N=20
+# existing rule fails the check. It read 6, then 20, while the file had grown to 34.
+PROTOCOL_RULES_N=34
 fails=0
 step() { printf '\n== %s\n' "$1"; }
 ok()   { echo "  OK  $1"; }
