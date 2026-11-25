@@ -312,3 +312,57 @@ numbers.
 | E1.1 | the faster GEMM carries over | median tok/s_gen B / A >= 1.08 (FFN GEMMs are 46.6% of the window's kernel time at 0.75x to 0.82x; the other shapes unmeasured) |
 | E1.2 | acceptance does not fall | accepted / drafted of B within 2 points of A |
 | E1.3 | ids move no more than the WMMA route's own noise | reported only: prompts whose ids differ between A and B; no bar, because neither arm is the exact kernel and A is not run twice here. The gate for a default is forced agreement with a same-arm control on DFlash2, not run (packs missing) |
+
+### E1 result (`exchange/receipts/verify8-r2/e1/`, tree with the wiring commit, one gpu-wait job)
+
+Read back from the running arms: `spec k: 7` both, `BARO_MEGA: False`, `BARO_SPEC: True`, fail word 0, engines
+802737d0 / 055eec15, power cap 290 W. Deviation: host 1-min load was 16.2 at start (max 18.6 in A, 15.2 in B; other
+lanes' builds), above the harness limit of 4, so `LOAD_START_MAX=30`; both arms ran in one job under the same load.
+VRAM peak 23.3 GB with 0.7 GB in GTT in both arms (TMAX 16384 f32 KV beside the desktop).
+
+| arm | median tok/s_gen (20 prompts) | accepted / drafted |
+|---|---|---|
+| A bf16 WMMA (`BARO_FEWROW=1`) | 71.76 | 3631 / 10264 (0.354) |
+| B iu4 P=3 (`BARO_FEWROW=2`) | 84.97 | 3647 / 10173 (0.358) |
+
+Ratio 1.184, per prompt 0.981 to 1.708. E1.1 PASS, E1.2 PASS. E1.3: ids differ between A and B on 4 of 20 prompts
+(p03, p04, p06, p09); no same-arm repeat was run, and this shape is known to flip 2 to 8 prompts between runs of one
+binary, so 4 says nothing yet.
+
+## Verdict per step
+
+| step | verdict |
+|---|---|
+| 2 trace table | DONE for the 3-row and 8-row MTP windows on the TurboFCFusion pack. NOT DONE for DFlash2 on the nerkyor pack: both packs are missing, ASK unanswered at report time |
+| 3 8-row GEMM toward 750+ GB/s | NOT MET. Best kernel K2 `amar_fewrow_iu4`: 533 / 454 GB/s incl. prep (550 / 482 prepared) against 421 / 392 for the bf16 WMMA. Its floor with all memory hot is 62 to 67 us, the whole 750 GB/s budget (K6) |
+| 3 wiring | LANDED as opt-in `-D BARO_FEWROW=2`: 8-row MTP window 71.76 -> 84.97 tok/s_gen (1.184x, same job). Default route unchanged |
+| 3 identity | UNVERIFIED: the gate (teacher-forced agreement, same-arm control, DFlash2) needs the nerkyor q4 pack and the draft pack. Kernel-level: fp64 host check, 3.7e-4 / 2.1e-4 of max at P = 3; not bit-exact by construction |
+| 3 m = 3 for MTP | closed without a run: a WMMA kernel is flat in m at about 90 us, the dot2 row kernel is 66 us at m = 3 |
+| row kernels at m > 4 (K0), bit-built bf16 (K1), LDS staging (K3), crossed halves (K4), split unroll (K5) | closed with numbers above; the crossed-halves WMMA form is correct and stays in the file as `amar_fewrow_iu4x` for a later geometry |
+| 4 launch count of the window | NOT STARTED |
+| target 120 to 140 tok/s_gen for DFlash2 | NOT MEASURED (no draft pack). On the MTP 8-row window the round moved 71.8 -> 85.0 |
+
+Not run: `bench/preflight.sh`, `run-tests.sh`, a `bench/ww.sh` capture of the wired kernel in the engine (the capture
+here is the bench one), `tools/ci-checks.sh` for the new build flags. The lane is not merge-ready.
+
+## Next, in order
+
+1. Packs: rebuild the nerkyor q4 pack and the DFlash2 draft pack outside a lane worktree, then the DFlash2 trace and
+   the D3-style gate with `eng-fw2` against `eng-fw1b` and the q4rowb control.
+2. K2's hot floor: wavewait capture of bench arm 34, then the signed-nibble B operand (`q ^ 0x88888888`, drops the sum
+   term and 16 of 32 scale bytes) and planes for live tokens only.
+3. One `amar_fw_prep4` per distinct A (q/k/v, gate/up and the four SSM GEMMs share theirs): 13 prep launches per layer
+   become about 6.
+4. Step 4 of the brief.
+
+## Skill, SINDEX and tool changes (addendum)
+
+- `~/Brain/Skills/own/gpu-kernels/references/isa-rdna3.md`: WMMA paragraph corrected (a result lane uses the B data of
+  its own half-wave; crossed-halves form; Q4_0 bytes are valid iu4 operands).
+- `~/Brain/Skills/own/gpu-kernels/references/inference.md`: "Row kernels stop at m = 4" paragraph (numbers, the
+  16-bit narrowing of dword bit ops, N / 32 waves is latency-bound).
+- `~/Brain/Skills/own/ops/SKILL.md`: `gpu-wait run` needs `--mem`, `--timed` for host-timed jobs. `skilldex` run: PASS.
+- `~/Brain/SINDEX/kernels.md`: two entries (WMMA operand lanes assumed unread; bench scratch shared across layouts).
+  `~/Brain/SINDEX/mojo-baro.md`: one entry (pack lived only in a removed lane worktree).
+- `docs/rules.md`: three lines, 2026-11-25.
+- iTools: none changed.
