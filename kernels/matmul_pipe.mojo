@@ -17,7 +17,7 @@ from max.gpu import block_idx, thread_idx
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
 
 from matmul import dtype
-from matmul_ldst import BM, BN, BK, TM, TN, NTHREADS, LDS_PAD
+from matmul_ldst import BM, BN, BK, TM, TN, LDS_PAD
 from matmul_vec4 import VEC, A_LOADERS, B_LOADERS
 
 

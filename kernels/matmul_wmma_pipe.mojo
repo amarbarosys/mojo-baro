@@ -3,11 +3,10 @@ from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier, schedule_group_barrier, AMDScheduleBarrierMask
 from max.gpu import block_idx, thread_idx
-from std.math import ceildiv, erf
+from std.math import erf
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from arch import mma, acc_row
 from std.sys import get_defined_int
-from std.sys.intrinsics import llvm_intrinsic
 from std.utils import StaticTuple
 
 comptime WMMA_M = 16
