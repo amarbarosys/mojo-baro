@@ -74,9 +74,8 @@ decides it, so you know when you are done.
 |---|---|---|
 | Other AMD cards | every number is from one RX 7900 XTX | a hardware report (above) |
 | Long-context MoE prefill | chunk attention uses the exact decode kernel: 32k takes 133 s, the faster WMMA kernel reorders sums and fails identity (97.92% agreement against a 99% bar) | `bench/moe-prefill-identity.sh` 23/23 and a byte test against `amar_attn_decode` |
-| MoE persistent kernel, round R6.3 | kernel landed, the preregistered A/B has no numbers | `bench/moe-persist-protocol.md`, R6.3 procedure |
+| MoE persistent kernel, tier mode | R6.3 was killed untested; the resident A/B later read 0.996 (identity 20/20), so the kernel stays opt-in and a tier-mode one needs its own preregistration | `bench/moe-persist-protocol.md`, "R6.3 killed" and "R6 re-measured" |
 | Quality roster | Ornith, Qwythos-v2 and the Spark perplexity rows were never run | `tools/baro eval-all` |
-| Spark JSON schema | implemented, no live gate | a gate in the shape of `bench/moe-prefill-identity.sh` |
 | Models | a GGUF that fails `tools/baro` import | the import receipt the tool prints |
 
 ## What a change has to bring
