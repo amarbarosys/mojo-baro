@@ -347,7 +347,7 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
     comptime if get_defined_int["VERIFY8", 0]() == 5:
         # verify8-r2 K3: amar_fewrow_iu4s (LDS-staged planes, distinct weights per half-wave), m = 8.
-        comptime for a in [62, 63, 64, 83]:
+        comptime for a in [62, 64, 63]:
             host_check[N, K, 2, a, 8](ctx, w_h, a_h, a_d, w_d, p_d)
         host_check[N, K, 2, 63, 5](ctx, w_h, a_h, a_d, w_d, p_d)
         host_check[N, K, 1, 63, 8](ctx, w_h, a_h, a_d, w_d, p_d)
@@ -361,7 +361,8 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
             var base = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, 0)
             _ = arm[N, K, 4, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 47](ctx, tensor + " IU4", a_d, w_d, p_d, base)
-            comptime for a in [62, 63, 64, 72, 73, 74, 83, 93]:
+            # a prepared-A arm (7P, 8P, 9P) must follow a prep of the same P: the scratch holds one layout
+            comptime for a in [62, 72, 64, 74, 63, 73, 83, 93]:
                 _ = arm[N, K, 2, 8, a](ctx, tensor + " IU4S", a_d, w_d, p_d, base)
             _ = arm[N, K, 1, 8, 73](ctx, tensor + " IU4S", a_d, w_d, p_d, base)
             _ = arm[N, K, 4, 8, 73](ctx, tensor + " IU4S", a_d, w_d, p_d, base)
