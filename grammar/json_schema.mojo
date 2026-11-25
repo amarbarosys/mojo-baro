@@ -94,6 +94,14 @@ def _json_encode_string(s: String) -> List[UInt8]:
             out.append(92); out.append(114)
         elif c == 9:
             out.append(92); out.append(116)
+        elif c == 8:
+            out.append(92); out.append(98)
+        elif c == 12:
+            out.append(92); out.append(102)
+        elif c < 32:
+            out.append(92); out.append(117); out.append(48); out.append(48)
+            var lo = c & 15
+            out.append(48 + (c >> 4)); out.append(lo + 48 if lo < 10 else lo + 87)
         else:
             out.append(c)
     out.append(34)
