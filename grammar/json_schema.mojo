@@ -375,6 +375,7 @@ def compile_array(mut automaton: Automaton, doc: JSONDoc, schema_idx: Int, name:
     var mn_idx = doc.get_field(schema_idx, "minItems")
     if mn_idx >= 0:
         mn = Int(doc.get(mn_idx).n)
+        mx = max(mx, mn)
     var mx_idx = doc.get_field(schema_idx, "maxItems")
     if mx_idx >= 0:
         mx = Int(doc.get(mx_idx).n)
