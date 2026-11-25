@@ -496,3 +496,36 @@ ISA receipt of `eng-fw3`: 9 instances, 168 to 178 VGPR, 0 spills. Harness and pa
 |---|---|---|
 | E2.1 | K7 carries over K2 | median tok/s_gen B / A >= 1.04 |
 | E2.2 | acceptance equal | within 2 points |
+
+### E2 result (`exchange/receipts/verify8-r2/e2/`, one gpu-wait job): PASS in form, weak in evidence
+
+Read back: `spec k: 7` both arms, fail word 0, engines 932950b4 / 85861001.
+
+| arm | median tok/s_gen (20 prompts) | accepted / drafted |
+|---|---|---|
+| A K2 (`BARO_FEWROW=2`) | 75.56 | 3664 / 10043 (0.365) |
+| B K7 D=10 (`BARO_FEWROW=3`) | 89.33 | 3662 / 10047 (0.364) |
+
+Ratio 1.182, per prompt 0.776 to 2.241, ids differ on 2 of 20 (p03, p10). E2.1 PASS, E2.2 PASS.
+Why I do not trust the size: host 1-min load was 26.5 at start and reached 37.9 (A) and 35.8 (B), other lanes'
+builds; arm spread 84% and 68%; the arms ran one after the other; and 1.18 is more than the kernel bench explains
+(0.87 / 0.85 on the FFN shapes, which are 47% of the window's kernel time, gives about 1.07 unless the other shapes
+gain more). E3 repeats it with alternating 5-prompt blocks (`SEQ=1`) against the bf16 WMMA arm.
+
+### heaptide on the K7 engine (`heaptide run --gpu`, `eng-fw3`, 20 prompts x 256 tokens resident, MTP k = 7)
+
+`exchange/receipts/verify8-r2/ht/report.txt`: GROWTH PASS, slope 0 B/s over the window; leaks 11.4 KiB direct, all in
+HIP event creation and code-object loading (one per kernel instance), none in the new scratch. Peak: pack 17.38 GB on
+the GPU. The new route adds no growth. Not a finding of this lane, seen in HOTSPOTS: `window::step_window` creates
+owning device buffers per window (95,040 allocations in the run), a host-side cost to look at with step 4.
+
+## E3: K7 against the bf16 WMMA, alternating blocks
+
+A = `eng-fw1b` 802737d0 (`BARO_FEWROW=1`, built before the K7 wiring commit; its route did not change),
+B = `eng-fw3` 85861001. `SEQ=1 BLOCK=5`, 20 prompts, GEN 256, TMAX 16384, MTP k = 7.
+
+### Prediction (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| E3.1 | K7 over the bf16 WMMA route | paired median ratio >= 1.25 (kernel bench 0.65 / 0.69 on 47% of kernel time, K2 measured 1.184) |
