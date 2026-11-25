@@ -529,3 +529,33 @@ B = `eng-fw3` 85861001. `SEQ=1 BLOCK=5`, 20 prompts, GEN 256, TMAX 16384, MTP k 
 | id | claim | pass if |
 |---|---|---|
 | E3.1 | K7 over the bf16 WMMA route | paired median ratio >= 1.25 (kernel bench 0.65 / 0.69 on 47% of kernel time, K2 measured 1.184) |
+
+### E3 result (`exchange/receipts/verify8-r2/e3/`, one gpu-wait job, 4 alternating blocks of 5 prompts)
+
+Read back: `spec k: 7` in all 8 arm runs, fail word 0. Host 1-min load 34.7 at start, 25 to 35 during the blocks.
+
+| statistic | A bf16 WMMA | B K7 D=10 | B / A |
+|---|---|---|---|
+| median of the arm's 20 tok/s_gen | 70.97 | 78.22 | 1.102 |
+| median of the 20 per-prompt ratios | - | - | 1.227 (0.581 to 1.333; B faster on 18 of 20) |
+
+E3.1 FAIL as frozen (paired median 1.227, bar 1.25). ids differ on 5 of 20 between the arms; no same-arm repeat.
+
+What the three engine runs say together: K7 is faster than the bf16 WMMA route in the 8-row window, by about 1.10x on
+the ratio of medians and 1.23x on the paired median, measured on a host at load 25 to 35. E1 (K2 over WMMA 1.184) and
+E2 (K7 over K2 1.182) ran their arms one after the other at loads 16 to 38; their product, 1.40, is not confirmed by
+E3 and is withdrawn as a claim. Number to quote for this round: 70.97 -> 78.22 tok/s_gen, alternating blocks,
+TurboFCFusion q4 pack, MTP k = 7, loaded host. A quiet-box repeat is owed.
+
+## Verdict per step, after K7 (replaces the table above where they differ)
+
+| step | verdict |
+|---|---|
+| 3 8-row GEMM toward 750+ GB/s | NOT MET. Best kernel K7 `amar_fewrow_iu4r` D=10: 644 / 569 GB/s on a prepared A (77.9 / 88.2 us), from 421 / 392 (bf16 WMMA). Hot floor 59 / 50 us at D=4 |
+| 3 wiring | LANDED as opt-in `-D BARO_FEWROW=3` (K7) and `=2` (K2). 8-row MTP window 70.97 -> 78.22 tok/s_gen (E3). Default unchanged |
+| 3 identity | UNVERIFIED: same gap as before (nerkyor q4 pack and DFlash2 draft pack missing). Kernel fp64 check 3.7e-4 / 2.1e-4 of max at P = 3, 1.9e-5 / 1.3e-5 at P = 4 (P = 4 not timed in the engine) |
+| instruments (Mario 2026-11-25) | wavewait: two captures, they produced K7 and the time split. corewait: host 80.4% in the HSA wait, not CPU-bound. heaptide: growth PASS, no leak from the new route |
+
+Tool changes since the first report-back: `bench/cw-decode.sh` takes `BARO_PACK`, `REQ_SPEC`, `CW_N` (it pointed at a
+removed lane's pack and its window missed the decode); its `gpu_busy_percent` column reads 0 during decode and should
+be replaced by the kernel-trace busy share. No iTool changed. SINDEX: one more entry (per-block `min` guard, K8).
