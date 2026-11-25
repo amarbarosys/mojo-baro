@@ -293,3 +293,22 @@ planes and scales. So the 8-row kernel is not memory-bound first: its floor with
 2. activation-side bytes: signed weight nibbles (`q ^ 0x88888888`, B operand signed) remove the `-8 * sum` term and
    halve the scale record (32 -> 16 B per lane per block); planes for 8 live tokens only.
 Neither is done in this lane round. K2 is wired as it is.
+
+## E1: K2 wired into the 8-row window (`BARO_FEWROW=2`, `BARO_FW_PLANES` default 3)
+
+`serve/window.mojo::gemm_w8` (the 13 GEMM call sites of the window loop): Q4 GEMMs with m > 4 run `amar_fw_prep4` then
+`amar_fewrow_iu4` D=4; scratch in `WindowBufs.fwq_d`, `fws_d` (835 KB + 35 KB at FFN 17408, 16 bytes otherwise).
+`BARO_FEWROW` 0 and 1 builds are unchanged in route. ISA receipt of `eng-fw2`: 9 instances, 87 to 90 VGPR, 0 spills.
+
+A/B: `bench/ab-resident.sh`, same tree, two binaries: A = `-D BARO_FEWROW=1` (bf16 WMMA, `eng-fw1b` 802737d0),
+B = `-D BARO_FEWROW=2` (`eng-fw2` 055eec15); MTP k = 7 (the 8-row window; the DFlash2 arm needs the missing draft
+pack), 20 mtp-prompts, GEN 256, TMAX 16384, BARO_MEGA=0, TurboFCFusion q4 pack. Numbers on this pack are not nerkyor
+numbers.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| E1.1 | the faster GEMM carries over | median tok/s_gen B / A >= 1.08 (FFN GEMMs are 46.6% of the window's kernel time at 0.75x to 0.82x; the other shapes unmeasured) |
+| E1.2 | acceptance does not fall | accepted / drafted of B within 2 points of A |
+| E1.3 | ids move no more than the WMMA route's own noise | reported only: prompts whose ids differ between A and B; no bar, because neither arm is the exact kernel and A is not run twice here. The gate for a default is forced agreement with a same-arm control on DFlash2, not run (packs missing) |
