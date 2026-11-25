@@ -394,6 +394,29 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     ctx.enqueue_copy(dst_buf=a_d, src_buf=a_h)
     ctx.synchronize()
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
+    comptime if get_defined_int["VERIFY8", 0]() == 10:
+        # verify8-r2 K8: amar_fewrow_iu4r unroll depth sweep (tail-guarded), m = 8
+        host_check[N, K, 8, 35, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 6, 35, 5](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 8, 37, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        var warm8 = perf_counter_ns()
+        while perf_counter_ns() - warm8 < 1_000_000_000:
+            for t in range(NT):
+                launch[N, K, 2, 3, 10](ctx, a_d, w_d, t, p_d)
+            ctx.synchronize()
+        for repeat in range(3):
+            print("repeat", repeat)
+            var base = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, 0)
+            # a prepared-A arm follows the prep of its own layout
+            _ = arm[N, K, 4, 8, 44](ctx, tensor + " IU4", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 47](ctx, tensor + " IU4", a_d, w_d, p_d, base)
+            _ = arm[N, K, 8, 8, 35](ctx, tensor + " IU4R", a_d, w_d, p_d, base)
+            comptime for d in [4, 5, 6, 8, 10, 12]:
+                _ = arm[N, K, d, 8, 36](ctx, tensor + " IU4R", a_d, w_d, p_d, base)
+            _ = arm[N, K, 6, 8, 37](ctx, tensor + " IU4R", a_d, w_d, p_d, base)
+            comptime for d in [4, 6, 8]:
+                _ = arm[N, K, d, 8, 38](ctx, tensor + " IU4R", a_d, w_d, p_d, base)
+        return
     comptime if get_defined_int["VERIFY8", 0]() == 9:
         # verify8-r2 K7: amar_fewrow_iu4r against K2 (amar_fewrow_iu4), m = 8
         host_check[N, K, 4, 37, 8](ctx, w_h, a_h, a_d, w_d, p_d)

@@ -419,3 +419,27 @@ buffer block-major `[K/32 * NS, 256]`, the 16 lanes of a load read one contiguou
 |---|---|---|
 | K7b.1 | block-major planes remove the down-shape penalty | IU4R P3 prepared down <= 100 us |
 | K7b.2 | and help the gate shape | IU4R P3 prepared gate <= 78 us |
+
+### K7b result (`exchange/receipts/verify8-r2/k7b-iu4r.log`): the layout lead is false
+
+Block-major planes: P3 prepared 80.5 / 111.2 us (row-major 80.8 / 111.7), hot floor 59.4 / 49.8. K7b.1 FAIL, K7b.2
+FAIL. The plane layout does not matter; block-major stays (one contiguous 256 B per load is not worse).
+
+Down shape, split again: K7 111 us = 50 us hot floor + 61 us memory; K2 105 = 61 + 44. The floor fell by 11 us and
+the memory part grew by 17. The down shape has 2,560 waves (N / 16 x 8) against 8,704 on gate, each with D = 4
+weight blocks in flight; a faster wave drains its 4 blocks sooner and then waits. D = 2 -> 4 took K7 from 137 to 111 us
+on down and from 98 to 80 on gate.
+
+## K8: unroll depth sweep of `amar_fewrow_iu4r` (tail guard added, any D is legal)
+
+K5's sweep was not a test of depth: it loaded the planes after the weight wait and so added a round trip per group.
+K8 loads everything of D blocks at once, as K2 and K7 do, with D = 4, 5, 6, 8, 10, 12 (17 registers per block at P = 3).
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K8.1 | correct with the tail guard | host check at D = 8 and D = 6 at the K7 errors |
+| K8.2 | the down shape gains from depth | best D prepared P3 down <= 100 us |
+| K8.3 | the gate shape gains from depth | best D prepared P3 gate <= 76 us |
+| K8.4 | registers end it | time rises again by D = 12 (spills or fewer waves) |
