@@ -162,7 +162,7 @@ Evidence for the switch: ids equal on 45 files; text equal on 3297 rows; encode 
 
 ## What this does not show
 
-`bench/preflight.sh` was not run; it is needed before a merge request. No timing here was taken on an idle machine. The Rust
+The first `bench/preflight.sh` run failed in ci-checks: `bench/tok-front-bench.mojo` needs `-I serve/front`, which the bench build step does not pass. It now carries the `# ci-checks: needs` marker, so that step lists it as skipped and nothing in CI compiles it. No timing here was taken on an idle machine. The Rust
 `role_boundaries` gain is a function-level timing, not a time-to-first-token reading from a live server. The equal-output proof for
 the one-encode path rests on the three oracle packs (one tokenizer, three sidecars); a tokenizer whose special tokens are normalized
 takes the old path by design, and no such tokenizer was tested.

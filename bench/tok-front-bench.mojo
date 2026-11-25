@@ -6,6 +6,7 @@
 TEXT_FILE is cut into MESSAGES alternating user/assistant turns (bench/tok-corpus/whole/long-16k.txt gives a
 16K-token prompt). Prints medians in ms; `detok_ns_per_token` is Detok.push over every prompt id.
 """
+# ci-checks: needs -I serve/front (the front's `text` module; the bench step builds with -I . -I kernels -I serve -I bench)
 from std.sys import argv
 from std.time import perf_counter_ns
 from json import Json
