@@ -22,7 +22,7 @@ from matmul import dtype
 from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8, amar_turbo_rows_dot2
 from elementwise import amar_quantize_q8_rows
 from max.gpu import WARP_SIZE
-from fewrow import amar_fewrow_wmma, amar_fewrow_iu8, amar_q8_cols, amar_fewrow_nib, amar_fw_prep, amar_fewrow_iu4, amar_fw_prep4, amar_fewrow_iu4s, amar_fw_prep4s, fw4_rec, FW_THREADS
+from fewrow import amar_fewrow_wmma, amar_fewrow_iu8, amar_q8_cols, amar_fewrow_nib, amar_fw_prep, amar_fewrow_iu4, amar_fw_prep4, amar_fewrow_iu4s, amar_fw_prep4s, fw4_rec, amar_fewrow_iu4x, FW_THREADS
 
 comptime NT = 8
 comptime H_D = get_defined_int["BARO_H", 5120]()
@@ -189,6 +189,19 @@ def launch[
             A, Aq, As, Int32(MR), grid_dim=(16, K // 32), block_dim=WARP_SIZE)
         ctx.enqueue_function[amar_fewrow_iu8[N, K, UNROLL, type_of(aq_l), type_of(as_l), type_of(QL), type_of(SL), type_of(Sh.p_layout)]](
             Aq, As, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
+    elif ABL >= 52 and ABL <= 58:
+        # crossed-halves 4-bit WMMA, K split over 8 waves: 52/53/54 = P 2/3/4 with amar_fw_prep4 timed, 56/57/58 = prepared A
+        comptime PX = ABL - 50 if ABL <= 54 else ABL - 54
+        comptime aq_l = row_major[8, (K // 32) * PX * 16]()
+        comptime as_l = row_major[K // 32, 16]()
+        var base_p = p_d.unsafe_ptr().unsafe_offset(MMAX * N)
+        var Aq4 = TileTensor(DeviceBuffer[u8](ctx, base_p.unsafe_bitcast[UInt8](), 8 * (K // 32) * PX * 16, owning=False), aq_l)
+        var As4 = TileTensor(DeviceBuffer[f32](ctx, base_p.unsafe_offset(4 * K), K // 2, owning=False), as_l)
+        comptime if ABL <= 54:
+            ctx.enqueue_function[amar_fw_prep4[PX, type_of(Sh.a_layout), type_of(aq_l), type_of(as_l)]](
+                A, Aq4, As4, Int32(MR), grid_dim=(8, K // 32), block_dim=WARP_SIZE)
+        ctx.enqueue_function[amar_fewrow_iu4x[N, K, UNROLL, PX, type_of(aq_l), type_of(as_l), type_of(Sh.q_layout), type_of(Sh.s_layout), type_of(Sh.p_layout)]](
+            Aq4, As4, Q, S, P, Int32(MR), grid_dim=N // 32, block_dim=FW_THREADS)
     elif ABL >= 60:
         # staged 4-bit WMMA: 6P = prep timed, 7P = prepared A, 8P = prepared A + B halves replicated by selects (6P, 7P, 9P use the crossed halves), 9P = prepared A, KCB 32
         comptime PS = ABL % 10
@@ -345,6 +358,29 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     ctx.enqueue_copy(dst_buf=a_d, src_buf=a_h)
     ctx.synchronize()
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
+    comptime if get_defined_int["VERIFY8", 0]() == 6:
+        # verify8-r2 K4: amar_fewrow_iu4x (crossed halves, K split over 8 waves, planes from global memory), m = 8.
+        comptime for a in [52, 54, 53]:
+            host_check[N, K, 4, a, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 4, 53, 5](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 2, 53, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        var warm4 = perf_counter_ns()
+        while perf_counter_ns() - warm4 < 1_000_000_000:
+            for t in range(NT):
+                launch[N, K, 2, 3, 10](ctx, a_d, w_d, t, p_d)
+            ctx.synchronize()
+        for repeat in range(3):
+            print("repeat", repeat)
+            var base = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, 0)
+            _ = arm[N, K, 4, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+            # a prepared-A arm must follow a prep of the same P: the scratch holds one layout
+            _ = arm[N, K, 4, 8, 44](ctx, tensor + " IU4", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 47](ctx, tensor + " IU4", a_d, w_d, p_d, base)
+            comptime for a in [52, 56, 54, 58, 53, 57]:
+                _ = arm[N, K, 4, 8, a](ctx, tensor + " IU4X", a_d, w_d, p_d, base)
+            _ = arm[N, K, 2, 8, 57](ctx, tensor + " IU4X", a_d, w_d, p_d, base)
+            _ = arm[N, K, 1, 8, 57](ctx, tensor + " IU4X", a_d, w_d, p_d, base)
+        return
     comptime if get_defined_int["VERIFY8", 0]() == 5:
         # verify8-r2 K3: amar_fewrow_iu4s (LDS-staged planes, distinct weights per half-wave), m = 8.
         comptime for a in [62, 64, 63]:

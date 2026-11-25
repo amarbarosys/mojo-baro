@@ -165,3 +165,40 @@ half, one WMMA group on the unswapped weights yields (even tokens, rows 0-15) in
 in lanes 16-31, and the group on the lane-swapped weights yields the complement. No selects, each lane's scale is its
 own. `XM = 1` (halves replicated through selects) stays as arm 83, the safe form. K3.1 is replaced by K3.1b: arm 63
 (crossed) passes the host check within 4e-4 of max. K3.2 to K3.4 stand.
+
+### K3 runs 2 and 3 (trees 313d08c, then the arm-order fix; `exchange/receipts/verify8-r2/k3b-iu4s.log`, `k3c-iu4s.log`)
+
+Run 2: crossed halves are correct (errors equal to K2: 4.0e-3, 3.7e-4, 1.9e-5 of max); arm 83 read a P = 4 scratch as
+P = 3 and printed nan, a bench order defect, fixed. Run 3, us per call at m = 8, prepared A, D = 2:
+
+| arm | gate us | down us |
+|---|---|---|
+| bf16 WMMA D=4 (control) | 118.9 | 127.1 |
+| K2 IU4 P=3 D=4 (control) | 89.8 | 105.5 |
+| K3 IU4S P=2 / P=3 / P=4 | 115.8 / 125.8 / 141.9 | 169.3 / 201.6 / 250.6 |
+| K3 P=3 at D=1 / D=4 | 189.7 / 118.3 | 246.2 / 189.2 |
+
+| id | verdict |
+|---|---|
+| K3.1 | FAIL (run 1). K3.1b PASS: crossed halves 3.65e-4 / 2.10e-4 of max at P = 3 |
+| K3.2 | FAIL: 1.40x / 1.91x the K2 kernel, slower, not faster |
+| K3.3 | FAIL |
+| K3.4 | FAIL: down / gate = 1.60 |
+
+Reading: K3 is latency-bound. One wave walks all of K for 32 rows, so only N / 32 waves exist (160 on the down shape,
+544 on gate) against N / 2 in `amar_fewrow_wmma`; time falls with D (190 -> 126 -> 118 us) and grows 10 to 50 us per
+plane. The staged-LDS geometry is closed for this kernel. What K3 proved is the crossed-halves WMMA form.
+
+## K4: `amar_fewrow_iu4x`, K2 geometry (K split over 8 waves, 4 waves per 16 rows) with crossed halves
+
+One workgroup = 32 output rows, 8 waves split K; planes and scales come from global memory as in K2; each lane loads
+its own weight row, so one load instruction brings 32 rows where K2 brought 16 twice. N / 4 waves. ISA receipt D=4:
+P2 104, P3 131, P4 155 VGPR (D=2: 84 / 128), 0 spills.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K4.1 | correct at the K2 error | host check P3 <= 4e-4 of max, both shapes |
+| K4.2 | beats K2 by 10% | IU4X P3 prepared <= 0.90 x IU4 P3 prepared, both shapes |
+| K4.3 | 600 GB/s on the gate shape | P3 prepared <= 83.5 us gate; down <= 95 us |
