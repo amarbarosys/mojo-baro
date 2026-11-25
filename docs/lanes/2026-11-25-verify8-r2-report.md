@@ -443,3 +443,21 @@ K8 loads everything of D blocks at once, as K2 and K7 do, with D = 4, 5, 6, 8, 1
 | K8.2 | the down shape gains from depth | best D prepared P3 down <= 100 us |
 | K8.3 | the gate shape gains from depth | best D prepared P3 gate <= 76 us |
 | K8.4 | registers end it | time rises again by D = 12 (spills or fewer waves) |
+
+### K8 result (`exchange/receipts/verify8-r2/k8-depth.log`): the tail guard itself cost time; run void for K8.3
+
+P3 prepared, us gate / down by D: 4: 95.8 / 155.0, 5: 107.5 / 121.7, 6: 110.7 / 101.3, 8: 113.1 / 110.6,
+10: 80.9 / 86.9, 12: 90.6 / 90.7. K2 control 91.3 / 105.7. K8.1 PASS (errors as K7).
+The D = 4 arm is the K7 kernel plus the guard and went from 80.5 / 111.2 to 95.8 / 155.0, so the guard (a per-block
+`min` on the block index and a select) changed the kernel, and the sweep mixes two effects. One point stands: D = 10
+gives 86.9 us on the down shape, the best 8-row number on that shape so far (K8.2 PASS); K8.3 and K8.4 are not judged.
+
+Deviation, stated before run K8b: the guard is replaced by an overlapping last group (`cc = min(c, NBW - D)`, block
+index stays affine, blocks already counted get scale 0), and it is compiled out when D divides the per-wave block count.
+Same predictions K8.2 to K8.4, plus K8b.0: D = 4 returns to 80.5 / 111.2 within 3%.
+
+### corewait on the wired engine (`bench/cw-decode.sh`, `eng-fw2`, MTP k = 7, p02): VOID as a limiter receipt
+
+`gpu_busy_percent` was 0 in 182 of 200 samples: the 1500-token request ended (102.9 tok/s_gen) before most of the
+10 s record window. Host cycles in that window: libhsa-runtime 83.1%, libamdhip 8.0%, engine 0.5%
+(`.work/v8r2/cw-fw2/cw/dsos.tsv`). The window must sit inside decode: the script needs a request length knob.

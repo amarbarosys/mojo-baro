@@ -766,12 +766,13 @@ def amar_fewrow_iu4r[
     var tot = SIMD[f32, 4](0)
     var b0 = wave * NBW
     for c in range(0, NBW, D):
+        var cc = c if NBW % D == 0 else min(c, NBW - D)
         var qb = Array[SIMD[i32, 4], D](uninitialized=True)
         var sd = Array[Scalar[f16], D](uninitialized=True)
         var ap = Array[SIMD[i32, 4], D * NS](uninitialized=True)
         var sc = Array[SIMD[f32, 4], D](uninitialized=True)
         comptime for u in range(D):
-            var blk = min(b0 + c + u, b0 + NBW - 1)
+            var blk = b0 + cc + u
             qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row, b0 + u if ABLA == 2 else blk]))
             sd[u] = rebind[Scalar[f16]](S[row, blk])
             comptime for s in range(NS):
@@ -796,7 +797,7 @@ def amar_fewrow_iu4r[
                             r -= acc.slice[4, offset=4]() << SIMD[i32, 4](8 * s + 4)
                         else:
                             r += acc.slice[4, offset=4]() << SIMD[i32, 4](8 * s + 4)
-            tot = fma(sc[u] * SIMD[f32, 4](sd[u].cast[f32]() if c + u < NBW else Float32(0)), r.cast[f32](), tot)
+            tot = fma(sc[u] * SIMD[f32, 4](sd[u].cast[f32]() if NBW % D == 0 or cc + u >= c else Float32(0)), r.cast[f32](), tot)
     comptime for i in range(4):
         red[wave * 128 + (2 * i + half) * 16 + h] = tot[i]
     barrier()
