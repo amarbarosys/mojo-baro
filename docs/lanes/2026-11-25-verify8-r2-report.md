@@ -233,3 +233,22 @@ ISA receipt P3: DQ 4/8/12/16 at DA 2 = 86 / 114 / 148 / 172 VGPR class, 0 spills
 | K5.2 | deeper weight prefetch beats K2 | best IU4D P3 prepared arm <= 0.90 x IU4 P3 prepared, both shapes |
 | K5.3 | 600 GB/s on gate | best P3 prepared arm <= 83.5 us gate, <= 95 us down |
 | K5.4 | there is an optimum in DQ | time is not monotone in DQ over 4, 8, 12, 16 (registers cost waves) |
+
+### K5 result (`exchange/receipts/verify8-r2/k5-iu4d.log`, one gpu-wait job): my K4 reading was wrong
+
+us per call, m = 8, P = 3, prepared A (K2 control in the same job: 90.1 gate, 105.9 down):
+
+| DQ (weight blocks in flight) | DA 1 gate / down | DA 2 gate / down |
+|---|---|---|
+| 4 | 98.0 / 116.2 | 100.4 / 117.5 |
+| 8 | 118.3 / 126.9 | 119.7 / 125.6 |
+| 12 | 108.8 / 125.8 | 112.1 / 127.0 |
+| 16 | 132.9 / 151.4 | 132.4 / 151.1 |
+
+K5.1 PASS. K5.2 FAIL (best arm 1.09x / 1.10x K2). K5.3 FAIL. K5.4 PASS in form (not monotone), but no arm beats DQ 4.
+
+Reading: more weight bytes in flight per wave made the kernel slower, so "bound by the latency of the weight loads" is
+withdrawn. K2 at 16 rows per wave, D = 4, 88 VGPR stays the fastest 8-row kernel measured (89 to 91 us gate, 104 to 108
+down). I do not know its limiter; five guesses (VALU count, activation traffic, half-wave duplication, wave count,
+prefetch depth) were each tested by a kernel and none moved it below 89 us. The next step is the instrument the brief
+named, a wavewait capture of K2 against turbo m = 1, not a sixth guess.
