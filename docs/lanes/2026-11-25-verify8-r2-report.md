@@ -202,3 +202,34 @@ P2 104, P3 131, P4 155 VGPR (D=2: 84 / 128), 0 spills.
 | K4.1 | correct at the K2 error | host check P3 <= 4e-4 of max, both shapes |
 | K4.2 | beats K2 by 10% | IU4X P3 prepared <= 0.90 x IU4 P3 prepared, both shapes |
 | K4.3 | 600 GB/s on the gate shape | P3 prepared <= 83.5 us gate; down <= 95 us |
+
+### K4 result (`exchange/receipts/verify8-r2/k4-iu4x.log`, one gpu-wait job)
+
+| arm, m = 8, prepared A | gate us | down us |
+|---|---|---|
+| bf16 WMMA D=4 | 119.5 | 126.9 |
+| K2 IU4 P=3 D=4 | 89.2 | 107.6 |
+| K4 IU4X P=2 / P=3 / P=4, D=4 | 89.9 / 93.7 / 102.0 | 108.5 / 112.1 / 118.4 |
+| K4 P=3 at D=2 / D=1 | 118.4 / 172.8 | 147.5 / 241.2 |
+
+K4.1 PASS (3.65e-4 / 2.10e-4). K4.2 FAIL (1.05 / 1.04: no gain). K4.3 FAIL.
+
+Reading: time halves from D=1 to D=2 and falls again to D=4 in K4 as in K3. The kernels are bound by the latency of
+the weight loads: throughput = waves in flight x weight bytes in flight per wave. K4 doubled the unique bytes per load
+and paid for it in registers (131 against 88 VGPR), so fewer waves fit: a wash. The lever is weight bytes in flight
+per register, not VALU and not rows per wave.
+
+## K5: `amar_fewrow_iu4d`, split unroll
+
+K4 with two depths: DQ weight blocks loaded ahead (5 registers per block: the DRAM stream), DA activation blocks
+(20 registers per block at P = 3: cache-resident, loaded just before use). Tail guards replace the divisibility rule.
+ISA receipt P3: DQ 4/8/12/16 at DA 2 = 86 / 114 / 148 / 172 VGPR class, 0 spills in every arm.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K5.1 | correct | host check P3 <= 4e-4 of max, P2 <= 5e-3 |
+| K5.2 | deeper weight prefetch beats K2 | best IU4D P3 prepared arm <= 0.90 x IU4 P3 prepared, both shapes |
+| K5.3 | 600 GB/s on gate | best P3 prepared arm <= 83.5 us gate, <= 95 us down |
+| K5.4 | there is an optimum in DQ | time is not monotone in DQ over 4, 8, 12, 16 (registers cost waves) |

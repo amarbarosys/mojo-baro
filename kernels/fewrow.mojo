@@ -613,3 +613,85 @@ def amar_fewrow_iu4x[
         comptime for w in range(FW_WAVES):
             s += rebind[Float32](red[w * 256 + col * 32 + r])
         Cp[0, col, row0 + r] = rebind[Cp.ElementType](s)
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(FW_THREADS)))
+def amar_fewrow_iu4d[
+    N: Int, K: Int, DQ: Int, DA: Int, P: Int,
+    AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,
+](
+    Aq: TileTensor[u8, AQLayout, MutAnyOrigin],
+    Asc: TileTensor[f32, ASLayout, MutAnyOrigin],
+    Q: TileTensor[u8, QLayout, MutAnyOrigin],
+    S: TileTensor[f16, SLayout, MutAnyOrigin],
+    Cp: TileTensor[f32, PLayout, MutAnyOrigin],
+    m: Int32,
+):
+    comptime assert Aq.flat_rank == 2 and Asc.flat_rank == 2 and Q.flat_rank == 2 and S.flat_rank == 2 and Cp.flat_rank == 3
+    comptime NB = K // 32
+    comptime assert N % 32 == 0 and NB % FW_WAVES == 0 and DQ % DA == 0 and not GFX12_ROWS
+    comptime NBW = NB // FW_WAVES
+    comptime i32 = DType.int32
+    var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[FW_WAVES * 256]())
+    var M = Int(m)
+    var tid = Int(thread_idx.x)
+    var wave = tid // WARP_SIZE
+    var lane = Int(lane_id())
+    var h = lane % 16
+    var half = lane // 16
+    var row0 = Int(block_idx.x) * 32
+    var Qb = Q.vectorize[1, 16]()
+    var Av = Aq.vectorize[1, 16]()
+    var Sv = Asc.vectorize[1, 8]()
+    var tot0 = SIMD[f32, 4](0)
+    var tot1 = SIMD[f32, 4](0)
+    var b0 = wave * NBW
+    for c in range(0, NBW, DQ):
+        var qb = Array[SIMD[i32, 4], DQ](uninitialized=True)
+        var sd = Array[Float32, DQ](uninitialized=True)
+        comptime for u in range(DQ):
+            if c + u < NBW:
+                qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row0 + lane, b0 + c + u]))
+                sd[u] = rebind[Scalar[f16]](S[row0 + lane, b0 + c + u]).cast[f32]()
+        comptime for u0 in range(0, DQ, DA):
+            if c + u0 < NBW:
+                var ap = Array[SIMD[i32, 4], DA * P](uninitialized=True)
+                var sc = Array[SIMD[f32, 8], DA](uninitialized=True)
+                comptime for v in range(DA):
+                    var blk = min(b0 + c + u0 + v, NB - 1)
+                    comptime for p in range(P):
+                        ap[v * P + p] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[h % 8, blk * P + p]))
+                    sc[v] = rebind[SIMD[f32, 8]](Sv[blk, half])
+                comptime for v in range(DA):
+                    if c + u0 + v < NBW:
+                        var qx = SIMD[i32, 4](0)
+                        comptime for i in range(4):
+                            qx[i] = warp.shuffle_xor(qb[u0 + v][i], UInt32(16))
+                        var dx = warp.shuffle_xor(sd[u0 + v], UInt32(16))
+                        comptime for g in range(2):
+                            var qg = qb[u0 + v] if g == 0 else qx
+                            var w1 = qg.slice[2, offset=0]()
+                            var w2 = qg.slice[2, offset=2]()
+                            var acc = SIMD[i32, 8](0)
+                            comptime for pp in range(P):
+                                comptime p = P - 1 - pp
+                                comptime if pp > 0:
+                                    acc = (acc.slice[4, offset=0]() << SIMD[i32, 4](4)).join(SIMD[i32, 4](0))
+                                acc = wmma_iu4(p == P - 1, ap[v * P + p].slice[2, offset=0](), w1, acc)
+                                acc = wmma_iu4(p == P - 1, ap[v * P + p].slice[2, offset=2](), w2, acc)
+                            var x = fma(acc.slice[4, offset=0]().cast[f32](), sc[v].slice[4, offset=0](), sc[v].slice[4, offset=4]())
+                            comptime if g == 0:
+                                tot0 = fma(SIMD[f32, 4](sd[u0 + v]), x, tot0)
+                            else:
+                                tot1 = fma(SIMD[f32, 4](dx), x, tot1)
+    comptime for i in range(4):
+        red[wave * 256 + (2 * i + half) * 32 + half * 16 + h] = tot0[i]
+        red[wave * 256 + (2 * i + half) * 32 + (1 - half) * 16 + h] = tot1[i]
+    barrier()
+    var col = tid // 32
+    var r = tid % 32
+    if col < M:
+        var s = Float32(0)
+        comptime for w in range(FW_WAVES):
+            s += rebind[Float32](red[w * 256 + col * 32 + r])
+        Cp[0, col, row0 + r] = rebind[Cp.ElementType](s)
