@@ -26,3 +26,10 @@ Worktree `~/Projects/mojo/mojo-baro-lanes/tokup`, branch `lane-tokup` (from main
 ## Deliverable
 
 `docs/lanes/2026-11-25-tokup-report.md`: gate table per model, coverage list, speed before/after (corewait), front switch plan, verdict per goal (LANDED / UNVERIFIED + what is missing). Receipts under exchange/receipts/tokup/. Report back: `herd tell w12G:p1 "DONE tokup -> docs/lanes/2026-11-25-tokup-report.md"` (or BLOCK with a path).
+
+## Addendum (Mario, 2026-11-25): skills, SINDEX, tools
+
+- Keep the skills this lane uses current: a wrong or missing step in a skill (mojo-baro, gpu-kernels, bench-gates, mojo-dev, wavewait, corewait, heaptide, ...) is fixed in its SKILL.md under ~/Brain/Skills/ the same turn, then `skilldex`.
+- Every lesson or mistake -> `~/Brain/SINDEX/<domain>.md` lesson entry (Write/Edit, all fields) + docs/rules.md line.
+- iTools may be fixed or extended at will when the lane needs them: edit under ~/iTools/<cat>/<tool>/, header + tool.toml same commit, `./index-gen --write`; never edit a script a running process executes.
+- List the skill, SINDEX and tool changes in the report.
