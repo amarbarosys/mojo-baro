@@ -166,3 +166,7 @@ The first `bench/preflight.sh` run failed in ci-checks: `bench/tok-front-bench.m
 `role_boundaries` gain is a function-level timing, not a time-to-first-token reading from a live server. The equal-output proof for
 the one-encode path rests on the three oracle packs (one tokenizer, three sidecars); a tokenizer whose special tokens are normalized
 takes the old path by design, and no such tokenizer was tested.
+
+## run-tests receipt (driver, 2026-11-25)
+
+`./run-tests.sh` under gpu-wait on head 543545f: rc=0, FAIL: 0, one SKIP (test_kq_prefill_gemm, no pack at .work/ornith-stint/pack-kq). Log copied to main .work/run-tests-tokup.log. Fixture repair before it: .work/ailab/pack-kq rebuilt from the plain Ornith GGUF the oracle header names.
