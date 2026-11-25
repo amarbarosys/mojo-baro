@@ -127,6 +127,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_delta` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_ffn_out` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_fmv` | `q4x_kernels.mojo` | `R: Int` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_fmv32` | `q4x_kernels.mojo` | `R: Int` |  | serve/q4x.mojo |
 | `amar_q4x_gemm` | `q4x_kernels.mojo` | `GT: Int, R: Int, KQ2: Bool, XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo, kernels/test_q4x_lanes.mojo |
 | `amar_q4x_gnorm` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_gnorm_ffn` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
