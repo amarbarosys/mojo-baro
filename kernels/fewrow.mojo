@@ -351,6 +351,7 @@ def wmma_iu4(sa: Bool, a: SIMD[DType.int32, 2], b: SIMD[DType.int32, 2], c: SIMD
 def amar_fewrow_iu4[
     N: Int, K: Int, D: Int, P: Int,
     AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,
+    ABLA: Int = 0,
 ](
     Aq: TileTensor[u8, AQLayout, MutAnyOrigin],
     Asc: TileTensor[f32, ASLayout, MutAnyOrigin],
@@ -384,11 +385,11 @@ def amar_fewrow_iu4[
         var sc = Array[SIMD[f32, 8], D](uninitialized=True)
         comptime for u in range(D):
             var blk = b0 + c + u
-            qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row, blk]))
+            qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row, b0 + u if ABLA == 2 else blk]))
             sd[u] = rebind[Scalar[f16]](S[row, blk])
             comptime for p in range(P):
-                ap[u * P + p] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[h % 8, blk * P + p]))
-            sc[u] = rebind[SIMD[f32, 8]](Sv[blk, half])
+                ap[u * P + p] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[h % 8, (u if ABLA >= 1 else blk) * P + p]))
+            sc[u] = rebind[SIMD[f32, 8]](Sv[u if ABLA >= 1 else blk, half])
         comptime for u in range(D):
             var w1 = qb[u].slice[2, offset=0]()
             var w2 = qb[u].slice[2, offset=2]()

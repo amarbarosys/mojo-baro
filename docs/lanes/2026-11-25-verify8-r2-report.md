@@ -252,3 +252,24 @@ withdrawn. K2 at 16 rows per wave, D = 4, 88 VGPR stays the fastest 8-row kernel
 down). I do not know its limiter; five guesses (VALU count, activation traffic, half-wave duplication, wave count,
 prefetch depth) were each tested by a kernel and none moved it below 89 us. The next step is the instrument the brief
 named, a wavewait capture of K2 against turbo m = 1, not a sixth guess.
+
+## K6: wavewait capture of K2 and two timing-only ablations
+
+Capture `.work/v8r2/att-k2` (`att-capture.sh`, iteration 60 of each kernel, warm, bench-sized launch, mism 0, open 0;
+copy under `exchange/receipts/verify8-r2/ww-k2/`). Gate shape:
+
+| kernel | cycles per traced wave | row-blocks per wave | cycles per row-block | mem wait share | vmem loads per wave | barrier share |
+|---|---|---|---|---|---|---|
+| turbo m = 1 (dispatch 9526) | 23,481 | 160 | 147 | 49.0% | 12 | 27.3% |
+| K2 IU4 P=3 D=4 (dispatch 10254) | 62,810 | 320 | 196 | 63.6% | 125 | 5.0% |
+
+Mem wait per weight byte: turbo 4.0 cycles, K2 6.9. VALU is 21.7% of K2's cycles (761 issues per wave); the WMMA is not
+in the top rows. K2 asks memory for 392 bytes per lane per 4 blocks of which 72 are weights; the rest is activation
+planes and scales that every lane of every wave reads again.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K6.1 | the activation-side loads cost K2 at least 10 us on the gate shape | ABL-A (planes and scales always from blocks 0..3) <= K2 - 10 us |
+| K6.2 | with weights hot too the kernel is far below turbo m = 1 | ABL-AQ <= 45 us gate (the compute floor) |

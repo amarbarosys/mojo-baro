@@ -189,6 +189,15 @@ def launch[
             A, Aq, As, Int32(MR), grid_dim=(16, K // 32), block_dim=WARP_SIZE)
         ctx.enqueue_function[amar_fewrow_iu8[N, K, UNROLL, type_of(aq_l), type_of(as_l), type_of(QL), type_of(SL), type_of(Sh.p_layout)]](
             Aq, As, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
+    elif ABL == 33 or ABL == 34:
+        # timing-only ablations of amar_fewrow_iu4 P 3 on a prepared A: 33 = activation loads stay on blocks 0..D-1, 34 = weights too
+        comptime aq_l = row_major[8, (K // 32) * 3 * 16]()
+        comptime as_l = row_major[K // 32, 16]()
+        var base_p = p_d.unsafe_ptr().unsafe_offset(MMAX * N)
+        var Aq4 = TileTensor(DeviceBuffer[u8](ctx, base_p.unsafe_bitcast[UInt8](), 8 * (K // 32) * 3 * 16, owning=False), aq_l)
+        var As4 = TileTensor(DeviceBuffer[f32](ctx, base_p.unsafe_offset(4 * K), K // 2, owning=False), as_l)
+        ctx.enqueue_function[amar_fewrow_iu4[N, K, UNROLL, 3, type_of(aq_l), type_of(as_l), type_of(QL), type_of(SL), type_of(Sh.p_layout), ABL - 32]](
+            Aq4, As4, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
     elif ABL >= 100:
         # K5 split unroll: ABL = [1 prep timed | 2 prepared A][DA][P], UNROLL = DQ (weight blocks in flight)
         comptime PD = ABL % 10
@@ -371,6 +380,21 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
     ctx.enqueue_copy(dst_buf=a_d, src_buf=a_h)
     ctx.synchronize()
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
+    comptime if get_defined_int["VERIFY8", 0]() == 8:
+        # verify8-r2 K6: where K2's time goes (timing-only ablations; outputs of 33 and 34 are wrong by construction)
+        var warm6 = perf_counter_ns()
+        while perf_counter_ns() - warm6 < 1_000_000_000:
+            for t in range(NT):
+                launch[N, K, 2, 3, 10](ctx, a_d, w_d, t, p_d)
+            ctx.synchronize()
+        for repeat in range(3):
+            print("repeat", repeat)
+            var base = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, 0)
+            _ = arm[N, K, 4, 8, 44](ctx, tensor + " IU4", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 47](ctx, tensor + " IU4", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 33](ctx, tensor + " ABL-A", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 34](ctx, tensor + " ABL-AQ", a_d, w_d, p_d, base)
+        return
     comptime if get_defined_int["VERIFY8", 0]() == 7:
         # verify8-r2 K5: amar_fewrow_iu4d (K4 with DQ weight blocks in flight, DA activation blocks), m = 8, P = 3 and 2.
         host_check[N, K, 8, 122, 8](ctx, w_h, a_h, a_d, w_d, p_d)
