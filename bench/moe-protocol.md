@@ -346,8 +346,7 @@ FALSIFIER. If the mean does not move (within +-0.5), bf16 on the ROUTER is
 not the limiter, and the change is reverted rather than kept "because it is
 more correct". A no-op that costs a norm pass per layer is a regression.
 
-PASS CONDITIONS. Measured on the resident gate (`bench/moe-gate-resident.sh`, removed
-2026-11-25: it needed a lane tree that no longer exists; the successors are `bench/moe-gate2-force.sh` and `bench/ab-resident.sh`;
+PASS CONDITIONS. Measured on the resident gate (`bench/moe-gate-resident.sh`,
 one process, same 20 prompts, same llama reference ids), with the engine sha
 printed by the run. The dense path must be unaffected: the change is inside
 `moe_ffn`, which only the MoE profile reaches, and `bench/force-ab.sh` must
