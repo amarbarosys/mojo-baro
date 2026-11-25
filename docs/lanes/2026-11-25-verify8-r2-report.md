@@ -91,3 +91,65 @@ P = 4: 16 bits). ISA receipt (`tools/isa-receipt.py .work/v8r2/bench-iu4`, D = 4
 | K2.3 | P = 3 on a prepared A reaches 600 GB/s | <= 83.5 us, both shapes; 750 GB/s (66.8 us) predicted NOT met |
 | K2.4 | error falls 16x per plane | max abs err / max abs ref: P2 <= 5e-3, P3 <= 4e-4, P4 <= 4e-5 |
 | K2.5 | each extra plane costs under 8 us | P4 - P3 and P3 - P2 <= 8 us (prepared A) |
+
+### K1 and K2 results (`exchange/receipts/verify8-r2/k1-nib.log`, `k2-iu4.log`; trees ef59d81, feb4e58; one gpu-wait job each)
+
+us per call at m = 8, median of 3 repeat medians, same pack and method as K0.
+
+| arm | gate us | gate GB/s | down us | down GB/s | max abs err / max abs ref (gate, down) |
+|---|---|---|---|---|---|
+| bf16 WMMA D=4 (control, both jobs) | 118.9 / 120.2 | 422 / 417 | 127.9 / 129.8 | 392 / 386 | - |
+| int8 WMMA incl. quantize | 92.8 / 95.9 | 540 / 523 | 114.3 / 114.1 | 439 / 440 | 4.0e-3, 3.5e-3 |
+| NIB D=4 incl. prep | 95.0 | 528 | 128.0 | 392 | 1.3e-6, 1.2e-6 |
+| NIB D=4, prepared A | 91.4 | 548 | 122.6 | 409 | same |
+| IU4 P=2 incl. prep / prepared | 92.2 / 88.9 | 544 / 564 | 107.9 / 103.2 | 465 / 486 | 4.0e-3, 3.5e-3 |
+| IU4 P=3 incl. prep / prepared | 94.1 / 91.2 | 533 / 550 | 110.4 / 103.9 | 454 / 482 | 3.7e-4, 2.1e-4 |
+| IU4 P=4 incl. prep / prepared | 103.6 / 99.8 | 484 / 502 | 124.6 / 119.1 | 402 / 421 | 1.9e-5, 1.3e-5 |
+
+| id | verdict |
+|---|---|
+| K1.1 | gate PASS (0.80), down FAIL (1.00) |
+| K1.2 | FAIL by 2 us (95.0 vs 92.8): about equal to the int8 route, with 3000x smaller error |
+| K1.3 | PASS: prep costs 3.6 / 5.4 us |
+| K1.4 | PASS: max rel 8.9e-4 / 1.5e-3 |
+| K2.1 | FAIL: P2 / IU8 = 0.96 gate, 0.95 down |
+| K2.2 | gate FAIL by 3 points (0.78), down FAIL (0.85) |
+| K2.3 | FAIL: 91.2 / 103.9 us, not <= 83.5 |
+| K2.4 | PASS: 4.0e-3, 3.7e-4, 1.9e-5 |
+| K2.5 | P3 - P2 PASS (2.3 / 0.7 us); P4 - P3 FAIL on down (15 us) |
+
+Reading: three different inner loops (bf16 bit-built with about 87 VALU per block, int8, 4-bit with about 25 VALU per
+block) all stop near 90 us on the gate shape. The inner-loop VALU count stopped being the limit; what the three share is
+the geometry of `amar_fewrow_wmma`: each wave loads the same 16 weight rows in both half-waves (the WMMA reads operand
+lanes 0-15), and each lane loads 64 to 100 bytes of activation data per 18 weight bytes from global memory. The down
+shape (K = 17408, activation planes 3.4x larger) is the slower one in every arm, which fits the second point.
+
+## Step 2 trace table (rocprofv3 kernel trace, `bench/turbo-ktrace.sh`, p01, 200 tokens, TurboFCFusion q4 pack, tree feb4e58)
+
+Host load at start 21 and 33 (other lanes), so absolute times are high; shares are the use. Receipts
+`exchange/receipts/verify8-r2/kt-k2`, `kt-k7`. The DFlash2 window itself is not traced: no draft pack on disk; the
+MTP k = 7 window on the FEWROW build is the same 8-row trunk.
+
+| window | kernels busy ms / 200 tok | q4 GEMV or GEMM share | next | dispatches |
+|---|---|---|---|---|
+| MTP k = 2, m = 3 (`eng-base`, dot2) | 3382 | `amar_turbo_rows_dot2` 85.6% (top five 77.2%) | ssm_delta_step 3.2%, rmsnorm_cast 1.8% | 112,990 |
+| MTP k = 7, m = 8 (`eng-fw1`, bf16 WMMA) | 3315 | `amar_fewrow_wmma` 79.6% (FFN gate/up 30.8% at 120.5 us, FFN down 15.8% at 123.8 us) | ssm_delta_step 6.3%, q4rowb 2.5%, rmsnorm_cast 1.5% | 104,825 |
+
+In-engine the two FFN GEMMs run at the bench's times (120.5 / 123.8 us vs 119 / 128), so the bench is a fair proxy for
+the 8-row window. The 8-row GEMM is 80% of the verify window's kernel time: a 120 -> 70 us kernel removes a third of it.
+
+## K3: `amar_fewrow_iu4s`, staged planes and distinct weights per half-wave
+
+Change: one wave owns 32 output rows. Lanes 0-15 and 16-31 load different weight rows; the second WMMA group takes the
+lane-swapped copy (4 registers). All 8 waves of a workgroup walk the same K chunk and read the activation planes from
+LDS, staged once per chunk (64 blocks, 448 B per block at P = 3). No cross-wave reduction: each lane stores its own
+outputs. ISA receipt D=2: P2 120 VGPR, P3 157, P4 175, 0 spills; the lane swap compiles to `ds_bpermute_b32`.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K3.1 | the WMMA reads operand lanes 0-15 only, so the unreplicated B operand is correct | host check of arm 63 within the K2 P3 error (<= 4e-4 of max); if it fails the replicated arm 83 is the kernel |
+| K3.2 | staged geometry beats the K2 kernel | IU4S P3 prepared <= 0.88 x IU4 P3 prepared, both shapes |
+| K3.3 | reaches 600 GB/s on both shapes | <= 83.5 us prepared; 750 GB/s (66.8 us) predicted NOT met |
+| K3.4 | the down shape stops being the slow one | down / gate <= 1.06 |

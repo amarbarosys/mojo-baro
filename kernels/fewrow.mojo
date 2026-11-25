@@ -412,3 +412,127 @@ def amar_fewrow_iu4[
             comptime for w in range(FW_WAVES):
                 s += rebind[Float32](red[w * 128 + col * 16 + r])
             Cp[0, col, Int(block_idx.x) * 16 + r] = rebind[Cp.ElementType](s)
+
+
+@always_inline
+def fw4_rec[P: Int]() -> Int:
+    return 8 * P * 16 + 64
+
+
+def amar_fw_prep4s[
+    P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout
+](
+    A: TileTensor[bf16, ALayout, MutAnyOrigin],
+    Ab: TileTensor[u8, QLayout, MutAnyOrigin],
+    Af: TileTensor[f32, SLayout, MutAnyOrigin],
+    m: Int32,
+):
+    comptime assert A.flat_rank == 2 and Ab.flat_rank == 2 and Af.flat_rank == 2
+    comptime QM = (1 << (4 * P - 1)) - 1
+    var row = Int(block_idx.x)
+    var blk = Int(block_idx.y)
+    var lane = Int(lane_id())
+    var x = rebind[Scalar[bf16]](A[row, blk * 32 + lane]).cast[f32]() if row < Int(m) else Float32(0)
+    var wmax = warp.max(abs(x))
+    var scale = wmax / Float32(QM) if wmax > 0 else Float32(1)
+    var v = x / scale
+    var q = Int32(v + Float32(0.5)) if v >= 0 else -Int32(-v + Float32(0.5))
+    q = max(min(q, Int32(QM)), Int32(-QM))
+    var qs = warp.sum(q)
+    var o = warp.shuffle_xor(q, UInt32(16))
+    if lane < 16:
+        comptime for p in range(P):
+            var b = ((q >> Int32(4 * p)) & 15) | (((o >> Int32(4 * p)) & 15) << 4)
+            Ab[blk, (row * P + p) * 16 + lane] = rebind[Ab.ElementType](UInt8(b))
+    if lane == 0:
+        var so = 8 * P * 4 + (row % 2) * 8 + row // 2
+        Af[blk, so] = rebind[Af.ElementType](scale)
+        Af[blk, so + 4] = rebind[Af.ElementType](Float32(-8) * scale * Float32(qs))
+
+
+@__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(FW_THREADS)))
+def amar_fewrow_iu4s[
+    N: Int, K: Int, D: Int, P: Int, KCB: Int, REPL: Bool,
+    ABLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,
+](
+    Ab: TileTensor[u8, ABLayout, MutAnyOrigin],
+    Q: TileTensor[u8, QLayout, MutAnyOrigin],
+    S: TileTensor[f16, SLayout, MutAnyOrigin],
+    Cp: TileTensor[f32, PLayout, MutAnyOrigin],
+    m: Int32,
+):
+    comptime assert Ab.flat_rank == 2 and Q.flat_rank == 2 and S.flat_rank == 2 and Cp.flat_rank == 3
+    comptime NB = K // 32
+    comptime REC = fw4_rec[P]()
+    comptime assert N % (FW_WAVES * 32) == 0 and KCB % D == 0 and NB % D == 0 and not GFX12_ROWS
+    comptime NCH = (NB + KCB - 1) // KCB
+    comptime ITEMS = KCB * REC // 16
+    comptime i32 = DType.int32
+    var lds = stack_allocation[u32, address_space = AddressSpace.SHARED](row_major[KCB * REC // 4]())
+    var lp = lds.ptr.unsafe_bitcast[Scalar[i32]]()
+    var fp = lds.ptr.unsafe_bitcast[Scalar[f32]]()
+    var M = Int(m)
+    var tid = Int(thread_idx.x)
+    var lane = Int(lane_id())
+    var h = lane % 16
+    var half = lane // 16
+    var lo = half == 0
+    var row0 = (Int(block_idx.x) * FW_WAVES + tid // WARP_SIZE) * 32
+    var Qb = Q.vectorize[1, 16]()
+    var Av = Ab.vectorize[1, 16]()
+    var tot0 = SIMD[f32, 4](0)
+    var tot1 = SIMD[f32, 4](0)
+    for ch in range(NCH):
+        var cb = ch * KCB
+        barrier()
+        var it = tid
+        while it < ITEMS:
+            var b = it // (REC // 16)
+            if cb + b < NB:
+                lp.unsafe_offset(it * 4).store(bitcast[i32, 4](rebind[SIMD[u8, 16]](Av[cb + b, it % (REC // 16)])))
+            it += FW_THREADS
+        barrier()
+        for c in range(0, KCB, D):
+            if cb + c < NB:
+                var qb = Array[SIMD[i32, 4], D](uninitialized=True)
+                var sd = Array[Float32, D](uninitialized=True)
+                var ap = Array[SIMD[i32, 4], D * P](uninitialized=True)
+                var sc = Array[SIMD[f32, 8], D](uninitialized=True)
+                comptime for u in range(D):
+                    var blk = cb + c + u
+                    qb[u] = bitcast[i32, 4](rebind[SIMD[u8, 16]](Qb[row0 + lane, blk]))
+                    sd[u] = rebind[Scalar[f16]](S[row0 + lane, blk]).cast[f32]()
+                    var o = (c + u) * (REC // 4)
+                    comptime for p in range(P):
+                        ap[u * P + p] = lp.unsafe_offset(o + ((h % 8) * P + p) * 4).load[width=4]()
+                    sc[u] = fp.unsafe_offset(o + 8 * P * 4 + half * 8).load[width=8]()
+                comptime for u in range(D):
+                    var qx = SIMD[i32, 4](0)
+                    comptime for i in range(4):
+                        qx[i] = warp.shuffle_xor(qb[u][i], UInt32(16))
+                    var dx = warp.shuffle_xor(sd[u], UInt32(16))
+                    comptime for g in range(2):
+                        var qg = qb[u] if g == 0 else qx
+                        comptime if REPL:
+                            if g == 0:
+                                qg = qb[u] if lo else qx
+                            else:
+                                qg = qx if lo else qb[u]
+                        var w1 = qg.slice[2, offset=0]()
+                        var w2 = qg.slice[2, offset=2]()
+                        var acc = SIMD[i32, 8](0)
+                        comptime for pp in range(P):
+                            comptime p = P - 1 - pp
+                            comptime if pp > 0:
+                                acc = (acc.slice[4, offset=0]() << SIMD[i32, 4](4)).join(SIMD[i32, 4](0))
+                            acc = wmma_iu4(p == P - 1, ap[u * P + p].slice[2, offset=0](), w1, acc)
+                            acc = wmma_iu4(p == P - 1, ap[u * P + p].slice[2, offset=2](), w2, acc)
+                        var v = fma(acc.slice[4, offset=0]().cast[f32](), sc[u].slice[4, offset=0](), sc[u].slice[4, offset=4]())
+                        comptime if g == 0:
+                            tot0 = fma(SIMD[f32, 4](sd[u] if lo else dx), v, tot0)
+                        else:
+                            tot1 = fma(SIMD[f32, 4](dx if lo else sd[u]), v, tot1)
+    comptime for i in range(4):
+        if 2 * i + half < M:
+            Cp[0, 2 * i + half, row0 + h] = rebind[Cp.ElementType](tot0[i])
+            Cp[0, 2 * i + half, row0 + 16 + h] = rebind[Cp.ElementType](tot1[i])
