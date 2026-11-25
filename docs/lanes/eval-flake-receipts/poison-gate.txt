@@ -1,0 +1,5 @@
+# hip-poison-gate.sh, lane build q4096k1-lane + q4096mut (-D LAT_MUT=1), n64 (job mwqtvhgvqyhy)
+clean  bpb=1.10151072884078 rc=0
+poison bpb=1.10151072884078 rc=0 POISON allocs=19 filled=19 bytes=11890622464 byte=255 pad=2097152
+mutant bpb=nan rc=0 POISON allocs=19 filled=19 bytes=11890622464 byte=255 pad=2097152
+PASS hip-poison: 1.10151072884078 bit-equal under poison (19 buffers filled), mutant nan
