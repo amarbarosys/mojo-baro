@@ -1,5 +1,5 @@
 from grammar.automaton import Automaton
-from grammar.json_value import JSONDoc, JKindString, JKindNumber, JKindBool, JKindNull, JKindArray, JKindObject
+from grammar.json_value import JSONDoc, JKindString, JKindNumber, JKindBool, JKindNull
 from grammar.regex import ReDoc, ReNode, RKByteSet, RKConcat, RKAlt, compile_regex_to_rule, compile_ast_to_rule, expand_repeat
 
 

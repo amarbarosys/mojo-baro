@@ -1,5 +1,5 @@
 from std.collections import Dict
-from grammar.json_value import parse_json_file, JSONDoc, JKindObject
+from grammar.json_value import parse_json_file, JKindObject
 
 
 struct Vocab(Copyable, Movable):
