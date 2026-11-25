@@ -592,3 +592,7 @@ builds with `-D BARO_FEWROW=3` and serves `BARO_SPEC=dflash2`, `BARO_MEGA=0` (th
 `BARO_FEWROW` default stays 0: the flag also reaches prompt replay of every qwen35 model (docs/settings.toml), and E4
 covers only the 27B shape. The turbo27b-coder profile has no DFlash2 draft and runs MTP k=2 (3-row window), where K7
 does not apply.
+
+## Merge receipts (driver, 2026-11-25)
+
+`bench/preflight.sh` PASS on 52fbde8; `./run-tests.sh` under gpu-wait: rc=0, FAIL: 0 (none), `PASS run-tests: all tests` (log `.work/run-tests-v8r2.log`). Skips: test_kq_prefill_gemm (no ornith-stint pack), one real-decode row.
