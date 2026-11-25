@@ -22,7 +22,7 @@ from matmul import dtype
 from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8, amar_turbo_rows_dot2
 from elementwise import amar_quantize_q8_rows
 from max.gpu import WARP_SIZE
-from fewrow import amar_fewrow_wmma, amar_fewrow_iu8, amar_q8_cols, FW_THREADS
+from fewrow import amar_fewrow_wmma, amar_fewrow_iu8, amar_q8_cols, amar_fewrow_nib, amar_fw_prep, FW_THREADS
 
 comptime NT = 8
 comptime H_D = get_defined_int["BARO_H", 5120]()
@@ -189,6 +189,18 @@ def launch[
             A, Aq, As, Int32(MR), grid_dim=(16, K // 32), block_dim=WARP_SIZE)
         ctx.enqueue_function[amar_fewrow_iu8[N, K, UNROLL, type_of(aq_l), type_of(as_l), type_of(QL), type_of(SL), type_of(Sh.p_layout)]](
             Aq, As, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
+    elif ABL == 41 or ABL == 42:
+        # bit-built nibbles: amar_fw_prep (pair-order A + block sums; 41 times it, 42 runs the main kernel on a prepared A)
+        comptime ap_l = row_major[16, K]()
+        comptime as_l = row_major[K // 32, 8]()
+        var base_p = p_d.unsafe_ptr().unsafe_offset(MMAX * N)
+        var Apt = TileTensor(DeviceBuffer[bf16](ctx, base_p.unsafe_bitcast[BFloat16](), 16 * K, owning=False), ap_l)
+        var Ast = TileTensor(DeviceBuffer[f32](ctx, base_p.unsafe_offset(MMAX * K), K // 4, owning=False), as_l)
+        comptime if ABL == 41:
+            ctx.enqueue_function[amar_fw_prep[type_of(Sh.a_layout), type_of(ap_l), type_of(as_l)]](
+                A, Apt, Ast, Int32(MR), grid_dim=(16, K // 32), block_dim=WARP_SIZE)
+        ctx.enqueue_function[amar_fewrow_nib[N, K, UNROLL, type_of(ap_l), type_of(as_l), type_of(QL), type_of(SL), type_of(Sh.p_layout)]](
+            Apt, Ast, Q, S, P, Int32(MR), grid_dim=N // 16, block_dim=FW_THREADS)
     elif ABL >= 20 and ABL <= 32:
         comptime NW = 4 if ABL == 23 or ABL == 26 else (2 if ABL == 24 or ABL == 27 else (1 if ABL == 25 or ABL == 28 else 8))
         comptime MODE = 4 if ABL == 32 else (3 if ABL == 29 else (2 if TRANS else (1 if ABL == 21 else 0)))
@@ -301,11 +313,31 @@ def shape_round[N: Int, K: Int](ctx: DeviceContext, pack: String, tensor: String
         a_h[i] = (Float32(seed % 2001) / 1000.0 - 1.0).cast[bf16]()
     var w_d = ctx.enqueue_create_buffer[u8](NT * Sh.TB)
     var a_d = ctx.enqueue_create_buffer[bf16](MMAX * K)
-    var p_d = ctx.enqueue_create_buffer[f32](MMAX * N + MMAX * K)  # tail: round A int8 scratch
+    var p_d = ctx.enqueue_create_buffer[f32](MMAX * N + MMAX * K + K)  # tail: round A int8 scratch
     ctx.enqueue_copy(dst_buf=w_d, src_buf=w_h)
     ctx.enqueue_copy(dst_buf=a_d, src_buf=a_h)
     ctx.synchronize()
     print("shape", tensor, N, "x", K, " bytes per call", Sh.TB, " tensors", NT, " rounds", ROUNDS)
+    comptime if get_defined_int["VERIFY8", 0]() == 3:
+        # verify8-r2 K1: amar_fewrow_nib against the WMMA routes, m = 8.
+        host_check[N, K, 4, 41, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 4, 41, 5](ctx, w_h, a_h, a_d, w_d, p_d)
+        host_check[N, K, 2, 41, 8](ctx, w_h, a_h, a_d, w_d, p_d)
+        var warm1 = perf_counter_ns()
+        while perf_counter_ns() - warm1 < 1_000_000_000:
+            for t in range(NT):
+                launch[N, K, 2, 3, 10](ctx, a_d, w_d, t, p_d)
+            ctx.synchronize()
+        for repeat in range(3):
+            print("repeat", repeat)
+            var base = arm[N, K, 2, 1, 10](ctx, tensor + " TURBO", a_d, w_d, p_d, 0)
+            _ = arm[N, K, 4, 8, 20](ctx, tensor + " WMMA", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 40](ctx, tensor + " IU8", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 41](ctx, tensor + " NIB", a_d, w_d, p_d, base)
+            _ = arm[N, K, 4, 8, 42](ctx, tensor + " NIBNOPREP", a_d, w_d, p_d, base)
+            _ = arm[N, K, 2, 8, 41](ctx, tensor + " NIB", a_d, w_d, p_d, base)
+            _ = arm[N, K, 1, 8, 41](ctx, tensor + " NIB", a_d, w_d, p_d, base)
+        return
     comptime if get_defined_int["VERIFY8", 0]() == 2:
         # verify8-r2: the LDS-staged row kernels (exact and dot2) at m up to 8 against the WMMA routes.
         host_check[N, K, 2, 50, 8](ctx, w_h, a_h, a_d, w_d, p_d)

@@ -29,3 +29,45 @@ sync, 11 batches, 3 repeats, 1 s warm work first. ISA receipt of the build (`too
 | K0.3 | dot2 row cost is linear | (m=8 - m=3) / 5 within 2 to 6 us per row on the gate shape |
 | K0.4 | exact turbo at m = 8 loses to WMMA | TURBO MR 8 >= WMMA m=8 (about 8 VALU per weight per row) |
 | K0.5 | dot2 output at m = 8 is within the dot2 m = 3 error class | host check vs fp64 max rel <= 2e-3 |
+
+### K0 result (`exchange/receipts/verify8-r2/k0-rows-m8.log`, tree 07944fd, one gpu-wait job, pack = TurboFCFusion q4)
+
+us per call, median of 3 repeat medians; GB/s = 50,135,040 B / time.
+
+| arm, m = 8 | gate us | gate GB/s | down us | down GB/s |
+|---|---|---|---|---|
+| turbo m = 1 (base) | 63.1 | 795 | 65.2 | 769 |
+| bf16 WMMA D=4 (today's opt-in 8-row route) | 119.0 | 421 | 127.7 | 392 |
+| int8 WMMA incl. quantize (not wired) | 94.6 | 530 | 113.9 | 440 |
+| dot2 rows MR 8 U 2 | 202.8 | 247 | 212.0 | 236 |
+| dot2 rows MR 8 U 1 | 155.6 | 322 | 159.0 | 315 |
+| exact turbo rows MR 8 | 189.0 | 265 | 183.7 | 273 |
+| q4rowb MR 8 (default build's 8-row route) | 209.9 | 239 | 217.0 | 231 |
+
+| id | verdict |
+|---|---|
+| K0.1 | FAIL: dot2 m=8 is 1.70x / 1.66x the WMMA route. The row kernels are instruction-bound in m (16 dot2 per row per block); closed for m > 4 |
+| K0.2 | FAIL as predicted (and worse than the estimate: 203 us, not 80 to 95) |
+| K0.3 | not evaluated: MR 3..6 lines are in the receipt, the m=8 point already decides |
+| K0.4 | PASS: exact turbo MR 8 189 / 184 us |
+| K0.5 | PASS: max rel 3.8e-4 gate, 1.8e-3 down (bar 2e-3) |
+
+Reading: only a WMMA keeps the instruction count flat in m. The route to 750 GB/s is fewer VALU per weight in the WMMA
+kernel (today about 125 VALU and 4 WMMA per 512 weights), not a row kernel.
+
+## K1: `amar_fewrow_nib`, bit-built bf16(128 + n) fragments in the WMMA geometry
+
+Change (`kernels/fewrow.mojo`): weights enter the WMMA as bf16(128 + n) = `0x4300 | n` built with dword bit ops (the dot2
+trick), in pair order; `amar_fw_prep` writes A once per GEMM in the same order plus the per-block row sums, so the two
+ones-WMMAs per block go away (`d * (dot - 136 * sum)`); m <= 8 keeps 4 accumulator registers. ISA receipt D=4: 123 VGPR at
+D=2, 0 spills; the compiler narrows the dword ops to 16-bit ops (`v_or_b16`, `v_and_b16`), about 87 VALU per block where
+44 were intended.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| K1.1 | fewer VALU and 2 of 4 WMMAs gone give a modest gain | NIB D=4 incl. prep <= 0.95 x WMMA D=4, both shapes |
+| K1.2 | it does not reach the int8 route | NIB D=4 incl. prep >= IU8 on the gate shape |
+| K1.3 | the prep launch is small | NIB - NIBNOPREP <= 8 us, both shapes |
+| K1.4 | numerics in the dot2 class | host check vs fp64 max rel <= 2e-3 at m = 8 and m = 5 |
