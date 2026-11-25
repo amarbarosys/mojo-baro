@@ -325,7 +325,7 @@ VRAM peak 23.3 GB with 0.7 GB in GTT in both arms (TMAX 16384 f32 KV beside the 
 | A bf16 WMMA (`BARO_FEWROW=1`) | 71.76 | 3631 / 10264 (0.354) |
 | B iu4 P=3 (`BARO_FEWROW=2`) | 84.97 | 3647 / 10173 (0.358) |
 
-Ratio 1.184, per prompt 0.981 to 1.708. E1.1 PASS, E1.2 PASS. E1.3: ids differ between A and B on 4 of 20 prompts
+Ratio 1.184, per prompt 0.876 to 1.708. E1.1 PASS, E1.2 PASS. E1.3: ids differ between A and B on 4 of 20 prompts
 (p03, p04, p06, p09); no same-arm repeat was run, and this shape is known to flip 2 to 8 prompts between runs of one
 binary, so 4 says nothing yet.
 
@@ -366,3 +366,4 @@ here is the bench one), `tools/ci-checks.sh` for the new build flags. The lane i
   `~/Brain/SINDEX/mojo-baro.md`: one entry (pack lived only in a removed lane worktree).
 - `docs/rules.md`: three lines, 2026-11-25.
 - iTools: none changed.
+- Whiteboard: `~/Brain/mojo/mojo-baro/whiteboard.md` holds no card for this lane (grep `verify8-r2`: 0 lines), so none is ticked.
