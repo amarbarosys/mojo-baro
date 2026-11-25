@@ -111,7 +111,7 @@ this, and a PR that leaves a field empty gets asked for it before anyone reads t
    not evidence that it took effect.
 6. **What you did not check.** Write `UNVERIFIED: <what>` rather than leaving it out.
 
-Rules a reviewer will hold you to: `bench/PROTOCOL-RULES.md` P1 to P20. The short version: read
+Rules a reviewer will hold you to: `bench/PROTOCOL-RULES.md` P1 to P34. The short version: read
 parameters back, rotate buffers past the 96 MB cache, the reference arm is an arm too, a gate the
 candidate can write is not a gate, failures are loud.
 
@@ -134,7 +134,7 @@ unreachable from the engine, a bench or a test.
 
 `tools/ci-checks.sh` runs every invariant that does not need a GPU (the Mojo
 compiler is needed only to build the census) -- the kernel census, whether `docs/KERNELS.md` is current, Python and
-shell syntax, the issue templates, that `PROTOCOL-RULES.md` still carries P1-P6 (the file runs to P20),
+shell syntax, the issue templates, that `PROTOCOL-RULES.md` still carries every rule P1-P34,
 that every repo path the docs cite exists, and that the receipts in `results/`
 are internally consistent. GitHub Actions runs it on every push and pull
 request. It is not a substitute for `./run-tests.sh`: no hosted runner has an
