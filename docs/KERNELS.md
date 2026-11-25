@@ -45,8 +45,18 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_swiglu` | `elementwise.mojo` | `GLayout: TensorLayout, ULayout: TensorLayout, OLayout: TensorLayout` |  | kernels/test_elementwise.mojo, kernels/test_q8_gemm.mojo |
 | `amar_tok_copy` | `elementwise.mojo` | `SLayout: TensorLayout, DLayout: TensorLayout` | tokcp_k, tokcp_b | serve/registry.mojo, serve/spark.mojo, bench/mspec_gaps.mojo |
 | `amar_tok_remap` | `elementwise.mojo` | `MLayout: TensorLayout, DLayout: TensorLayout` | remap_d | serve/registry.mojo |
+| `amar_fewrow_iu4` | `fewrow.mojo` | `N: Int, K: Int, D: Int, P: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout, ABLA: Int = 0,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_fewrow_iu4d` | `fewrow.mojo` | `N: Int, K: Int, DQ: Int, DA: Int, P: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
+| `amar_fewrow_iu4r` | `fewrow.mojo` | `N: Int, K: Int, D: Int, P: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout, ABLA: Int = 0,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_fewrow_iu4s` | `fewrow.mojo` | `N: Int, K: Int, D: Int, P: Int, KCB: Int, XM: Int, ABLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
+| `amar_fewrow_iu4x` | `fewrow.mojo` | `N: Int, K: Int, D: Int, P: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
 | `amar_fewrow_iu8` | `fewrow.mojo` | `N: Int, K: Int, D: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
+| `amar_fewrow_nib` | `fewrow.mojo` | `N: Int, K: Int, D: Int, ALayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
 | `amar_fewrow_wmma` | `fewrow.mojo` | `N: Int, K: Int, D: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout, MODE: Int = 0, WAVES: Int = FW_WAVES,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_fw_prep` | `fewrow.mojo` | `ALayout: TensorLayout, PLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
+| `amar_fw_prep4` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_fw_prep4r` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
+| `amar_fw_prep4s` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
 | `amar_q8_cols` | `fewrow.mojo` | `ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
 | `amar_attn_decode_gemma4` | `gemma4_attn.mojo` | `HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int, BT: Int, QLayout: TensorLayout, KLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, NQH_: Int = 8, KVT: DType = DType.float32,` |  | kernels/test_gemma4_attn.mojo |
 | `amar_attn_merge_gemma4` | `gemma4_attn.mojo` | `HD_: Int, PLayout: TensorLayout, OLayout: TensorLayout,` |  | kernels/test_gemma4_attn.mojo |
