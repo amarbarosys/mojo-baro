@@ -153,3 +153,15 @@ outputs. ISA receipt D=2: P2 120 VGPR, P3 157, P4 175, 0 spills; the lane swap c
 | K3.2 | staged geometry beats the K2 kernel | IU4S P3 prepared <= 0.88 x IU4 P3 prepared, both shapes |
 | K3.3 | reaches 600 GB/s on both shapes | <= 83.5 us prepared; 750 GB/s (66.8 us) predicted NOT met |
 | K3.4 | the down shape stops being the slow one | down / gate <= 1.06 |
+
+### K3 run 1 (tree 79db210): K3.1 FAIL, no timings
+
+Host check of the first arm (P = 2, unreplicated B) failed at once: output row 0, token 0 matches fp64 (0.07302 vs
+0.07306), token 1 does not (-0.324 vs -0.146), token 2 matches. Odd tokens live in lanes 16-31 of the result. So the
+WMMA does not read operand lanes 0-15 only: a result lane uses the B data of its own half-wave. `exchange/receipts/verify8-r2/k3-iu4s.log`.
+
+Deviation, stated before run 2: new mode `XM = 2` (crossed halves). If a result lane pairs with the B operand of its own
+half, one WMMA group on the unswapped weights yields (even tokens, rows 0-15) in lanes 0-15 and (odd tokens, rows 16-31)
+in lanes 16-31, and the group on the lane-swapped weights yields the complement. No selects, each lane's scale is its
+own. `XM = 1` (halves replicated through selects) stays as arm 83, the safe form. K3.1 is replaced by K3.1b: arm 63
+(crossed) passes the host check within 4e-4 of max. K3.2 to K3.4 stand.

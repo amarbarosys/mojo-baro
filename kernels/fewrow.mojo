@@ -452,7 +452,7 @@ def amar_fw_prep4s[
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(FW_THREADS)))
 def amar_fewrow_iu4s[
-    N: Int, K: Int, D: Int, P: Int, KCB: Int, REPL: Bool,
+    N: Int, K: Int, D: Int, P: Int, KCB: Int, XM: Int,
     ABLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,
 ](
     Ab: TileTensor[u8, ABLayout, MutAnyOrigin],
@@ -513,7 +513,7 @@ def amar_fewrow_iu4s[
                     var dx = warp.shuffle_xor(sd[u], UInt32(16))
                     comptime for g in range(2):
                         var qg = qb[u] if g == 0 else qx
-                        comptime if REPL:
+                        comptime if XM == 1:
                             if g == 0:
                                 qg = qb[u] if lo else qx
                             else:
@@ -529,10 +529,10 @@ def amar_fewrow_iu4s[
                             acc = wmma_iu4(p == P - 1, ap[u * P + p].slice[2, offset=2](), w2, acc)
                         var v = fma(acc.slice[4, offset=0]().cast[f32](), sc[u].slice[4, offset=0](), sc[u].slice[4, offset=4]())
                         comptime if g == 0:
-                            tot0 = fma(SIMD[f32, 4](sd[u] if lo else dx), v, tot0)
+                            tot0 = fma(SIMD[f32, 4](sd[u] if lo or XM == 2 else dx), v, tot0)
                         else:
-                            tot1 = fma(SIMD[f32, 4](dx if lo else sd[u]), v, tot1)
+                            tot1 = fma(SIMD[f32, 4](dx if lo or XM == 2 else sd[u]), v, tot1)
     comptime for i in range(4):
         if 2 * i + half < M:
-            Cp[0, 2 * i + half, row0 + h] = rebind[Cp.ElementType](tot0[i])
-            Cp[0, 2 * i + half, row0 + 16 + h] = rebind[Cp.ElementType](tot1[i])
+            Cp[0, 2 * i + half, row0 + h + (half * 16 if XM == 2 else 0)] = rebind[Cp.ElementType](tot0[i])
+            Cp[0, 2 * i + half, row0 + h + ((1 - half) * 16 if XM == 2 else 16)] = rebind[Cp.ElementType](tot1[i])
