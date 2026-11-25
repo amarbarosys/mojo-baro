@@ -559,3 +559,19 @@ TurboFCFusion q4 pack, MTP k = 7, loaded host. A quiet-box repeat is owed.
 Tool changes since the first report-back: `bench/cw-decode.sh` takes `BARO_PACK`, `REQ_SPEC`, `CW_N` (it pointed at a
 removed lane's pack and its window missed the decode); its `gpu_busy_percent` column reads 0 during decode and should
 be replaced by the kernel-trace busy share. No iTool changed. SINDEX: one more entry (per-block `min` guard, K8).
+
+## E4: K7 identity gate on the nerkyor pack (driver, frozen before the run)
+
+Packs rebuilt 2026-11-25 in main: `.work/nerkyor/pack-q4` (engine-pack --q4 from nerkyor-27B-BARO-91f72c9.gguf,
+pack_sha256 9485055a...), `.work/dflash2/draft-pack` (pack_sha256 4b39f396..., equal to the D2a receipt).
+Harness `bench/dflash2-d3.sh .work/v8r2/eng-fw3 .work/v8r2/eng-base PACK OUTDIR`, one gpu-wait job, 20 mtp-prompts,
+GEN 256, TMAX 16384. FW1 = K7 (`BARO_FEWROW=3`), FW0 = the shipped route (same-arm control). Bars as the D3 gate:
+
+| id | measure | bar |
+|---|---|---|
+| G1 | forced agreement pooled, f1 (K7) vs f0 (shipped), both vs the m=1 reference | f1 >= f0 - 0.5 pp |
+| R1 | reverse arm f1s tokens per cycle; predicted ids equal f1's | f1s <= 0.75 x f1; 20/20 |
+| G3 | live dflash2 vs MTP k=2, median tok/s_gen, same binary (K7), same job | ratio > 1.00 |
+
+Decision rule: G1 and R1 PASS -> `BARO_FEWROW=3` becomes the default; G3 decides whether dflash2 becomes the default
+spec path. Any FAIL -> stays opt-in.
