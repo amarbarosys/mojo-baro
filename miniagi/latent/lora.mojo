@@ -413,7 +413,6 @@ struct Experts(Movable):
             raise Error("FAIL merge: a routed expert is input-dependent and does not fold into W; export the experts and the router instead")
         var h = self.download(ctx, self.xb)
         var er = self.er()
-        var acc = List[Float64]()
         for l in range(self.L):
             for t in range(4):
                 if not self.has(t):
@@ -423,7 +422,7 @@ struct Experts(Movable):
                 var a = self.aofs(l, t)
                 var b = self.bofs(l, t)
                 var w = layer0 + l * layer_size + toffs[t]
-                acc = List[Float64](length=no, fill=0)
+                var acc = List[Float64](length=no, fill=0)
                 for i in range(ni):
                     for o in range(no):
                         acc[o] = 0
