@@ -2,6 +2,7 @@
 
 Used by test_http and test_anthropic (build with `-I serve/front`).
 """
+from api import _pos
 from json import Json, parse
 from posix import recv, send_all, close
 from std.ffi import external_call
@@ -112,14 +113,6 @@ def _hex(b: Span[UInt8, _]) -> Int:
         elif c >= 65 and c <= 70:
             n = n * 16 + Int(c) - 55
     return n
-
-
-def _pos(r: Int) -> Int:
-    return r
-
-
-def _pos(r: Optional[Int]) -> Int:
-    return r.or_else(-1)
 
 
 def parse_response(raw: List[UInt8]) raises -> Resp:
