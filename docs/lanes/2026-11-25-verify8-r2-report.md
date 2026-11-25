@@ -461,3 +461,38 @@ Same predictions K8.2 to K8.4, plus K8b.0: D = 4 returns to 80.5 / 111.2 within 
 `gpu_busy_percent` was 0 in 182 of 200 samples: the 1500-token request ended (102.9 tok/s_gen) before most of the
 10 s record window. Host cycles in that window: libhsa-runtime 83.1%, libamdhip 8.0%, engine 0.5%
 (`.work/v8r2/cw-fw2/cw/dsos.tsv`). The window must sit inside decode: the script needs a request length knob.
+
+### K8b result (`exchange/receipts/verify8-r2/k8b-depth.log`, one gpu-wait job)
+
+K8b.0 PASS: D = 4 is back at 80.7 / 112.2 us. P3 prepared A, us gate / down by D:
+
+| D | 4 | 5 | 6 | 8 | 10 | 12 |
+|---|---|---|---|---|---|---|
+| gate | 80.7 | 89.1 | 91.8 | 85.1 | **77.9** | 82.5 |
+| down | 112.2 | 117.1 | 104.3 | 97.9 | **88.2** | 88.3 |
+
+K2 control 89.5 / 104.2, turbo m = 1 62.7 / 65.0. K8.2 PASS (88.2 <= 100). K8.3 FAIL by 1.9 us (77.9, bar 76).
+K8.4 PASS on gate (rises at D = 12, 168 to 216 VGPR), flat on down. The curve is not smooth (D = 5 and 6 lose on gate:
+an overlapping tail group reloads blocks), so D = 10 is a measured pick, not a law: 20 blocks per wave on gate is two
+exact groups, 68 on down is six groups and an overlap of 2.
+
+K7 at D = 10: 644 / 569 GB/s (prepared A), against 421 / 392 for the bf16 WMMA and 550 / 482 for K2.
+
+### corewait, second recording (`.work/v8r2/cw-fw2b`, `eng-fw2`, MTP k = 7, 4000-token request, record inside decode)
+
+Host cycles: libhsa-runtime 80.4%, libamdhip 9.7%, libc 3.7%, KGEN runtime 3.6%, engine binary under 1%. The host
+thread spends four fifths of its cycles in the HSA wait, so the 8-row window is not CPU-bound; about 17% is enqueue
+work. The script's `gpu_busy_percent` column read 0 in 173 of 200 samples while the engine was decoding, so that sysfs
+sample is not a usable busy meter at 50 ms here and is not quoted.
+
+## E2: K7 wired (`-D BARO_FEWROW=3`, D = 10 where a wave has >= 10 blocks, else 4)
+
+Same tree, two binaries: A = `eng-fw2b` 932950b4 (`BARO_FEWROW=2`, K2), B = `eng-fw3` 85861001 (`BARO_FEWROW=3`, K7).
+ISA receipt of `eng-fw3`: 9 instances, 168 to 178 VGPR, 0 spills. Harness and pack as E1.
+
+### Predictions (frozen by this commit, before the run)
+
+| id | claim | pass if |
+|---|---|---|
+| E2.1 | K7 carries over K2 | median tok/s_gen B / A >= 1.04 |
+| E2.2 | acceptance equal | within 2 points |

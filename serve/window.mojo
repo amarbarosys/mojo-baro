@@ -53,7 +53,7 @@ from cert_hook import CertHook
 from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
 from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8, amar_turbo_rows_dot2
-from fewrow import amar_fewrow_wmma, amar_fewrow_iu4, amar_fw_prep4, FW_THREADS, FW_WAVES
+from fewrow import amar_fewrow_wmma, amar_fewrow_iu4, amar_fw_prep4, amar_fewrow_iu4r, amar_fw_prep4r, FW_THREADS, FW_WAVES
 from std.sys import get_defined_int
 
 comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
@@ -66,8 +66,11 @@ comptime FEWROW_D = 4
 # verify8-r2: BARO_FEWROW=2 sends Q4 windows of m > 4 rows to amar_fewrow_iu4 (4-bit integer WMMA on the Q4_0 bytes;
 # activations as BARO_FW_PLANES signed nibble planes per 32-block, not bit-exact: 3 planes = 3.7e-4 of max on the FFN shapes)
 comptime FEWROW4 = get_defined_int["BARO_FEWROW", 0]() == 2
+# BARO_FEWROW=3: amar_fewrow_iu4r (two planes per WMMA, signed weight nibbles, D = 10), same plane count knob
+comptime FEWROW4R = get_defined_int["BARO_FEWROW", 0]() == 3
 comptime FW_PLANES = get_defined_int["BARO_FW_PLANES", 3]()
 comptime FW_KMAX = max(max(FFN, INNER), max(EH, ATT))
+comptime FW_QBYTES = (FW_KMAX // 32) * max(((FW_PLANES + 2) // 2) * 256, 128 * FW_PLANES) if FEWROW4 or FEWROW4R else 16
 
 
 @always_inline
@@ -503,6 +506,22 @@ def gemm_w8[
     m: Int,
     fwq: DeviceBuffer[DType.uint8], fws: DeviceBuffer[f32],
 ) raises:
+    comptime if FEWROW4R and N % 16 == 0 and (K // 32) % FW_WAVES == 0 and (K // 32) // FW_WAVES >= 4 and K <= FW_KMAX:
+        if kind == 1 and m > 4:
+            comptime NSR = (FW_PLANES + 2) // 2
+            comptime DR = 10 if (K // 32) // FW_WAVES >= 10 else 4
+            comptime q_l = row_major[N, K // 2]()
+            comptime s_l = row_major[N, K // 32]()
+            comptime aq_l = row_major[(K // 32) * NSR, 256]()
+            comptime as_l = row_major[K // 32, 8]()
+            var Aq = TileTensor(DeviceBuffer[DType.uint8](ctx, fwq.unsafe_ptr(), (K // 32) * NSR * 256, owning=False), aq_l)
+            var As = TileTensor(DeviceBuffer[f32](ctx, fws.unsafe_ptr(), (K // 32) * 8, owning=False), as_l)
+            ctx.enqueue_function[amar_fw_prep4r[FW_PLANES, AL, type_of(aq_l), type_of(as_l)]](
+                A, Aq, As, Int32(m), grid_dim=(8, K // 32), block_dim=WARP_SIZE)
+            ctx.enqueue_function[amar_fewrow_iu4r[N, K, DR, FW_PLANES, type_of(aq_l), type_of(as_l), type_of(q_l), type_of(s_l), PL]](
+                Aq, As, tens_q4q(ctx, wbuf, o, N * K, q_l), tens_q4s(ctx, wbuf, o, N * K, s_l), P, Int32(m),
+                grid_dim=N // 16, block_dim=FW_THREADS)
+            return
     comptime if FEWROW4 and fewrow_ok[N, K]() and K <= FW_KMAX:
         if kind == 1 and m > 4:
             comptime q_l = row_major[N, K // 2]()
