@@ -587,6 +587,8 @@ spec path. Any FAIL -> stays opt-in.
 | live dflash2 (K7) | 88.42 tok/s_gen, 4.009 tokens/cycle, ids != ref on 6/20 |
 | MTP k=2 (K7 binary) | 86.28 tok/s_gen |
 
-G1 PASS (0.99687 >= 0.995), R1 PASS, G3 PASS (1.025). Applied per the frozen rule: `BARO_FEWROW` default 3
-(serve/window.mojo), profile nerkyor27b = `BARO_SPEC=dflash2`, `BARO_MEGA=0` (the gated config). Not changed: the
-turbo27b-coder profile has no DFlash2 draft and runs MTP k=2 (3-row window), where K7 does not apply.
+G1 PASS (0.99687 >= 0.995), R1 PASS, G3 PASS (1.025). Applied, scoped to what the gate covered: the nerkyor27b profile
+builds with `-D BARO_FEWROW=3` and serves `BARO_SPEC=dflash2`, `BARO_MEGA=0` (the gated config). The global
+`BARO_FEWROW` default stays 0: the flag also reaches prompt replay of every qwen35 model (docs/settings.toml), and E4
+covers only the 27B shape. The turbo27b-coder profile has no DFlash2 draft and runs MTP k=2 (3-row window), where K7
+does not apply.

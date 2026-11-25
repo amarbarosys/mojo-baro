@@ -61,13 +61,13 @@ comptime TURBO_Q8 = get_defined_int["BARO_TURBO_Q8", 0]() == 1  # round A: int8 
 # m = 2..4 windows on amar_turbo_rows_dot2 (v_dot2_f32_bf16; m=3 -25% on 27B FFN shapes, not bit-exact); m = 1 stays exact
 comptime TURBO_DOT2 = get_defined_int["BARO_TURBO_DOT2", 1]() == 1
 # dflash2 D1: Q4 windows of m > 4 rows on amar_fewrow_wmma D=4 instead of q4rowb[SM] (WMMA order, not bit-exact)
-comptime FEWROW = get_defined_int["BARO_FEWROW", 3]() == 1
+comptime FEWROW = get_defined_int["BARO_FEWROW", 0]() == 1
 comptime FEWROW_D = 4
 # verify8-r2: BARO_FEWROW=2 sends Q4 windows of m > 4 rows to amar_fewrow_iu4 (4-bit integer WMMA on the Q4_0 bytes;
 # activations as BARO_FW_PLANES signed nibble planes per 32-block, not bit-exact: 3 planes = 3.7e-4 of max on the FFN shapes)
-comptime FEWROW4 = get_defined_int["BARO_FEWROW", 3]() == 2
-# BARO_FEWROW=3 (default since 2026-11-25, E4: forced agreement 0.99687 vs control 1.00000, bar -0.5 pp): amar_fewrow_iu4r (two planes per WMMA, signed weight nibbles, D = 10); BARO_FEWROW=0 = q4rowb
-comptime FEWROW4R = get_defined_int["BARO_FEWROW", 3]() == 3
+comptime FEWROW4 = get_defined_int["BARO_FEWROW", 0]() == 2
+# BARO_FEWROW=3: amar_fewrow_iu4r (two planes per WMMA, signed weight nibbles, D = 10), same plane count knob
+comptime FEWROW4R = get_defined_int["BARO_FEWROW", 0]() == 3
 comptime FW_PLANES = get_defined_int["BARO_FW_PLANES", 3]()
 comptime FW_KMAX = max(max(FFN, INNER), max(EH, ATT))
 comptime FW_QBYTES = (FW_KMAX // 32) * max(((FW_PLANES + 2) // 2) * 256, 128 * FW_PLANES) if FEWROW4 or FEWROW4R else 16
