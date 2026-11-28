@@ -1416,6 +1416,14 @@ doc = "Write every layer output at the last prompt position to this file."
 models = ["all"]
 group = "research"
 
+[settings.BARO_DUMP_MODIN]
+kind = "env"
+type = "path"
+default = ""
+doc = "Directory for modin-<req>.f32: per generated position (forced tokens count), f32 inputs of attn_output and ffn_down, layer-major [attn_in, ffn_in] per layer. Turns the mega path off."
+models = ["all"]
+group = "research"
+
 [settings.BARO_STEER]
 kind = "env"
 type = "path"

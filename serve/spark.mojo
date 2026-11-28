@@ -940,6 +940,14 @@ def main() raises:
             raise Error("BARO_ABLATE: wrong file size")
     var abl_lam = abl_b.unsafe_ptr().unsafe_bitcast[Float32]()
     var abl_prev = List[Float32](length=H, fill=0.0)
+    # BARO_DUMP_MODIN=DIR: the module inputs of attn_output and ffn_down, f32, one file DIR/modin-<req>.f32 per request.
+    # One record per position pos >= n_prompt - 1 (the position that predicts generated token pos + 1 - n_prompt; forced
+    # tokens count), so a request writes n_gen records of N_LAYERS * (QDIM + FFN) f32, layer-major:
+    # [attn_in L0 (QDIM), ffn_in L0 (FFN), attn_in L1, ffn_in L1, ...]. Host copies only; unset allocates nothing.
+    var modin_dir = getenv("BARO_DUMP_MODIN", "")
+    var modin = modin_dir != ""
+    var modin_h = ctx.enqueue_create_host_buffer[ADT](N_LAYERS * (QDIM + FFN) if modin else 1)
+    var modin_f = List[Float32](length=N_LAYERS * (QDIM + FFN) if modin else 1, fill=0.0)
     # BARO_STEER file: f32[N_LAYERS * H], row L is added to X after layer L (llama.cpp --control-vector
     # position). Fused into the next RMSNorm launch, so it adds no launch and no host sync.
     var steer_path = getenv("BARO_STEER", "")
@@ -1502,6 +1510,7 @@ def main() raises:
         var start = 0
         var sm_done = 0
         var sm_launches = 0
+        var modin_n = 0
         if kv_keep > 0:
             start = kv_keep
         elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
@@ -1516,7 +1525,7 @@ def main() raises:
                 print("prefill_s:", Float64(t_gen_start - t_pf_start) / 1e9, " prefill rows:", n_prompt - 1, " chunk: 0")
             comptime if SM_OK:
                 if (sm_on and not serve and pos >= n_prompt - 1 and not semantic_input.active and not ablate and not steer_now and not imp_loaded
-                        and cap_dir == "" and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == ""):
+                        and cap_dir == "" and not modin and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == ""):
                     if pos < sm_done:
                         continue
                     var nt = min(n_total - 1 - pos, att_split_min - 1 - pos)
@@ -1590,6 +1599,8 @@ def main() raises:
                     ctx.enqueue_function[k_att_mg](att_pgp, Gate, AoB2, Int32(ns), grid_dim=NQH, block_dim=HD)
                 else:
                     ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
+                if modin and pos >= n_prompt - 1:
+                    ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN), aob_d)
                 gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
@@ -1619,6 +1630,8 @@ def main() raises:
                 comptime if TRACE_SUM and ADT == f32:
                     if getenv("BARO_TRACE_FGB", "") == "1":  # debug: slot 3 i holds the FFN activation instead of qkv
                         ctx.enqueue_function[amar_trace_sum](fgb_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(FFN), Int32(pos * TRACE_STRIDE + 3 * i), grid_dim=1, block_dim=1)
+                if modin and pos >= n_prompt - 1:
+                    ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN) + QDIM, fgb_d)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
@@ -1635,6 +1648,13 @@ def main() raises:
                     ctx.synchronize()
                     with open(dump_layers_path, "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
+            if modin and pos >= n_prompt - 1:
+                ctx.synchronize()
+                for j in range(N_LAYERS * (QDIM + FFN)):
+                    modin_f[j] = modin_h[j].cast[f32]()
+                with open(modin_dir + "/modin-" + String(req_id) + ".f32", "w" if modin_n == 0 else "a") as f:
+                    f.write_bytes(Span[UInt8](unsafe_ptr=modin_f.unsafe_ptr().bitcast[UInt8](), length=len(modin_f) * 4))
+                modin_n += 1
             if cap_dir != "":
                 var ti: List[Int32] = [Int32(prompt[pos]) if pos < len(prompt) else (Int32(generated_ids[pos - n_prompt]) if pos - n_prompt < len(generated_ids) else Int32(-1)), Int32(req_id)]
                 with open(cap_dir + "/tokens.i32", "a") as f:
