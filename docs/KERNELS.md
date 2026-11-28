@@ -146,6 +146,9 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_swiglu` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_realign_gather` | `realign_kernels.mojo` | `TLayout: TensorLayout, PLayout: TensorLayout, PartLayout: TensorLayout` |  | kernels/test_realign.mojo |
 | `amar_realign_reduce` | `realign_kernels.mojo` | `PartLayout: TensorLayout, ELayout: TensorLayout` |  | kernels/test_realign.mojo |
+| `amar_probe_dot` | `reflex_kernels.mojo` | `` |  | serve/reflex.mojo |
+| `amar_set_one` | `reflex_kernels.mojo` | `` |  | serve/reflex.mojo |
+| `amar_top_lp` | `reflex_kernels.mojo` | `` |  | serve/reflex.mojo |
 | `amar_apply_penalties` | `sample.mojo` | `XLayout: TensorLayout, ILayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout` | apply_penalties_k | serve/registry.mojo, kernels/test_sample_pen.mojo |
 | `amar_sample_probs` | `sample.mojo` | `XLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` | sample_probs_k, sample_probs_1 | serve/registry.mojo, kernels/test_sample.mojo, kernels/test_sample_device.mojo, kernels/test_sample_mask.mojo |
 | `amar_sample_probs_masked` | `sample.mojo` | `XLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` |  | kernels/test_sample_mask.mojo |
