@@ -471,6 +471,21 @@ def parse_schema_field(line: String) -> String:
     return String(line[byte=i:end])
 
 
+def parse_tool_grammar_field(line: String) -> String:
+    # {"tool_grammar": [tools...]}: the request's OpenAI `tools` array verbatim; spark then decodes under
+    # llama-server's tool-call grammar for those tools. "" when absent or not an array.
+    var i = json_key(line, "tool_grammar")
+    if i < 0:
+        return ""
+    var b = line.as_bytes()
+    if i >= len(b) or b[i] != 91:
+        return ""
+    var end = json_value_span(line, i)
+    if end < 0:
+        return ""
+    return String(line[byte=i:end])
+
+
 def parse_str_field(line: String, key: String) -> String:
     # A top-level string field ("" when absent or not a string). json_str
     # decodes only \\ and \" -- main.rs keeps control bytes out of the

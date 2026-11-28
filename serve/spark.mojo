@@ -17,10 +17,10 @@ from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
 from wire import err_line
-from serve_proto import is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
+from serve_proto import is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field, parse_tool_grammar_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
-from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
+from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe, compile_llama_tool_matcher, tool_trigger_feed, tool_fill_mask, tool_accept
 from grammar.automaton import Bitset
 from grammar.matcher import Matcher
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
@@ -1164,6 +1164,8 @@ def main() raises:
         ctx.synchronize()
     print("BARO_SP_MEGA:", 1 if sm_on else 0, " grid:", SM_G, " tokens per launch:", sm_n)
     var grt: Optional[GrammarRuntime] = None
+    var tg_proto: Optional[Matcher] = None
+    var tg_proto_raw = String("")
 
     if serve:
         print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"" + packdir + "\",\"twins\":" + String(2 if twins else 1) + ",\"pack_b\":\"" + (packdir_b if twins else String("")) + "\"}")
@@ -1191,6 +1193,10 @@ def main() raises:
         var grammar_masked_draws = 0
         var grammar_accepted = 0
         var grammar_mask = Bitset(1)
+        # "tool_grammar": [tools] (request field): llama-server's lazy tool-call grammar, see grammar_rt.mojo
+        var tgm: Optional[Matcher] = None
+        var tg_hit = False
+        var tg_buf = List[UInt8]()
         var sp_state_save = String("")
         var sp_semantic_manifest_path = String("")
         var sp_semantic_values_path = String("")
@@ -1385,6 +1391,26 @@ def main() raises:
                     except e:
                         perr = "response_format schema: " + String(e)
                     grammar_pending_think = parse_reasoning_field(line_in.value())
+                    grammar_mask = Bitset(VOCAB)
+            var tg_raw = parse_tool_grammar_field(line_in.value()) if perr == "" else String("")
+            if perr == "" and tg_raw != "":
+                if schema_raw != "":
+                    perr = "tool_grammar does not combine with a response_format schema"
+                if perr == "" and not grt:
+                    try:
+                        grt = Optional(GrammarRuntime(packdir))
+                    except e:
+                        perr = "tool_grammar: grammar runtime failed to load: " + String(e)
+                if perr == "" and grt.value().vocab_size != VOCAB:
+                    perr = "tool_grammar: grammar vocab_size " + String(grt.value().vocab_size) + " != engine VOCAB " + String(VOCAB)
+                if perr == "" and tg_raw != tg_proto_raw:
+                    try:
+                        tg_proto = Optional(compile_llama_tool_matcher(grt.value(), tg_raw))
+                        tg_proto_raw = tg_raw
+                    except e:
+                        perr = "tool_grammar: " + String(e)
+                if perr == "":
+                    tgm = Optional(tg_proto.value().copy())
                     grammar_mask = Bitset(VOCAB)
             if perr != "":
                 print(err_line(req_id, perr))
@@ -1666,10 +1692,14 @@ def main() raises:
                     )
                     ctx.enqueue_copy(dst_buf=topn_ids_h, src_buf=topn_ids_d)
                     ctx.enqueue_copy(dst_buf=topn_probs_h, src_buf=topn_probs_d)
-                var grammar_here = grammar.__bool__() and pos + 1 >= n_prompt and not grammar_pending_think
+                var tg_here = tg_hit and pos + 1 >= n_prompt
+                var grammar_here = (grammar.__bool__() and pos + 1 >= n_prompt and not grammar_pending_think) or tg_here
                 if grammar_here:
-                    ref mm = grammar.value()
-                    mm.fill_mask(grammar_mask)
+                    if tg_here:
+                        tool_fill_mask(tgm.value(), grammar_mask)
+                    else:
+                        ref mm = grammar.value()
+                        mm.fill_mask(grammar_mask)
                     for i in range(len(grammar_mask.words)):
                         gmask_h[i] = grammar_mask.words[i]
                     ctx.enqueue_copy(dst_buf=gmask_d, src_buf=gmask_h)
@@ -1712,6 +1742,14 @@ def main() raises:
                                 grammar_accepted += 1
                             if mm.is_terminated():
                                 grammar_stop = True
+                    if tgm.__bool__():
+                        if new_tok < 0:
+                            grammar_stop = True
+                        elif tg_hit:
+                            if tool_accept(tgm.value(), new_tok):
+                                grammar_accepted += 1
+                        else:
+                            tg_hit = tool_trigger_feed(tg_buf, tgm.value(), new_tok)
                     if grammar_stop and new_tok < 0:
                         finish = "stop"
                         break
@@ -1815,6 +1853,9 @@ def main() raises:
         if grammar.__bool__():
             # Gate 4 (bench/grammar-protocol.md), the dense engine's receipt line: every masked draw must be accepted.
             print("grammar masked draws:", grammar_masked_draws, " accepted:", grammar_accepted, " terminated:", grammar_stop,
+                  "" if grammar_masked_draws == grammar_accepted else " MISMATCH: masked draws != accepted")
+        if tgm.__bool__():
+            print("tool grammar triggered:", tg_hit, " masked draws:", grammar_masked_draws, " accepted:", grammar_accepted, " rejected:", tgm.value().rejected,
                   "" if grammar_masked_draws == grammar_accepted else " MISMATCH: masked draws != accepted")
         if sp_state_save != "":
             save_kv_state(ctx, kc_d, vc_d, sp_state_save, prompt, n_prompt - 1)
