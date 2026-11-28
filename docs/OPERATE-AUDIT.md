@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-223 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+231 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -189,6 +189,14 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_DUMP_LAYERS` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_STEER` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_STEER_SERVE` | env | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_MODIN` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PROBE` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX` | env | `off` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_K` | env | `8` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_M` | env | `2` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_W` | env | `32` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_F` | env | `3` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_RECORD_DIR` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_CAPTURE` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_CAPTURE_LAYERS` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_TEST_FAILWORD` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |

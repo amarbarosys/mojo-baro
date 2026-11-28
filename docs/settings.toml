@@ -2047,6 +2047,20 @@ summary = "Allocate the steering buffer so serve requests can carry steer_file /
 help = """Allocate the steering buffer so serve requests can carry steer_file / steer_bank per request."""
 
 [[setting]]
+key = "BARO_DUMP_MODIN"
+group = "engine"
+label = "BARO_DUMP_MODIN"
+type = "path"
+kind = "env"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/spark.mojo"]
+summary = "Spark: directory for modin-<req>.f32, the attn_output and ffn_down inputs per generated position."
+help = """Directory for modin-<req>.f32: per generated position (forced tokens count), f32 inputs of attn_output and ffn_down, layer-major [attn_in, ffn_in] per layer. Turns the mega path off."""
+
+[[setting]]
 key = "BARO_PROBE"
 group = "engine"
 label = "BARO_PROBE"
