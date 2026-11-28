@@ -39,6 +39,7 @@ from profile import (
     ACTIVATION_GELU, TMAX, ROPE_FREQS,
 )
 from gguf_reader import GGUFModel
+from reflex import Reflex
 
 
 def ablate_project(ctx: DeviceContext, x_d: DeviceBuffer[f32], h: HostBuffer[f32], mut prev: List[Float32], lam: Float32, v: Pointer[Float32, _]) raises:
@@ -1164,6 +1165,7 @@ def main() raises:
         ctx.synchronize()
     print("BARO_SP_MEGA:", 1 if sm_on else 0, " grid:", SM_G, " tokens per launch:", sm_n)
     var grt: Optional[GrammarRuntime] = None
+    var rx = Reflex(ctx)  # serve/reflex.mojo: BARO_PROBE, per-request probe / reflex fields, BARO_RECORD_DIR
 
     if serve:
         print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"" + packdir + "\",\"twins\":" + String(2 if twins else 1) + ",\"pack_b\":\"" + (packdir_b if twins else String("")) + "\"}")
@@ -1386,6 +1388,10 @@ def main() raises:
                         perr = "response_format schema: " + String(e)
                     grammar_pending_think = parse_reasoning_field(line_in.value())
                     grammar_mask = Bitset(VOCAB)
+            if perr == "":
+                perr = rx.request(ctx, line_in.value())
+            if perr == "" and rx.mode != 0 and (grammar.__bool__() or semantic_input.active or kv_keep > 0):
+                perr = "reflex does not combine with response_format, a semantic binding or kv_keep yet"
             if perr != "":
                 print(err_line(req_id, perr))
                 continue
@@ -1483,14 +1489,17 @@ def main() raises:
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
             prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV)
             start = n_prompt - 2
-        for pos in range(start, n_total - 1):
+        rx.begin()
+        var pos = start - 1
+        while pos + 1 < n_total - 1:  # a while, not a range: the reflex rewinds by setting pos back
+            pos += 1
             if pos == n_prompt - 1:
                 ctx.synchronize()
                 t_gen_start = perf_counter_ns()
                 print("prefill_s:", Float64(t_gen_start - t_pf_start) / 1e9, " prefill rows:", n_prompt - 1, " chunk: 0")
             comptime if SM_OK:
                 if (sm_on and not serve and pos >= n_prompt - 1 and not semantic_input.active and not ablate and not steer_now and not imp_loaded
-                        and cap_dir == "" and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == ""):
+                        and cap_dir == "" and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == "" and not rx.on):
                     if pos < sm_done:
                         continue
                     var nt = min(n_total - 1 - pos, att_split_min - 1 - pos)
@@ -1604,6 +1613,8 @@ def main() raises:
                     ctx.synchronize()
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 2), grid_dim=1, block_dim=1)
+                if rx.on and i == rx.layer:
+                    rx.at_layer(ctx, x_d, pos, n_prompt)
                 if dump_layers and pos == n_prompt - 1:
                     ctx.enqueue_copy(dst_buf=semantic_hidden_h, src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
                     ctx.synchronize()
@@ -1636,6 +1647,8 @@ def main() raises:
                 gemv[0, S=HEAD_S](ctx, Xb, wbuf, off, kq, 2 + LSTRIDE * N_LAYERS, VOCAB, H, q_out, s_out, Logits1, Dummy)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](logits_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(VOCAB), Int32(pos * TRACE_STRIDE + 3 * N_LAYERS), grid_dim=1, block_dim=1)
+                if rx.on:
+                    rx.at_head(ctx, logits_d, pos, n_prompt)
                 if dump_logits_path != "" and pos == n_total - 2:
                     var lg_h = ctx.enqueue_create_host_buffer[f32](VOCAB)
                     ctx.enqueue_copy(
@@ -1694,8 +1707,18 @@ def main() raises:
                     ctx.enqueue_function[k_argmax_final](Amv, Ami, Toks, Pred, Int32(pos + 1), forced, grid_dim=1, block_dim=32)
                 if serve:
                     ctx.enqueue_copy(dst_buf=tok1_h, src_buf=DeviceBuffer[DType.int32](ctx, toks_d.unsafe_ptr().unsafe_offset(pos + 1), 1, owning=False))
+                    if rx.on:
+                        rx.read_score(ctx, pos)
                     ctx.synchronize()
                     var new_tok = Int(tok1_h[0])
+                    if rx.on:
+                        var rq = rx.step(ctx, pos, n_prompt, prompt, generated_ids, new_tok, req_id)
+                        if rq == -2:
+                            finish = "reflex_stop"
+                            break
+                        if rq >= 0:
+                            pos = rq - 1
+                            continue
                     if sample.logits_topk > 0:
                         ctx.enqueue_copy(dst_buf=row_h, src_buf=DeviceBuffer[f32](ctx, logits_d.unsafe_ptr(), VOCAB, owning=False))
                         ctx.synchronize()
@@ -1713,6 +1736,8 @@ def main() raises:
                             if mm.is_terminated():
                                 grammar_stop = True
                     if grammar_stop and new_tok < 0:
+                        if rx.on and rx.rec_dir != "":
+                            rx.dump(ctx, "DEAD", pos, n_prompt, prompt, generated_ids, new_tok, req_id)
                         finish = "stop"
                         break
                     if want_lp:
@@ -1733,7 +1758,7 @@ def main() raises:
                         tl += "]}"
                         print(tl)
                     else:
-                        print(tok_line(req_id, new_tok))
+                        print(rx.tok_line(req_id, new_tok) if rx.scores else tok_line(req_id, new_tok))
                     generated_ids.append(new_tok)
                     # Checked once per generated token (spark decodes m=1 at a
                     # time, unlike engine.mojo's per-window check): the tail
@@ -1756,6 +1781,8 @@ def main() raises:
         ctx.synchronize()
         var dt = Float64(perf_counter_ns() - t_gen_start) / 1e9
         var n_gen = len(generated_ids) if serve else gen_n
+        if serve and rx.on and rx.rec_dir != "" and finish == "length":
+            rx.dump(ctx, "CAP", n_prompt + n_gen - 2, n_prompt, prompt, generated_ids, -1, req_id)
         if sm_on:
             ctx.enqueue_copy(dst_buf=sm_ctr_h, src_buf=sm_ctr_d)
             ctx.synchronize()
@@ -1824,7 +1851,7 @@ def main() raises:
                 "{\"id\":" + String(req_id) + ",\"done\":true,\"n\":" + String(n_gen)
                 + ",\"prefill_s\":" + String(Float64(t_gen_start - t_pf_start) / 1e9)
                 + ",\"decode_s\":" + String(dt) + ",\"tok_s\":" + String(tok_s)
-                + ",\"finish\":\"" + finish + "\"}"
+                + ",\"finish\":\"" + finish + "\"" + rx.done_field() + "}"
             )
         else:
             break

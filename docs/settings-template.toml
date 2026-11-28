@@ -1432,6 +1432,62 @@ doc = "Allocate the steering buffer so serve requests can carry steer_file / ste
 models = ["all"]
 group = "research"
 
+[settings.BARO_PROBE]
+kind = "env"
+type = "path"
+default = ""
+doc = "Spark: loop-state probe file (mojo-neuron docs/format-probe.md); its score u . x - bias is read on the device after the probe layer each decoded position. Request fields probe, probe_thr, probe_scores (serve/reflex.mojo)."
+models = ["all"]
+group = "research"
+
+[settings.BARO_REFLEX]
+kind = "env"
+type = "string"
+default = "off"
+doc = "Spark reflex mode when the probe fires: off, ban, proj, both, stop, replay (serve/reflex.mojo); request field reflex."
+models = ["all"]
+group = "research"
+
+[settings.BARO_REFLEX_K]
+kind = "env"
+type = "int"
+default = "8"
+doc = "Spark reflex: tokens to rewind on a fire (at least to the first position over the threshold); request field reflex_k."
+models = ["all"]
+group = "research"
+
+[settings.BARO_REFLEX_M]
+kind = "env"
+type = "int"
+default = "2"
+doc = "Spark reflex: generated positions in a row over the threshold that make a fire; request field reflex_m."
+models = ["all"]
+group = "research"
+
+[settings.BARO_REFLEX_W]
+kind = "env"
+type = "int"
+default = "32"
+doc = "Spark reflex: positions the act (ban, proj) lasts after a rewind; no fire inside it; request field reflex_w."
+models = ["all"]
+group = "research"
+
+[settings.BARO_REFLEX_F]
+kind = "env"
+type = "int"
+default = "3"
+doc = "Spark reflex: fires per request; the next one ends it with finish reflex_stop; request field reflex_f."
+models = ["all"]
+group = "research"
+
+[settings.BARO_RECORD_DIR]
+kind = "env"
+type = "path"
+default = ""
+doc = "Spark flight recorder: on a fire, cap hit or grammar dead end, the last 64 positions (probe-layer residual, score, top-1 logprob, tokens) as loopcap records rec.f32 + rec.lab + rec.tsv. Needs a probe."
+models = ["all"]
+group = "research"
+
 [settings.BARO_CAPTURE]
 kind = "env"
 type = "path"
