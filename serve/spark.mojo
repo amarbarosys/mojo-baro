@@ -17,10 +17,10 @@ from tokenizer import Tokenizer
 from minja import render_chat
 from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
 from wire import err_line
-from serve_proto import is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field
+from serve_proto import is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field, parse_tool_grammar_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
-from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe
+from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe, compile_llama_tool_matcher, tool_trigger_feed, tool_fill_mask, tool_accept
 from grammar.automaton import Bitset
 from grammar.matcher import Matcher
 from matmul_wmma_pipe import amar_matmul_wmma_pipe
@@ -941,6 +941,14 @@ def main() raises:
             raise Error("BARO_ABLATE: wrong file size")
     var abl_lam = abl_b.unsafe_ptr().unsafe_bitcast[Float32]()
     var abl_prev = List[Float32](length=H, fill=0.0)
+    # BARO_DUMP_MODIN=DIR: the module inputs of attn_output and ffn_down, f32, one file DIR/modin-<req>.f32 per request.
+    # One record per position pos >= n_prompt - 1 (the position that predicts generated token pos + 1 - n_prompt; forced
+    # tokens count), so a request writes n_gen records of N_LAYERS * (QDIM + FFN) f32, layer-major:
+    # [attn_in L0 (QDIM), ffn_in L0 (FFN), attn_in L1, ffn_in L1, ...]. Host copies only; unset allocates nothing.
+    var modin_dir = getenv("BARO_DUMP_MODIN", "")
+    var modin = modin_dir != ""
+    var modin_h = ctx.enqueue_create_host_buffer[ADT](N_LAYERS * (QDIM + FFN) if modin else 1)
+    var modin_f = List[Float32](length=N_LAYERS * (QDIM + FFN) if modin else 1, fill=0.0)
     # BARO_STEER file: f32[N_LAYERS * H], row L is added to X after layer L (llama.cpp --control-vector
     # position). Fused into the next RMSNorm launch, so it adds no launch and no host sync.
     var steer_path = getenv("BARO_STEER", "")
@@ -1165,6 +1173,8 @@ def main() raises:
         ctx.synchronize()
     print("BARO_SP_MEGA:", 1 if sm_on else 0, " grid:", SM_G, " tokens per launch:", sm_n)
     var grt: Optional[GrammarRuntime] = None
+    var tg_proto: Optional[Matcher] = None
+    var tg_proto_raw = String("")
     var rx = Reflex(ctx)  # serve/reflex.mojo: BARO_PROBE, per-request probe / reflex fields, BARO_RECORD_DIR
 
     if serve:
@@ -1193,6 +1203,10 @@ def main() raises:
         var grammar_masked_draws = 0
         var grammar_accepted = 0
         var grammar_mask = Bitset(1)
+        # "tool_grammar": [tools] (request field): llama-server's lazy tool-call grammar, see grammar_rt.mojo
+        var tgm: Optional[Matcher] = None
+        var tg_hit = False
+        var tg_buf = List[UInt8]()
         var sp_state_save = String("")
         var sp_semantic_manifest_path = String("")
         var sp_semantic_values_path = String("")
@@ -1388,6 +1402,26 @@ def main() raises:
                         perr = "response_format schema: " + String(e)
                     grammar_pending_think = parse_reasoning_field(line_in.value())
                     grammar_mask = Bitset(VOCAB)
+            var tg_raw = parse_tool_grammar_field(line_in.value()) if perr == "" else String("")
+            if perr == "" and tg_raw != "":
+                if schema_raw != "":
+                    perr = "tool_grammar does not combine with a response_format schema"
+                if perr == "" and not grt:
+                    try:
+                        grt = Optional(GrammarRuntime(packdir))
+                    except e:
+                        perr = "tool_grammar: grammar runtime failed to load: " + String(e)
+                if perr == "" and grt.value().vocab_size != VOCAB:
+                    perr = "tool_grammar: grammar vocab_size " + String(grt.value().vocab_size) + " != engine VOCAB " + String(VOCAB)
+                if perr == "" and tg_raw != tg_proto_raw:
+                    try:
+                        tg_proto = Optional(compile_llama_tool_matcher(grt.value(), tg_raw))
+                        tg_proto_raw = tg_raw
+                    except e:
+                        perr = "tool_grammar: " + String(e)
+                if perr == "":
+                    tgm = Optional(tg_proto.value().copy())
+                    grammar_mask = Bitset(VOCAB)
             if perr == "":
                 perr = rx.request(ctx, line_in.value())
             if perr == "" and rx.mode != 0 and (grammar.__bool__() or semantic_input.active or kv_keep > 0):
@@ -1482,6 +1516,7 @@ def main() raises:
         var start = 0
         var sm_done = 0
         var sm_launches = 0
+        var modin_n = 0
         if kv_keep > 0:
             start = kv_keep
         elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
@@ -1499,7 +1534,7 @@ def main() raises:
                 print("prefill_s:", Float64(t_gen_start - t_pf_start) / 1e9, " prefill rows:", n_prompt - 1, " chunk: 0")
             comptime if SM_OK:
                 if (sm_on and not serve and pos >= n_prompt - 1 and not semantic_input.active and not ablate and not steer_now and not imp_loaded
-                        and cap_dir == "" and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == "" and not rx.on):
+                        and cap_dir == "" and not modin and len(gain_l) == 0 and not dump_layers and dump_logits_path == "" and semantic_dump_path == "" and not rx.on):
                     if pos < sm_done:
                         continue
                     var nt = min(n_total - 1 - pos, att_split_min - 1 - pos)
@@ -1573,6 +1608,8 @@ def main() raises:
                     ctx.enqueue_function[k_att_mg](att_pgp, Gate, AoB2, Int32(ns), grid_dim=NQH, block_dim=HD)
                 else:
                     ctx.enqueue_function[k_att](Q, Kc, Vc, Gate, AoB2, kvtab_d.unsafe_ptr(), Int32(pos + 1), Int32(win), ATTN_SCALE, Int32(i), grid_dim=(NQH, 1), block_dim=HD)
+                if modin and pos >= n_prompt - 1:
+                    ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN), aob_d)
                 gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
@@ -1602,6 +1639,8 @@ def main() raises:
                 comptime if TRACE_SUM and ADT == f32:
                     if getenv("BARO_TRACE_FGB", "") == "1":  # debug: slot 3 i holds the FFN activation instead of qkv
                         ctx.enqueue_function[amar_trace_sum](fgb_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(FFN), Int32(pos * TRACE_STRIDE + 3 * i), grid_dim=1, block_dim=1)
+                if modin and pos >= n_prompt - 1:
+                    ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN) + QDIM, fgb_d)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
@@ -1620,6 +1659,13 @@ def main() raises:
                     ctx.synchronize()
                     with open(dump_layers_path, "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
+            if modin and pos >= n_prompt - 1:
+                ctx.synchronize()
+                for j in range(N_LAYERS * (QDIM + FFN)):
+                    modin_f[j] = modin_h[j].cast[f32]()
+                with open(modin_dir + "/modin-" + String(req_id) + ".f32", "w" if modin_n == 0 else "a") as f:
+                    f.write_bytes(Span[UInt8](unsafe_ptr=modin_f.unsafe_ptr().bitcast[UInt8](), length=len(modin_f) * 4))
+                modin_n += 1
             if cap_dir != "":
                 var ti: List[Int32] = [Int32(prompt[pos]) if pos < len(prompt) else (Int32(generated_ids[pos - n_prompt]) if pos - n_prompt < len(generated_ids) else Int32(-1)), Int32(req_id)]
                 with open(cap_dir + "/tokens.i32", "a") as f:
@@ -1679,10 +1725,14 @@ def main() raises:
                     )
                     ctx.enqueue_copy(dst_buf=topn_ids_h, src_buf=topn_ids_d)
                     ctx.enqueue_copy(dst_buf=topn_probs_h, src_buf=topn_probs_d)
-                var grammar_here = grammar.__bool__() and pos + 1 >= n_prompt and not grammar_pending_think
+                var tg_here = tg_hit and pos + 1 >= n_prompt
+                var grammar_here = (grammar.__bool__() and pos + 1 >= n_prompt and not grammar_pending_think) or tg_here
                 if grammar_here:
-                    ref mm = grammar.value()
-                    mm.fill_mask(grammar_mask)
+                    if tg_here:
+                        tool_fill_mask(tgm.value(), grammar_mask)
+                    else:
+                        ref mm = grammar.value()
+                        mm.fill_mask(grammar_mask)
                     for i in range(len(grammar_mask.words)):
                         gmask_h[i] = grammar_mask.words[i]
                     ctx.enqueue_copy(dst_buf=gmask_d, src_buf=gmask_h)
@@ -1735,6 +1785,14 @@ def main() raises:
                                 grammar_accepted += 1
                             if mm.is_terminated():
                                 grammar_stop = True
+                    if tgm.__bool__():
+                        if new_tok < 0:
+                            grammar_stop = True
+                        elif tg_hit:
+                            if tool_accept(tgm.value(), new_tok):
+                                grammar_accepted += 1
+                        else:
+                            tg_hit = tool_trigger_feed(tg_buf, tgm.value(), new_tok)
                     if grammar_stop and new_tok < 0:
                         if rx.on and rx.rec_dir != "":
                             rx.dump(ctx, "DEAD", pos, n_prompt, prompt, generated_ids, new_tok, req_id)
@@ -1842,6 +1900,9 @@ def main() raises:
         if grammar.__bool__():
             # Gate 4 (bench/grammar-protocol.md), the dense engine's receipt line: every masked draw must be accepted.
             print("grammar masked draws:", grammar_masked_draws, " accepted:", grammar_accepted, " terminated:", grammar_stop,
+                  "" if grammar_masked_draws == grammar_accepted else " MISMATCH: masked draws != accepted")
+        if tgm.__bool__():
+            print("tool grammar triggered:", tg_hit, " masked draws:", grammar_masked_draws, " accepted:", grammar_accepted, " rejected:", tgm.value().rejected,
                   "" if grammar_masked_draws == grammar_accepted else " MISMATCH: masked draws != accepted")
         if sp_state_save != "":
             save_kv_state(ctx, kc_d, vc_d, sp_state_save, prompt, n_prompt - 1)
