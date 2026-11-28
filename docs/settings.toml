@@ -2001,7 +2001,7 @@ status = "experimental"
 models = ["all"]
 sources = ["serve/spark.mojo"]
 summary = "Ablation file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H]; host-side rank-1 output projection."
-help = """Ablation file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H]; host-side rank-1 output projection."""
+help = """Ablation file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H]; host-side rank-1 output projection. Request field ablate_scale S multiplies every lambda for that request (default 1, 0 gives the unedited outputs)."""
 
 [[setting]]
 key = "BARO_DUMP_LAYERS"

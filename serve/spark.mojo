@@ -941,6 +941,7 @@ def main() raises:
             raise Error("BARO_ABLATE: wrong file size")
     var abl_lam = abl_b.unsafe_ptr().unsafe_bitcast[Float32]()
     var abl_prev = List[Float32](length=H, fill=0.0)
+    var abl_s: Float32 = 1.0  # request field "ablate_scale": every lambda times this for one request; 0 skips the edit
     # BARO_DUMP_MODIN=DIR: the module inputs of attn_output and ffn_down, f32, one file DIR/modin-<req>.f32 per request.
     # One record per position pos >= n_prompt - 1 (the position that predicts generated token pos + 1 - n_prompt; forced
     # tokens count), so a request writes n_gen records of N_LAYERS * (QDIM + FFN) f32, layer-major:
@@ -1422,6 +1423,15 @@ def main() raises:
                 if perr == "":
                     tgm = Optional(tg_proto.value().copy())
                     grammar_mask = Bitset(VOCAB)
+            abl_s = 1.0
+            var abl_i = json_key(line_in.value(), "ablate_scale") if perr == "" else -1
+            if abl_i >= 0:
+                var abl_t: Float64 = 0
+                if not ablate:
+                    perr = "ablate_scale needs BARO_ABLATE"
+                elif not json_float(line_in.value(), abl_i, abl_t):
+                    perr = "ablate_scale must be a number"
+                abl_s = Float32(abl_t)
             if perr == "":
                 perr = rx.request(ctx, line_in.value())
             if perr == "" and rx.mode != 0 and (grammar.__bool__() or semantic_input.active or kv_keep > 0):
@@ -1612,7 +1622,7 @@ def main() raises:
                     ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN), aob_d)
                 gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
                 if ablate:
-                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
+                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_s * abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
                 comptime if TRACE_SUM:
                     ctx.enqueue_function[amar_trace_sum](x_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(H), Int32(pos * TRACE_STRIDE + 3 * i + 1), grid_dim=1, block_dim=1)
                 ctx.enqueue_function[k_rms](X, FfnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
@@ -1643,7 +1653,7 @@ def main() raises:
                     ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN) + QDIM, fgb_d)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
                 if ablate:
-                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
+                    ablate_project(ctx, x_d, abl_h, abl_prev, abl_s * abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
                 if imp_here and imp.delta(imp.set_of[ihl], imp_x, imp_lo, imp_klim, imp_scale, imp_dl):
                     for j in range(H):
                         imp_h[j] = imp_dl[j]
