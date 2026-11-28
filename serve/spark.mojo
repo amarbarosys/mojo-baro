@@ -1764,9 +1764,24 @@ def main() raises:
                     if rx.on:
                         var rq = rx.step(ctx, pos, n_prompt, prompt, generated_ids, new_tok, req_id)
                         if rq == -2:
+                            if tgm.__bool__() and tg_hit:  # the discarded draw was masked but is never accepted
+                                grammar_masked_draws -= 1
                             finish = "reflex_stop"
                             break
                         if rq >= 0:
+                            if tgm.__bool__():  # tool grammar: a fresh matcher replays the kept tokens (same draws, same counts)
+                                tgm = Optional(tg_proto.value().copy())
+                                tg_hit = False
+                                tg_buf = List[UInt8]()
+                                grammar_masked_draws = 0
+                                grammar_accepted = 0
+                                for t in generated_ids:
+                                    if tg_hit:
+                                        grammar_masked_draws += 1
+                                        if tool_accept(tgm.value(), t):
+                                            grammar_accepted += 1
+                                    else:
+                                        tg_hit = tool_trigger_feed(tg_buf, tgm.value(), t)
                             pos = rq - 1
                             continue
                     if sample.logits_topk > 0:
