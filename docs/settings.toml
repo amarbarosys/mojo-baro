@@ -2086,8 +2086,8 @@ level = "advanced"
 status = "experimental"
 models = ["all"]
 sources = ["serve/reflex.mojo"]
-summary = "Spark reflex mode on a probe fire: off, ban, proj, both, stop, replay."
-help = """Spark reflex mode on a probe fire: off, ban, proj, both, stop, replay (serve/reflex.mojo); request field reflex."""
+summary = "Spark reflex mode on a probe fire: off, ban, proj, both, stop, replay, fork."
+help = """Spark reflex mode on a probe fire: off, ban, proj, both, stop, replay, fork (serve/reflex.mojo); request field reflex. fork tries reflex_n (3) continuations per fire and keeps the calmest."""
 
 [[setting]]
 key = "BARO_REFLEX_K"

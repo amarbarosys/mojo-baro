@@ -10,6 +10,10 @@
 #      first chosen at q, proj removes u from the residual at the probe layer, both does both; replay acts not at all
 #      (the rewind proof: it must reproduce the same tokens). No fire inside an act span. Fire F + 1 (stop: fire 1)
 #      ends the request with finish "reflex_stop". Every fire prints one {"id","reflex":"fire",...} line.
+#   R4 "reflex": fork, "reflex_n" N (3, at most 8): on a fire the engine tries N continuations from q, one after the
+#      other: trial j bans the first token and the tokens of trials 0..j-1 at q, so it takes the next choice there, and
+#      runs W positions. Cost of a trial = its positions over thr, then its mean score. The cheapest trial is kept: the
+#      engine rewinds once more and replays it (not when it is the last trial). One {"reflex":"choose"} line per fire.
 #   R3 BARO_RECORD_DIR=DIR: a ring of the last 64 decoded positions (residual at the probe layer before any proj,
 #      top-1 logprob; tokens and scores from the engine's own buffers) written on a fault (fire, cap hit, grammar dead
 #      end) as loopcap records (rec.f32, N_LAYERS x (FFN + H) f32, the probe layer's residual slot filled, zeros
@@ -26,14 +30,14 @@ comptime RING = 64
 
 
 def mode_name(i: Int) -> String:
-    return "ban" if i == 1 else "proj" if i == 2 else "both" if i == 3 else "stop" if i == 4 else "replay" if i == 5 else "off"
+    return "ban" if i == 1 else "proj" if i == 2 else "both" if i == 3 else "stop" if i == 4 else "replay" if i == 5 else "fork" if i == 6 else "off"
 
 
 def mode_code(s: String) raises -> Int:
-    for i in range(6):
+    for i in range(7):
         if s == mode_name(i):
             return i
-    raise Error("reflex mode " + s + ": want off|ban|proj|both|stop|replay")
+    raise Error("reflex mode " + s + ": want off|ban|proj|both|stop|replay|fork")
 
 
 def ptr(b: DeviceBuffer[f32]) -> P32:
@@ -68,6 +72,15 @@ struct Reflex(Movable):
     var ban_pos: Int
     var ban_tok: Int
     var last: Float32
+    var n: Int  # fork: trials per fire
+    var bans: List[Int]  # tokens dropped at ban_pos; the first nban are active
+    var nban: Int
+    var trial: Int  # fork: running trial, -1 = none
+    var cost: Int
+    var csum: Float32
+    var best: Int
+    var bcost: Int
+    var bsum: Float32
 
     def __init__(out self, ctx: DeviceContext) raises:
         self.path = ""
@@ -96,6 +109,15 @@ struct Reflex(Movable):
         self.ban_pos = -1
         self.ban_tok = -1
         self.last = 0
+        self.n = 3
+        self.bans = List[Int]()
+        self.nban = 0
+        self.trial = -1
+        self.cost = 0
+        self.csum = 0
+        self.best = -1
+        self.bcost = 0
+        self.bsum = 0
         if self.env_path != "":
             var p = self.env_path.copy()
             self.load(ctx, p)
@@ -108,6 +130,7 @@ struct Reflex(Movable):
         self.m = Int(getenv("BARO_REFLEX_M", "2"))
         self.w = Int(getenv("BARO_REFLEX_W", "32"))
         self.f = Int(getenv("BARO_REFLEX_F", "3"))
+        self.n = 3
         self.scores = False
 
     def load(mut self, ctx: DeviceContext, path: String) raises:
@@ -151,10 +174,10 @@ struct Reflex(Movable):
             i = json_key(line, "reflex")
             if i >= 0:
                 if not json_str(line, i, s):
-                    return "reflex must be one of off|ban|proj|both|stop|replay"
+                    return "reflex must be one of off|ban|proj|both|stop|replay|fork"
                 self.mode = mode_code(s)
-            var keys: List[String] = ["reflex_k", "reflex_m", "reflex_w", "reflex_f", "probe_scores"]
-            var vals: List[Int] = [self.k, self.m, self.w, self.f, 0]
+            var keys: List[String] = ["reflex_k", "reflex_m", "reflex_w", "reflex_f", "probe_scores", "reflex_n"]
+            var vals: List[Int] = [self.k, self.m, self.w, self.f, 0, self.n]
             for q in range(len(keys)):
                 i = json_key(line, keys[q])
                 if i >= 0 and not json_int(line, i, vals[q]):
@@ -164,6 +187,9 @@ struct Reflex(Movable):
             self.w = vals[2]
             self.f = vals[3]
             self.scores = vals[4] != 0
+            self.n = min(max(vals[5], 1), 8)
+            if self.mode == 6 and self.w < 1:
+                return "reflex fork needs reflex_w >= 1"
             if (self.mode != 0 or self.scores) and not self.on:
                 return "reflex / probe_scores need a probe (BARO_PROBE or \"probe\": PATH)"
         except e:
@@ -176,6 +202,9 @@ struct Reflex(Movable):
         self.span_end = -1
         self.ban_pos = -1
         self.ban_tok = -1
+        self.bans.clear()
+        self.nban = 0
+        self.trial = -1
 
     def at_layer(mut self, ctx: DeviceContext, x_d: DeviceBuffer[f32], pos: Int, n_prompt: Int) raises:
         """After block `layer` at position pos: record the residual, then score it (and project it inside a proj span)."""
@@ -193,7 +222,8 @@ struct Reflex(Movable):
         if self.rec_dir != "" and pos >= n_prompt - 1:
             ctx.enqueue_function[amar_top_lp](ptr(logits_d), Int32(VOCAB), ptr(self.lp_d), Int32(pos % RING), grid_dim=1, block_dim=RT)
         if pos == self.ban_pos:
-            ctx.enqueue_function[amar_set_one](ptr(logits_d), Int32(self.ban_tok), Float32(-3.0e38), grid_dim=1, block_dim=32)
+            for j in range(self.nban):
+                ctx.enqueue_function[amar_set_one](ptr(logits_d), Int32(self.bans[j]), Float32(-3.0e38), grid_dim=1, block_dim=32)
 
     def read_score(mut self, ctx: DeviceContext, pos: Int) raises:
         """Enqueue the 4-byte score copy before the caller's per-token synchronize (no sync of its own)."""
@@ -202,6 +232,34 @@ struct Reflex(Movable):
     def step(mut self, ctx: DeviceContext, pos: Int, n_prompt: Int, prompt: List[Int], mut gen: List[Int], tok: Int, req: Int) raises -> Int:
         """After the token sync of position pos; tok is the new token, not yet in gen. -1 go on, -2 stop, q >= 0 rewind to q."""
         self.last = self.sc_h[0]
+        if self.trial >= 0 and pos < self.span_end:
+            self.cost += 1 if self.last > self.thr else 0
+            self.csum += self.last
+            if pos < self.span_end - 1:
+                return -1
+            var fq = self.ban_pos
+            if self.best < 0 or self.cost < self.bcost or (self.cost == self.bcost and self.csum < self.bsum):
+                self.best = self.trial
+                self.bcost = self.cost
+                self.bsum = self.csum
+            self.bans.append(gen[fq + 1 - n_prompt] if fq + 1 - n_prompt < len(gen) else tok)
+            if self.trial + 1 < self.n:
+                self.trial += 1
+                self.nban = self.trial + 1
+            else:
+                print(String("{\"id\":") + String(req) + ",\"reflex\":\"choose\",\"trial\":" + String(self.best) + ",\"of\":" + String(self.n)
+                    + ",\"over\":" + String(self.bcost) + ",\"tok\":" + String(self.bans[self.best + 1]) + "}")
+                var keep_last = self.best == self.trial
+                self.trial = -1
+                if keep_last:
+                    return -1
+                self.nban = self.best + 1
+            self.cost = 0
+            self.csum = 0
+            self.span_end = fq + self.w
+            while len(gen) > fq + 1 - n_prompt:
+                _ = gen.pop()
+            return fq
         if self.mode == 0 or pos < self.span_end:
             return -1
         self.run = self.run + 1 if self.last > self.thr else 0
@@ -220,8 +278,16 @@ struct Reflex(Movable):
         self.fires += 1
         self.run = 0
         self.span_end = q + self.w
-        self.ban_pos = q if self.mode == 1 or self.mode == 3 else -1
+        self.ban_pos = q if self.mode == 1 or self.mode == 3 or self.mode == 6 else -1
         self.ban_tok = gen[q + 1 - n_prompt] if q + 1 - n_prompt < len(gen) else tok
+        self.bans.clear()
+        self.bans.append(self.ban_tok)
+        self.nban = 1
+        if self.mode == 6:
+            self.trial = 0
+            self.cost = 0
+            self.csum = 0
+            self.best = -1
         while len(gen) > q + 1 - n_prompt:
             _ = gen.pop()
         return q
