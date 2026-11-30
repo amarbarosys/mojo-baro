@@ -67,3 +67,10 @@ Strong non-fusion baseline at equal row count: self-consistency (k samples, majo
 running engine (P1); fail word read on every run; predictions frozen before each round; gpu-wait cap 2; receipts
 copied to `exchange/receipts/fusion/` (`.work/` is not storage); housekeeping between rounds (`lane-status`, free
 `.work` arms, empty gpu-wait queue, VRAM back to the desktop floor).
+
+## Phase 8: fused brain (Mario 2026-11-30)
+
+k thinker members (personas or same-family models, own KV, no text out) send latent rows to a small trained
+router/bridge; one CoT speaker writes the answer. Supersedes the never-run LMAS-1 prereg. Rungs 0-4 (round 1;
+text notes; zero-train soft rows; trained bridge on dumps; full brain vs the best single 27B thinking), each with
+text, no-content and shuffled-latent controls. Detail and odds: `~/Brain/mojo/mojo-baro/2026-11-30-fusion-possibilities.md`.
