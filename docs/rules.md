@@ -382,3 +382,4 @@
 - 2026-11-28 reflex: a recorder check sent loopcap one row per position with its own cut id list, 64 CPU forwards of 1000+ tokens, and timed out at 10 min -> rows of one sequence share one id list (cut after the last needed position) so loopcap runs one forward per sequence.
 - 2026-11-28 reflex: a new kernel used only from serve/reflex.mojo was an orphan in the census (its user list is fixed) -> a new serve file that launches kernels goes into the user list of tools/kernel-census.mojo in the same commit.
 - 2026-11-28 reflex: 266 short spark requests gave the same arm 1556 to 1963 tok/s across rounds (exclusive job); the 24 long rows (1000 tokens) gave +-1 % -> time spark overheads on long requests, interleaved rounds, per-round ratios.
+- 2026-11-30 fusion: eval.sh joined its curl fan-out with a bare `wait`, which also waited on the background baro-serve and hung the GPU job -> wait on the request PIDs only in any script that owns a background server

@@ -66,13 +66,14 @@ for a in "$@"; do
   par=$((rows / k)); echo "arm $name k=$k mode=$mode alpha=$alpha think=$think temp=$temp vote=$vote par=$par" >> "$out/arm.txt"
   for t in $tasks; do
     d=$out/$name/$t; mkdir -p "$d"; items "$t" > "$d/items.tsv"; cut -f1,2 "$d/items.tsv" > "$d/gold.tsv"
-    t0=$(date +%s); inflight=0
+    t0=$(date +%s); inflight=0; rq=()
+    # wait on the request PIDs only: a bare `wait` also waits for the background server and never returns
     while IFS=$'\t' read -r idx gold q; do
       group=$((group + 1))
-      for j in $(seq 0 $((k - 1))); do member_req "$d" "$idx" "$j" "$q" "${ss[$j]}" "${ws[$j]}" "$group" "$k" & done
-      inflight=$((inflight + 1)); if [ "$inflight" -ge "$par" ]; then wait; inflight=0; fi
+      for j in $(seq 0 $((k - 1))); do member_req "$d" "$idx" "$j" "$q" "${ss[$j]}" "${ws[$j]}" "$group" "$k" & rq+=($!); done
+      inflight=$((inflight + 1)); if [ "$inflight" -ge "$par" ]; then wait "${rq[@]}"; rq=(); inflight=0; fi
     done < "$d/items.tsv"
-    wait
+    [ ${#rq[@]} -gt 0 ] && wait "${rq[@]}"; rq=()
     wall=$(( $(date +%s) - t0 ))
     gen=$(cat "$d"/*.0.json 2>/dev/null | jq -s '[.[].usage.completion_tokens // 0] | add')
     res=$("$score" "$d" "$t" "$k" "$vote") || { echo "FAIL score: $name $t"; exit 1; }
