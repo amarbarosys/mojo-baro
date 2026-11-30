@@ -57,6 +57,17 @@ pub struct SampleParams {
     pub tool_re: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_re0: Option<String>,
+    /// Fusion group (docs/plans/2026-11-30-fusion-program.md); engine `serve_proto.parse_request` validates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuse_group: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuse_k: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuse_w: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuse_mode: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuse_alpha: Option<f64>,
 }
 
 /// T3b (AMDHQ 06-experiments `## T3b`): HIP IPC checkpoint handoff. `ipc_export`,

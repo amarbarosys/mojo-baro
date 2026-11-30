@@ -1460,6 +1460,40 @@ def serve_pair(
             ai -= 1
 
 
+def fuse_order(active: List[PairSeq], dec: List[Int]) -> List[Int]:
+    var out = List[Int]()
+    for di in range(len(dec)):
+        if active[dec[di]].cfg.sample.fuse_group == 0:
+            out.append(dec[di])
+    var seen = List[Int]()
+    for di in range(len(dec)):
+        var g = active[dec[di]].cfg.sample.fuse_group
+        if g == 0 or g in seen:
+            continue
+        seen.append(g)
+        var members = List[Int]()
+        for dj in range(len(dec)):
+            if active[dec[dj]].cfg.sample.fuse_group == g:
+                members.append(dec[dj])
+        if len(members) == active[dec[di]].cfg.sample.fuse_k:
+            for m in members:
+                out.append(m)
+    return out^
+
+
+def fuse_chunk_end(active: List[PairSeq], dec: List[Int], g0: Int, cap: Int) -> Int:
+    var g1 = g0
+    while g1 < len(dec) and g1 - g0 < cap:
+        var g = active[dec[g1]].cfg.sample.fuse_group
+        var run = 1
+        while g > 0 and g1 + run < len(dec) and active[dec[g1 + run]].cfg.sample.fuse_group == g:
+            run += 1
+        if g1 - g0 + run > cap and g1 > g0:
+            break
+        g1 += run
+    return g1
+
+
 def serve_seqs(
     ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, mut pending: List[String], tmax: Int,
     pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int, packdir: String,
@@ -1597,11 +1631,18 @@ def serve_seqs(
                 active[ai].tag.end(FIN_ERROR)
                 continue
             dec.append(ai)
+        # Fusion groups (docs/plans/2026-11-30-fusion-program.md) decode in lockstep: a member
+        # steps only when all fuse_k members are ready, in one rows step, group members adjacent.
+        dec = fuse_order(active, dec)
         # A slot drawing a tool name (grammar set) takes its own m = 1 step_window: the masked
         # draw lives there, the rows step has none. A name is a few tokens per call.
         var dec_rows = List[Int]()
         for di in range(len(dec)):
             var ai = dec[di]
+            if active[ai].cfg.sample.fuse_group > 0 and (not rows_on or active[ai].st.grammar):
+                print(err_line(active[ai].id, "fuse_group needs the rows step (BARO_SEQS_ROWS=1) and no grammar"))
+                active[ai].tag.end(FIN_ERROR)
+                continue
             if rows_on and not active[ai].st.grammar:
                 dec_rows.append(ai)
                 continue
@@ -1614,7 +1655,7 @@ def serve_seqs(
         dec = dec_rows^
         var g0 = 0
         while rows_on and g0 < len(dec):
-            var g1 = min(len(dec), g0 + MROWS)
+            var g1 = fuse_chunk_end(active, dec, g0, MROWS)
             var views = List[WindowBufs]()
             var poss = List[Int]()
             var rings = List[Int]()

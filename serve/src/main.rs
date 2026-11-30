@@ -1101,6 +1101,18 @@ struct SamplerFields {
     presence_penalty: Option<f32>,
     #[serde(default)]
     frequency_penalty: Option<f32>,
+    /// Baro extension, fusion (docs/plans/2026-11-30-fusion-program.md): requests sharing fuse_group decode
+    /// in lockstep on a --parallel engine, one fused draw per step; forwarded verbatim to the engine.
+    #[serde(default)]
+    fuse_group: Option<u32>,
+    #[serde(default)]
+    fuse_k: Option<u32>,
+    #[serde(default)]
+    fuse_w: Option<f64>,
+    #[serde(default)]
+    fuse_mode: Option<u32>,
+    #[serde(default)]
+    fuse_alpha: Option<f64>,
 }
 
 impl SamplerFields {
@@ -1121,6 +1133,11 @@ impl SamplerFields {
             presence_penalty: self.presence_penalty,
             frequency_penalty: self.frequency_penalty,
             top_logprobs: top_logprobs.filter(|&n| n > 0),
+            fuse_group: self.fuse_group,
+            fuse_k: self.fuse_k,
+            fuse_w: self.fuse_w,
+            fuse_mode: self.fuse_mode,
+            fuse_alpha: self.fuse_alpha,
             ..Default::default()
         }
     }

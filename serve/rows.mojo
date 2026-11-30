@@ -16,6 +16,7 @@ from dattn import dattn_nsplit
 from sample import SAMP_THREADS
 from serve_proto import SampleParams
 from gemv_kq import amar_gemv_kq_rows, GT_Q4K, GT_Q6K
+from fuse import amar_fuse_stats, amar_fuse_rows, FUSE_MAX
 
 
 def gemm_rows[
@@ -40,6 +41,39 @@ def gemm_rows[
     else:
         ctx.enqueue_function[amar_gemv_kq_rows[GT_Q6K, MROWS, type_of(a_l), type_of(c_l)]](
             a, w, c, Int32(N), Int32(K), Int32(m), grid_dim=ceildiv(N, ROW_WAVES), block_dim=ROW_THREADS)
+
+
+comptime fz_l = row_major[MROWS, VOCAB]()
+comptime fs_l = row_major[3 * FUSE_MAX]()
+
+
+def fuse_rows_step(ctx: DeviceContext, b: WindowBufs, samples: List[SampleParams], m: Int) raises -> List[Int]:
+    # Rows of one fuse_group are adjacent (engine fuse_order); the first is the leader. The group's
+    # log-probs are combined into the leader's logits row (kernels/fuse.mojo), the leader draws, the
+    # caller copies that token to the other members.
+    var lead = List[Int](length=m, fill=0)
+    var r = 0
+    while r < m:
+        lead[r] = r
+        var g = samples[r].fuse_group
+        var e = r + 1
+        while g > 0 and e < m and samples[e].fuse_group == g:
+            lead[e] = r
+            e += 1
+        if g > 0:
+            var rv = SIMD[DType.int32, FUSE_MAX](0)
+            var wv = SIMD[DType.float32, FUSE_MAX](0)
+            for j in range(e - r):
+                rv[j] = Int32(r + j)
+                wv[j] = Float32(samples[r + j].fuse_w)
+            var X = TileTensor(b.logits_d, fz_l)
+            var S = TileTensor(b.p_32_d, fs_l)
+            ctx.enqueue_function[amar_fuse_stats[type_of(fz_l), type_of(fs_l)]](X, S, rv, Int32(VOCAB), grid_dim=e - r, block_dim=SAMP_THREADS)
+            ctx.enqueue_function[amar_fuse_rows[type_of(fz_l), type_of(fs_l)]](
+                X, S, rv, wv, Int32(e - r), Int32(VOCAB), Int32(samples[r].fuse_mode), Float32(samples[r].fuse_alpha), Float32(0.1),
+                grid_dim=ceildiv(VOCAB, 256), block_dim=256)
+        r = e
+    return lead^
 
 
 def step_rows(
@@ -152,9 +186,16 @@ def step_rows(
     ctx.enqueue_function[r_head](Pv, TileTensor(b.logits_d, vm_layout), Int32(m), Int32(VOCAB), grid_dim=ceildiv(m * VOCAB, 256), block_dim=256)
     var SampTok = TileTensor(b.dtok_d, dtok_layout)
     var SampProb = TileTensor(b.hmax_d, dtok_layout)
+    var lead = fuse_rows_step(ctx, b, samples, m)
     for r in range(m):
-        var Lr = row_f32(ctx, b.logits_d, r * VOCAB, VOCAB, vm_layout)
         var Tr = TileTensor(views[r].toks_d, toks_layout)
+        if lead[r] != r:
+            ctx.enqueue_copy(
+                dst_buf=DeviceBuffer[DType.int32](ctx, views[r].toks_d.unsafe_ptr().unsafe_offset(pos[r] + 1), 1, owning=False),
+                src_buf=DeviceBuffer[DType.int32](ctx, views[lead[r]].toks_d.unsafe_ptr().unsafe_offset(pos[lead[r]] + 1), 1, owning=False))
+            ctx.enqueue_copy(dst_buf=b.stream_h.create_sub_buffer[DType.int32](r, 1), src_buf=DeviceBuffer[DType.int32](ctx, views[r].toks_d.unsafe_ptr().unsafe_offset(pos[r] + 1), 1, owning=False))
+            continue
+        var Lr = row_f32(ctx, b.logits_d, r * VOCAB, VOCAB, vm_layout)
         ref sp = samples[r]
         if sp.temperature > 0:
             ctx.enqueue_function[sample_row_k](
