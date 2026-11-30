@@ -190,10 +190,19 @@ struct SampleParams(Copyable, Movable):
     # token line. Not a sampling knob; it rides here so parse_request keeps
     # its signature across the three harnesses that call it.
     var embed: Int
+    # Fusion (docs/plans/2026-11-30-fusion-program.md): requests with the same fuse_group > 0 decode in
+    # lockstep on one BARO_SEQS engine; per step their log-probs are combined (fuse_mode 0 weighted, 1 entropy
+    # weighted, 2 most confident row, 3 contrast row0 - alpha * rest with a plausibility cut) and one token is
+    # drawn and appended to every member. fuse_k = members expected; decode waits until all are admitted.
+    var fuse_group: Int
+    var fuse_k: Int
+    var fuse_w: Float64
+    var fuse_mode: Int
+    var fuse_alpha: Float64
 
 
 def default_sample_params() -> SampleParams:
-    return SampleParams(temperature=0, top_p=1.0, top_k=0, min_p=0, seed=0, presence_penalty=0, frequency_penalty=0, top_logprobs=0, embed=0, hidden=0, logits_topk=0)
+    return SampleParams(temperature=0, top_p=1.0, top_k=0, min_p=0, seed=0, presence_penalty=0, frequency_penalty=0, top_logprobs=0, embed=0, hidden=0, logits_topk=0, fuse_group=0, fuse_k=0, fuse_w=1.0, fuse_mode=0, fuse_alpha=0.5)
 
 
 def parse_request(
@@ -394,6 +403,26 @@ def parse_request(
         if not json_int(line, fi, iv4) or iv4 < 0 or iv4 > 20:
             return "logits_topk must be an integer from 0 to 20"
         sample.logits_topk = iv4
+    fi = json_key(line, "fuse_group")
+    if fi >= 0:
+        var g = 0
+        if not json_int(line, fi, g) or g < 1:
+            return "fuse_group must be a positive integer"
+        sample.fuse_group = g
+        var k = 0
+        fi = json_key(line, "fuse_k")
+        if fi < 0 or not json_int(line, fi, k) or k < 1 or k > 8:
+            return "fuse_group needs fuse_k from 1 to 8"
+        sample.fuse_k = k
+        fi = json_key(line, "fuse_w")
+        if fi >= 0 and not json_float(line, fi, sample.fuse_w):
+            return "fuse_w must be a number"
+        fi = json_key(line, "fuse_mode")
+        if fi >= 0 and (not json_int(line, fi, sample.fuse_mode) or sample.fuse_mode < 0 or sample.fuse_mode > 3):
+            return "fuse_mode must be 0, 1, 2 or 3"
+        fi = json_key(line, "fuse_alpha")
+        if fi >= 0 and not json_float(line, fi, sample.fuse_alpha):
+            return "fuse_alpha must be a number"
     return ""
 
 

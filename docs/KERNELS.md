@@ -58,6 +58,8 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_fw_prep4r` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
 | `amar_fw_prep4s` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
 | `amar_q8_cols` | `fewrow.mojo` | `ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
+| `amar_fuse_rows` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | kernels/test_fuse_rows.mojo |
+| `amar_fuse_stats` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | kernels/test_fuse_rows.mojo |
 | `amar_attn_decode_gemma4` | `gemma4_attn.mojo` | `HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int, BT: Int, QLayout: TensorLayout, KLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, NQH_: Int = 8, KVT: DType = DType.float32,` |  | kernels/test_gemma4_attn.mojo |
 | `amar_attn_merge_gemma4` | `gemma4_attn.mojo` | `HD_: Int, PLayout: TensorLayout, OLayout: TensorLayout,` |  | kernels/test_gemma4_attn.mojo |
 | `amar_gemv_kq` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo, serve/window.mojo, bench/gemv-kq-att.mojo, bench/gemv-kq-rows.mojo, kernels/test_gemv_kq.mojo, kernels/test_gemv_kq_rows.mojo, kernels/test_kq_prefill_gemm.mojo |
@@ -221,6 +223,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_elementwise.mojo` | manual | Host-reference checks for the elementwise/decode kernel pack. |
 | `test_expert_tier.mojo` | manual | B4 stage 2b gate 1: the tier's own LRU reproduces the offline replay. |
 | `test_freivalds.mojo` | run-tests.sh | Gate for kernels/freivalds.mojo (exchange/freivalds-prereg-2026-10-12.md, frozen). |
+| `test_fuse_rows.mojo` | manual | Logit fusion kernels vs an f64 host oracle at real VOCAB width (docs/plans/2026-11-30-fusion-program.md phase 1). |
 | `test_gemm.mojo` | run-tests.sh | Numeric check: shim GEMM on gfx1100 vs a host reference. |
 | `test_gemma4_attn.mojo` | run-tests.sh | gemma4 decode attention (kernels/gemma4_attn.mojo: amar_attn_decode_gemma4, amar_attn_merge_gemma4) against a CPU brute-force oracle with f64 accumulation. Mojo only, no Python twin. |
 | `test_gemv_kq.mojo` | run-tests.sh | amar_gemv_kq (kernels/gemv_kq.mojo) byte test: the native K-quant GEMV the spark engine runs on Q4_K / Q6_K packs, every epilogue mode (0 store, 1 add, 2 gelu*, 3 silu*), on random Q4_K, Q6_K and split Q4_K/Q6_K tensors (the fused QKV of a Q4_K_M file: Q rows and K rows Q4_K, V rows Q6_K), odd and even superblock counts, with bf16 and f32 activations (the engine's ADT; the epilogue output takes the same dtype). The dot and the pre-activation echo are byte-equal in both dtypes; the f32 gelu/silu epilogue is allowed 3e-7 relative (device exp/tanh vs host libm, 1 ulp; the bf16 epilogue stays byte-equal). |
