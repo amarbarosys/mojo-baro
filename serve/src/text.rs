@@ -179,7 +179,9 @@ impl Text {
         if let Some(e) = meta.eos_token_id {
             stop_ids.push(e);
         }
-        for s in ["<|im_end|>", "<|endoftext|>"] {
+        // Llama 3 ends a turn with <|eot_id|> and a tool-call message with <|eom_id|>; without them a plain Llama 3.2
+        // GGUF whose eos_token_id is <|end_of_text|> ran to max_tokens (2026-12-02, 16000 tokens of repeated turns).
+        for s in ["<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|eom_id|>"] {
             if let Some(id) = tok.token_to_id(s) {
                 if !stop_ids.contains(&id) {
                     stop_ids.push(id);
