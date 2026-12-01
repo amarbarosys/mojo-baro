@@ -1187,6 +1187,112 @@ summary = "BARO_SEQS > 2: decode the slots in batched steps of up to 8 rows (ser
 help = """BARO_SEQS > 2: decode the slots in batched steps of up to 8 rows (serve/rows.mojo step_rows). 0 = one step_window per slot (A/B arm)."""
 
 [[setting]]
+key = "BARO_ROWS_BATCH"
+group = "engine"
+label = "BARO_ROWS_BATCH"
+type = "bool"
+kind = "env"
+default = true
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/rows.mojo"]
+summary = "BARO_SEQS > 2: per-row kernels as one launch for all rows of a group (same kernel bodies). 0 = one launch per row (A/B arm)."
+help = """Row wrappers in serve/rows.mojo take the row from block_idx.z and a per-row descriptor (token, KV table, conv and SSM state addresses, pos, ring, the row's own split count) and call the unchanged kernel functions. babel-net 20 docs, 32 sessions, BARO_CKPT=0: 158.6 -> 143.4 ms per decode step; A/A and batch arms both differ from arm 0 on 2/20 docs (pre-existing multi-session noise)."""
+
+[[setting]]
+key = "BARO_ROWS_WMMA_MIN"
+group = "engine"
+label = "BARO_ROWS_WMMA_MIN"
+type = "int"
+kind = "env"
+default = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/rows.mojo"]
+summary = "BARO_SEQS > 2: K-quant GEMMs with at least this many rows through the LDS WMMA GEMM; 0 = off (measured no gain, more divergence)."
+help = """Rows step GEMMs with m >= this value use prefill_rows.kq_gemm_lds (K-quant decoded in LDS, WMMA). WMMA sums in another order than the m = 1 GEMV, so ids change. 2026-12-01: 155.1 vs 143.4 ms per step without it, 11/20 docs differing. Keep 0 unless a new measurement says otherwise."""
+
+[[setting]]
+key = "sampling.fuse_group"
+group = "sampling"
+label = "Fuse group"
+type = "int"
+kind = "request"
+min = 0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
+summary = "Requests with the same fuse_group > 0 decode in lockstep on one BARO_SEQS engine and draw one shared token per step (docs/plans/2026-11-30-fusion-program.md). 0 = no fusion."
+help = """Fusion program: members of one group step together in one rows step; the leader draws and the token is copied to the others. Needs BARO_SEQS_ROWS=1 and no grammar."""
+
+[[setting]]
+key = "sampling.fuse_k"
+group = "sampling"
+label = "Fuse members"
+type = "int"
+kind = "request"
+min = 0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
+summary = "Members of the fuse group expected; decode waits until all are admitted."
+help = """The engine holds a group's decode until this many members are admitted."""
+
+[[setting]]
+key = "sampling.fuse_w"
+group = "sampling"
+label = "Fuse weight"
+type = "float"
+kind = "request"
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
+summary = "This member's weight in the combined log-probs (fuse_mode 0)."
+help = """Weight of this member's log-probs when fuse_mode is 0 (weighted mean)."""
+
+[[setting]]
+key = "sampling.fuse_mode"
+group = "sampling"
+label = "Fuse mode"
+type = "int"
+kind = "request"
+min = 0
+max = 3
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
+summary = "How member log-probs combine: 0 weighted, 1 entropy weighted, 2 most confident row, 3 contrast row0 - alpha * rest with a plausibility cut."
+help = """0 weighted mean, 1 entropy weighted, 2 the most confident row, 3 contrast: row 0 minus alpha times the rest, with a plausibility cut."""
+
+[[setting]]
+key = "sampling.fuse_alpha"
+group = "sampling"
+label = "Fuse alpha"
+type = "float"
+kind = "request"
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
+summary = "Contrast strength for fuse_mode 3 (default 0.5)."
+help = """Used by fuse_mode 3 only; default 0.5."""
+
+[[setting]]
 key = "BARO_ROWS_GEMV"
 group = "engine"
 label = "BARO_ROWS_GEMV"

@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-231 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+238 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -130,6 +130,13 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_SEQS_PF` | env | `all` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SEQS_RESERVE` | env | `512` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SEQS_ROWS` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ROWS_BATCH` | env | `true` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ROWS_WMMA_MIN` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `sampling.fuse_group` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_k` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_w` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_mode` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_alpha` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
 | `BARO_ROWS_GEMV` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_SEQS_TIME` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
 | `BARO_PAIR_TRACE` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
