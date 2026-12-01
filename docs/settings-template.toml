@@ -802,6 +802,22 @@ doc = "BARO_SEQS > 2: decode the slots in batched steps of up to 8 rows (serve/r
 models = ["qwen35"]
 group = "serve"
 
+[settings.BARO_ROWS_BATCH]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "BARO_SEQS > 2 rows step: run the per-row kernels (embed, rope, KV append, attention, conv + gates, delta, argmax) as one launch for all rows of a group (serve/rows.mojo row wrappers, same kernel bodies). 0 = one launch per row (A/B arm). Measured 2026-12-01: decode 158.6 -> 143.4 ms per 32-row step, docs differing at the A/A noise level."
+models = ["qwen35"]
+group = "serve"
+
+[settings.BARO_ROWS_WMMA_MIN]
+kind = "env"
+type = "int"
+default = "0"
+doc = "BARO_SEQS > 2 rows step: send a K-quant GEMM with at least this many rows through the LDS WMMA prefill GEMM (prefill_rows.kq_gemm_lds). 0 = off (default): measured no decode gain and 11/20 docs differing vs 2/20 noise (2026-12-01)."
+models = ["qwen35"]
+group = "serve"
+
 [settings.BARO_ROWS_GEMV]
 kind = "env"
 type = "bool"
