@@ -21,6 +21,9 @@ WMMA: no gain, more divergence -> off. Engine rocprofv3 (via an --engine wrapper
 
 ## Gates
 - `tools/ci-checks.sh`: all non-GPU checks passed. `bench/preflight.sh`: PASS 779c2250843c.
+- `run-tests.sh` receipt: exit code 1, 64 PASS, 1 failing gate (`ckpt-s4`, 2 FAIL lines: the gate and its detail); the state
+  gates after `ckpt-s4` did not run. Log `.work/run-tests.log` in the lane.
+- Gate coverage: the A/B arms ran with prefix checkpoints both off (BARO_CKPT=0) and on (second table row, default settings).
 - `run-tests.sh` (STATE_ENGINE = lane preflight engine-dense): all gates up to `ckpt-s4`, which FAILs
   "3 create identity.weights_uuid is non-null"; the same gate FAILs identically on main's engine (`.work/engine-main-check`,
   `.work/ckpt-s4-main.log` in the primary checkout): pre-existing, not this lane.
