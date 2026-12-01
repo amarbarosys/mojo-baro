@@ -12,11 +12,134 @@ from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, TensorLayout, row_major
 from registry import *
 from window import WindowBufs, gemm_w, row_f32, tens_f32, tens_bf16, tok_line, is_attn
-from dattn import dattn_nsplit
+from dattn import dattn_nsplit, dattn_split_body, dattn_combine_body
+from ssm import amar_ssm_delta_step
+from max.gpu import block_idx, thread_idx
 from sample import SAMP_THREADS
 from serve_proto import SampleParams
 from gemv_kq import amar_gemv_kq_rows, GT_Q4K, GT_Q6K
 from fuse import amar_fuse_stats, amar_fuse_rows, FUSE_MAX
+from prefill_rows import kq_gemm_lds
+
+
+# ---- row-batched launches (BARO_ROWS_BATCH, default 1) -------------------------------------------------------
+# The per-row kernels (embed, rope, KV append, attention, conv + gates, delta, argmax) ran once per row with m = 1:
+# about 100 launches per row per step, 3.1 ms of each extra row (docs/design/multi-session-serve.md). Each wrapper
+# takes the row from block_idx.z and a per-row descriptor (D, DSTRIDE int64 per row), builds that row's views and
+# calls the SAME kernel function with the arguments the m = 1 launch had, so a row's arithmetic and ids do not
+# change; the wrapped kernels read only block_idx.x / .y (dattn: its body takes explicit indices, window row 0).
+comptime DSTRIDE = 8  # toks addr, kvtab addr, conv addr, sstate addr, pos, ring, dns (0 = short attention), argmax
+comptime PATT_ROW = NQH * (MEGA_G // NKVH) * (HD + 2)  # one row's split-attention partials (harness p_ffn_d sizing)
+comptime DPtr = MutPointer[Scalar[DType.int64], MutAnyOrigin]
+
+
+@always_inline
+def _dv(D: DPtr, r: Int, k: Int) -> Int:
+    return Int(D[unsafe_offset=r * DSTRIDE + k])
+
+
+@always_inline
+def _i32p(a: Int) -> MutPointer[Scalar[DType.int32], MutAnyOrigin]:
+    return UnsafePointer[Scalar[DType.int32], MutAnyOrigin](unsafe_from_address=a)
+
+
+@always_inline
+def _f32p(a: Int) -> MutPointer[Scalar[f32], MutAnyOrigin]:
+    return UnsafePointer[Scalar[f32], MutAnyOrigin](unsafe_from_address=a)
+
+
+def embed_rows_k(Table: TileTensor[bf16, type_of(emb_layout), MutAnyOrigin], X: TileTensor[f32, type_of(xm_layout), MutAnyOrigin], D: DPtr):
+    var r = Int(block_idx.z)
+    embed_k(Table, TileTensor(X.ptr.unsafe_offset(r * H), xm_layout), TileTensor(_i32p(_dv(D, r, 0)), toks_layout), Int32(_dv(D, r, 4)), Int32(H))
+
+
+def rope_q_rows_k(X: TileTensor[f32, type_of(qm_layout), MutAnyOrigin], D: DPtr):
+    var r = Int(block_idx.z)
+    rope_q(TileTensor(X.ptr.unsafe_offset(r * ATT), qm_layout), Int32(_dv(D, r, 4)), Int32(NQH))
+
+
+def rope_k_rows_k(X: TileTensor[f32, type_of(kvm_layout), MutAnyOrigin], D: DPtr):
+    var r = Int(block_idx.z)
+    rope_k(TileTensor(X.ptr.unsafe_offset(r * KV), kvm_layout), Int32(_dv(D, r, 4)), Int32(NKVH))
+
+
+def append_rows_k(Cache: TileTensor[KVT, type_of(cache_layout), MutAnyOrigin], New: TileTensor[f32, type_of(kvm_layout), MutAnyOrigin], D: DPtr, att_i: Int32):
+    var r = Int(block_idx.z)
+    append_k(Cache, TileTensor(New.ptr.unsafe_offset(r * KV), kvm_layout), _i32p(_dv(D, r, 1)), Int32(_dv(D, r, 4)), att_i)
+
+
+def att_rows_k(
+    Q: TileTensor[f32, type_of(qm_layout), MutAnyOrigin], Kc: TileTensor[KVT, type_of(cache_layout), MutAnyOrigin],
+    Vc: TileTensor[KVT, type_of(cache_layout), MutAnyOrigin], O: TileTensor[f32, type_of(qm_layout), MutAnyOrigin], D: DPtr, att_i: Int32,
+):
+    var r = Int(block_idx.z)
+    if _dv(D, r, 6) != 0:
+        return
+    att_k(TileTensor(Q.ptr.unsafe_offset(r * ATT), qm_layout), Kc, Vc, TileTensor(O.ptr.unsafe_offset(r * ATT), qm_layout),
+          _i32p(_dv(D, r, 1)), Int32(_dv(D, r, 4) + 1), Float32(0.0625), att_i)
+
+
+def datt_rows_k(
+    Q: TileTensor[f32, type_of(qm_layout), MutAnyOrigin], Kc: TileTensor[KVT, type_of(cache_layout), MutAnyOrigin],
+    Vc: TileTensor[KVT, type_of(cache_layout), MutAnyOrigin], O: TileTensor[f32, type_of(qm_layout), MutAnyOrigin],
+    Pg: TileTensor[f32, type_of(p_att_layout), MutAnyOrigin], D: DPtr, att_i: Int32,
+):
+    var r = Int(block_idx.z)
+    var dns = _dv(D, r, 6)
+    if dns == 0 or Int(block_idx.y) >= dns:
+        return
+    var O_ = TileTensor(O.ptr.unsafe_offset(r * ATT), qm_layout)
+    dattn_split_body[HD, NQH, NKVH, KVT, N_ATT, DATT_NLD, False](
+        TileTensor(Q.ptr.unsafe_offset(r * ATT), qm_layout), Kc, Vc, O_, TileTensor(Pg.ptr.unsafe_offset(r * PATT_ROW), p_att_layout),
+        _i32p(_dv(D, r, 1)), Int(block_idx.x), Int(block_idx.y), 0, dns, _dv(D, r, 4) + 1, Float32(0.0625), Int(att_i), Int(thread_idx.x))
+
+
+def dcomb_rows_k(Pg: TileTensor[f32, type_of(p_att_layout), MutAnyOrigin], O: TileTensor[f32, type_of(qm_layout), MutAnyOrigin], D: DPtr):
+    var r = Int(block_idx.z)
+    var dns = _dv(D, r, 6)
+    if dns <= 1:
+        return
+    var O_ = TileTensor(O.ptr.unsafe_offset(r * ATT), qm_layout)
+    dattn_combine_body[HD, MEGA_G](TileTensor(Pg.ptr.unsafe_offset(r * PATT_ROW), p_att_layout), O_, Int(block_idx.x), dns, Int(thread_idx.x))
+
+
+def conv_rows_k(
+    Qkv: TileTensor[f32, type_of(qfm_layout), MutAnyOrigin], Cw: TileTensor[f32, type_of(cw_layout), MutAnyOrigin],
+    Conv: TileTensor[f32, type_of(convm_layout), MutAnyOrigin], Pa: TileTensor[f32, type_of(p_32), MutAnyOrigin],
+    Pb: TileTensor[f32, type_of(p_32), MutAnyOrigin], Eg: TileTensor[f32, type_of(g32m_layout), MutAnyOrigin],
+    Beta: TileTensor[f32, type_of(g32m_layout), MutAnyOrigin], SsmA: TileTensor[f32, type_of(g32_layout), MutAnyOrigin],
+    DtB: TileTensor[f32, type_of(g32_layout), MutAnyOrigin], D: DPtr, ssm_i: Int32,
+):
+    var r = Int(block_idx.z)
+    convl2g_k(TileTensor(Qkv.ptr.unsafe_offset(r * QF), qfm_layout), TileTensor(_f32p(_dv(D, r, 2)), csall_layout), Cw,
+              TileTensor(Conv.ptr.unsafe_offset(r * CONV), convm_layout), TileTensor(Pa.ptr.unsafe_offset(r * NH_V), p_32),
+              TileTensor(Pb.ptr.unsafe_offset(r * NH_V), p_32), TileTensor(Eg.ptr.unsafe_offset(r * NH_V), g32m_layout),
+              TileTensor(Beta.ptr.unsafe_offset(r * NH_V), g32m_layout), SsmA, DtB, Int32(_dv(D, r, 5)), ssm_i, Int32(SLOTS), Int32(1))
+
+
+def delta_rows_k(
+    Conv: TileTensor[f32, type_of(convm_layout), MutAnyOrigin], Eg: TileTensor[f32, type_of(g32m_layout), MutAnyOrigin],
+    Beta: TileTensor[f32, type_of(g32m_layout), MutAnyOrigin], O: TileTensor[f32, type_of(om_layout), MutAnyOrigin], D: DPtr, ssm_i: Int32,
+):
+    var r = Int(block_idx.z)
+    amar_ssm_delta_step[1, type_of(ssall_layout), type_of(convm_layout), type_of(g32m_layout), type_of(om_layout)](
+        TileTensor(_f32p(_dv(D, r, 3)), ssall_layout), TileTensor(Conv.ptr.unsafe_offset(r * CONV), convm_layout),
+        TileTensor(Eg.ptr.unsafe_offset(r * NH_V), g32m_layout), TileTensor(Beta.ptr.unsafe_offset(r * NH_V), g32m_layout),
+        TileTensor(O.ptr.unsafe_offset(r * INNER), om_layout), Int32(_dv(D, r, 5)), ssm_i, Int32(SLOTS))
+
+
+def argmax_rows_k(L: TileTensor[f32, type_of(vm_layout), MutAnyOrigin], D: DPtr):
+    var r = Int(block_idx.z)
+    if _dv(D, r, 7) == 0:
+        return
+    argmax_k(TileTensor(L.ptr.unsafe_offset(r * VOCAB), vm_layout), TileTensor(_i32p(_dv(D, r, 0)), toks_layout), Int32(VOCAB), Int32(_dv(D, r, 4) + 1))
+
+
+def tok_gather_k(D: DPtr, Out: MutPointer[Scalar[DType.int32], MutAnyOrigin], m: Int32):
+    # every row's new token (toks[pos + 1]) into one buffer: one copy to the host instead of m
+    var r = Int(thread_idx.x)
+    if r < Int(m):
+        Out[unsafe_offset=r] = _i32p(_dv(D, r, 0))[unsafe_offset=_dv(D, r, 4) + 1]
 
 
 def gemm_rows[
@@ -30,6 +153,15 @@ def gemm_rows[
     if not rows_gemv or (kind != GT_Q4K and kind != GT_Q6K):
         gemm_w[N, K](ctx, A, wbuf, o, kind, P, m)
         return
+    # BARO_ROWS_WMMA_MIN=N (0 = off): m >= N rows through the K-quant LDS WMMA GEMM (weights decoded in staging,
+    # read once for all rows, instruction count flat in m; the row GEMV's per-row VALU stops scaling past m = 4,
+    # gpu-kernels inference.md #1). WMMA sums in another order than the m = 1 GEMV: its own agreement gate.
+    comptime if (N == 32 or N % 128 == 0) and K % 256 == 0:
+        var wmin = atol(getenv("BARO_ROWS_WMMA_MIN", "5"))
+        if wmin > 0 and m >= wmin:
+            var c2 = TileTensor(UnsafePointer[Scalar[f32], MutAnyOrigin](unsafe_from_address=Int(P.ptr)), row_major[MROWS, N]())
+            kq_gemm_lds[N, K, False](ctx, A, Int(wbuf.unsafe_ptr()) + o, kind, c2, m)
+            return
     comptime a_l = row_major[MROWS, K]()
     comptime c_l = row_major[MROWS * N]()
     var a = TileTensor(DeviceBuffer[bf16](ctx, UnsafePointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(A.ptr)), MROWS * K, owning=False), a_l)
@@ -84,14 +216,45 @@ def step_rows(
     var rows_gemv = getenv("BARO_ROWS_GEMV", "1") == "1"
     if m < 1 or m > MROWS:
         raise Error("step_rows: m = " + String(m) + " outside 1.." + String(MROWS))
+    var batch = getenv("BARO_ROWS_BATCH", "1") == "1"
+    var nofuse = True
+    for r in range(m):
+        if samples[r].fuse_group > 0:
+            nofuse = False
+    # per-row descriptor for the row-batched wrappers (DSTRIDE layout above); dns = the row's OWN split count
+    var Dd = ctx.enqueue_create_buffer[DType.int64](MROWS * DSTRIDE)
+    var Gd = ctx.enqueue_create_buffer[DType.int32](MROWS)
+    var Dh = ctx.enqueue_create_host_buffer[DType.int64](MROWS * DSTRIDE)
+    var maxd = 0
+    if batch:
+        ctx.synchronize()
+        for r in range(m):
+            var dns = 0
+            if pos[r] + 1 > att_split:
+                dns = dattn_nsplit[HD, DATT_NLD, NKVH](pos[r] + 1, 1, MEGA_G)
+                maxd = max(maxd, dns)
+            var o = r * DSTRIDE
+            Dh[o + 0] = Int64(Int(views[r].toks_d.unsafe_ptr()))
+            Dh[o + 1] = Int64(Int(views[r].kvtab_d.unsafe_ptr()))
+            Dh[o + 2] = Int64(Int(views[r].convstate_d.unsafe_ptr()))
+            Dh[o + 3] = Int64(Int(views[r].sstate_d.unsafe_ptr()))
+            Dh[o + 4] = Int64(pos[r])
+            Dh[o + 5] = Int64(ring[r])
+            Dh[o + 6] = Int64(dns)
+            Dh[o + 7] = Int64(1 if samples[r].temperature <= 0 else 0)
+        ctx.enqueue_copy(dst_buf=Dd, src_buf=Dh)
+    var Dp = Dd.unsafe_ptr()
     var Xm = row_f32(ctx, b.x_d, 0, MROWS * H, xm_layout)
     var CurBm = TileTensor(b.curb_d, xm_layout)
     var Embd = tens_bf16(ctx, b.wbuf, b.off[0], VOCAB * H, emb_layout)
-    for r in range(m):
-        ctx.enqueue_function[embed_k](
-            Embd, row_f32(ctx, b.x_d, r * H, H, xm_layout), TileTensor(views[r].toks_d, toks_layout), Int32(pos[r]), Int32(H),
-            grid_dim=(ceildiv(H, 256), 1), block_dim=256,
-        )
+    if batch:
+        ctx.enqueue_function[embed_rows_k](Embd, Xm, Dp, grid_dim=(ceildiv(H, 256), 1, m), block_dim=256)
+    else:
+        for r in range(m):
+            ctx.enqueue_function[embed_k](
+                Embd, row_f32(ctx, b.x_d, r * H, H, xm_layout), TileTensor(views[r].toks_d, toks_layout), Int32(pos[r]), Int32(H),
+                grid_dim=(ceildiv(H, 256), 1), block_dim=256,
+            )
     var w = 1
     var ssm_i = 0
     var att_i = 0
@@ -117,7 +280,21 @@ def step_rows(
             ctx.enqueue_function[split_k](Qfm, Q, Gate, grid_dim=(NQH, m), block_dim=HD)
             ctx.enqueue_function[hrms_q](Q, Qn, Float32(1e-6), grid_dim=m * NQH, block_dim=HD)
             ctx.enqueue_function[hrms_kv](TileTensor(b.k_d, kvm_layout), Kn, Float32(1e-6), grid_dim=m * NKVH, block_dim=HD)
-            for r in range(m):
+            if batch:
+                var Km = TileTensor(b.k_d, kvm_layout)
+                var Vm = TileTensor(b.v_d, kvm_layout)
+                var AOm = TileTensor(b.ao_d, qm_layout)
+                ctx.enqueue_function[rope_q_rows_k](Q, Dp, grid_dim=(NQH, 1, m), block_dim=32)
+                ctx.enqueue_function[rope_k_rows_k](Km, Dp, grid_dim=(NKVH, 1, m), block_dim=32)
+                ctx.enqueue_function[append_rows_k](Kc, Km, Dp, Int32(att_i), grid_dim=(NKVH, 1, m), block_dim=HD)
+                ctx.enqueue_function[append_rows_k](Vc, Vm, Dp, Int32(att_i), grid_dim=(NKVH, 1, m), block_dim=HD)
+                ctx.enqueue_function[att_rows_k](Q, Kc, Vc, AOm, Dp, Int32(att_i), grid_dim=(NQH, 1, m), block_dim=HD)
+                if maxd > 0:
+                    var Pab = TileTensor(b.p_ffn_d, p_att_layout)
+                    ctx.enqueue_function[datt_rows_k](Q, Kc, Vc, AOm, Pab, Dp, Int32(att_i), grid_dim=(NKVH, maxd, m), block_dim=ROW_THREADS)
+                    if maxd > 1:
+                        ctx.enqueue_function[dcomb_rows_k](Pab, AOm, Dp, grid_dim=(NQH, 1, m), block_dim=ROW_THREADS)
+            for r in range(m if not batch else 0):
                 var Qr = row_f32(ctx, b.q_d, r * ATT, ATT, qm_layout)
                 var Kr = row_f32(ctx, b.k_d, r * KV, KV, kvm_layout)
                 var Vr = row_f32(ctx, b.v_d, r * KV, KV, kvm_layout)
@@ -154,7 +331,15 @@ def step_rows(
             gemm_rows[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 4], b.kind[w + 4], TileTensor(b.p_32b_d, p_32), m, rows_gemv)
             ctx.enqueue_function[r_qf](TileTensor(b.p_qf_d, p_qf), TileTensor(b.qkv_d, qfm_layout), Int32(m), Int32(CONV), grid_dim=ceildiv(m * CONV, 256), block_dim=256)
             ctx.enqueue_function[r_hi](TileTensor(b.p_h_d, p_hi), ZmOld, Int32(m), Int32(INNER), grid_dim=ceildiv(m * INNER, 256), block_dim=256)
-            for r in range(m):
+            if batch:
+                var Cvm = TileTensor(b.conv_d, convm_layout)
+                var Egm = TileTensor(b.eg_d, g32m_layout)
+                var Btm = TileTensor(b.beta_d, g32m_layout)
+                ctx.enqueue_function[conv_rows_k](
+                    TileTensor(b.qkv_d, qfm_layout), Cw, Cvm, TileTensor(b.p_32_d, p_32), TileTensor(b.p_32b_d, p_32), Egm, Btm,
+                    SsmA, DtB, Dp, Int32(ssm_i), grid_dim=(CONV_GATE_BLOCKS, 1, m), block_dim=256)
+                ctx.enqueue_function[delta_rows_k](Cvm, Egm, Btm, TileTensor(b.so_d, om_layout), Dp, Int32(ssm_i), grid_dim=(NH_V, 1, m), block_dim=SSTATE)
+            for r in range(m if not batch else 0):
                 var Pab = row_f32(ctx, b.p_32_d, r * NH_V, SPLITK * SM * NH_V - r * NH_V, p_32)
                 var Pab2 = row_f32(ctx, b.p_32b_d, r * NH_V, SPLITK * SM * NH_V - r * NH_V, p_32)
                 var Qkvr = row_f32(ctx, b.qkv_d, r * QF, QF, qfm_layout)
@@ -187,6 +372,24 @@ def step_rows(
     var SampTok = TileTensor(b.dtok_d, dtok_layout)
     var SampProb = TileTensor(b.hmax_d, dtok_layout)
     var lead = fuse_rows_step(ctx, b, samples, m)
+    if batch and nofuse:
+        # sampled rows keep their own launch (sample_row_k); greedy rows: one argmax launch, then one gather + copy
+        for r in range(m):
+            ref sp = samples[r]
+            if sp.temperature > 0:
+                ctx.enqueue_function[sample_row_k](
+                    row_f32(ctx, b.logits_d, r * VOCAB, VOCAB, vm_layout), SampTok, SampProb, Int32(VOCAB), Float32(sp.temperature),
+                    Int32(sp.top_k), Float32(sp.top_p), Float32(sp.min_p), sp.seed, UInt64(pos[r]), grid_dim=1, block_dim=SAMP_THREADS)
+                ctx.enqueue_function[tokcp_k](SampTok, TileTensor(views[r].toks_d, toks_layout), Int32(0), Int32(pos[r] + 1), Int32(1), grid_dim=1, block_dim=32)
+        ctx.enqueue_function[argmax_rows_k](TileTensor(b.logits_d, vm_layout), Dp, grid_dim=(1, 1, m), block_dim=256)
+        ctx.enqueue_function[tok_gather_k](Dp, Gd.unsafe_ptr(), Int32(m), grid_dim=1, block_dim=32)
+        ctx.enqueue_copy(dst_buf=b.stream_h.create_sub_buffer[DType.int32](0, m), src_buf=Gd.create_sub_buffer[DType.int32](0, m))
+        ctx.synchronize()
+        _ = Dh.unsafe_ptr()  # descriptor host/device buffers live until the step's work is done
+        _ = Dd.unsafe_ptr()
+        for r in range(m):
+            print(tok_line(ids[r], Int(b.stream_h[r])))
+        return
     for r in range(m):
         var Tr = TileTensor(views[r].toks_d, toks_layout)
         if lead[r] != r:
