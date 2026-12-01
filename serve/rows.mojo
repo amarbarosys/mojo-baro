@@ -153,11 +153,11 @@ def gemm_rows[
     if not rows_gemv or (kind != GT_Q4K and kind != GT_Q6K):
         gemm_w[N, K](ctx, A, wbuf, o, kind, P, m)
         return
-    # BARO_ROWS_WMMA_MIN=N (0 = off): m >= N rows through the K-quant LDS WMMA GEMM (weights decoded in staging,
+    # BARO_ROWS_WMMA_MIN=N (default 0 = off; measured no gain, 11/20 docs differ vs 2/20 noise): m >= N rows through the K-quant LDS WMMA GEMM (weights decoded in staging,
     # read once for all rows, instruction count flat in m; the row GEMV's per-row VALU stops scaling past m = 4,
     # gpu-kernels inference.md #1). WMMA sums in another order than the m = 1 GEMV: its own agreement gate.
     comptime if (N == 32 or N % 128 == 0) and K % 256 == 0:
-        var wmin = atol(getenv("BARO_ROWS_WMMA_MIN", "5"))
+        var wmin = atol(getenv("BARO_ROWS_WMMA_MIN", "0"))
         if wmin > 0 and m >= wmin:
             var c2 = TileTensor(UnsafePointer[Scalar[f32], MutAnyOrigin](unsafe_from_address=Int(P.ptr)), row_major[MROWS, N]())
             kq_gemm_lds[N, K, False](ctx, A, Int(wbuf.unsafe_ptr()) + o, kind, c2, m)
