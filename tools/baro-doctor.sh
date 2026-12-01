@@ -11,6 +11,7 @@ row() { # STATE NAME DETAIL [FIX]
   return 0
 }
 have() { command -v "$1" >/dev/null 2>&1; }
+PATH=$PATH:$HOME/.cargo/bin:$HOME/.local/bin:/opt/rocm/bin  # default install dirs that a login PATH may miss
 
 # GPU and driver
 if [ -e /dev/kfd ]; then
@@ -21,14 +22,19 @@ rocm=$(cat /opt/rocm/.info/version 2>/dev/null || true)
 if [ -n "$rocm" ]; then
   if [ "${rocm%%.*}" -ge 7 ] 2>/dev/null; then row PASS rocm "ROCm $rocm"; else row WARN rocm "ROCm $rocm (needs 7.2 or newer)" "upgrade ROCm (https://rocm.docs.amd.com)"; fi
 else row FAIL rocm "no /opt/rocm/.info/version" "install ROCm 7.2 (https://rocm.docs.amd.com)"; fi
+# gfx id from the kfd topology (gfx_target_version 110000 = gfx1100): no rocminfo on PATH needed
 gfx=""
-if have rocminfo; then ri=$(rocminfo 2>/dev/null || true); gfx=$(grep -m1 -oE 'gfx1[0-9a-f]{3}' <<<"$ri" || true); fi
+for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
+  v=$(awk '$1 == "gfx_target_version" {print $2}' "$p" 2>/dev/null)
+  [ -n "$v" ] && [ "$v" != 0 ] || continue
+  gfx=$(printf 'gfx%d%x%x' $((v / 10000)) $((v / 100 % 100)) $((v % 100))); break
+done
 case $gfx in
   gfx1100) row PASS gpu "$gfx (RX 7900 XTX/XT class, the tuned target)";;
   gfx110[1-3]) row WARN gpu "$gfx (RDNA3, builds; tuning unmeasured)" "BARO_TARGET_ACCELERATOR=$gfx tools/baro serve ...; report numbers: docs/amd-family.md";;
   gfx120[01]) row WARN gpu "$gfx (RDNA4, self-test only)" "bench/rdna4-selftest.sh";;
-  "") row FAIL gpu "no AMD GPU agent from rocminfo" "check: rocminfo | grep gfx; CPU backend: README.md#other-backends-cpu-nvidia-rdna4-phone";;
-  *) row WARN gpu "$gfx (not RDNA3/4, unsupported)" "CPU backend: README.md#other-backends-cpu-nvidia-rdna4-phone";;
+  "") row FAIL gpu "no AMD GPU in /sys/class/kfd/kfd/topology" "check: /opt/rocm/bin/rocminfo | grep gfx; CPU backend: GUIDE.md#other-backends-cpu-nvidia-rdna4-phone";;
+  *) row WARN gpu "$gfx (not RDNA3/4, unsupported)" "CPU backend: GUIDE.md#other-backends-cpu-nvidia-rdna4-phone";;
 esac
 vt=0; vu=0
 for d in /sys/class/drm/card*/device; do

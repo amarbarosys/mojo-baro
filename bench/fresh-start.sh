@@ -17,9 +17,11 @@ T0=$(date +%s)
 step clone git clone -q --no-hardlinks "$here" "$dir"
 git -C "$dir" checkout -q "$sha"
 cd "$dir"
+# gpu-wait jobs get no login env: the user's default install dirs go back on PATH
+export PATH=$PATH:$HOME/.cargo/bin:$HOME/.local/bin
 step uv-sync uv sync --frozen
-step doctor tools/baro doctor
 step cargo cargo build --release --manifest-path serve/Cargo.toml
+step doctor tools/baro doctor
 step serve-chat env BARO_CACHE="$dir/.cache-baro" bench/plain-serve-check.sh "$model" 18432
 grep -E '^(reply|PASS)' "$dir.serve-chat.log"
 echo "PASS fresh-start $sha $(basename "$model") clone_to_first_token_s=$(( $(date +%s) - T0 ))"
