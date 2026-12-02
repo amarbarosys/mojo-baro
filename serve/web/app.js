@@ -1,15 +1,6 @@
 "use strict";
 
 const LS_CONV = "baro.conversation";
-const LS_SETTINGS = "baro.settings.v3";
-
-const DEFAULT_SETTINGS = {
-  serverUrl: location.origin,
-  temperature: 0.7,
-  maxTokens: 16000,  // repo floor (CLAUDE.md: max_tokens >= 16000); 512 cut thinking models before the answer
-  topP: 1, topK: 0, minP: 0, seed: null, frequencyPenalty: 0, presencePenalty: 0, stopSequences: "", spec: false, thinking: true, hidden: false, logprobs: false, jsonSchema: "",
-  systemPrompt: "",
-};
 
 function loadJSON(key, fallback) {
   try {
@@ -28,7 +19,8 @@ function saveJSON(key, value) {
   }
 }
 
-let settings = { ...DEFAULT_SETTINGS, ...loadJSON(LS_SETTINGS, {}) };
+// serverUrl and systemPrompt are browser state; every request field and server setting lives in settings.js
+let settings = BaroSettings.device();
 let conversation = loadJSON(LS_CONV, []);
 let pendingAbort = null;
 let pendingResponseId = null;
@@ -42,21 +34,12 @@ const micBtn = document.getElementById("mic");
 const settingsBtn = document.getElementById("settings-btn");
 const newChatBtn = document.getElementById("new-chat-btn");
 const settingsBackdrop = document.getElementById("settings-backdrop");
-const settingsClose = document.getElementById("settings-close");
-const settingsClear = document.getElementById("settings-clear");
-const serverUrlEl = document.getElementById("server-address");
-const temperatureEl = document.getElementById("temperature");
-const temperatureVal = document.getElementById("temperature-val");
-const maxTokensEl = document.getElementById("max-tokens");
-const systemPromptEl = document.getElementById("system-prompt");
 
 const modelSelect = document.getElementById("model-select");
 const modelLoadBtn = document.getElementById("model-load-btn");
 const modelStopBtn = document.getElementById("model-stop-btn");
 const statusPill = document.getElementById("status-pill");
 const telemetryBadge = document.getElementById("telemetry-badge");
-
-const field = (id) => document.getElementById(id);
 
 /* Lightweight Markdown & Thinking Parser */
 function parseMarkdown(text) {
@@ -285,16 +268,7 @@ async function sendMessage(userText) {
       body: JSON.stringify({
         messages: buildMessages(userText),
         stream: true,
-        temperature: settings.temperature,
-        max_tokens: Number(settings.maxTokens) || 16000,
-        top_p: Number(settings.topP), top_k: Number(settings.topK), min_p: Number(settings.minP),
-        ...(settings.seed === null || settings.seed === "" ? {} : { seed: Number(settings.seed) }),
-        frequency_penalty: Number(settings.frequencyPenalty), presence_penalty: Number(settings.presencePenalty),
-        ...(settings.stopSequences ? { stop: settings.stopSequences.split(",").map((s) => s.trim()).filter(Boolean) } : {}),
-        spec: Boolean(settings.spec), hidden: Boolean(settings.hidden),
-        ...(settings.logprobs ? { logprobs: true } : {}),
-        chat_template_kwargs: { enable_thinking: Boolean(settings.thinking) },
-        ...(settings.jsonSchema ? { response_format: { type: "json_schema", json_schema: { name: "response", schema: JSON.parse(settings.jsonSchema) } } } : {}),
+        ...BaroSettings.requestBody(),
       }),
     });
 
@@ -388,6 +362,8 @@ composer.addEventListener("submit", (e) => {
   }
   const text = promptEl.value.trim();
   if (!text) return;
+  const bad = BaroSettings.firstInvalid();
+  if (bad) { BaroSettings.open(bad); return; }
   promptEl.value = "";
   autoGrow();
   sendMessage(text);
@@ -414,49 +390,19 @@ newChatBtn.addEventListener("click", () => {
   telemetryBadge.textContent = "0 tok/s";
 });
 
-function openSettings() {
-  serverUrlEl.value = settings.serverUrl;
-  temperatureEl.value = settings.temperature;
-  temperatureVal.textContent = settings.temperature;
-  maxTokensEl.value = settings.maxTokens;
-  field("top-p").value = settings.topP; field("top-k").value = settings.topK; field("min-p").value = settings.minP;
-  field("seed").value = settings.seed ?? ""; field("stop-sequences").value = settings.stopSequences;
-  field("frequency-penalty").value = settings.frequencyPenalty; field("presence-penalty").value = settings.presencePenalty;
-  field("spec").checked = settings.spec; field("thinking").checked = settings.thinking; field("hidden").checked = settings.hidden;
-  field("logprobs").checked = settings.logprobs; field("json-schema").value = settings.jsonSchema;
-  systemPromptEl.value = settings.systemPrompt;
-  settingsBackdrop.hidden = false;
-}
-
-function closeSettingsAndSave() {
-  settings.serverUrl = serverUrlEl.value.trim() || DEFAULT_SETTINGS.serverUrl;
-  settings.temperature = Number(temperatureEl.value);
-  settings.maxTokens = Number(maxTokensEl.value) || 16000;
-  settings.topP = Number(field("top-p").value); settings.topK = Number(field("top-k").value); settings.minP = Number(field("min-p").value);
-  settings.seed = field("seed").value === "" ? null : Number(field("seed").value); settings.stopSequences = field("stop-sequences").value;
-  settings.frequencyPenalty = Number(field("frequency-penalty").value); settings.presencePenalty = Number(field("presence-penalty").value);
-  settings.spec = field("spec").checked; settings.thinking = field("thinking").checked; settings.hidden = field("hidden").checked;
-  settings.logprobs = field("logprobs").checked; settings.jsonSchema = field("json-schema").value.trim();
-  settings.systemPrompt = systemPromptEl.value;
-  saveJSON(LS_SETTINGS, settings);
-  settingsBackdrop.hidden = true;
+settingsBtn.addEventListener("click", () => BaroSettings.open());
+settingsBackdrop.addEventListener("click", (e) => {
+  if (e.target === settingsBackdrop) BaroSettings.close();
+});
+window.addEventListener("baro:settings-closed", () => {
+  settings = BaroSettings.device();
   fetchModels();
   checkStatus();
-}
-
-settingsBtn.addEventListener("click", openSettings);
-settingsClose.addEventListener("click", closeSettingsAndSave);
-settingsBackdrop.addEventListener("click", (e) => {
-  if (e.target === settingsBackdrop) closeSettingsAndSave();
 });
-temperatureEl.addEventListener("input", () => {
-  temperatureVal.textContent = temperatureEl.value;
-});
-settingsClear.addEventListener("click", () => {
+window.addEventListener("baro:clear-conversation", () => {
   conversation = [];
   saveJSON(LS_CONV, conversation);
   renderMessages();
-  settingsBackdrop.hidden = true;
   telemetryBadge.textContent = "0 tok/s";
 });
 
