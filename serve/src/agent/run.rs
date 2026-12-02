@@ -425,7 +425,11 @@ pub async fn run<B: ChatBackend>(agent: &Agent, sess: &Arc<Session>, backend: &B
                 }
             }
         }
-        lp.em("turn_end", json!({"turn": turn, "tool_calls": calls.len(), "usage": resp["usage"], "ms": t_turn.elapsed().as_millis() as u64}));
+        let mut turn_end = json!({"turn": turn, "tool_calls": calls.len(), "usage": resp["usage"], "ms": t_turn.elapsed().as_millis() as u64});
+        if let Some(room) = resp.get("agent_max_tokens") {
+            turn_end["max_tokens"] = room.clone();
+        }
+        lp.em("turn_end", turn_end);
         if let Some(why) = hit {
             stop = why;
             final_resp = resp;
@@ -548,13 +552,19 @@ fn final_chunks(out: &Outcome) -> Vec<Value> {
     };
     let msg = &r["choices"][0]["message"];
     let mut v = Vec::new();
-    let mut role = Some(json!("assistant"));
+    let mut first = true;
+    let mut with_role = |mut d: Value| {
+        if std::mem::take(&mut first) {
+            d["role"] = json!("assistant");
+        }
+        d
+    };
     if let Some(rc) = msg["reasoning_content"].as_str().filter(|s| !s.is_empty()) {
-        v.push(chunk(json!({"role": role.take(), "reasoning_content": rc}), Value::Null, None));
+        v.push(chunk(with_role(json!({"reasoning_content": rc})), Value::Null, None));
     }
     let content = msg["content"].as_str().unwrap_or("");
-    if !content.is_empty() || role.is_some() {
-        v.push(chunk(json!({"role": role.take(), "content": content}), Value::Null, None));
+    if !content.is_empty() || v.is_empty() {
+        v.push(chunk(with_role(json!({"content": content})), Value::Null, None));
     }
     if let Some(tc) = msg["tool_calls"].as_array().filter(|a| !a.is_empty()) {
         let d: Vec<Value> = tc.iter().enumerate().map(|(i, c)| json!({"index": i, "id": c["id"], "type": "function", "function": c["function"]})).collect();
