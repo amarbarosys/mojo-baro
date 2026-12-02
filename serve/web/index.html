@@ -9,6 +9,7 @@
   <link rel="apple-touch-icon" href="/web/icons/icon.svg">
   <meta name="theme-color" content="#0f1117">
   <link rel="stylesheet" href="/web/app.css">
+  <link rel="stylesheet" href="/web/agent.css">
 </head>
 <body>
   <header>
@@ -30,6 +31,7 @@
 
     <div class="header-right">
       <span id="telemetry-badge" class="telemetry-badge" title="Generation Telemetry">0 tok/s</span>
+      <button id="agent-btn" class="icon-btn" aria-label="Agent panel" aria-expanded="false" aria-controls="agent-panel" type="button" title="Agent: tools for the model">&#129302;</button>
       <button id="new-chat-btn" class="icon-btn" aria-label="New chat" type="button" title="New Chat">&#10133;</button>
     </div>
   </header>
@@ -122,6 +124,9 @@
     </div>
   </div>
 
+  <aside id="agent-panel" class="agent-panel" aria-label="Agent" hidden></aside>
+
   <script src="/web/app.js" defer></script>
+  <script src="/web/agent.js" defer></script>
 </body>
 </html>
