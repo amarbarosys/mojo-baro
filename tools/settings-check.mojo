@@ -8,6 +8,9 @@
 # serve/src/*.rs, $BARO_* in tools/baro; kind external = read by MAX, not by us) has a [[setting]]; every env [[setting]] is still read; request fields
 # (SamplerFields in serve/src/main.rs, plus max_tokens) match the sampling.* request keys; schema, ranges, sources,
 # presets; docs/settings-template.toml (read by tools/profile) lists the same keys; the README table is current.
+# Optional fields: lock ('' | model-shape | launcher; the GUI shows a locked key and refuses to set it) and wire (request kind only:
+# scalar | csv-list | json | json-schema). Summary rule for settings and presets: one plain phrase of at most 110 characters, no
+# backtick, no "...", no date, no file path, no commit hash or receipt (those go in help).
 # Gotcha: --toml FILE checks a copy for the falsifier in tools/ci-checks.sh (a deleted or invented entry must fail).
 from std.sys import argv, exit, stderr
 from std.subprocess import run
@@ -63,25 +66,52 @@ def one_of(x: String, xs: List[String]) -> Bool:
     return has(xs, x)
 
 
+def kind_rank(k: String) -> Int:
+    return 3 if k == "server-env" else (2 if k == "env" else (1 if k == "build" else 0))
+
+
 def code_names(r: String) raises -> Dict[String, String]:
-    """BARO_ names the code reads -> kind (env | build | server-env | shell), as tools/settings-check.py did."""
+    """BARO_ names the code reads -> kind (env | build | server-env | shell): the wide scan of tools/operate-audit.mojo scan_reads."""
     var found = Dict[String, String]()
     var kinds = List[String]()
     var cmds = List[String]()
     kinds.append("env")
-    cmds.append("cd '" + r + "' && grep -rhoE --include='*.mojo' 'getenv\\(\"BARO_[A-Z0-9_]+\"' serve kernels tools | grep -oE 'BARO_[A-Z0-9_]+'")
+    cmds.append("cd '" + r + "' && grep -rhoE --include='*.mojo' 'getenv\\(\"BARO_[A-Z0-9_]+\"' serve kernels tools face embed cpu | grep -oE 'BARO_[A-Z0-9_]+'")
     kinds.append("build")
-    cmds.append("cd '" + r + "' && grep -rhoE --include='*.mojo' 'get_defined_(string|int|bool)\\[\"BARO_[A-Z0-9_]+\"' serve kernels tools | grep -oE 'BARO_[A-Z0-9_]+'")
+    cmds.append("cd '" + r + "' && grep -rhoE --include='*.mojo' 'get_defined_(string|int|bool)\\[\"BARO_[A-Z0-9_]+\"' serve kernels tools face embed cpu | grep -oE 'BARO_[A-Z0-9_]+'")
     kinds.append("server-env")
     cmds.append("cd '" + r + "' && grep -hoE 'env::var\\(\"BARO_[A-Z0-9_]+\"' serve/src/*.rs | grep -oE 'BARO_[A-Z0-9_]+'")
-    kinds.append("shell")
-    cmds.append("cd '" + r + "' && grep -hoE '\\$\\{?BARO_[A-Z0-9_]+' tools/baro | grep -oE 'BARO_[A-Z0-9_]+'")
     for i in range(len(kinds)):
         for n in sh(cmds[i]):
             if kinds[i] == "build":
                 found[n] = "build"
             elif n not in found:
                 found[n] = kinds[i]
+    var wide = "cd '" + r + "' && grep -rnoE --include='*.mojo' --include='*.rs' --include='*.sh' --include=baro --include=baro-multi-serve --exclude-dir=target --exclude-dir=tests --exclude-dir=testdata "
+    wide += "'(\\(\"|get_defined_[a-z]+\\[\"|\\$\\{?|-D ?)BARO_[A-Z0-9_]+' serve kernels tools face embed cpu tools/baro tools/baro-multi-serve 2>/dev/null"
+    var weak = Dict[String, String]()
+    for ln in sh(wide):
+        var parts = ln.split(":")
+        var i = ln.find("BARO_")
+        if len(parts) < 3 or i < 0:
+            continue
+        var name = String(ln[byte = i :])
+        if name.endswith("_"):
+            continue
+        var f = String(parts[0])
+        var pre = String(ln[byte = 0 : i])
+        var kind = String("shell")
+        if f.endswith(".rs") and pre.endswith("(\""):
+            kind = "server-env"
+        elif f.endswith(".mojo") and pre.endswith("(\""):
+            kind = "env"
+        elif pre.endswith("-D") or pre.endswith("-D "):
+            kind = "build"
+        if name not in weak or kind_rank(kind) > kind_rank(weak[name]):
+            weak[name] = kind
+    for item in weak.items():
+        if item.key not in found:
+            found[item.key] = item.value
     return found^
 
 
@@ -136,6 +166,76 @@ def check_value(v: TomlValue, t: Dict[String, TomlValue], where: String, mut err
             errs.append(where + ": below min")
         if "max" in t and num(v) > num(t["max"]):
             errs.append(where + ": above max")
+
+
+def chars(s: String) -> Int:
+    return len(s.codepoints())
+
+
+def is_hash(w: String) -> Bool:
+    if w.byte_length() < 7:
+        return False
+    var digit = False
+    var alpha = False
+    for b in w.as_bytes():
+        var c = Int(b)
+        if c >= 48 and c <= 57:
+            digit = True
+        elif c >= 97 and c <= 102:
+            alpha = True
+        else:
+            return False
+    return digit and alpha
+
+
+def has_date(s: String) -> Bool:
+    var b = s.as_bytes()
+    for i in range(len(b) - 6):
+        if Int(b[i]) == 50 and Int(b[i + 1]) == 48 and Int(b[i + 4]) == 45:
+            var ok = True
+            for j in range(2, 7):
+                if j != 4 and (Int(b[i + j]) < 48 or Int(b[i + j]) > 57):
+                    ok = False
+            if ok:
+                return True
+    return False
+
+
+def looks_like_path(w0: String) -> Bool:
+    var e = w0.byte_length()
+    while e > 0 and String(".,;:)\"'").find(String(w0[byte = e - 1 : e])) >= 0:
+        e -= 1
+    var w = String(w0[byte = 0 : e])
+    for ext in words(".mojo .rs .sh .toml .md .py .json .tsv .gguf"):
+        if w.endswith(ext):
+            return True
+    if w.find("/") < 0:
+        return False
+    for d in words("serve/ kernels/ tools/ docs/ bench/ profiles/ face/ embed/ cpu/ .work/ skills/ ~/ ./"):
+        if w.startswith(d) or w.startswith("(" + d) or w.startswith("/"):
+            return True
+    return False
+
+
+def summary_problem(s: String) -> String:
+    """The summary rule (docs/design/settings-lane.md section 8): empty string = plain phrase of at most 110 characters."""
+    var n = chars(s)
+    if n > 110:
+        return String(n) + " characters, over 110"
+    if s.find("`") >= 0:
+        return "has a backtick"
+    if s.find("...") >= 0 or s.find("\u2026") >= 0:
+        return "has an ellipsis"
+    if has_date(s):
+        return "has a date"
+    if s.find("receipt") >= 0 or s.find("ledger") >= 0:
+        return "names a receipt or ledger"
+    for w in s.split(" "):
+        if is_hash(String(w)):
+            return "has a commit hash"
+        if looks_like_path(String(w)):
+            return "has a file path: " + String(w)
+    return ""
 
 
 def run_main() raises:
@@ -202,6 +302,19 @@ def run_main() raises:
             errs.append(k + ": bad kind")
         if "restart" in t and not t["restart"].is_bool():
             errs.append(k + ": restart must be a bool")
+        if "lock" in t:
+            if not one_of(tstr(t, "lock"), words("model-shape launcher")) and tstr(t, "lock") != "":
+                errs.append(k + ": lock must be '', model-shape or launcher")
+            if tstr(t, "kind") == "request":
+                errs.append(k + ": a request field cannot carry a lock")
+        if "wire" in t:
+            if not one_of(tstr(t, "wire"), words("scalar csv-list json json-schema")):
+                errs.append(k + ": wire must be scalar, csv-list, json or json-schema")
+            if tstr(t, "kind") != "request":
+                errs.append(k + ": wire is for request fields only")
+        var sp = summary_problem(tstr(t, "summary"))
+        if sp != "":
+            errs.append(k + ": summary " + sp)
         if tstr(t, "summary") == "" or tstr(t, "help") == "":
             errs.append(k + ": empty summary or help")
         if tstr(t, "type") == "enum" and ("choices" not in t or len(t["choices"].as_array()) == 0):
@@ -255,6 +368,9 @@ def run_main() raises:
         var pn = tstr(pt, "name")
         if pn == "" or tstr(pt, "summary") == "" or not one_of(tstr(pt, "group"), words("speed task fit user")):
             errs.append("preset '" + pn + "': needs name, summary and group speed|task|fit|user")
+        var psp = summary_problem(tstr(pt, "summary"))
+        if psp != "":
+            errs.append("preset '" + pn + "': summary " + psp)
         if "values" not in pt:
             errs.append("preset '" + pn + "': no values")
             continue
