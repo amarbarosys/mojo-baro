@@ -232,6 +232,7 @@ pub fn render(app: &crate::App, c: &Cfg, d: &Data) -> Value {
     let no_engine = app.engine.pool_size() == 0;
     json!({
         "version": 1,
+        "pid": std::process::id(),
         "data_hash": d.hash,
         "write": {"enabled": c.write_ok, "reason": c.write_reason},
         "restart": {"mode": if c.relaunch.is_empty() { "none" } else { "relaunch" }, "reason": c.restart_reason, "command": c.relaunch},
@@ -430,15 +431,59 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-const EMPTY_FILE: &str = "{\"version\":1,\"saved_at\":null,\"values\":{},\"args\":{}}\n";
+fn file_text(values: &Map<String, Value>, args: &Map<String, Value>, saved_at: &Value, pid: Option<u32>) -> Result<String, String> {
+    let mut v = json!({"version": 1, "saved_at": saved_at, "values": values, "args": args});
+    if let Some(p) = pid {
+        v["pid"] = json!(p);
+    }
+    let mut text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
 
-/// Step 7: `FILE.prev` first (a copy of the old file, or an empty settings file when there was none: the supervisor's
-/// rollback target), then FILE. Returns the saved content and the names that changed.
-pub fn save(file: &Path, req: &Req) -> Result<(Saved, Vec<String>), String> {
+fn make_parent(file: &Path) -> Result<(), String> {
+    match file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        Some(dir) => std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display())),
+        None => Ok(()),
+    }
+}
+
+/// The rollback target of one apply, `FILE.prev`: what this server runs with now (`FILE.applied` when the supervisor started
+/// it, else nothing saved), tagged with this pid. The supervisor is exec'ed under the same pid and rolls back only to a target
+/// that names it, so a start from a terminal never falls back to an old file, and a value that was saved earlier without a
+/// restart is never the target.
+pub fn write_rollback_target(file: &Path) -> Result<(), String> {
+    let me = std::process::id();
+    let run = read_json(&side(file, ".applied")).filter(|v| v["pid"].as_u64() == Some(me as u64)).unwrap_or(Value::Null);
+    let part = |k: &str| run[k].as_object().cloned().unwrap_or_default();
+    let text = file_text(&part("values"), &part("args"), run.get("saved_at").unwrap_or(&Value::Null), Some(me))?;
+    make_parent(file)?;
+    write_atomic(&side(file, ".prev"), text.as_bytes()).map_err(|e| format!("write {}.prev: {e}", file.display()))
+}
+
+/// Step 7: write FILE. Returns the saved content, the names this request changed, and the names dropped from the old file
+/// because this build's route would refuse them (gone from the list, locked since, a request field): the supervisor fails on
+/// such a key, so a file this server wrote never holds one. A request that changes nothing writes nothing.
+pub fn save(d: &Data, file: &Path, req: &Req) -> Result<(Saved, Vec<String>, Vec<String>), String> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let old = read_saved(file);
-    let (mut values, mut args, mut changed) = (old.values.clone(), old.args.clone(), vec![]);
+    let settable = |k: &str| d.settings.get(k).is_some_and(|s| s.kind != "request" && s.lock.is_empty());
+    let (mut values, mut args, mut changed, mut dropped) = (Map::new(), Map::new(), vec![], vec![]);
+    for (k, v) in &old.values {
+        if settable(k) {
+            values.insert(k.clone(), v.clone());
+        } else {
+            dropped.push(k.clone());
+        }
+    }
+    for (k, v) in &old.args {
+        if d.args.contains_key(k) {
+            args.insert(k.clone(), v.clone());
+        } else {
+            dropped.push(k.clone());
+        }
+    }
     for (map, items) in [(&mut values, &req.values), (&mut args, &req.args)] {
         for (k, v) in items {
             let before = map.get(k).and_then(Value::as_str).map(String::from);
@@ -451,17 +496,14 @@ pub fn save(file: &Path, req: &Req) -> Result<(Saved, Vec<String>), String> {
             };
         }
     }
-    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    if changed.is_empty() && dropped.is_empty() {
+        return Ok((Saved { values, args, saved_at: old.saved_at }, changed, dropped));
     }
-    let prev = std::fs::read(file).unwrap_or_else(|_| EMPTY_FILE.as_bytes().to_vec());
-    write_atomic(&side(file, ".prev"), &prev).map_err(|e| format!("write {}.prev: {e}", file.display()))?;
+    make_parent(file)?;
     let saved = Saved { values, args, saved_at: Value::String(iso_now()) };
-    let mut text = serde_json::to_string_pretty(&json!({"version": 1, "saved_at": saved.saved_at, "values": saved.values, "args": saved.args}))
-        .map_err(|e| e.to_string())?;
-    text.push('\n');
+    let text = file_text(&saved.values, &saved.args, &saved.saved_at, None)?;
     write_atomic(file, text.as_bytes()).map_err(|e| format!("write {}: {e}", file.display()))?;
-    Ok((saved, changed))
+    Ok((saved, changed, dropped))
 }
 
 /// The seven steps of design 5.2, in order; the first failure answers and nothing is written. `Ok(true)` = start the relaunch.
@@ -487,10 +529,14 @@ pub fn handle_post(app: &crate::App, c: &Cfg, d: &Data, h: &HeaderMap, body: &[u
             return Err(err(StatusCode::CONFLICT, "engine_busy", format!("the engine is {state} with {queue} request(s) queued; send force to restart anyway")));
         }
     }
-    let (saved, changed) = save(&c.file, &req).map_err(|m| err(StatusCode::INTERNAL_SERVER_ERROR, "settings_write_failed", m))?;
+    let write_failed = |m: String| err(StatusCode::INTERNAL_SERVER_ERROR, "settings_write_failed", m);
+    if req.restart {
+        write_rollback_target(&c.file).map_err(write_failed)?;
+    }
+    let (saved, changed, dropped) = save(d, &c.file, &req).map_err(write_failed)?;
     let schedule = req.restart && !pending.swap(true, Ordering::SeqCst);
     eprintln!("settings: saved {} change(s) to {}{}", changed.len(), c.file.display(), if schedule { "; restart scheduled" } else { "" });
-    Ok((json!({"saved": saved.json(d), "changed": changed, "restart": if schedule { "scheduled" } else { "not_requested" }}), schedule))
+    Ok((json!({"saved": saved.json(d), "changed": changed, "dropped": dropped, "restart": if schedule { "scheduled" } else { "not_requested" }}), schedule))
 }
 
 pub async fn post(State(app): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
@@ -691,19 +737,39 @@ mod tests {
         let dir = scratch("save");
         let file = dir.join("deep").join("settings.json");
         let req = |v: &[(&str, Option<&str>)]| Req { values: v.iter().map(|(k, x)| (k.to_string(), x.map(String::from))).collect(), args: vec![], restart: false, force: false };
-        let (s1, ch1) = save(&file, &req(&[("BARO_TMAX", Some("16384")), ("BARO_SPEC", Some("1"))])).expect("first save creates the parent");
+        let d = mini();
+        let (s1, ch1, _) = save(&d, &file, &req(&[("BARO_TMAX", Some("16384")), ("BARO_SPEC", Some("1"))])).expect("first save creates the parent");
         assert_eq!(ch1, vec!["BARO_TMAX", "BARO_SPEC"]);
         assert_eq!(s1.values["BARO_TMAX"], "16384");
-        let prev1 = read_json(&side(&file, ".prev")).expect("prev exists after the first save");
-        assert!(prev1["values"].as_object().unwrap().is_empty(), "no old file: prev is an empty settings file (the rollback target)");
-        let (_, ch2) = save(&file, &req(&[("BARO_TMAX", Some("32768")), ("BARO_SPEC", Some("1")), ("BARO_KVQ", None)])).expect("second save");
+        assert!(!side(&file, ".prev").exists(), "a save alone writes no rollback target");
+        let (_, ch2, _) = save(&d, &file, &req(&[("BARO_TMAX", Some("32768")), ("BARO_SPEC", Some("1")), ("BARO_KVQ", None)])).expect("second save");
         assert_eq!(ch2, vec!["BARO_TMAX"], "an unchanged value and the removal of an absent key are not changes");
-        let prev2 = read_json(&side(&file, ".prev")).unwrap();
-        assert_eq!(prev2["values"]["BARO_TMAX"], "16384", "prev holds the content before this save");
         let now = read_saved(&file);
         assert_eq!(now.values["BARO_TMAX"], "32768");
-        let (s3, ch3) = save(&file, &req(&[("BARO_SPEC", None)])).expect("remove");
+        let bytes = std::fs::read(&file).unwrap();
+        let (s0, ch0, _) = save(&d, &file, &req(&[("BARO_TMAX", Some("32768"))])).expect("no change");
+        assert!(ch0.is_empty() && s0.values["BARO_TMAX"] == "32768" && std::fs::read(&file).unwrap() == bytes, "a request that changes nothing writes nothing");
+        let (s3, ch3, _) = save(&d, &file, &req(&[("BARO_SPEC", None)])).expect("remove");
         assert_eq!((ch3, s3.values.contains_key("BARO_SPEC")), (vec!["BARO_SPEC".to_string()], false), "null removes a saved key");
+        // A file from another build: a key that is gone, a locked key and a request field leave at the next save.
+        let gone = ["BARO", "GONE"].join("_");
+        let stale = json!({"version": 1, "values": {gone.as_str(): "1", "BARO_RELAUNCH": "[]", "sampling.temperature": "1", "BARO_TMAX": "32768"}, "args": {"--old-flag": "1"}});
+        std::fs::write(&file, stale.to_string()).unwrap();
+        let (s4, ch4, mut dr4) = save(&d, &file, &req(&[])).expect("clean");
+        dr4.sort();
+        assert_eq!((ch4.len(), dr4), (0, vec!["--old-flag".to_string(), gone.clone(), "BARO_RELAUNCH".to_string(), "sampling.temperature".to_string()]));
+        assert_eq!(s4.values.keys().collect::<Vec<_>>(), vec!["BARO_TMAX"], "only the key this build accepts stays");
+        assert_eq!(read_saved(&file).values.len(), 1, "the cleaned file is written");
+        // The rollback target is what this server runs with: nothing saved, or FILE.applied when it names this pid.
+        write_rollback_target(&file).expect("prev");
+        let prev1 = read_json(&side(&file, ".prev")).unwrap();
+        assert!(prev1["values"].as_object().unwrap().is_empty() && prev1["pid"] == std::process::id(), "no applied file: the target is an empty file with this pid");
+        std::fs::write(side(&file, ".applied"), json!({"values": {"BARO_TMAX": "24576"}, "args": {}, "pid": std::process::id()}).to_string()).unwrap();
+        write_rollback_target(&file).expect("prev");
+        assert_eq!(read_json(&side(&file, ".prev")).unwrap()["values"]["BARO_TMAX"], "24576", "the target is the applied file of this pid, not the saved file");
+        std::fs::write(side(&file, ".applied"), json!({"values": {"BARO_TMAX": "65536"}, "args": {}, "pid": 1}).to_string()).unwrap();
+        write_rollback_target(&file).expect("prev");
+        assert!(read_json(&side(&file, ".prev")).unwrap()["values"].as_object().unwrap().is_empty(), "an applied file of another pid says nothing about this server");
         for p in [&file, &side(&file, ".prev")] {
             assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600, "{}", p.display());
         }

@@ -5,8 +5,9 @@
 #   tools/baro-settings.sh show                          the saved settings, one per line, with their kind
 #
 # FILE is $BARO_SETTINGS_FILE (default ~/.config/baro/settings.json); the web page writes it through POST /v1/settings.
-# Beside it: FILE.prev (the content before the last save), FILE.applied (what the running server was started with,
-# plus its pid), FILE.error (why the last apply was rolled back), FILE.log (output of the last supervised start).
+# Beside it: FILE.prev (during an apply: what the server ran with, the rollback target), FILE.applied (what the running
+# server was started with, plus its pid), FILE.error (why the last apply was rolled back), FILE.failed (the settings
+# that did not come up), FILE.log (output of the last supervised start).
 # A plain `tools/baro serve` never reads FILE; only this script does.
 set -euo pipefail
 
@@ -136,15 +137,24 @@ write_applied() {
   mv -f "$tmp" "$file.applied"
 }
 
+# The rollback target is FILE.prev, written by the server at an apply: what that server ran with, tagged with its pid. The
+# server execs this script, so the pid is ours. Any other FILE.prev (an old one, none) is no target: a start from a terminal
+# that fails stops with the reason and leaves the saved file as it is.
+can_rollback() {
+  [ -f "$file.prev" ] && [ "$(jq -r '.pid // 0' "$file.prev" 2>/dev/null || echo 0)" = "$$" ]
+}
+
 write_error_and_rollback() {
   local tmp=$file.rollback.tmp
   sleep 1  # the relaunch pipe is logged by the previous tee: let it flush before the tail is taken
   (
     umask 077
-    { echo "$(date -Is) the new settings did not come up: $why"; echo "last 20 lines of $log:"; tail -n 20 "$log"; } > "$file.error"
-    cp "$file.prev" "$tmp"
+    { echo "$(date -Is) the new settings did not come up: $why"; echo "the settings that failed are kept in $file.failed"; echo "last 20 lines of $log:"; tail -n 20 "$log"; } > "$file.error"
+    if [ -f "$file" ]; then cp "$file" "$file.failed"; fi
+    jq 'del(.pid)' "$file.prev" > "$tmp"
   )
   mv -f "$tmp" "$file"
+  rm -f "$file.prev"
 }
 
 serve_supervised() {
@@ -173,6 +183,9 @@ serve_supervised() {
   BARO_RELAUNCH=$(jq -cn '$ARGS.positional' --args -- "$here/tools/baro-settings.sh" serve-supervised "${cmd[@]}")
   export BARO_RELAUNCH BARO_SETTINGS_FILE=$file
   while :; do
+    # An error of an earlier apply goes before the new server can answer: a page that polls the new server must read
+    # only the error of this start.
+    if [ "$rollback" = 0 ]; then rm -f "$file.error" "$file.failed"; fi
     apply_file
     echo "baro-settings: starting ${cmd[*]} (${#exported[@]} saved setting(s)${BARO_EXTRA_DFLAGS:+, build flags: $BARO_EXTRA_DFLAGS}${BARO_SERVE_ARGS_JSON:+, serve arguments: $BARO_SERVE_ARGS_JSON})"
     if [ "$relaunched" = 1 ]; then
@@ -183,7 +196,7 @@ serve_supervised() {
     child=$!
     if wait_up "$child"; then
       write_applied
-      if [ "$rollback" = 0 ]; then rm -f "$file.error"; fi
+      rm -f "$file.prev"
       echo "baro-settings: up on port $port (pid $child)"
       break
     fi
@@ -191,7 +204,7 @@ serve_supervised() {
     if [ "$stopping" = 1 ]; then exit 143; fi
     echo "baro-settings: start failed: $why" >&2
     if [ "$rollback" = 1 ]; then fail rollback "the previous settings did not come up either: $why (log: $log)"; fi
-    [ -f "$file.prev" ] || fail start "$why; there is no $file.prev to roll back to (log: $log)"
+    can_rollback || fail start "$why; the saved settings are unchanged (log: $log)"
     write_error_and_rollback
     echo "baro-settings: rolled back to the previous settings (reason in $file.error)" >&2
     for k in "${exported[@]}"; do unset "$k"; done

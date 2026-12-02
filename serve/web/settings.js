@@ -663,6 +663,16 @@
         const cmd = ((S.srv.restart && S.srv.restart.command) || []).join(" ");
         kids.push(h("p", { class: "st-note st-note-mute" }, "Start command: ", h("code", { text: cmd || "tools/baro-settings.sh serve-supervised tools/baro serve MODEL.gguf --port N" })));
       }
+    } else if (S.srvState === "ok") {
+      // Values saved earlier with "Save only" (or saved under a server the supervisor did not start) wait for a restart.
+      const pending = [...S.byKey.values(), ...S.args].filter(savedNotApplied).length;
+      if (pending > 0) {
+        const rb = restartBlock();
+        const go = h("button", { type: "button", class: "st-btn st-primary", disabled: Boolean(rb), text: "Restart to apply" });
+        go.addEventListener("click", () => applySettings(true, false));
+        kids.push(h("p", { class: "st-count", text: `${pending} saved setting${pending === 1 ? "" : "s"} not applied yet` }), h("div", { class: "st-btnrow" }, go));
+        if (rb) kids.push(h("p", { class: "st-note st-note-mute", text: `Restart is disabled: ${rb}` }));
+      }
     }
     ui.bar.hidden = kids.length === 0;
     ui.bar.replaceChildren(...kids);
@@ -736,6 +746,7 @@
     let sawDown = false;
     const preMatch = appliedMatches(sent, S.srv);
     const preError = S.srv ? S.srv.last_error : null;
+    const prePid = S.srv ? S.srv.pid : undefined;  // the new server is another process: its pid says the restart happened
     const done = (state) => { S.apply = { phase: "idle", text: "", failure: "", busy: null, ...state }; refreshAll(); renderBanner(); renderBar(); };
     S.apply = { phase: "restarting", text: "Restarting: waiting for the server...", failure: "", busy: null };
     renderBar();
@@ -753,11 +764,14 @@
       }
       const srv = await loadSrv();
       if (!srv) continue;
-      const settled = sawDown || !preMatch || Date.now() - t0 > 8000;
-      if (srv.last_error && (sawDown || srv.last_error !== preError)) return done({ failure: srv.last_error });
+      const knowPid = prePid !== undefined && srv.pid !== undefined;
+      if (knowPid && srv.pid === prePid) { S.apply.text = "Restarting: the old server is shutting down..."; renderBar(); continue; }
+      const fresh = knowPid || sawDown;
+      const settled = fresh || !preMatch || Date.now() - t0 > 8000;
+      if (srv.last_error && (fresh || srv.last_error !== preError)) return done({ failure: srv.last_error });
       if (srv.applied === null) { S.apply.text = "Restarting: the new server is up, waiting for its applied values..."; renderBar(); continue; }
       if (settled && appliedMatches(sent, srv)) { S.staged = { values: {}, args: {} }; return done({ text: `Applied. ${readBack(srv)}` }); }
-      if (sawDown) return done({ failure: `The server is back, but its applied values differ from what was sent. ${readBack(srv)}` });
+      if (fresh) return done({ failure: `The server is back, but its applied values differ from what was sent. ${readBack(srv)}` });
     }
     done({ failure: `The server did not come back within ${Math.round(POLL_MAX_MS / 1000)} s. Look at the .log file beside the saved file.` });
   }

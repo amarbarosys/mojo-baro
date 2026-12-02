@@ -7,13 +7,13 @@ routes, the saved file and the supervisor.
 ## The picture
 
 ```
-page --POST /v1/settings--> baro-serve --writes--> settings.json (+ .prev)
+page --POST /v1/settings--> baro-serve --writes--> settings.json (+ .prev at a restart: what it runs with now)
                                |  answers 200, waits 300 ms, shuts the engine down
                                v  exec (same pid)
                   tools/baro-settings.sh serve-supervised tools/baro serve MODEL ...
                                |  exports the saved values, starts tools/baro serve
                                v  polls /health until ok, writes settings.json.applied
-                          new baro-serve  (failed start: copy .prev back, start once more)
+                          new baro-serve  (failed start: keep the file as .failed, copy .prev back, start once more)
 ```
 
 A server started by plain `tools/baro serve` never reads the saved file. Only the supervisor does (D5), so a benchmark run is
@@ -25,6 +25,7 @@ Open, like `/health`. Fields (full example: design 5.1):
 
 | field | meaning |
 |---|---|
+| `pid` | The server's process id. A restart gives a new one: the page waits for it to change before it reads the result of an apply. |
 | `data_hash` | FNV-1a 64 of the embedded `settings-data.json`, 16 hex digits. The page compares it with its own copy. |
 | `write` | `enabled` and a `reason` when off: a bind host that is not loopback (unless `BARO_SETTINGS_WRITE=1`), or `BARO_SETTINGS_WRITE=0`. |
 | `restart` | `mode` is `relaunch` when `BARO_RELAUNCH` holds a JSON array of two or more strings, else `none` with a `reason`. A server without an engine (`--audio-only`, `--embed-only`) is always `none`. `command` is the array. |
@@ -60,11 +61,18 @@ first failure answers and nothing is written:
 | `restart` and mode `none` | 409 `restart_unavailable` |
 | `restart` while one is under way | 409 `restart_pending` |
 | `restart`, engine busy or queue not empty, `force` not true | 409 `engine_busy` |
-| write `FILE.prev`, then `FILE` (temp file, rename, mode 600) | 500 `settings_write_failed` |
+| with `restart`: write `FILE.prev` (the rollback target); then `FILE` (temp file, rename, mode 600) | 500 `settings_write_failed` |
 
-Answer 200: `{"saved":{...},"changed":["BARO_TMAX"],"restart":"scheduled"|"not_requested"}`. Errors use the shape of the other routes:
-`{"error":{"message","type","code"}}`, plus `key` for a refused setting.
-A request that changes nothing writes nothing but still restarts when asked.
+Answer 200: `{"saved":{...},"changed":["BARO_TMAX"],"dropped":[],"restart":"scheduled"|"not_requested"}`. Errors use the shape of the
+other routes: `{"error":{"message","type","code"}}`, plus `key` for a refused setting.
+A request that changes nothing writes no `FILE` but still restarts when asked: `{"restart":true}` alone applies values that were
+saved earlier (the page offers "Restart to apply" for them).
+`dropped` names keys of the old file that this build would refuse (gone from the list, locked since, a request field): a save
+removes them, so the supervisor never meets one in a file the server wrote.
+
+The rollback target is not "the file before the last save". It is what the server runs with at the moment of the apply: its
+`FILE.applied`, or an empty settings file for a server the supervisor did not start. So a bad value that was saved without a
+restart and applied later still rolls back to a configuration that ran.
 
 With `BARO_SETTINGS_WRITE=1` on a LAN bind the Host name check is skipped (the browser reaches the box by its LAN name);
 `Origin` must still equal `Host`.
@@ -76,9 +84,10 @@ With `BARO_SETTINGS_WRITE=1` on a LAN bind the Host name check is skipped (the b
 
 | file | content |
 |---|---|
-| `FILE.prev` | The file as it was before the last save; an empty settings file when there was none (the rollback target). |
+| `FILE.prev` | The rollback target of the apply under way: what the server ran with, plus its `"pid"`. Written by the server when a restart is scheduled, used only by a supervisor that runs under that pid, removed when the start is decided. |
 | `FILE.applied` | The file the running server was started with, plus `"pid"`. `GET` shows it only when the pid is the server's own. |
-| `FILE.error` | Why the last apply was rolled back: the reason and the last 20 lines of the log. Removed by the next good apply. |
+| `FILE.error` | Why the last apply was rolled back: the reason and the last 20 lines of the log. Removed when the next start begins. |
+| `FILE.failed` | The settings that did not come up, kept so they can be read and fixed. Removed when the next start begins. |
 | `FILE.log` | Output of the last supervised start. |
 
 ## The supervisor
@@ -94,8 +103,10 @@ tools/baro-settings.sh show                          saved values with their kin
 error). Every other kind is exported. Serve arguments go to `BARO_SERVE_ARGS_JSON` (a bool set to `1` is the bare flag).
 It exports `BARO_RELAUNCH` (this same command) and `BARO_SETTINGS_FILE`, starts `CMD ARG...` in its own session, and polls
 `http://${BARO_HOST:-127.0.0.1}:PORT/health` every half second until `status` is `ok` and the process on the port is the child
-(`BARO_APPLY_TIMEOUT_S`, default 900). On success it writes `FILE.applied`. On failure it writes `FILE.error`, copies `FILE.prev`
-over `FILE` and starts once more; a second failure is `FAIL rollback: ...`, exit 1. TERM or INT goes to the child's process group.
+(`BARO_APPLY_TIMEOUT_S`, default 900). On success it writes `FILE.applied`. On a failed apply (a `FILE.prev` that names the
+supervisor's own pid exists) it writes `FILE.error`, keeps the file as `FILE.failed`, copies `FILE.prev` over `FILE` and starts
+once more; a second failure is `FAIL rollback: ...`, exit 1. A start from a terminal that fails is `FAIL start: ...`, exit 1,
+and the saved file stays as it is: nothing is rolled back that no apply changed. TERM or INT goes to the child's process group.
 
 The server `exec`s the supervisor at a restart, so the pid is kept and each apply leaves one idle `bash` layer above the new
 server (a nested chain; TERM to the outermost ends all of it). The supervisor's command line holds `tools/baro` and `serve`, so

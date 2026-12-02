@@ -163,6 +163,7 @@ jt '.write.enabled == true and .restart.mode == "relaunch" and (.restart.command
 jt ".file == \"$file\"" "file is the BARO_SETTINGS_FILE of this run"
 jt '(.env | type) == "object" and (.engine.state == "idle") and (.engine.alive == true) and .saved.values != null and .saved.args != null' "env object, engine idle and alive, saved block"
 jt '.applied != null and .last_error == null' "applied present (written by the supervisor for this pid), no last_error"
+jt ".pid == $pid0" "pid is the process on the port"
 ok "GET /v1/settings has the shape of design 5.1"
 if [ "$mode" = stub ]; then
   hash=$(jq -r .data_hash <<<"$body")
@@ -241,6 +242,57 @@ if [ "$mode" = stub ]; then
   ok "a start that fails rolls back: the server is on BARO_TMAX 24576 again and last_error is set"
   [ -s "$file.error" ] || bad "FILE.error is empty"
   ok "FILE.error holds the reason ($(head -c 90 "$file.error" | head -n 1))"
+  [ "$(jq -r .values.BARO_TMAX "$file.failed" 2>/dev/null || true)" = 20000 ] || bad "FILE.failed does not hold the settings that failed"
+  [ ! -e "$file.prev" ] || bad "FILE.prev is still there after the rollback"
+  ok "FILE.failed keeps the settings that did not come up and the rollback target is used up"
+  pid2=$(listener_pid $port)
+
+  echo "== a bad value saved without a restart, then a bare restart: the target is the running configuration"
+  post '{"values":{"BARO_TMAX":"20000"}}'
+  [ "$code" = 200 ] || bad "a save without a restart is not 200"
+  jt '.restart == "not_requested" and .changed == ["BARO_TMAX"]' "saved, restart not requested"
+  [ ! -e "$file.prev" ] || bad "a save without a restart wrote a rollback target"
+  post '{"restart":true}'
+  [ "$code" = 200 ] || bad "a bare restart is not 200"
+  jt '.restart == "scheduled" and (.changed | length) == 0' "restart scheduled, nothing changed"
+  wait_up $port $up_limit "$pid2" || { tail -n 30 "$dir/supervisor.log" >&2; fail rollback2 "the port did not come back within ${up_limit}s"; }
+  wait_applied 30 || bad "no applied block after the second rollback"
+  jt ".pid != $pid2" "GET answers from a new process"
+  jt '.last_error != null and .saved.values.BARO_TMAX == "24576" and .applied.values.BARO_TMAX == "24576" and .env.BARO_TMAX == "24576" and .applied.args["--parallel"] == "2"' "back on what the server ran with"
+  ok "a value saved earlier and applied by a bare restart rolls back to what the server ran with (24576), not to the file before the last save"
+
+  echo "== a good apply clears the old error before the new server answers"
+  pid3=$(listener_pid $port)
+  post '{"values":{"BARO_SPEC":"true"},"restart":true}'
+  [ "$code" = 200 ] || bad "POST BARO_SPEC with restart is not 200"
+  wait_up $port $up_limit "$pid3" || { tail -n 30 "$dir/supervisor.log" >&2; fail apply2 "the port did not come back within ${up_limit}s"; }
+  req $port GET /v1/settings
+  jt '.last_error == null' "the first answer of the new server carries no error of the earlier apply"
+  wait_applied 30 || bad "no applied block after the good apply"
+  jt '.applied.values.BARO_SPEC == "1" and .last_error == null' "applied holds BARO_SPEC 1"
+  [ ! -e "$file.failed" ] || bad "FILE.failed outlived a good apply"
+  ok "after a good apply last_error is null from the first answer on, and FILE.failed is gone"
+
+  echo "== a secret is saved and never shown; locked keys are refused"
+  post '{"values":{"BARO_STATE_HMAC_KEY":"s3cr3t-check"}}'
+  [ "$code" = 200 ] || bad "saving a secret is not 200"
+  jt '.saved.values.BARO_STATE_HMAC_KEY == "(hidden)"' "the POST answer shows the mask"
+  if grep -q s3cr3t-check "$dir/body"; then bad "the POST answer holds the secret"; fi
+  req $port GET /v1/settings
+  jt '.saved.values.BARO_STATE_HMAC_KEY == "(hidden)"' "GET shows the mask"
+  if grep -q s3cr3t-check "$dir/body"; then bad "GET holds the secret"; fi
+  [ "$(jq -r .values.BARO_STATE_HMAC_KEY "$file")" = s3cr3t-check ] || bad "the file does not hold the secret"
+  [ "$(stat -c %a "$file")" = 600 ] || bad "the saved file is not mode 600"
+  post '{"values":{"BARO_STATE_HMAC_KEY":"(hidden)"}}'
+  [ "$code" = 400 ] || bad "the mask sent as a value is not a 400"
+  post '{"values":{"BARO_STATE_HMAC_KEY":null}}'
+  [ "$code" = 200 ] || bad "removing the secret is not 200"
+  for k in BARO_SETTINGS_WRITE BARO_SETTINGS_FILE BARO_WEB_DIR BARO_PACK BARO_RELAUNCH; do
+    post "{\"values\":{\"$k\":\"1\"}}"
+    [ "$code" = 400 ] || bad "locked key $k is not a 400"
+    jt '.error.message | test("locked")' "$k says locked"
+  done
+  ok "a secret reads (hidden) in every answer while the mode 600 file holds it; five locked keys answer 400"
 
   echo "== 403: foreign Origin, rebound Host, form post"
   cksum "$file" > "$dir/sum.before"
@@ -292,5 +344,20 @@ if kill -0 "$sup_pid" 2>/dev/null; then fail stop "the supervisor did not stop o
 sup_pid=""
 [ -z "$(ss -Htln "sport = :$port")" ] || fail stop "port $port still has a listener after the stop"
 ok "TERM to the supervisor ended the chain and freed port $port"
+
+if [ "$mode" = stub ]; then
+  echo "== a start from a terminal that fails stops; it never falls back to an old file"
+  printf '{"version":1,"saved_at":null,"values":{"BARO_TMAX":"20000"},"args":{}}\n' > "$file"
+  printf '{"version":1,"saved_at":null,"values":{"BARO_TMAX":"24576"},"args":{},"pid":1}\n' > "$file.prev"
+  cksum "$file" > "$dir/sum.before"
+  rc=0
+  timeout 60 "$sup" serve-supervised "${start[@]}" > "$dir/terminal.log" 2>&1 || rc=$?
+  [ "$rc" = 1 ] || { tail -n 8 "$dir/terminal.log" >&2; fail terminal "the supervisor exit code is $rc, expected 1"; }
+  grep -q 'FAIL start: ' "$dir/terminal.log" || fail terminal "no FAIL start line in $dir/terminal.log"
+  cksum "$file" > "$dir/sum.after"
+  cmp -s "$dir/sum.before" "$dir/sum.after" || fail terminal "the failed start changed the saved file"
+  [ -z "$(ss -Htln "sport = :$port")" ] || fail terminal "port $port has a listener after the failed start"
+  ok "a failed start from a terminal exits 1 with FAIL start and leaves the saved file as it is (a stale FILE.prev is ignored)"
+fi
 rm -rf "$dir"
 echo "PASS settings-apply-check ($mode): $checks checks"
