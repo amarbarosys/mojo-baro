@@ -12,7 +12,14 @@ while IFS=$'\t' read -r f sha need rebuild; do
   [[ -z $f || $f == \#* ]] && continue
   n=$((n + 1)); p=$main/$f; why=""
   if [ ! -e "$p" ]; then why="missing"; [ -L "$(dirname "$p")" ] && why="dangling link $(dirname "$f") -> $(readlink "$(dirname "$p")")"
-  elif [ "$sha" != - ] && [ "$(sha256sum "$p" | cut -c1-64)" != "$sha" ]; then why="sha256 differs (want ${sha:0:12})"; fi
+  elif [ "$sha" != - ] && [ "$(sha256sum "$p" | cut -c1-64)" != "$sha" ]; then why="sha256 differs (want ${sha:0:12})"
+  elif [ "$(basename "$p")" = identity.json ] && [ -f "$(dirname "$p")/pack.bin" ]; then
+    # the server trusts identity.json only while pack.bin keeps its recorded size and mtime (serve/src/checkpoints.rs
+    # read_pack_identity); a touched pack.bin made weights_uuid null and failed ckpt-s4 with this row still green (2026-12-02)
+    st=$(stat -L -c '%s %.9Y' "$(dirname "$p")/pack.bin" | tr -d .)
+    rec=$(jq -r '"\(.pack_bytes) \(.pack_mtime_ns)"' "$p" 2>/dev/null || true)
+    [ "$st" = "$rec" ] || why="pack.bin size/mtime ($st) differ from identity.json ($rec); refresh: .work/engine-pack --identity $(dirname "$f"), then re-pin its sha256 here"
+  fi
   [ -z "$why" ] && continue
   if [ "$need" = required ]; then echo "FAIL fixture $f: $why; rebuild: $rebuild"; bad=$((bad + 1))
   else echo "SKIP fixture $f: $why; rebuild: $rebuild"; fi

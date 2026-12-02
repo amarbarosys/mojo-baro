@@ -9,7 +9,9 @@ model=${1:?usage: plain-serve-check.sh MODEL.gguf [PORT]}; port=${2:-18431}
 out=$here/.work/plain-serve-check; mkdir -p "$out"
 log=$out/serve-$port.log
 # a user's box has no brain-ask binary: emulate that unless the caller sets BARO_BRAIN_ASK
-BARO_BRAIN_ASK=${BARO_BRAIN_ASK:-/nonexistent} "$here/tools/baro" serve "$model" --port "$port" > "$log" 2>&1 &
+# BARO_SERVE_ARGS: extra serve options for an arm (e.g. "--mode long"); the arm is read back from the log below
+# shellcheck disable=SC2086
+BARO_BRAIN_ASK=${BARO_BRAIN_ASK:-/nonexistent} "$here/tools/baro" serve "$model" --port "$port" ${BARO_SERVE_ARGS:-} > "$log" 2>&1 &
 pid=$!
 trap 'kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true' EXIT
 code=000
@@ -28,7 +30,7 @@ printf '%s\n' "$resp" > "$out/response-$port.json"
 text=$(jq -r '.choices[0].message.content // empty' <<<"$resp")
 fin=$(jq -r '.choices[0].finish_reason // empty' <<<"$resp")
 ntok=$(jq -r '.usage.completion_tokens // "?"' <<<"$resp")
-grep -E '^(plain GGUF|receipt:|\[[123]/3\])' "$log" || true
+grep -E '^(plain GGUF|receipt:|mode:|\[[123]/3\])|BARO_KVQ:|TMAX' "$log" || true
 echo "reply: ${text:0:200}"
 [ -n "$text" ] || { echo "$resp" | head -c 600; echo; echo "FAIL chat: no message content ($out/response-$port.json)"; exit 1; }
 # the answer is known: a reply without it, or one that ran to the cap, is a failure however much text it has
