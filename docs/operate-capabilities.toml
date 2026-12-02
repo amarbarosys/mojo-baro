@@ -22,10 +22,10 @@ enable = "POST /v1/chat/completions, `stream: true` for SSE; any OpenAI client w
 default = "always on; greedy (temperature 0) when the field is omitted"
 best = "Leave max_tokens at 16000 or more: the repo's floor for every run is a 16384 window and 16000 tokens, because lower caps cut the reasoning and void the result."
 status = "WORKS"
-gui = "yes (control): Chat request tab (max_tokens and every other request field, sent with each chat); face Sampling tab"
+gui = "yes (control): Chat request tab (max_tokens, stop strings and every other request field, sent with each chat); face Sampling tab"
 check = "response `timings` (tok/s, decode path, fail word); GET /health"
 source = "README.md:304-340; bench/min16k.sh"
-settings = ["sampling.max_tokens"]
+settings = ["sampling.max_tokens", "request.stop"]
 
 [[capability]]
 id = "completions"
@@ -85,7 +85,7 @@ status = "WORKS"
 gui = "yes (control): Chat request tab, advanced (tools as JSON, tool_choice); the face sends sampling fields only"
 check = "response `tool_calls` shape"
 source = "README.md:327-328; docs/CAPABILITIES.md:124; docs/releases/v0.6.0.md"
-settings = []
+settings = ["request.tools", "request.tool_choice"]
 
 [[capability]]
 id = "json-schema"
@@ -97,7 +97,7 @@ status = "WORKS"
 gui = "yes (control): Chat request tab, advanced (response_format as a JSON schema)"
 check = "parse the answer with the schema; grammar gate `grammar/`"
 source = "README.md:329-330; docs/CAPABILITIES.md:130; docs/grammar.md"
-settings = []
+settings = ["request.response_format"]
 
 [[capability]]
 id = "multiturn"
@@ -130,10 +130,10 @@ enable = "BARO_SPEC=1, BARO_SPEC_K (draft tokens per window), BARO_FR (FR-Spec: 
 default = "on for dense packs, K=2, FR-Spec draft head on (tools/baro adds the FR table to qwen35 packs and exports BARO_FR=1); unconditionally off on MoE"
 best = "Keep on with K=2 and BARO_FR=1 (2026-11-16: q4 pack 20-prompt 1.088x, identity 20/20, GPU J/tok -10.6%; q8 serving pack +9.6% tok/s, -9.6% J/tok, acceptance -3.7 pt; k=3 no better than k=2). for dense packs that carry an MTP head: Qwythos-9B 148.89 tok/s spec off vs 150.96 at k=2 (README). The 27B models gain most: 46.03 vs 69 to 70 (OrcaSAQ-2-27B), 39.3 vs 63.6 (Qwen3.8-27B). A K=4 verify window on the MoE q4x engine FAILS (B/A 1.095)."
 status = "WORKS"
-gui = "yes (control): Engine tab (BARO_SPEC; BARO_SPEC_K and BARO_FR under advanced; Apply restarts the engine); face Engine tab; presets Fast, Balanced"
+gui = "yes (control): Engine tab (BARO_SPEC; BARO_SPEC_K and BARO_FR under advanced; Apply restarts the engine); Chat request tab, advanced (spec, per request); face Engine tab; presets Fast, Balanced"
 check = "engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median"
 source = "README.md:246-250; docs/CAPABILITIES.md:28, 404; docs/BASELINE.md FR-Spec section"
-settings = ["BARO_SPEC", "BARO_SPEC_K", "BARO_FR"]
+settings = ["BARO_SPEC", "BARO_SPEC_K", "BARO_FR", "request.spec"]
 
 [[capability]]
 id = "mega"
@@ -238,10 +238,10 @@ enable = "POST and GET /v1/checkpoints, GET and DELETE /v1/checkpoints/{id}, POS
 default = "on; 8 checkpoints kept on disk in .work/checkpoints"
 best = "Set BARO_STATE_HMAC_KEY when state files cross a trust boundary (LAT1 state HMAC works). Needs f32 KV. HTTP .baro state files work on one node; cross-host transport is untested."
 status = "WORKS"
-gui = "yes (control): Server tab, advanced (BARO_CKPT_API, BARO_CKPT_DIR, BARO_CKPT_DISK_BYTES, BARO_STATE_HMAC_KEY); fork and export are API routes with no setting, described on the Capabilities tab; face Front tab"
+gui = "yes (control): Server tab, advanced (BARO_CKPT_API, BARO_CKPT_DIR, BARO_CKPT_DISK_BYTES, BARO_STATE_HMAC_KEY); Chat request tab, advanced (checkpoint, per request); fork and export are API routes with no setting, described on the Capabilities tab; face Front tab"
 check = "export then import then compare the answer to a full re-prefill"
 source = "docs/CAPABILITIES.md:127, 777; README.md:318"
-settings = ["BARO_CKPT_API", "BARO_CKPT_DIR", "BARO_STATE_HMAC_KEY", "BARO_CKPT_DISK_BYTES"]
+settings = ["BARO_CKPT_API", "BARO_CKPT_DIR", "BARO_STATE_HMAC_KEY", "BARO_CKPT_DISK_BYTES", "request.checkpoint"]
 
 [[capability]]
 id = "router"
@@ -346,10 +346,10 @@ enable = "On by default through tools/baro serve and run; BARO_NEURONS=0 turns i
 default = "on through tools/baro (the bare baro-serve binary: off)"
 best = "Internal: needs the brain-ask tool on this machine. Outside operators set BARO_NEURONS=0, or a plain chat costs about 480 prompt tokens and may answer with a brain_ask tool call."
 status = "WORKS"
-gui = "yes (control): Server tab, advanced (BARO_NEURONS, BARO_NEURONS_NET, BARO_NEURONS_INBOX, BARO_BRAIN_ASK); face Front tab"
+gui = "yes (control): Server tab, advanced (BARO_NEURONS, BARO_NEURONS_NET, BARO_NEURONS_INBOX, BARO_BRAIN_ASK); Chat request tab, advanced (neurons, per request); face Front tab"
 check = "retrieval line in the server log"
 source = "docs/settings.toml BARO_NEURONS"
-settings = ["BARO_NEURONS", "BARO_NEURONS_NET", "BARO_NEURONS_INBOX", "BARO_BRAIN_ASK"]
+settings = ["BARO_NEURONS", "BARO_NEURONS_NET", "BARO_NEURONS_INBOX", "BARO_BRAIN_ASK", "request.neurons"]
 
 [[capability]]
 id = "rdna4"
