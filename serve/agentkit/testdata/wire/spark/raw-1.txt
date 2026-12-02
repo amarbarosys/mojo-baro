@@ -1,0 +1,1 @@
+</think><tool_call>get_weather<arg_key>location</arg_key><arg_value>Paris</arg_value><arg_key>unit</arg_key><arg_value>celsius</arg_value></tool_call><｜end▁of▁sentence｜>

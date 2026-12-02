@@ -1,0 +1,1 @@
+{"status":"ok","engine_state":"idle","engines":[{"state":"idle","depth":0,"reason":null}],"queue":0,"pool":[0],"tokenizer":true,"limits":{"tmax":16384,"mrows":8,"kmax":8,"spec_k":2,"seqs":1,"tier":"off"},"capacity":1,"pack":"/home/mario/.cache/baro/qwen35-821da0e0fb3ffe87/packs/754121c9784074bd9e95f209f223b68c5e2af8bd807ed0ef784615cf52199e95"}

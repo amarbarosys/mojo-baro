@@ -107,15 +107,23 @@ pub fn detect(chat_template: Option<&str>) -> Wire {
     }
 }
 
-const END_TOKENS: [&str; 5] = ["<|im_end|>", "<｜end▁of▁sentence｜>", "<|eot_id|>", "<|end_of_text|>", "<|python_tag|>"];
+/// Tokens that end a model message. The engine's chat path does not stop at every one of them (Llama 3.2 1B keeps
+/// writing after `<|eom_id|>`: 7046 tokens of repeated headers and calls in `testdata/wire/llama`), so the text is
+/// cut at the first one; whatever follows is not part of this message.
+const STOP_TOKENS: [&str; 6] = ["<|eom_id|>", "<|eot_id|>", "<|im_end|>", "<｜end▁of▁sentence｜>", "<|end_of_text|>", "<|endoftext|>"];
+/// Marker tokens removed from the content that is left.
+const END_TOKENS: [&str; 1] = ["<|python_tag|>"];
 
-/// Reasoning is never content: keep what follows the last `</think>`; text still inside an open think block is empty.
+/// Reasoning is never content: keep what follows the last `</think>`; text still inside an open think block is
+/// empty. The result ends at the first message-end token.
 fn after_think(text: &str) -> &str {
-    match text.rfind("</think>") {
+    let t = match text.rfind("</think>") {
         Some(i) => &text[i + "</think>".len()..],
         None if text.trim_start().starts_with("<think>") => "",
         None => text,
-    }
+    };
+    let end = STOP_TOKENS.iter().filter_map(|s| t.find(s)).min().unwrap_or(t.len());
+    &t[..end]
 }
 
 fn clean_content(pieces: Vec<&str>) -> String {
@@ -536,8 +544,20 @@ mod tests {
 
     #[test]
     fn unknown_wire_returns_text_only() {
-        let (c, calls) = parse(Wire::Unknown, "<|im_end|> hello ", &names(&["a"]));
+        let (c, calls) = parse(Wire::Unknown, " hello <|im_end|> junk after the end", &names(&["a"]));
         assert_eq!((c.as_str(), calls.len()), ("hello", 0));
+    }
+
+    #[test]
+    fn text_after_the_first_message_end_token_is_not_the_message() {
+        let n = names(&["get_weather", "get_time"]);
+        let looped = "<|python_tag|>{\"name\": \"get_weather\", \"parameters\": {\"location\": \"Paris\"}}<|eom_id|><|start_header_id|>assistant<|end_header_id|>\n\n<|python_tag|>{\"name\": \"get_time\", \"parameters\": {\"timezone\": \"UTC\"}}<|eom_id|>";
+        let (c, calls) = parse(Wire::LlamaJson, looped, &n);
+        assert_eq!((c.as_str(), calls.len()), ("", 1), "only the first message counts");
+        let (_, calls) = parse(Wire::QwenXml, "<tool_call><function=get_time></function></tool_call><|im_end|><tool_call><function=get_weather></function></tool_call>", &n);
+        assert_eq!(calls.len(), 1);
+        let (_, calls) = parse(Wire::SparkArgKey, "<tool_call>get_time</tool_call><｜end▁of▁sentence｜><tool_call>get_weather</tool_call>", &n);
+        assert_eq!(calls.len(), 1);
     }
 
     #[test]
