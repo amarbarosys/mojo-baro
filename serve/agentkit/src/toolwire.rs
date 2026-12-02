@@ -23,6 +23,11 @@ pub fn parse(_wire: Wire, text: &str, _tool_names: &[String]) -> (String, Vec<Ca
     (text.to_string(), Vec::new())
 }
 
+/// Hand-check form: every call the wire finds, whatever its name.
+pub fn parse_unrestricted(_wire: Wire, text: &str) -> (String, Vec<Call>) {
+    (text.to_string(), Vec::new())
+}
+
 pub fn template_renders_tools(_chat_template: &str) -> bool {
     false
 }
