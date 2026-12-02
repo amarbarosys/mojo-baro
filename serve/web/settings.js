@@ -649,7 +649,7 @@
       f.addEventListener("click", () => applySettings(true, true));
       kids.push(f);
     }
-    if (n > 0 || busy) {
+    if (n > 0) {
       const rb = restartBlock(), bb = blockReason();
       const apply = h("button", { type: "button", class: "st-btn st-primary", disabled: busy || Boolean(rb) || n === 0, text: "Apply and restart" });
       const save = h("button", { type: "button", class: "st-btn", disabled: busy || Boolean(bb) || n === 0, text: "Save only" });
@@ -663,7 +663,7 @@
         const cmd = ((S.srv.restart && S.srv.restart.command) || []).join(" ");
         kids.push(h("p", { class: "st-note st-note-mute" }, "Start command: ", h("code", { text: cmd || "tools/baro-settings.sh serve-supervised tools/baro serve MODEL.gguf --port N" })));
       }
-    } else if (S.srvState === "ok") {
+    } else if (S.srvState === "ok" && !busy) {
       // Values saved earlier with "Save only" (or saved under a server the supervisor did not start) wait for a restart.
       const pending = [...S.byKey.values(), ...S.args].filter(savedNotApplied).length;
       if (pending > 0) {

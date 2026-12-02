@@ -140,6 +140,8 @@ up_limit=120
 if [ "$mode" = real ]; then
   up_limit=1500
   export BARO_APPLY_TIMEOUT_S=$up_limit
+  export BARO_BRAIN_ASK=/nonexistent  # no owner-only brain_ask tool loop in a user-path check (docs/rules.md 2026-12-02)
+  chat_ok='(.choices[0].message.content | test("Paris")) and .choices[0].finish_reason == "stop"'
   printf '{"version":1,"saved_at":null,"values":{"BARO_TMAX":"16384"},"args":{}}\n' > "$file"
   start=("$here/tools/baro" serve "$model" --port $port)
   echo "real mode: $model, saved BARO_TMAX=16384 before the first start"
@@ -224,10 +226,13 @@ fi
 
 if [ "$mode" = real ]; then
   echo "== one chat request at max_tokens 16000 on the applied server"
-  req $port POST /v1/chat/completions '{"messages":[{"role":"user","content":"Say hello in five words."}],"max_tokens":16000,"temperature":0}' -m 600
+  # A known-bad answer first: the verdict below must be able to fail (docs/rules.md 2026-12-02, weak user-path check).
+  code=200; body='{"choices":[{"finish_reason":"length","message":{"content":"I can help with that."}}]}'
+  if jq -e "$chat_ok" <<<"$body" >/dev/null 2>&1; then bad "the chat verdict passes an answer without Paris that ended on length"; fi
+  req $port POST /v1/chat/completions '{"messages":[{"role":"user","content":"What is the capital of France? Answer with one word."}],"max_tokens":16000,"temperature":0}' -m 600
   [ "$code" = 200 ] || bad "chat completion after the apply is not 200"
-  jt '(.choices[0].message.content | length) > 0' "the chat answer has content"
-  ok "real engine: a chat request with max_tokens 16000 answers 200 with content after the apply"
+  jt "$chat_ok" "the chat answer names Paris and ends with finish_reason stop"
+  ok "real engine: a chat request with max_tokens 16000 answers Paris with finish_reason stop after the apply ($(jq -c '.usage // {}' <<<"$body"))"
 fi
 
 if [ "$mode" = stub ]; then
