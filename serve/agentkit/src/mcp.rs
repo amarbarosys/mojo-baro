@@ -15,6 +15,8 @@ use tokio::sync::Mutex;
 const PROTOCOL: &str = "2025-06-18";
 const DEFAULT_STARTUP_MS: u64 = 10_000;
 const DEFAULT_CALL_MS: u64 = 60_000;
+/// One reply (a line on stdio, a body or event on HTTP) larger than this is a transport error, not memory growth.
+const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Transport {
@@ -188,6 +190,9 @@ impl StdioBackend {
             let n = chunk.len();
             self.pending.extend_from_slice(chunk);
             self.out.consume(n);
+            if self.pending.len() > MAX_MESSAGE_BYTES && !self.pending.contains(&b'\n') {
+                return Err(McpError::Transport(format!("server line over {MAX_MESSAGE_BYTES} bytes")));
+            }
         }
     }
 
@@ -279,7 +284,13 @@ impl HttpBackend {
             .map(|c| c.to_ascii_lowercase().starts_with("text/event-stream"))
             .unwrap_or(false);
         if !sse {
-            let body = resp.bytes().await.map_err(|e| McpError::Transport(format!("http body: {e}")))?;
+            let mut body: Vec<u8> = Vec::new();
+            while let Some(c) = resp.chunk().await.map_err(|e| McpError::Transport(format!("http body: {e}")))? {
+                body.extend_from_slice(&c);
+                if body.len() > MAX_MESSAGE_BYTES {
+                    return Err(McpError::Transport(format!("http body over {MAX_MESSAGE_BYTES} bytes")));
+                }
+            }
             let v: Value = serde_json::from_slice(&body).map_err(|e| McpError::Protocol(format!("reply is not JSON: {e}")))?;
             return pick_reply(v, id)?.ok_or_else(|| McpError::Protocol("no reply with the request id".into()));
         }
@@ -305,7 +316,12 @@ impl HttpBackend {
                 }
             }
             match resp.chunk().await.map_err(|e| McpError::Transport(format!("http stream: {e}")))? {
-                Some(c) => buf.extend_from_slice(&c),
+                Some(c) => {
+                    buf.extend_from_slice(&c);
+                    if buf.len() + data.len() > MAX_MESSAGE_BYTES {
+                        return Err(McpError::Transport(format!("event stream over {MAX_MESSAGE_BYTES} bytes")));
+                    }
+                }
                 None => {
                     if !data.is_empty() {
                         if let Ok(v) = serde_json::from_str::<Value>(&data) {
@@ -514,6 +530,12 @@ mod tests {
         let r = c.call("echo", &json!({"a": 1})).await.unwrap();
         assert_eq!(text(&r), r#"{"a":1}"#);
         c.close().await;
+    }
+
+    #[test]
+    fn client_can_be_shared_across_tasks() {
+        fn send_sync<T: Send + Sync>() {}
+        send_sync::<Client>();
     }
 
     #[tokio::test]
