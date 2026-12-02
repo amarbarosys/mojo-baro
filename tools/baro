@@ -50,6 +50,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/tools/baro-lib.sh"
 
 die() { echo "baro: $*" >&2; exit 1; }
+add_serve_args() { [ -z "${BARO_SERVE_ARGS_JSON:-}" ] || while IFS= read -r _sa; do server_args+=("$_sa"); done < <(jq -r '.[]' <<<"$BARO_SERVE_ARGS_JSON"); }
 kvget() { jq -r --arg k "$1" '.[$k] // empty' "$meta"; }
 
 cmd=${1:-}; shift || true
@@ -174,6 +175,11 @@ if [ -n "$profile" ]; then
   [ "$port_set" = 1 ] || [ -z "$pport" ] || port=$pport
   echo "profile: $profile (engine source: $psource${pflags:+, $pflags}${penv:+, env: $penv})"
 fi
+# Saved build settings (tools/baro-settings.sh) go where profile -D flags go and replace a profile flag of the same name (a duplicate -D is a mojo error).
+if [ -n "${BARO_EXTRA_DFLAGS:-}" ]; then
+  for k in $(grep -oE '[A-Za-z0-9_]+=' <<<"$BARO_EXTRA_DFLAGS"); do pflags=$(sed -E "s/-D ${k}[^ ]*//" <<<"$pflags"); done
+  pflags="$pflags $BARO_EXTRA_DFLAGS"
+fi
 commit=$(kvget baro.kernel.commit)
 kmodel=$(kvget baro.kernel.model)
 # MoE shape -D flags from the GGUF's own metadata (tools/model-id.py fields), so a
@@ -296,6 +302,7 @@ verify)
   ;;
 
 serve)
+  export BARO_RELAUNCH=${BARO_RELAUNCH:-$(jq -cn '$ARGS.positional' --args -- "$here/tools/baro-settings.sh" serve-supervised "$here/tools/baro" serve "$model" --port "$port" ${profile:+--profile "$profile"} ${chat_template_file:+--chat-template-file "$chat_template_file"} ${pack:+--pack "$pack"})}
   export BARO_NEURONS=${BARO_NEURONS:-1}
   export HSA_ENABLE_MWAITX=${HSA_ENABLE_MWAITX:-1}
   t0=$(date +%s)
@@ -495,6 +502,7 @@ PYEOF
   server_args=(--engine "$cache/$ename" --pack "$packdir" --port "$port")
   [ "${pwarm:-}" != 1 ] || server_args+=(--warm)
   [ -z "$chat_template_file" ] || server_args+=(--chat-template-file "$chat_template_file")
+  add_serve_args
   # shellcheck disable=SC2086
   exec env $renv $penv "$bs" "${server_args[@]}"
   ;;
@@ -588,6 +596,7 @@ run)
   server_args=(--engine "$work/engine" --pack "$pack" --port "$port")
   [ "${pwarm:-}" != 1 ] || server_args+=(--warm)
   [ -z "$chat_template_file" ] || server_args+=(--chat-template-file "$chat_template_file")
+  add_serve_args
   # shellcheck disable=SC2086
   exec env $renv $penv "$bs" "${server_args[@]}"
   ;;
