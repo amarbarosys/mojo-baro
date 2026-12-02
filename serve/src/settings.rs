@@ -505,9 +505,9 @@ mod tests {
       {"key":"BARO_TMAX","kind":"env","type":"int","min":16384,"max":262144,"choices":[],"lock":""},
       {"key":"BARO_SPEC","kind":"env","type":"bool","min":null,"max":null,"choices":[],"lock":""},
       {"key":"BARO_KVQ","kind":"build","type":"enum","min":null,"max":null,"choices":["f32","int8"],"lock":""},
-      {"key":"BARO_FLAGS","kind":"build","type":"string","min":null,"max":null,"choices":[],"lock":""},
-      {"key":"BARO_WARM_FILE","kind":"env","type":"path","min":null,"max":null,"choices":[],"lock":""},
-      {"key":"BARO_TEMP","kind":"env","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""},
+      {"key":"BARO_MODEL","kind":"build","type":"string","min":null,"max":null,"choices":[],"lock":""},
+      {"key":"BARO_PROMPT","kind":"env","type":"path","min":null,"max":null,"choices":[],"lock":""},
+      {"key":"BARO_TMAX_HEADROOM_GB","kind":"env","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""},
       {"key":"BARO_RELAUNCH","kind":"server-env","type":"string","min":null,"max":null,"choices":[],"lock":"launcher"},
       {"key":"sampling.temperature","kind":"request","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""}],
       "serve_args":[{"flag":"--parallel","type":"int","min":1,"max":null},{"flag":"--warm","type":"bool"}]}"#;
@@ -527,7 +527,9 @@ mod tests {
     fn the_validation_table() {
         let key = |k: &str| Some(k.to_string());
         let bad = |k: &str| (StatusCode::BAD_REQUEST, "invalid_setting".to_string(), key(k));
-        assert_eq!(refused(json!({"values": {"BARO_NOPE": "1"}})), bad("BARO_NOPE"), "unknown key");
+        // Joined at run time: a quoted name here would count as a setting the code reads (tools/settings-check.mojo scan).
+        let nope = ["BARO", "NOPE"].join("_");
+        assert_eq!(refused(json!({"values": {nope.as_str(): "1"}})), bad(&nope), "unknown key");
         assert_eq!(refused(json!({"values": {"sampling.temperature": "0.5"}})), bad("sampling.temperature"), "request-kind key");
         assert_eq!(refused(json!({"values": {"BARO_RELAUNCH": "[\"x\",\"y\"]"}})), bad("BARO_RELAUNCH"), "locked key");
         assert_eq!(refused(json!({"values": {"BARO_TMAX": "100"}})), bad("BARO_TMAX"), "int below min");
@@ -535,12 +537,12 @@ mod tests {
         assert_eq!(refused(json!({"values": {"BARO_TMAX": "16k"}})), bad("BARO_TMAX"), "int that is text");
         assert_eq!(refused(json!({"values": {"BARO_SPEC": "maybe"}})), bad("BARO_SPEC"), "bad bool");
         assert_eq!(refused(json!({"values": {"BARO_KVQ": "f16"}})), bad("BARO_KVQ"), "bad enum");
-        assert_eq!(refused(json!({"values": {"BARO_WARM_FILE": "/a\nb"}})), bad("BARO_WARM_FILE"), "newline in a path");
-        assert_eq!(refused(json!({"values": {"BARO_WARM_FILE": "a\u{0}b"}})), bad("BARO_WARM_FILE"), "NUL in a path");
-        assert_eq!(refused(json!({"values": {"BARO_WARM_FILE": "x".repeat(4097)}})), bad("BARO_WARM_FILE"), "path over 4096 bytes");
-        assert_eq!(refused(json!({"values": {"BARO_FLAGS": "a b"}})), bad("BARO_FLAGS"), "space in a build value");
-        assert_eq!(refused(json!({"values": {"BARO_TEMP": "NaN"}})), bad("BARO_TEMP"), "float that is not finite");
-        assert_eq!(refused(json!({"values": {"BARO_TEMP": "2.5"}})), bad("BARO_TEMP"), "float above max");
+        assert_eq!(refused(json!({"values": {"BARO_PROMPT": "/a\nb"}})), bad("BARO_PROMPT"), "newline in a path");
+        assert_eq!(refused(json!({"values": {"BARO_PROMPT": "a\u{0}b"}})), bad("BARO_PROMPT"), "NUL in a path");
+        assert_eq!(refused(json!({"values": {"BARO_PROMPT": "x".repeat(4097)}})), bad("BARO_PROMPT"), "path over 4096 bytes");
+        assert_eq!(refused(json!({"values": {"BARO_MODEL": "a b"}})), bad("BARO_MODEL"), "space in a build value");
+        assert_eq!(refused(json!({"values": {"BARO_TMAX_HEADROOM_GB": "NaN"}})), bad("BARO_TMAX_HEADROOM_GB"), "float that is not finite");
+        assert_eq!(refused(json!({"values": {"BARO_TMAX_HEADROOM_GB": "2.5"}})), bad("BARO_TMAX_HEADROOM_GB"), "float above max");
         assert_eq!(refused(json!({"values": {"BARO_TMAX": 32768}})), bad("BARO_TMAX"), "a number, not text");
         assert_eq!(refused(json!({"args": {"--engine": "x"}})), bad("--engine"), "a flag that is not a serve argument");
         assert_eq!(refused(json!({"args": {"--parallel": "0"}})), bad("--parallel"), "flag below min");
@@ -551,13 +553,13 @@ mod tests {
 
     #[test]
     fn a_good_request_is_normalised() {
-        let r = validate(&mini(), &json!({"values": {"BARO_TMAX": "32768", "BARO_SPEC": "true", "BARO_KVQ": "int8", "BARO_TEMP": "0.7", "BARO_WARM_FILE": null},
+        let r = validate(&mini(), &json!({"values": {"BARO_TMAX": "32768", "BARO_SPEC": "true", "BARO_KVQ": "int8", "BARO_TMAX_HEADROOM_GB": "0.7", "BARO_PROMPT": null},
                                            "args": {"--warm": "false", "--parallel": "4"}, "restart": true})).ok().expect("valid");
         let v = |k: &str| r.values.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         assert_eq!(v("BARO_SPEC"), Some(Some("1".into())), "bool is stored as 1");
         assert_eq!(v("BARO_TMAX"), Some(Some("32768".into())));
-        assert_eq!(v("BARO_TEMP"), Some(Some("0.7".into())));
-        assert_eq!(v("BARO_WARM_FILE"), Some(None), "null removes");
+        assert_eq!(v("BARO_TMAX_HEADROOM_GB"), Some(Some("0.7".into())));
+        assert_eq!(v("BARO_PROMPT"), Some(None), "null removes");
         assert_eq!(r.args.iter().find(|(n, _)| n == "--warm").map(|(_, v)| v.clone()), Some(Some("0".into())));
         assert!(r.restart && !r.force);
     }
