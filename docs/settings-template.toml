@@ -82,17 +82,17 @@ group = "build"
 [settings.BARO_H]
 kind = "build"
 type = "int"
-default = "2048"
+default = ""
 doc = "qwen35moe shape: hidden size (embedding_length). tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe", "qwen35"]
+models = ["qwen35", "qwen35moe"]
 group = "build"
 
 [settings.BARO_N_LAYERS]
 kind = "build"
 type = "int"
-default = "40"
+default = ""
 doc = "qwen35moe shape: layer count (block_count). tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe", "qwen35"]
+models = ["qwen35", "qwen35moe"]
 group = "build"
 
 [settings.BARO_ATT_EVERY]
@@ -114,9 +114,9 @@ group = "build"
 [settings.BARO_NKVH]
 kind = "build"
 type = "int"
-default = "2"
+default = ""
 doc = "qwen35moe shape: attention KV heads. tools/model-id.py reads it from the GGUF and tools/baro passes it as -D only when it differs from the default (RegesCore-1.0-35B)."
-models = ["qwen35moe"]
+models = ["qwen35", "qwen35moe"]
 group = "build"
 
 [settings.BARO_HD]
@@ -282,7 +282,7 @@ group = "build"
 [settings.BARO_PACK]
 kind = "env"
 type = "path"
-default = ".work/moe-w1/pack"
+default = ".work/engine-pack-q4"
 doc = "Weight pack directory the engine loads (pack.bin + index.txt, experts.bin for a tier pack)."
 models = ["all"]
 group = "serving"
@@ -300,8 +300,8 @@ group = "serving"
 [settings.BARO_TMAX]
 kind = "env"
 type = "int"
-default = "1088"
-doc = "Context length the KV pool is sized for, in tokens (MoE f32 KV costs 40,960 bytes per token per sequence). Dense spark models: tools/baro serve rebuilds the engine with the value (cache slot -t<N>); the bare spark engine ignores it."
+default = "32768"
+doc = "Context length the KV pool is sized for, in tokens (MoE f32 KV costs 40,960 bytes per token per sequence). Default 32768: baro-serve sets it when unset; the engine alone sizes it from free VRAM (BARO_TMAX_HEADROOM_GB, BARO_CTX_MAX) and the CPU engine uses 16384. Dense spark models: tools/baro serve rebuilds the engine with the value (cache slot -t<N>); the bare spark engine ignores it."
 models = ["qwen35", "qwen35moe", "spark"]
 group = "memory"
 
@@ -390,8 +390,8 @@ group = "speed"
 [settings.BARO_MEGA]
 kind = "env"
 type = "bool"
-default = "1 on dense, 0 on qwen35moe"
-doc = "Persistent megakernel: one launch per token. On MoE 113.94 vs 110.90 tok/s, opt-in; refuses BARO_TIER and BARO_EXPERTS."
+default = "1"
+doc = "Persistent megakernel: one launch per token. Default 1 on dense; the built-in default is 0 on qwen35moe and on native K-quant packs. On MoE 113.94 vs 110.90 tok/s, opt-in; refuses BARO_TIER and BARO_EXPERTS."
 models = ["qwen35", "qwen35moe"]
 group = "speed"
 
@@ -510,8 +510,8 @@ group = "speed"
 [settings.BARO_ATT_SPLIT_T]
 kind = "env"
 type = "int"
-default = "1088 (spark: 128)"
-doc = "Context length above which decode attention switches to split-K. spark: split over (q head, span) blocks plus a merge from 128 tokens (sweep 64/128/192); Llama 1B 4K context 159 -> 424 tok/s, g256 1.029x, g64 neutral, ids 21/21; TMAX or more turns it off."
+default = ""
+doc = "Context length above which decode attention switches to split-K. Unset: the engine uses TMAX (split off), spark uses 128. spark: split over (q head, span) blocks plus a merge from 128 tokens (sweep 64/128/192); Llama 1B 4K context 159 -> 424 tok/s, g256 1.029x, g64 neutral, ids 21/21; TMAX or more turns it off."
 models = ["qwen35", "qwen35moe", "spark"]
 group = "speed"
 
@@ -901,8 +901,8 @@ group = "state"
 [settings.BARO_STATE_INT8]
 kind = "env"
 type = "bool"
-default = "1"
-doc = "Store saved state as int8 by default; set 0 for legacy f32 state files."
+default = "0"
+doc = "Store saved state as int8 (BAROST02). The engine default is 0 (exact f32 BAROST01 files); baro-serve treats an unset value as int8, so set it explicitly."
 models = ["qwen35", "qwen35moe"]
 group = "state"
 
@@ -1768,7 +1768,7 @@ models = ["all"]
 group = "front"
 
 [settings.BARO_CRAWL4AI]
-kind = "env"
+kind = "server-env"
 type = "string"
 default = "http://127.0.0.1:11235"
 doc = "baro-serve: crawl4ai base URL for POST /tool/crawl (the Baro phone apps page fetch)."
@@ -1776,7 +1776,7 @@ models = ["all"]
 group = "front"
 
 [settings.BARO_CRAWL4AI_TOKEN]
-kind = "env"
+kind = "server-env"
 type = "string"
 default = ""
 doc = "baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."
@@ -1798,6 +1798,240 @@ default = ""
 doc = "spark twins: pack for engine 1 (default = BARO_PACK); layout checked against engine 0 at load."
 models = ["spark"]
 group = "engine"
+
+# ---------------------------------------------------------------- new in lane settings: audio, vision, router, tools, launcher
+
+[settings.BARO_WHISPER_BIN]
+kind = "server-env"
+type = "path"
+default = "~/Models/whisper.cpp/build/bin/whisper-server"
+doc = "Speech-to-text server program (whisper.cpp) that baro-serve starts on the first transcription request. Started on demand for POST /v1/audio/transcriptions and stopped after BARO_WHISPER_IDLE_SECS without a call. The default is under the home directory (HOME/Models/whisper.cpp/build/bin/whisper-server)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_MODEL]
+kind = "server-env"
+type = "path"
+default = "~/Models/whisper/ggml-large-v3-turbo-q5_0.bin"
+doc = "Whisper model file the speech recognizer loads. Passed to whisper-server as -m. The default is under the home directory (HOME/Models/whisper/ggml-large-v3-turbo-q5_0.bin)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_LANGUAGE]
+kind = "server-env"
+type = "string"
+default = "en"
+doc = "Language code the speech recognizer listens for. Passed to whisper-server as -l, for example en or de."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_BEAM]
+kind = "server-env"
+type = "int"
+default = "5"
+doc = "Beam width of the speech recognizer's search; a wider beam is slower. Passed to whisper-server as -bs. A value that is not a number falls back to 5."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_THREADS]
+kind = "server-env"
+type = "int"
+default = "8"
+doc = "CPU threads the speech recognizer uses. Passed to whisper-server as -t. A value that is not a number falls back to 8."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_PORT]
+kind = "server-env"
+type = "int"
+default = "8090"
+doc = "Local port of the speech recognizer child process. whisper-server listens on 127.0.0.1 at this port and baro-serve proxies to it. The same number is the default port of baro-router, so change one of them when both run on one machine."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_IDLE_SECS]
+kind = "server-env"
+type = "int"
+default = "300"
+doc = "Seconds without a request after which the speech recognizer is stopped. A background reaper stops the child when it has been idle this long and no call is in flight; the next request starts it again."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WHISPER_NO_GPU]
+kind = "server-env"
+type = "bool"
+default = "0"
+doc = "1 runs the speech recognizer on the CPU only, without queueing for the GPU. With 1 the child starts bare with -ng (no GPU) and is not wrapped in gpu-wait. The code comment calls it the CPU preflight of the speech gate. Only the exact text 1 turns it on."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_GPU_WAIT]
+kind = "server-env"
+type = "path"
+default = "~/.local/bin/gpu-wait"
+doc = "Path of the gpu-wait program that queues the speech recognizer's GPU job. Always an absolute path: a gpu-wait job does not put ~/.local/bin on PATH. Not used when BARO_WHISPER_NO_GPU is 1 or the server already runs inside a gpu-wait job. The default is HOME/.local/bin/gpu-wait."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_TTS_BIN]
+kind = "server-env"
+type = "path"
+default = "~/Projects/ai-models/tts-local/scripts/tts-piper"
+doc = "Text-to-speech program that baro-serve runs for each speech request. Called as PROGRAM TEXT VOICE OUTPUT.wav for POST /v1/audio/speech. Only wav output and speed 1 are supported. The default is HOME/Projects/ai-models/tts-local/scripts/tts-piper."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_TTS_VOICE]
+kind = "server-env"
+type = "string"
+default = "en_US-lessac-medium"
+doc = "Voice used when a speech request names none. A request that sends an empty voice gets this one; the request default voice is the same text."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_TTS_OUT_DIR]
+kind = "server-env"
+type = "path"
+default = ".work/baro-tts"
+doc = "Folder where generated speech files are written before they are sent. Created on the first speech request; each file is named speech-PID-N.wav. Relative to the server's working directory."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_TTS_TIMEOUT_SECS]
+kind = "server-env"
+type = "int"
+default = "120"
+doc = "Seconds a speech request may take before it is cancelled with a timeout error. On expiry the request answers 504 gateway timeout. A value that is not a number falls back to 120."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_ROUTER_MDNS_HOST]
+kind = "server-env"
+type = "string"
+default = ""
+doc = "Host name the router announces on the local network (mDNS); unset builds one from the node id. Unset: baro-NODE_ID.local. is used, with NODE_ID from BARO_ROUTER_NODE_ID or --node-id. Read by baro-router only."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_ROUTER_ENGINES]
+kind = "server-env"
+type = "string"
+default = ""
+doc = "Comma list of engines the router starts with, each id=address, optionally id=address@ENVNAME for its key. Each item is ID=URL; ID=URL@NAME takes the engine's bearer key from the environment variable NAME, and the item is dropped when that variable is unset. More engines can be added at run time through the admin route. Read by baro-router only."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_ROUTER_ADMIN_TOKEN]
+kind = "server-env"
+type = "string"
+default = ""
+doc = "Secret that engine registration on the router must send as a bearer token; unset means open. A secret: never put it in a profile or commit it. When set, adding an engine without header Authorization: Bearer TOKEN answers 401. Read by baro-router only."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_ROUTER_NODE_ID]
+kind = "server-env"
+type = "string"
+default = "local"
+doc = "Name of this router node in discovery announcements. Overridden by --node-id. Read by baro-router only."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_ROUTER_ADVERTISE_IP]
+kind = "server-env"
+type = "string"
+default = "127.0.0.1"
+doc = "Address the router announces to other machines on the local network. The default 127.0.0.1 is not reachable from another machine: set the LAN address to be found by other nodes. Read by baro-router only."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_MTMD_EMBED]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Image-embedding program; with the projector and text model below it switches image input on. All three of BARO_MTMD_EMBED, BARO_MMPROJ and BARO_TEXT_GGUF must be set; otherwise an image in a chat request is refused with a 400 (vision is not configured). The program is tools/mtmd-embed (libmtmd, CPU by default). Empty counts as unset."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_MMPROJ]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Vision projector model file (GGUF) that turns images into embeddings. Needed together with BARO_MTMD_EMBED and BARO_TEXT_GGUF. Empty counts as unset."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_TEXT_GGUF]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Text-model GGUF that the image sidecar opens, vocabulary only, to count image tokens. Needed together with BARO_MTMD_EMBED and BARO_MMPROJ. Empty counts as unset."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_IMAGE_MAX_TOKENS]
+kind = "server-env"
+type = "int"
+default = "576"
+doc = "Most tokens one image may use; the embedding is cached per image and per cap. Part of the cache key, so changing it re-encodes images. A value that is not a number falls back to 576."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_VISION_DIR]
+kind = "server-env"
+type = "path"
+default = ".work/vision/cache"
+doc = "Folder where encoded image embeddings are cached by content. Created on the first image. Relative to the server's working directory."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_THREADS]
+kind = "env"
+type = "int"
+default = ""
+doc = "CPU threads the CPU decode engine uses; unset takes half of the online CPUs. Read by cpu/engine_cpu.mojo only. Unset: half of the online CPUs (sysconf). Measured on a 7800X3D: 8 threads gave 7.3 tok/s and 16 threads 3.7 tok/s."
+models = ["qwen35"]
+group = "serving"
+
+[settings.BARO_TOOL_ARGS]
+kind = "env"
+type = "string"
+default = ""
+doc = "Set by baro chat for each tool call: the call's JSON arguments, read by the tool command. baro chat --tools ... --tool-exec CMD runs CMD NAME \"$BARO_TOOL_ARGS\" and sets this variable in its own environment first. Setting it yourself has no effect."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_SETTINGS_FILE]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "File where the settings page saves its values; unset uses the baro folder in your config directory. Unset: settings.json in a baro folder under XDG_CONFIG_HOME, else under ~/.config. The saved file is read only by tools/baro-settings.sh serve-supervised; a plain tools/baro serve never reads it."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_SETTINGS_WRITE]
+kind = "server-env"
+type = "bool"
+default = ""
+doc = "1 lets the settings page save changes, 0 forbids it; unset allows it only on a local-only bind. Unset: writes are on when the server binds to a loopback address and off otherwise. Set 1 to allow a server open to the network to save settings, 0 to refuse saves everywhere."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_RELAUNCH]
+kind = "server-env"
+type = "string"
+default = ""
+doc = "Set by the launcher: the command, as a JSON list, the server runs again to apply saved settings. Written by tools/baro serve and tools/baro-settings.sh. When it holds a JSON list of at least two strings the settings page can restart the server; otherwise it can only save and shows the command to run."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_WEB_DIR]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Folder the server reads the web page files from at request time instead of its built-in copy; for development. Lets the web page be edited and reloaded without rebuilding the server. A path with .. or an absolute path is refused; a file that is missing falls back to the built-in copy."
+models = ["all"]
+group = "serving"
 
 [settings.BARO_AGENT]
 kind = "server-env"
@@ -1824,7 +2058,7 @@ models = ["all"]
 group = "serving"
 
 [settings.BARO_AGENT_DIR]
-kind = "env"
+kind = "server-env"
 type = "path"
 default = "$HOME/.cache/baro/agent"
 doc = "Where agent sessions (baro-serve) and the hercule tool server keep their audit log, the full result of every tool call and returned screenshots (directories mode 0700, files 0600)."
@@ -1844,5 +2078,13 @@ kind = "server-env"
 type = "int"
 default = "900"
 doc = "Hard cap on wall-clock seconds of one agent run (model turns, tools and waits for an approval); a profile or a request can only lower it."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_REPO]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Repository root for agent profile path expansion. If unset, the loader looks for an ancestor containing serve and profiles."
 models = ["all"]
 group = "serving"

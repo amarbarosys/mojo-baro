@@ -1,11 +1,14 @@
 "use strict";
 
-const CACHE = "baro-shell-v4";  // v4: agent panel; v2: thinking display + /health fallback; a new name drops the cached old shell
+const CACHE = "baro-shell-v5";  // Settings and Agent share one shell revision.
+const DATA = "/web/settings-data.json";  // network-first: a new server binary must not show an old settings list
 const SHELL = [
   "/",
   "/web/index.html",
   "/web/app.js",
   "/web/app.css",
+  "/web/settings.js",
+  "/web/settings.css",
   "/web/agent.js",
   "/web/agent.css",
   "/web/manifest.webmanifest",
@@ -34,6 +37,15 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === DATA) {
+    event.respondWith(
+      fetch(req).then((res) => {
+        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((cache) => cache.put(DATA, copy)); }
+        return res;
+      }).catch(() => caches.match(DATA).then((cached) => cached || Response.error()))
+    );
+    return;
+  }
   if (!SHELL.includes(url.pathname)) return;
 
   event.respondWith(

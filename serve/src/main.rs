@@ -25,6 +25,7 @@ mod ipc_fork;
 mod turn;
 mod ollama;
 mod protocol;
+mod settings;
 mod state;
 mod text;
 mod vision;
@@ -257,6 +258,7 @@ async fn main() {
         }
         opts.engine_env.extend(add);
     }
+    settings::init(&opts);
     let pool_size = std::env::var("BARO_POOL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);
     let engine = if no_engine {
         eprintln!("{}: no LLM engine spawned, no pack loaded", if opts.embed_only { "embed-only" } else { "audio-only" });
@@ -319,6 +321,7 @@ async fn main() {
         .route("/", get(web::index))
         .route("/web/{*path}", get(web::asset))
         .route("/health", get(health))
+        .route("/v1/settings", get(settings::get).post(settings::post))
         .route("/props", get(props))
         .route("/models", get(models))
         .route("/v1/models", get(models))

@@ -1,0 +1,113 @@
+settings lane, task gui: browser check of the generated settings page
+date 2026-12-02, branch lane-settings, tree 0380f8e (all gui commits in; embedded bytes, no BARO_WEB_DIR)
+layer: stub engine (serve/tests/stub_engine.sh through bench/settings-apply-check.sh --stub-start), CPU only, no model, no GPU
+
+SETUP
+  cargo build --release --manifest-path serve/Cargo.toml   (Finished, no BARO_WEB_DIR in the server environment: /proc/PID/environ holds 0 matches)
+  BARO_SETTINGS_FILE=$PWD/.work/gui/settings.json tools/baro-settings.sh serve-supervised $PWD/bench/settings-apply-check.sh --stub-start --port 18483
+  GET /v1/settings: mode relaunch, write enabled, data_hash 83e4914222d5973c
+  cmp of GET /web/{settings.js,settings.css,index.html,app.js,sw.js} against serve/web/*: all identical (the page the user gets is the committed file)
+  FNV-1a 64 of serve/web/settings-data.json computed by python = 83e4914222d5973c = the page's own hash = the server's data_hash
+  browser: amarbaro-devtools, Chrome 156, http://127.0.0.1:18483/ ; service worker unregistered and caches emptied before each pass; a fake cache
+  "baro-shell-v3" holding one entry was created first to stand for the old shell
+
+STEP 1 selfCheck (BaroSettings.selfCheck() after opening the panel)
+  settings   rendered 296  expected 296  reachable_by_key_search 296   (grep -c '^\[\[setting\]\]' docs/settings.toml = 296)
+  serve_args rendered 7    expected 7     (JSON 7)
+  flags      rendered 18   expected 18    (JSON 18)
+  capabilities rendered 34 expected 34    (JSON 34)
+  missing    []
+  data_hash  page 83e4914222d5973c, server 83e4914222d5973c
+  rendered = rows that a tab view really put in the DOM with advanced on and every status chip on, each with a control and its summary text
+  PASS
+
+STEP 2 search BARO_TMAX (typed with the trusted type tool)
+  count line: "4 of 296 settings match"
+  row BARO_TMAX: label "Context window", summary "Context window in tokens (prompt plus answer) the conversation memory is sized for; needs a restart."
+  badges: "stable", "restart needed"; meta "Default: 32768 | Running: 32768 | Details"; label for= matches the input id
+  PASS
+
+STEP 3 request fields reach the chat body
+  panel: sampling.temperature typed 0.3; request.stop typed "###, END" (csv-list); request.response_format typed
+  {"type":"object","properties":{"a":{"type":"string"}}} (json-schema); panel closed; "hello" sent from the composer
+  network tool, POST /v1/chat/completions request body:
+  {"messages":[{"role":"user","content":"hello"}],"stream":true,"temperature":0.3,"stop":["###","END"],
+   "response_format":{"type":"json_schema","json_schema":{"name":"response","schema":{"type":"object","properties":{"a":{"type":"string"}}}}},"max_tokens":16000}
+  response 400 exceed_context_size_error: the stub engine window is 4096 and max_tokens is the 16000 floor; the request reached the server with the right JSON shape
+  invalid JSON: typed '{"type": "object", ' into response_format, closed the panel, pressed send: the panel reopened on the field with the message
+  "Invalid JSON: Expected double-quoted property name in JSON at position 19 (line 1 column 20)", the composer text was kept, no message was sent
+  same inputs through the OLD client (git show 4fed7d1:serve/web/app.js body expression, run in node):
+  {"stream":true,"temperature":0.3,"max_tokens":16000,"top_p":0.9,"top_k":0,"min_p":0,"frequency_penalty":0,"presence_penalty":0,"stop":["###","END"],
+   "spec":false,"hidden":false,"chat_template_kwargs":{"enable_thinking":true},"response_format":{...same...}}
+  difference: the old client always sent top_k 0, min_p 0, both penalties 0, spec false, hidden false and enable_thinking true; the new page sends a field
+  only when set (design 6), except temperature 0.7 and max_tokens 16000. OPEN QUESTION for the owner: spec false was an explicit "no speculation" and
+  an omitted spec now follows the server default (BARO_SPEC).
+  one bug found in the old path and fixed in its own commit (60eec56): buildMessages added the user text a second time, so every request held the
+  last user message twice (seen in the first capture: two identical user entries).
+  PASS
+
+STEP 4 apply and restart on the stub relaunch
+  staged BARO_TMAX = 24576 (typed), clicked Apply and restart. Bar text history from a MutationObserver:
+    2.7s  1 change, 1 needs a restart | Apply and restart | Save only | Discard
+    4.6s  Saving and asking the server to restart...
+    4.7s  Restarting: waiting for the server...
+    5.7s  Restarting: starting...                      (the 503 phase word of /health)
+    6.7s  Applied. Engine read-back from the server: tmax 4096, kv f32, spec_k 0.
+  (the read-back is the stub's fixed ready line, tmax 4096; the line is the server's, not the value sent)
+  GET /v1/settings after: saved {"BARO_TMAX":"24576"}, applied {"BARO_TMAX":"24576"}, env.BARO_TMAX "24576", last_error null
+  an earlier pass on the same flow also showed "Restarting: the server is not answering yet..." (refused connection) before the phase word
+  forced failing start (the stub refuses BARO_TMAX=20000): staged 20000, Apply and restart:
+    Saving... -> Restarting: waiting... -> not answering yet... -> Restarting: starting... ->
+    red banner "Apply failed, rolled back. 2026-12-02T02:39:52+01:00 the new settings did not come up: the server process exited / last 20 lines of
+    .../settings.json.log: ..." (scrolls inside the bar)
+  GET /v1/settings after: saved {} , applied {}, env.BARO_TMAX "32768" (back on the previous values), last_error set
+  NOT RUN: 409 engine_busy and the "Restart anyway" button against a busy engine; restart mode none and write-disabled servers (code path only, the
+  banner texts come from restart.reason and write.reason of GET /v1/settings)
+  PASS for the stub layer; a real engine read-back (tmax from /health after BARO_TMAX 16384 -> 32768) belongs to the server task's --real run: UNVERIFIED here
+
+STEP 4b service worker
+  after reload the cache list is ["baro-shell-v4"]; the fake "baro-shell-v3" is gone; v4 holds /, /web/index.html, /web/app.js, /web/app.css,
+  /web/settings.js, /web/settings.css, /web/manifest.webmanifest, /web/icons/icon.svg ; navigator.serviceWorker.controller is set
+  note: an old tab on the same origin keeps the old registration alive until it is closed (found when unregister() did nothing)
+  PASS
+
+STEP 4c server without /v1/settings (python3 -m http.server with web -> serve/web, port 18483)
+  GET /v1/settings 404; banner "This server has no settings route (older binary). Chat request fields work; engine and server settings are shown
+  read-only with their explanations."; BARO_TMAX input disabled, sampling.temperature input enabled, change bar hidden,
+  selfCheck still 296/296/7/18/34, requestBody() = {"temperature":0.7,"max_tokens":16000}
+  PASS
+
+STEP 4d locked rows (data now has lock values)
+  BARO_TOOL_ARGS (launcher): control disabled, badges "bench-only", "locked: launcher", label suffix "(read-only)"
+  BARO_FFN (model-shape): control disabled, badges "stable", "restart needed", "locked: model-shape"
+  request.tools (wire json): a textarea
+  PASS
+
+STEP 5 keyboard and layout
+  keyboard (real Tab presses through the type tool): search -> Show advanced -> first row control -> Details -> next rows ... -> BARO_TMAX control
+  (accessible label "Context window"); typed 28672; further real Tab presses moved Reset to default, Details, next row controls, Details, and focus
+  landed on "Apply and restart". In the final build the tab order from BARO_TMAX to Apply is 13 stops (listed by eval of the focusable elements).
+  UNVERIFIED: activating a button with Enter or Space. The devtools type tool sends Enter without the character, so even the plain Details toggle did
+  not react to it; Apply was clicked with the mouse in every run. Native <button> elements are used everywhere, no key handler of ours is involved.
+  screenshots looked at, downscaled to 768 px long side:
+    desktop 1280x800: .work/gui/final-desktop.png (Engine tab, BARO_TMAX row after apply, status line "Applied. Engine read-back ...")
+    desktop failure:  .work/gui/final-failed.png (red bar with the rolled-back text and the three buttons)
+    phone 380x700 (emulated mobile+touch, dpr 1): .work/gui/final-mobile.png (sheet 380 px wide, document scrollWidth 380 = no horizontal page scroll,
+    fixed top 173 px, tabs scroll sideways inside the tab list)
+  contrast computed from the app.css tokens (WCAG ratios): fg on panel 13.84, muted on panel 5.40, muted on bg 6.06, accent on panel 4.52, accent on bg
+  5.07, danger on panel 5.55, warning on panel 11.12, success on panel 7.57, white on bubble-user (primary buttons and pressed chips) 5.51; input
+  borders use --muted (5.40 on panel)
+  targets: tabs, chips, buttons, link buttons, inputs and the switch labels have min-height 44 px (CSS); not measured per element in the browser
+  UNVERIFIED: a real phone (PWA install, safe-area insets), Lighthouse, screen reader output
+
+STEP 6 no hard-coded key
+  grep -nE 'BARO_[A-Z0-9_]+' serve/web/settings.js serve/web/index.html serve/web/app.js  -> no output, exit 1
+  PASS
+
+READERS CHECKED
+  service worker cache: new name active, old one removed (step 4b)
+  chat request body: same fields for temperature, max_tokens, top_p (0.9 sent in an earlier pass), stop, response_format; unset defaults dropped (step 3)
+  lane-xfuse: ids settings-btn and settings-backdrop and the .sheet container are unchanged; the sheet gained the class settings-sheet and one child
+  div#settings-root; app.js lost only the fifteen fields, the open/close code and the old element lookups
+  amarbaro-cua server, phone app: not touched by this task; they do not read these files
+  localStorage: baro.settings.v4 written; baro.settings.v3 is left in place (never deleted) so a cached old shell still reads it

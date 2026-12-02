@@ -18,6 +18,11 @@ def tab_group(i: Int) -> String:
     return String("sampling" if i == 1 else "engine" if i == 2 else "model" if i == 3 else "front" if i == 4 else "")
 
 
+def tab_lists(i: Int, group: String) -> Bool:
+    """True when tab i shows settings of `group`: its own group, and group tools on the Front tab (tools/operate-audit.mojo mirrors this)."""
+    return group == tab_group(i) or (i == 4 and group == "tools")
+
+
 comptime NTABS = 6
 
 
@@ -38,6 +43,20 @@ def _opt(t: Dict[String, TomlValue], k: String, dflt: String) raises -> String:
     return _s(t[k]) if k in t else dflt
 
 
+def _jq(s: String) -> String:
+    """s as a JSON string literal: quote and backslash escaped, a control byte becomes a space (settings are one line)."""
+    var out = List[UInt8]()
+    out.append(34)
+    for b in s.as_bytes():
+        if b == 34 or b == 92:
+            out.append(92)
+            out.append(b)
+        else:
+            out.append(32 if b < 32 else b)
+    out.append(34)
+    return String(unsafe_from_utf8=Span(out))
+
+
 struct Setting(Copyable, Movable):
     var key: String
     var group: String
@@ -53,6 +72,8 @@ struct Setting(Copyable, Movable):
     var status: String  # stable | experimental | bench-only
     var summary: String
     var help: String
+    var kind: String  # request = a field of the chat request body; any other kind is set at start ("" in a file without it)
+    var wire: String  # request fields: scalar | csv-list | json | json-schema (how the text becomes the JSON value)
 
     def __init__(out self, t: Dict[String, TomlValue]) raises:
         for need in ["key", "group", "label", "type", "summary"]:
@@ -70,6 +91,7 @@ struct Setting(Copyable, Movable):
         self.restart = _opt(t, "restart", "false") == "true"
         self.level, self.status = _opt(t, "level", "basic"), _opt(t, "status", "stable")
         self.summary, self.help = _s(t["summary"]), _opt(t, "help", "unmeasured")
+        self.kind, self.wire = _opt(t, "kind", ""), _opt(t, "wire", "scalar")
         if self.type not in ["int", "float", "bool", "enum", "path", "string"]:
             raise Error("FAIL settings: " + self.key + " has unknown type '" + self.type + "'")
         if self.type == "enum" and len(self.choices) == 0:
@@ -156,17 +178,56 @@ struct Settings(Movable):
 
     def shown(self, i: Int) -> Bool:
         ref it = self.items[i]
-        return it.group == tab_group(self.tab) and (self.advanced or it.level == "basic")
+        return tab_lists(self.tab, it.group) and (self.advanced or it.level == "basic")
 
-    def sampling_json(self) -> String:
-        """`"temperature":0.9,"stream":false` for the chat request body: sampling.* settings whose value is not the default
-        (the front's own defaults stay untouched otherwise). Empty string when none."""
+    def _wire_value(self, i: Int) -> String:
+        """The JSON text of item i's value for a request body, by its wire rule; "" = leave the field out."""
+        ref it = self.items[i]
+        var v = self.value(i)
+        if it.wire == "csv-list":
+            var parts = String("")
+            for p in v.split(","):
+                var w = String(p.strip())
+                if w.byte_length() > 0:
+                    parts += ("," if parts.byte_length() > 0 else "") + _jq(w)
+            return "[" + parts + "]" if parts.byte_length() > 0 else String("")
+        if it.wire == "json":
+            return String(v.strip())
+        if it.wire == "json-schema":
+            var schema = String(v.strip())
+            return '{"type":"json_schema","json_schema":{"name":"response","schema":' + schema + "}}" if schema.byte_length() > 0 else String("")
+        return _jq(v) if it.type in ["enum", "string", "path"] else v.copy()
+
+    def request_json(self, chat: Bool) -> String:
+        """`"temperature":0.9,"stop":["a","b"],"chat_template_kwargs":{"enable_thinking":false}` for the chat request body:
+        every request field (sampling.X and request.X give field X, PARENT.X nests under PARENT) whose value is not the
+        default, so the front's own defaults stay untouched otherwise. chat = True leaves `stream` out: the chat pane
+        always streams. Empty string when none."""
         var out = String("")
+        var parents = List[String]()
+        var nested = Dict[String, String]()
         for i in range(len(self.items)):
             ref it = self.items[i]
-            if not it.key.startswith("sampling.") or self.value(i) == it.default:
+            var dot = it.key.find(".")
+            if not (it.kind == "request" or it.key.startswith("sampling.")) or dot < 0 or self.value(i) == it.default:
                 continue
-            var v = self.value(i)
-            var lit = String('"') + v + '"' if it.type in ["enum", "string", "path"] else v.copy()
-            out += ("," if out.byte_length() > 0 else "") + '"' + String(it.key[byte=9:]) + '":' + lit
+            var head = String(it.key[byte=0:dot])
+            var name = String(it.key[byte=dot + 1:])
+            var lit = self._wire_value(i)
+            if lit.byte_length() == 0 or (chat and name == "stream"):
+                continue
+            var field = '"' + name + '":' + lit
+            if head == "sampling" or head == "request":
+                out += ("," if out.byte_length() > 0 else "") + field
+            elif head in nested:
+                nested[head] = nested.get(head, String("")) + "," + field
+            else:
+                parents.append(head.copy())
+                nested[head] = field
+        for p in parents:
+            out += ("," if out.byte_length() > 0 else "") + '"' + p + '":{' + nested.get(p, String("")) + "}"
         return out^
+
+    def sampling_json(self) -> String:
+        """request_json with every field, `stream` included (tests and tools that build a whole body themselves)."""
+        return self.request_json(False)

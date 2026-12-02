@@ -86,23 +86,26 @@ them, with types and ranges: [docs/settings.toml](docs/settings.toml)):
 
 | setting | default | what it does |
 |---|---|---|
-| `BARO_DEFAULT_TOP_K` | unset | baro-serve: top-k for requests that leave it out (llama-server's default: 40 / 0.95 / 0.05). Unset: untruncated. |
-| `BARO_DEFAULT_TOP_P` | unset | baro-serve: top-p for requests that leave it out (llama-server's default: 40 / 0.95 / 0.05). Unset: untruncated. |
-| `BARO_DEFAULT_MIN_P` | unset | baro-serve: min-p for requests that leave it out (llama-server's default: 40 / 0.95 / 0.05). Unset: untruncated. |
-| `BARO_KVQ` | `f32` | KV cache dtype: f32, or int8 (dense only; RULER 100.0 at 64k and 128k; state files become BAROST03 = pool pages, 32k load 0.061 s, P7-int8-pool-sta... |
-| `BARO_TMAX` | `16384` | Context window the KV pool is sized for, in tokens (engine default 1088, baro-serve 32768, face default 16384). |
-| `BARO_MEGA` | `1` | Persistent megakernel; default 1 on dense, 0 on MoE and on native K-quant packs (the table shows the dense value). 0 selects the launch path. |
-| `BARO_PREFILL` | `1` | Batched prefill (up to BARO_PREFILL_C rows per chunk). |
-| `BARO_SPEC` | `1` | Speculative decoding with the model's MTP draft head (dense |
-| `BARO_TIER` | unset | Experts in host RAM with this many cached per layer in VRAM (64 = 5.2 GB) |
-| `BARO_SEQS` | `1` | Sequences in flight on one engine. |
-| `BARO_PACK` | `.work/moe-w1/pack` | Weight pack directory the engine loads (pack.bin + index.txt, experts.bin for a tier pack). |
-| `BARO_CACHE` | `~/.cache/baro` | Directory for compiled engines, manifests and packs (tools/baro, default ~/.cache/baro/<id>/). |
-| `BARO_HOST` | `127.0.0.1` | Address tools/baro serve binds the front to (same as --host); 0.0.0.0 inside a container. |
-| `BARO_MODELS` | `~/Models` | Where tools/baro lists GGUF files and baro pull stores them. |
-| `BARO_POOL` | `1` | Number of engine processes baro-serve spawns |
+| `BARO_DEFAULT_TOP_K` | unset | Top-k the server uses when a request leaves it out (the k likeliest tokens); unset means no limit. |
+| `BARO_DEFAULT_TOP_P` | unset | Top-p the server uses when a request leaves it out (the likeliest tokens adding up to p); unset means off. |
+| `BARO_DEFAULT_MIN_P` | unset | Min-p the server uses when a request leaves it out (skip far less likely tokens); unset means off. |
+| `BARO_KVQ` | `f32` | Number format of the conversation memory (KV cache): f32 is exact, int8 takes half the space. |
+| `BARO_TMAX` | `32768` | Context window in tokens (prompt plus answer) the conversation memory is sized for; needs a restart. |
+| `BARO_MEGA` | `1` | Do a whole token in one GPU launch (megakernel); on for dense models, off for MoE and K-quant packs. |
+| `BARO_PREFILL` | `1` | Read the prompt in batched chunks (up to BARO_PREFILL_C rows) instead of one token at a time. |
+| `BARO_SPEC` | `1` | Speculative decoding: the model's built-in draft head guesses tokens and the model keeps the correct ones. |
+| `BARO_TIER` | unset | MoE: keep the experts in system RAM and cache this many per layer on the GPU; needs a split pack. |
+| `BARO_SEQS` | `1` | Conversations the engine works on at the same time. |
+| `BARO_PACK` | `.work/engine-pack-q4` | Folder of the converted weights (the pack) that the engine loads. |
+| `BARO_CACHE` | `~/.cache/baro` | Folder for compiled engines, manifests and packs; the default is a baro folder in your cache directory. |
+| `BARO_HOST` | `127.0.0.1` | Address the server listens on; the default serves this machine only, 0.0.0.0 serves the network too. |
+| `BARO_MODELS` | `~/Models` | Folder where the launcher lists model files and where pulled models are stored. |
+| `BARO_POOL` | `1` | How many engine processes baro-serve starts. |
 
 <!-- settings-table:end -->
+
+The gear in the browser page shows every setting with a one-line explanation and applies a change with a restart
+([docs/settings-api.md](docs/settings-api.md)). All docs: [docs/README.md](docs/README.md).
 
 ## More
 

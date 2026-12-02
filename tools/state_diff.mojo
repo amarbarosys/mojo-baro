@@ -11,7 +11,7 @@ Usage: .work/state_diff [--moe] [--kvg N] REFERENCE.state OTHER.state
 Reads BAROST01 (f32 KV) and BAROST03 (the int8 KV pool verbatim: per page, layer and KV head a
 128 x HD int8 block plus a tail of HD/KVG f32 scales per token row), dequantised to f32. --moe
 uses the qwen35moe KV shape (10 attention layers, 2 KV heads), default the dense one (8, 4). --kvg N
-reads an engine built with -D BARO_KVG=N (default 256). Prints, for conv, SSM state, K and V
+reads a pool with one scale per N values (default 256; the engine on main always writes 256). Prints, for conv, SSM state, K and V
 (positions below pos only), the relative L2 error ||other - ref|| / ||ref||, the max absolute
 difference and the reference norm; K and V also per attention layer beside quant-only (the
 reference quantised the int8 pool's way, per KVG values, amax / 127, round half to even), so a

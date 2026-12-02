@@ -1,0 +1,17 @@
+real mode: /home/mario/Models/llama-3.2-1b-instruct-q4_K_M/Llama-3.2-1B-Instruct-Q4_K_M-BARO-38e5113.gguf, saved BARO_TMAX=16384 before the first start
+== start the supervisor over: /home/mario/Projects/mojo/mojo-baro-lanes/settings/tools/baro serve /home/mario/Models/llama-3.2-1b-instruct-q4_K_M/Llama-3.2-1B-Instruct-Q4_K_M-BARO-38e5113.gguf --port 18481
+ok   the supervisor's first start answers /health ok (pid 3554559)
+== GET shape
+ok   GET /v1/settings has the shape of design 5.1
+ok   real engine: /health limits.tmax = 16384 before the apply (the saved value, read back from the engine)
+== refused requests write nothing
+ok   bad value, unknown key and request-kind key answer 400 and the file is unchanged
+== apply: save and restart
+ok   POST {values, restart:true} answers 200 scheduled (changed: ["BARO_TMAX"])
+ok   the port answers again from a new process (3554559 -> 3558107)
+ok   real engine: /health limits.tmax = 32768 after the apply (read back from the engine, not from the value sent)
+== one chat request at max_tokens 16000 on the applied server
+ok   real engine: a chat request with max_tokens 16000 answers 200 with content after the apply
+== stop
+ok   TERM to the supervisor ended the chain and freed port 18481
+PASS settings-apply-check (real): 9 checks

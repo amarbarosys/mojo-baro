@@ -50,6 +50,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/tools/baro-lib.sh"
 
 die() { echo "baro: $*" >&2; exit 1; }
+add_serve_args() { [ -z "${BARO_SERVE_ARGS_JSON:-}" ] || while IFS= read -r _sa; do server_args+=("$_sa"); done < <(jq -r '.[]' <<<"$BARO_SERVE_ARGS_JSON"); }
 kvget() { jq -r --arg k "$1" '.[$k] // empty' "$meta"; }
 
 usage() {
@@ -149,13 +150,13 @@ model=${1:-}; shift || true
 model=$(readlink -f "$model")
 
 port=8080; pack=""; work=""; append=0; serve=1; rebuild=0; chat_template_file=""; profile=""; port_set=0
-host=${BARO_HOST:-127.0.0.1}; mode=fast
+host=${BARO_HOST:-127.0.0.1}; mode=fast; host_arg=""; pack_arg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --port) port=$2; port_set=1; shift 2;;
-    --host) host=$2; shift 2;;
+    --host) host=$2; host_arg=$2; shift 2;;
     --mode) mode=$2; shift 2;;
-    --pack) pack=$(readlink -f "$2"); shift 2;;
+    --pack) pack=$(readlink -f "$2"); pack_arg=$pack; shift 2;;
     --work) work=$2; shift 2;;
     --append) append=1; shift;;
     --no-serve) serve=0; shift;;
@@ -198,6 +199,11 @@ if [ -n "$profile" ]; then
   fi
   [ "$port_set" = 1 ] || [ -z "$pport" ] || port=$pport
   echo "profile: $profile (engine source: $psource${pflags:+, $pflags}${penv:+, env: $penv})"
+fi
+# Saved build settings (tools/baro-settings.sh) go where profile -D flags go and replace a profile flag of the same name (a duplicate -D is a mojo error).
+if [ -n "${BARO_EXTRA_DFLAGS:-}" ]; then
+  for k in $(grep -oE '[A-Za-z0-9_]+=' <<<"$BARO_EXTRA_DFLAGS"); do pflags=$(sed -E "s/-D ${k}[^ ]*//" <<<"$pflags"); done
+  pflags="$pflags $BARO_EXTRA_DFLAGS"
 fi
 # A plain GGUF (no baro.* keys, e.g. straight from Hugging Face) serves from this checkout: harness and pack
 # recipe come from tools/model-id.py, written into meta.json as if the file carried them.
@@ -360,6 +366,11 @@ verify)
   ;;
 
 serve)
+  # The command the settings page restarts this server with (tools/baro-settings.sh): this start with the caller's own options.
+  rl=("$here/tools/baro-settings.sh" serve-supervised "$here/tools/baro" serve "$model" --port "$port")
+  [ -z "$host_arg" ] || rl+=(--host "$host_arg"); [ "$mode" = fast ] || rl+=(--mode "$mode"); [ -z "$profile" ] || rl+=(--profile "$profile")
+  [ -z "$chat_template_file" ] || rl+=(--chat-template-file "$chat_template_file"); [ -z "$pack_arg" ] || rl+=(--pack "$pack_arg")
+  export BARO_RELAUNCH=${BARO_RELAUNCH:-$(jq -cn '$ARGS.positional' --args -- "${rl[@]}")}
   # brain_ask tool loop: only on a box that has the brain-ask binary; elsewhere every chat got a tool it cannot run
   [ -x "${BARO_BRAIN_ASK:-$HOME/iTools/bin/brain-ask}" ] && export BARO_NEURONS=${BARO_NEURONS:-1}
   export HSA_ENABLE_MWAITX=${HSA_ENABLE_MWAITX:-1}
@@ -579,6 +590,7 @@ PYEOF
   [ "${pwarm:-}" != 1 ] || server_args+=(--warm)
   [ "$host" = 127.0.0.1 ] || server_args+=(--host "$host")
   [ -z "$chat_template_file" ] || server_args+=(--chat-template-file "$chat_template_file")
+  add_serve_args
   # shellcheck disable=SC2086
   exec env $renv $penv "$bs" "${server_args[@]}"
   ;;
@@ -674,6 +686,7 @@ run)
   [ "${pwarm:-}" != 1 ] || server_args+=(--warm)
   [ "$host" = 127.0.0.1 ] || server_args+=(--host "$host")
   [ -z "$chat_template_file" ] || server_args+=(--chat-template-file "$chat_template_file")
+  add_serve_args
   # shellcheck disable=SC2086
   exec env $renv $penv "$bs" "${server_args[@]}"
   ;;

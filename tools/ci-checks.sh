@@ -192,8 +192,45 @@ if "$MOJO" build tools/settings-check.mojo -I . -o .work/settings-check > .work/
   if .work/settings-check --toml .work/ci-settings-invented.toml 2>&1 | grep -q 'not read by the code: BARO_ZZ_NOT_IN_CODE'; then ok "falsifier: an invented entry fails"; else bad "settings-check passed a docs/settings.toml with an entry the code does not read"; fi
 else bad "tools/settings-check.mojo failed to build, see .work/ci-settings-build.log"; fi
 
-step "docs/OPERATE-AUDIT.md matches docs/settings.toml and docs/operate-capabilities.toml, four planted defects fail (tools/operate-audit-check.sh)"
+step "docs/OPERATE-AUDIT.md matches docs/settings.toml and docs/operate-capabilities.toml, every cell of the in-GUI column is read from the GUI data, nine planted defects fail (tools/operate-audit-check.sh)"
 if o_out=$(tools/operate-audit-check.sh 2>&1); then ok "$(tail -1 <<<"$o_out")"; else bad "$(tail -2 <<<"$o_out" | tr '\n' ' ')"; fi
+
+step "serve/web/settings-data.json is the current render of docs/settings.toml, a changed summary fails (tools/settings-gui.mojo)"
+if "$MOJO" build tools/settings-gui.mojo -I . -o .work/settings-gui > .work/ci-settings-gui-build.log 2>&1; then
+  if g_out=$(.work/settings-gui --check 2>&1); then ok "$g_out"; else bad "$g_out"; fi
+  rm -rf .work/ci-sg; mkdir -p .work/ci-sg/docs .work/ci-sg/serve/web
+  cp docs/settings.toml docs/settings-template.toml docs/operate-capabilities.toml .work/ci-sg/docs/; cp serve/web/settings-data.json .work/ci-sg/serve/web/
+  sed -i '0,/^summary = "/s//summary = "X changed: /' .work/ci-sg/docs/settings.toml
+  if .work/settings-gui --root .work/ci-sg --check 2>&1 | grep -q 'FAIL stale'; then ok "falsifier: a changed summary fails with FAIL stale"; else bad "settings-gui --check passed a copy with one summary changed"; fi
+  rm -rf .work/ci-sg
+else bad "tools/settings-gui.mojo failed to build, see .work/ci-settings-gui-build.log"; fi
+
+step "no BARO_ key is hard-coded in the web page (serve/web/settings.js, index.html, app.js)"
+if w_hits=$(grep -nE 'BARO_[A-Z0-9_]+' serve/web/settings.js serve/web/index.html serve/web/app.js); then bad "hard-coded: $(head -3 <<<"$w_hits" | tr '\n' ' ')"
+else ok "keys come from serve/web/settings-data.json only"; fi
+
+step "serve/src/web.rs embeds the settings files and serve/web/sw.js caches the settings shell"
+w_miss=""
+for f in settings.js settings.css settings-data.json; do grep -q "\"$f\"" serve/src/web.rs || w_miss="$w_miss web.rs:$f"; done
+for f in settings.js settings.css; do grep -q "\"/web/$f\"" serve/web/sw.js || w_miss="$w_miss sw.js:$f"; done
+if [ -z "$w_miss" ]; then ok "web.rs lists the 3 files, sw.js SHELL names settings.js and settings.css"; else bad "missing:$w_miss"; fi
+
+step "tools/baro-settings.sh parses and, with no saved file, shows nothing and exits 0"
+rm -f .work/ci-no-such-settings.json
+if [ ! -f tools/baro-settings.sh ]; then bad "tools/baro-settings.sh is missing"
+elif ! bash -n tools/baro-settings.sh; then bad "bash -n tools/baro-settings.sh failed"
+elif b_out=$(BARO_SETTINGS_FILE=.work/ci-no-such-settings.json tools/baro-settings.sh show 2>&1); then ok "show: $(head -1 <<<"$b_out")"
+else bad "tools/baro-settings.sh show exited non-zero: $(head -2 <<<"$b_out" | tr '\n' ' ')"; fi
+
+step "docs: links resolve, docs/README.md lists every doc, the skills name real paths (tools/docs-check.mojo)"
+if "$MOJO" build tools/docs-check.mojo -I . -o .work/docs-check > .work/ci-docs-check-build.log 2>&1; then
+  for d_cmd in "links" "index --check" "skill skills/mojo-baro-operate/SKILL.md"; do
+    if d_out=$(.work/docs-check $d_cmd 2>&1); then ok "$d_cmd: $(tail -1 <<<"$d_out")"; else bad "docs-check $d_cmd: $(head -3 <<<"$d_out" | tr '\n' ' ')"; fi
+  done
+  if [ -f "$HOME/Brain/Skills/own/mojo-baro/SKILL.md" ]; then
+    if d_out=$(.work/docs-check skill "$HOME/Brain/Skills/own/mojo-baro/SKILL.md" 2>&1); then ok "skill mojo-baro: $(tail -1 <<<"$d_out")"; else bad "docs-check skill mojo-baro: $(head -3 <<<"$d_out" | tr '\n' ' ')"; fi
+  else skip "~/Brain is not on this machine: the mojo-baro skill is not checked"; fi
+else bad "tools/docs-check.mojo failed to build, see .work/ci-docs-check-build.log"; fi
 step "WindowState is built only by WindowState.fresh() (serve/window.mojo)"
 w_hits=$(git grep -n 'WindowState(pos=' -- '*.mojo' | grep -v '^serve/window.mojo:' || true)
 if [ -z "$w_hits" ]; then ok "no field-by-field WindowState outside window.mojo"; else bad "built by hand: $(head -3 <<<"$w_hits" | tr '\n' ' ')"; fi

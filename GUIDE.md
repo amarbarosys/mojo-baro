@@ -335,9 +335,19 @@ Settings come from three places, in this order of precedence:
    compile time. `tools/baro` sets these from the GGUF.
 
 Every setting the code reads is listed, with type, default, range, restart need and help
-text, in [`docs/settings.toml`](docs/settings.toml), the single source the face reads.
-`tools/settings-check.mojo` fails if that file and the source disagree, and generates the
-table of the ones you are most likely to touch in [README.md](README.md#settings).
+text, in [`docs/settings.toml`](docs/settings.toml), the single source the face and the web
+page read. `tools/settings-check.mojo` fails if that file and the source disagree, and
+generates the table of the ones you are most likely to touch in [README.md](README.md#settings).
+
+**The settings page.** The gear in the web page (`http://127.0.0.1:8080/`) shows every
+setting of that file with its one-line explanation, in tabs with a search box. Request fields
+(temperature, stop, tools, ...) apply to the next message. Engine and server settings are
+saved to `~/.config/baro/settings.json` and applied by "Apply and restart": the server
+starts again through `tools/baro-settings.sh`, and a start that does not come up is rolled
+back to what ran before. A plain `tools/baro serve` never reads the saved file; to start
+with it by hand, run `tools/baro-settings.sh serve-supervised tools/baro serve MODEL.gguf`.
+Routes, files and the safety rules: [`docs/settings-api.md`](docs/settings-api.md). Every
+other doc: [`docs/README.md`](docs/README.md).
 
 **Size the window against free VRAM.** The engine allocates its buffers from free VRAM, so
 the desktop and other GPU programs count. Read used VRAM first
