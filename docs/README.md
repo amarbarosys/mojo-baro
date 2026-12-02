@@ -75,6 +75,15 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [lanes/2026-12-02-settings/server.md](lanes/2026-12-02-settings/server.md): report of task server: the routes, the supervisor and the apply check.
 - [lanes/2026-12-02-settings/gui.md](lanes/2026-12-02-settings/gui.md): report of task gui: the settings page and its checks in a browser.
 - [lanes/2026-12-02-settings/docs.md](lanes/2026-12-02-settings/docs.md): report of task docs: link, archive and index counts, the skill check.
+- [lanes/2026-12-02-settings-report.md](lanes/2026-12-02-settings-report.md): the lane report: status per goal, every check with its result, what the review changed, open items, merge notes.
+
+## Lane easy (merged 2026-12-02)
+
+- [lanes/2026-12-02-easy-report.md](lanes/2026-12-02-easy-report.md): lane-easy report: from clone to first token (plain GGUF serve, doctor, pull, modes, container).
+- [plans/2026-12-02-easy-use.md](plans/2026-12-02-easy-use.md): the plan of lane-easy: easy use, from clone to first token.
+- [plans/2026-12-02-baro-templates.md](plans/2026-12-02-baro-templates.md): plan: every imported model ships a mojo-baro chat template and system prompt.
+- [plans/2026-12-02-mcp-connect.md](plans/2026-12-02-mcp-connect.md): plan: connect any MCP server to mojo-baro in one step.
+- [plans/2026-12-02-parity.md](plans/2026-12-02-parity.md): plan: parity pass for docs, skills, Brain, brainnet and HOWTO-AI after the lane merges.
 
 ## design/: design docs
 
