@@ -18,7 +18,7 @@ missing from the stop list). All three are fixed.
 | E3 | `baro doctor` | here, bare PATH, inside the container | PASS (0 FAIL; 3 FAIL with fixes when broken) |
 | E4 | `baro enable/disable` | `bench/enable-check.sh` | PASS |
 | E5 | `--mode fast/long/low-vram` | refusal paths + `bench/plain-serve-check.sh` with `BARO_SERVE_ARGS` | PASS: long on Llama 3.2 1B (log `tmax: 131072`, Paris, stop); low-vram on Qwythos 9B Q4_0 (log `BARO_KVQ: int8`, 16640 B/token, TMAX 32768, stop) |
-| E6 | `baro pull` | no-`--yes` path, unknown name | PARTIAL: real download not run (owner gate); catalog empty until repo names are read from the HF API |
+| E6 | `baro pull` | no-`--yes` path, unknown name | PARTIAL: catalog filled from our own records (4 rows, sha256 pinned; 3 local copies match byte for byte); `pull NAME` finds a local copy by sha256 and fetches nothing; the network download path is still not run |
 | E7 | one-screen README + GUIDE.md | settings-check, operate-audit-check | PASS |
 | E8 | `bench/fresh-start.sh` | fresh clone, empty cache | PASS, clone to first token 130 s |
 | E9 | Containerfile | `bench/container-check.sh` | PASS, image 11.1 GB |
