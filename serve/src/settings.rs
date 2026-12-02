@@ -2,10 +2,17 @@
 //! The list is `serve/web/settings-data.json`, embedded at compile time and parsed once; the page, this module and
 //! `tools/baro-settings.sh` read that one file. GET is open like `/health`.
 use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
+use axum::body::Bytes;
 use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Map, Value};
 
@@ -39,7 +46,6 @@ pub struct Data {
 pub struct Cfg {
     pub host: String,
     pub engine_env: Vec<(String, String)>,
-    pub no_engine: bool,
     pub file: PathBuf,
     pub relaunch: Vec<String>,
     pub restart_reason: String,
@@ -121,7 +127,7 @@ impl Cfg {
             _ if is_loopback(host) => (true, String::new()),
             _ => (false, format!("bound to {host}, not loopback; set BARO_SETTINGS_WRITE=1 to allow writes")),
         };
-        Cfg { host: host.to_string(), engine_env: engine_env.to_vec(), no_engine, file, relaunch, restart_reason, write_ok, write_reason, write_forced: w == "1" }
+        Cfg { host: host.to_string(), engine_env: engine_env.to_vec(), file, relaunch, restart_reason, write_ok, write_reason, write_forced: w == "1" }
     }
 }
 
@@ -232,4 +238,462 @@ pub fn render(app: &crate::App, c: &Cfg, d: &Data) -> Value {
 
 pub async fn get(State(app): State<Shared>) -> Json<Value> {
     Json(render(&app, cfg(), data()))
+}
+
+// ---- POST /v1/settings --------------------------------------------------------
+
+/// The error body the other routes use: `{"error":{"message","type","code"}}`, plus `key` for a refused setting.
+pub struct SErr {
+    code: StatusCode,
+    ty: &'static str,
+    msg: String,
+    key: Option<String>,
+}
+
+impl IntoResponse for SErr {
+    fn into_response(self) -> Response {
+        let mut e = json!({"message": self.msg, "type": self.ty, "code": self.code.as_u16()});
+        if let Some(k) = self.key {
+            e["key"] = Value::String(k);
+        }
+        (self.code, Json(json!({"error": e}))).into_response()
+    }
+}
+
+fn err(code: StatusCode, ty: &'static str, msg: impl Into<String>) -> SErr {
+    SErr { code, ty, msg: msg.into(), key: None }
+}
+
+fn bad_key(key: &str, msg: impl Into<String>) -> SErr {
+    SErr { code: StatusCode::BAD_REQUEST, ty: "invalid_setting", msg: msg.into(), key: Some(key.to_string()) }
+}
+
+pub struct Req {
+    pub values: Vec<(String, Option<String>)>,
+    pub args: Vec<(String, Option<String>)>,
+    pub restart: bool,
+    pub force: bool,
+}
+
+/// Step 2: `Origin`, when present, is exactly `http://` + `Host`; `Host` names this machine (loopback or the bind host).
+/// A page on another site sends its own Origin, and a DNS-rebinding page sends a foreign Host: both are refused.
+pub fn check_origin(c: &Cfg, h: &HeaderMap) -> Result<(), SErr> {
+    let no = |m: &str| err(StatusCode::FORBIDDEN, "bad_origin", m);
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).ok_or_else(|| no("no Host header"))?;
+    let name = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
+    if !c.write_forced && !is_loopback(name) && name != c.host {
+        return Err(no(&format!("Host {host} is not this server's address")));
+    }
+    if let Some(o) = h.get(header::ORIGIN) {
+        if o.to_str().ok() != Some(format!("http://{host}").as_str()) {
+            return Err(no("Origin does not match Host"));
+        }
+    }
+    Ok(())
+}
+
+fn in_range(n: f64, min: Option<f64>, max: Option<f64>) -> Result<(), String> {
+    if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
+        let (lo, hi) = (min.map_or("-inf".into(), |m| m.to_string()), max.map_or("inf".into(), |m| m.to_string()));
+        return Err(format!("{n} is outside {lo}..{hi}"));
+    }
+    Ok(())
+}
+
+/// Step 4: one value against its type; returns the text that is stored (bool as `1` or `0`).
+/// A build setting goes into a compiler flag word that `tools/baro` splits on spaces, so it keeps to a plain character set.
+pub fn check_value(ty: &str, min: Option<f64>, max: Option<f64>, choices: &[String], build: bool, s: &str) -> Result<String, String> {
+    if s.len() > 4096 {
+        return Err("longer than 4096 bytes".into());
+    }
+    if s.contains(['\0', '\n', '\r']) {
+        return Err("holds a NUL or a newline".into());
+    }
+    if build && !s.chars().all(|c| c.is_ascii_alphanumeric() || "._/:+-".contains(c)) {
+        return Err("a build value may hold only letters, digits and . _ / : + -".into());
+    }
+    match ty {
+        "int" => {
+            let n: i64 = s.parse().map_err(|_| format!("{s:?} is not an integer"))?;
+            in_range(n as f64, min, max)?;
+            Ok(n.to_string())
+        }
+        "float" => {
+            let n: f64 = s.parse().map_err(|_| format!("{s:?} is not a number"))?;
+            if !n.is_finite() {
+                return Err(format!("{s:?} is not a finite number"));
+            }
+            in_range(n, min, max)?;
+            Ok(s.to_string())
+        }
+        "bool" => match s {
+            "1" | "true" => Ok("1".into()),
+            "0" | "false" => Ok("0".into()),
+            _ => Err(format!("{s:?} is not one of 1 0 true false")),
+        },
+        "enum" if !choices.iter().any(|c| c == s) => Err(format!("{s:?} is not one of {}", choices.join(" "))),
+        _ => Ok(s.to_string()),
+    }
+}
+
+fn pairs(body: &Value, field: &str) -> Result<Vec<(String, Option<String>)>, SErr> {
+    let Some(v) = body.get(field) else { return Ok(vec![]) };
+    let m = v.as_object().ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("{field} must be an object")))?;
+    m.iter()
+        .map(|(k, v)| match v {
+            Value::Null => Ok((k.clone(), None)),
+            Value::String(s) => Ok((k.clone(), Some(s.clone()))),
+            _ => Err(bad_key(k, "the value must be text or null")),
+        })
+        .collect()
+}
+
+/// Steps 3 and 4: every key is a known, editable setting and every value fits its type. Nothing is written here.
+pub fn validate(d: &Data, body: &Value) -> Result<Req, SErr> {
+    let obj = body.as_object().ok_or_else(|| err(StatusCode::BAD_REQUEST, "invalid_request_error", "the body must be a JSON object"))?;
+    if let Some(k) = obj.keys().find(|k| !["values", "args", "restart", "force"].contains(&k.as_str())) {
+        return Err(err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("unknown field {k:?}")));
+    }
+    let flag = |f: &str| match obj.get(f) {
+        None => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("{f} must be true or false"))),
+    };
+    let (restart, force) = (flag("restart")?, flag("force")?);
+    let mut values = vec![];
+    for (k, v) in pairs(body, "values")? {
+        let s = d.settings.get(&k).ok_or_else(|| bad_key(&k, "not a setting"))?;
+        if s.kind == "request" {
+            return Err(bad_key(&k, "request field: set it per chat, it is not saved on the server"));
+        }
+        if !s.lock.is_empty() {
+            return Err(bad_key(&k, format!("locked ({}): the launcher sets it", s.lock)));
+        }
+        let v = v.map(|t| check_value(&s.ty, s.min, s.max, &s.choices, s.kind == "build", &t).map_err(|m| bad_key(&k, m))).transpose()?;
+        values.push((k, v));
+    }
+    let mut args = vec![];
+    for (k, v) in pairs(body, "args")? {
+        let a = d.args.get(&k).ok_or_else(|| bad_key(&k, "not a serve argument"))?;
+        let v = v.map(|t| check_value(&a.ty, a.min, a.max, &[], false, &t).map_err(|m| bad_key(&k, m))).transpose()?;
+        args.push((k, v));
+    }
+    Ok(Req { values, args, restart, force })
+}
+
+fn is_busy(state: &str, queue: usize) -> bool {
+    queue > 0 || !matches!(state, "idle" | "dead" | "none")
+}
+
+fn iso_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Temp file in the same directory, mode 600, then rename: a reader sees the old file or the new one, never half of it.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = side(path, &format!(".tmp{}", std::process::id()));
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+const EMPTY_FILE: &str = "{\"version\":1,\"saved_at\":null,\"values\":{},\"args\":{}}\n";
+
+/// Step 7: `FILE.prev` first (a copy of the old file, or an empty settings file when there was none: the supervisor's
+/// rollback target), then FILE. Returns the saved content and the names that changed.
+pub fn save(file: &Path, req: &Req) -> Result<(Saved, Vec<String>), String> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let old = read_saved(file);
+    let (mut values, mut args, mut changed) = (old.values.clone(), old.args.clone(), vec![]);
+    for (map, items) in [(&mut values, &req.values), (&mut args, &req.args)] {
+        for (k, v) in items {
+            let before = map.get(k).and_then(Value::as_str).map(String::from);
+            if before != *v {
+                changed.push(k.clone());
+            }
+            match v {
+                Some(t) => map.insert(k.clone(), Value::String(t.clone())),
+                None => map.remove(k),
+            };
+        }
+    }
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    }
+    let prev = std::fs::read(file).unwrap_or_else(|_| EMPTY_FILE.as_bytes().to_vec());
+    write_atomic(&side(file, ".prev"), &prev).map_err(|e| format!("write {}.prev: {e}", file.display()))?;
+    let saved = Saved { values, args, saved_at: Value::String(iso_now()) };
+    let mut text = serde_json::to_string_pretty(&json!({"version": 1, "saved_at": saved.saved_at, "values": saved.values, "args": saved.args}))
+        .map_err(|e| e.to_string())?;
+    text.push('\n');
+    write_atomic(file, text.as_bytes()).map_err(|e| format!("write {}: {e}", file.display()))?;
+    Ok((saved, changed))
+}
+
+/// The seven steps of design 5.2, in order; the first failure answers and nothing is written. `Ok(true)` = start the relaunch.
+pub fn handle_post(app: &crate::App, c: &Cfg, d: &Data, h: &HeaderMap, body: &[u8], pending: &AtomicBool) -> Result<(Value, bool), SErr> {
+    if !c.write_ok {
+        return Err(err(StatusCode::FORBIDDEN, "settings_write_disabled", format!("settings writes are off: {}", c.write_reason)));
+    }
+    check_origin(c, h)?;
+    if !h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("application/json")) {
+        return Err(err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid_request_error", "Content-Type must be application/json"));
+    }
+    let body: Value = serde_json::from_slice(body).map_err(|e| err(StatusCode::BAD_REQUEST, "invalid_request_error", format!("body is not JSON: {e}")))?;
+    let req = validate(d, &body)?;
+    if req.restart {
+        if c.relaunch.is_empty() {
+            return Err(err(StatusCode::CONFLICT, "restart_unavailable", format!("no restart: {}; saved settings apply at the next start through tools/baro-settings.sh", c.restart_reason)));
+        }
+        if pending.load(Ordering::SeqCst) {
+            return Err(err(StatusCode::CONFLICT, "restart_pending", "a restart is already under way"));
+        }
+        let (state, queue) = (app.engine.state_word(), app.engine.queue_depth());
+        if !req.force && is_busy(state, queue) {
+            return Err(err(StatusCode::CONFLICT, "engine_busy", format!("the engine is {state} with {queue} request(s) queued; send force to restart anyway")));
+        }
+    }
+    let (saved, changed) = save(&c.file, &req).map_err(|m| err(StatusCode::INTERNAL_SERVER_ERROR, "settings_write_failed", m))?;
+    let schedule = req.restart && !pending.swap(true, Ordering::SeqCst);
+    eprintln!("settings: saved {} change(s) to {}{}", changed.len(), c.file.display(), if schedule { "; restart scheduled" } else { "" });
+    Ok((json!({"saved": saved.json(), "changed": changed, "restart": if schedule { "scheduled" } else { "not_requested" }}), schedule))
+}
+
+pub async fn post(State(app): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    let c = cfg();
+    match handle_post(&app, c, data(), &headers, &body, &PENDING) {
+        Err(e) => e.into_response(),
+        Ok((answer, schedule)) => {
+            if schedule {
+                let cmd = c.relaunch.clone();
+                tokio::spawn(async move {
+                    // 300 ms for this answer to leave, then the engine and the sidecars go (their children must be gone and the
+                    // port free before the new process binds), then this process becomes the supervisor.
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    app.engine.shutdown().await;
+                    app.audio.shutdown().await;
+                    eprintln!("settings: relaunching {cmd:?}");
+                    let e = std::process::Command::new(&cmd[0]).args(&cmd[1..]).exec();
+                    eprintln!("FAIL relaunch: exec {}: {e}", cmd[0]);
+                    std::process::exit(1);
+                });
+            }
+            Json(answer).into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINI: &str = r#"{"settings":[
+      {"key":"BARO_TMAX","kind":"env","type":"int","min":16384,"max":262144,"choices":[],"lock":""},
+      {"key":"BARO_SPEC","kind":"env","type":"bool","min":null,"max":null,"choices":[],"lock":""},
+      {"key":"BARO_KVQ","kind":"build","type":"enum","min":null,"max":null,"choices":["f32","int8"],"lock":""},
+      {"key":"BARO_FLAGS","kind":"build","type":"string","min":null,"max":null,"choices":[],"lock":""},
+      {"key":"BARO_WARM_FILE","kind":"env","type":"path","min":null,"max":null,"choices":[],"lock":""},
+      {"key":"BARO_TEMP","kind":"env","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""},
+      {"key":"BARO_RELAUNCH","kind":"server-env","type":"string","min":null,"max":null,"choices":[],"lock":"launcher"},
+      {"key":"sampling.temperature","kind":"request","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""}],
+      "serve_args":[{"flag":"--parallel","type":"int","min":1,"max":null},{"flag":"--warm","type":"bool"}]}"#;
+
+    fn mini() -> Data {
+        parse_data(MINI).expect("mini data")
+    }
+
+    fn refused(body: Value) -> (StatusCode, String, Option<String>) {
+        match validate(&mini(), &body) {
+            Err(e) => (e.code, e.ty.to_string(), e.key),
+            Ok(_) => panic!("{body} must be refused"),
+        }
+    }
+
+    #[test]
+    fn the_validation_table() {
+        let key = |k: &str| Some(k.to_string());
+        let bad = |k: &str| (StatusCode::BAD_REQUEST, "invalid_setting".to_string(), key(k));
+        assert_eq!(refused(json!({"values": {"BARO_NOPE": "1"}})), bad("BARO_NOPE"), "unknown key");
+        assert_eq!(refused(json!({"values": {"sampling.temperature": "0.5"}})), bad("sampling.temperature"), "request-kind key");
+        assert_eq!(refused(json!({"values": {"BARO_RELAUNCH": "[\"x\",\"y\"]"}})), bad("BARO_RELAUNCH"), "locked key");
+        assert_eq!(refused(json!({"values": {"BARO_TMAX": "100"}})), bad("BARO_TMAX"), "int below min");
+        assert_eq!(refused(json!({"values": {"BARO_TMAX": "999999"}})), bad("BARO_TMAX"), "int above max");
+        assert_eq!(refused(json!({"values": {"BARO_TMAX": "16k"}})), bad("BARO_TMAX"), "int that is text");
+        assert_eq!(refused(json!({"values": {"BARO_SPEC": "maybe"}})), bad("BARO_SPEC"), "bad bool");
+        assert_eq!(refused(json!({"values": {"BARO_KVQ": "f16"}})), bad("BARO_KVQ"), "bad enum");
+        assert_eq!(refused(json!({"values": {"BARO_WARM_FILE": "/a\nb"}})), bad("BARO_WARM_FILE"), "newline in a path");
+        assert_eq!(refused(json!({"values": {"BARO_WARM_FILE": "a\u{0}b"}})), bad("BARO_WARM_FILE"), "NUL in a path");
+        assert_eq!(refused(json!({"values": {"BARO_WARM_FILE": "x".repeat(4097)}})), bad("BARO_WARM_FILE"), "path over 4096 bytes");
+        assert_eq!(refused(json!({"values": {"BARO_FLAGS": "a b"}})), bad("BARO_FLAGS"), "space in a build value");
+        assert_eq!(refused(json!({"values": {"BARO_TEMP": "NaN"}})), bad("BARO_TEMP"), "float that is not finite");
+        assert_eq!(refused(json!({"values": {"BARO_TEMP": "2.5"}})), bad("BARO_TEMP"), "float above max");
+        assert_eq!(refused(json!({"values": {"BARO_TMAX": 32768}})), bad("BARO_TMAX"), "a number, not text");
+        assert_eq!(refused(json!({"args": {"--engine": "x"}})), bad("--engine"), "a flag that is not a serve argument");
+        assert_eq!(refused(json!({"args": {"--parallel": "0"}})), bad("--parallel"), "flag below min");
+        assert_eq!(refused(json!({"restart": "yes"})).1, "invalid_request_error", "restart must be a bool");
+        assert_eq!(refused(json!({"vals": {}})).1, "invalid_request_error", "a typo in a top-level field");
+        assert_eq!(refused(json!([1])).1, "invalid_request_error", "not an object");
+    }
+
+    #[test]
+    fn a_good_request_is_normalised() {
+        let r = validate(&mini(), &json!({"values": {"BARO_TMAX": "32768", "BARO_SPEC": "true", "BARO_KVQ": "int8", "BARO_TEMP": "0.7", "BARO_WARM_FILE": null},
+                                           "args": {"--warm": "false", "--parallel": "4"}, "restart": true})).ok().expect("valid");
+        let v = |k: &str| r.values.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(v("BARO_SPEC"), Some(Some("1".into())), "bool is stored as 1");
+        assert_eq!(v("BARO_TMAX"), Some(Some("32768".into())));
+        assert_eq!(v("BARO_TEMP"), Some(Some("0.7".into())));
+        assert_eq!(v("BARO_WARM_FILE"), Some(None), "null removes");
+        assert_eq!(r.args.iter().find(|(n, _)| n == "--warm").map(|(_, v)| v.clone()), Some(Some("0".into())));
+        assert!(r.restart && !r.force);
+    }
+
+    #[test]
+    fn the_embedded_list_parses_and_its_range_is_enforced() {
+        let d = parse_data(DATA).expect("embedded data");
+        assert!(d.settings.len() >= 238 && d.args.contains_key("--parallel"), "{} settings", d.settings.len());
+        assert_eq!(d.hash.len(), 16);
+        let r = validate(&d, &json!({"values": {"BARO_TMAX": "100"}}));
+        assert!(matches!(r, Err(ref e) if e.key.as_deref() == Some("BARO_TMAX")), "BARO_TMAX 100 is below the 16K floor");
+        assert!(validate(&d, &json!({"values": {"BARO_TMAX": "32768"}})).is_ok());
+        assert!(validate(&d, &json!({"values": {"sampling.temperature": "0.5"}})).is_err(), "a request field is refused");
+    }
+
+    fn headers(host: &str, origin: Option<&str>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, host.parse().unwrap());
+        if let Some(o) = origin {
+            h.insert(header::ORIGIN, o.parse().unwrap());
+        }
+        h
+    }
+
+    fn cfg_for(host: &str, write: Option<&str>) -> Cfg {
+        let w = write.map(String::from);
+        Cfg::build(host, &[], false, &move |k| if k == "BARO_SETTINGS_WRITE" { w.clone() } else { None })
+    }
+
+    #[test]
+    fn origin_and_host() {
+        let c = cfg_for("127.0.0.1", None);
+        assert!(check_origin(&c, &headers("127.0.0.1:18481", None)).is_ok(), "no Origin (curl)");
+        assert!(check_origin(&c, &headers("127.0.0.1:18481", Some("http://127.0.0.1:18481"))).is_ok(), "same origin");
+        assert!(check_origin(&c, &headers("localhost:8080", Some("http://localhost:8080"))).is_ok());
+        assert!(check_origin(&c, &headers("[::1]:8080", Some("http://[::1]:8080"))).is_ok());
+        let e = check_origin(&c, &headers("127.0.0.1:18481", Some("http://evil.example"))).err().expect("foreign Origin");
+        assert_eq!((e.code, e.ty), (StatusCode::FORBIDDEN, "bad_origin"));
+        assert!(check_origin(&c, &headers("127.0.0.1:18481", Some("null"))).is_err(), "Origin null");
+        assert!(check_origin(&c, &headers("evil.example:18481", None)).is_err(), "a rebound Host");
+        assert!(check_origin(&c, &headers("evil.example", Some("http://evil.example"))).is_err(), "rebound Host with its own Origin");
+        let lan = cfg_for("192.168.1.5", Some("1"));
+        assert!(lan.write_ok && check_origin(&lan, &headers("192.168.1.5:8080", Some("http://192.168.1.5:8080"))).is_ok(), "owner opened writes");
+        assert!(check_origin(&lan, &headers("192.168.1.5:8080", Some("http://other:8080"))).is_err(), "Origin still has to match");
+    }
+
+    #[test]
+    fn writes_follow_the_bind_host_and_the_switch() {
+        assert!(cfg_for("127.0.0.1", None).write_ok && cfg_for("::1", None).write_ok && cfg_for("localhost", None).write_ok);
+        let lan = cfg_for("0.0.0.0", None);
+        assert!(!lan.write_ok && lan.write_reason.contains("not loopback"), "a LAN bind refuses by default");
+        assert!(cfg_for("0.0.0.0", Some("1")).write_ok);
+        assert!(!cfg_for("127.0.0.1", Some("0")).write_ok, "BARO_SETTINGS_WRITE=0 wins");
+    }
+
+    #[test]
+    fn restart_mode_comes_only_from_the_launcher_env() {
+        let with = |v: Option<&str>, no_engine: bool| {
+            let v = v.map(String::from);
+            Cfg::build("127.0.0.1", &[], no_engine, &move |k| if k == "BARO_RELAUNCH" { v.clone() } else { None })
+        };
+        assert_eq!(with(Some(r#"["/r/tools/baro-settings.sh","serve-supervised"]"#), false).relaunch.len(), 2);
+        assert!(with(None, false).relaunch.is_empty());
+        assert!(with(Some("not json"), false).relaunch.is_empty());
+        assert!(with(Some(r#"["only-one"]"#), false).relaunch.is_empty(), "one word is not a command with a verb");
+        let c = with(Some(r#"["a","b"]"#), true);
+        assert!(c.relaunch.is_empty() && c.restart_reason.contains("no LLM engine"), "an engine-less server never restarts");
+    }
+
+    #[test]
+    fn busy_means_not_idle_or_queued() {
+        assert!(!is_busy("idle", 0) && !is_busy("dead", 0) && !is_busy("none", 0));
+        assert!(is_busy("busy", 1) && is_busy("idle", 2) && is_busy("stopping", 0) && is_busy("starting", 0));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".work").join(format!("settings-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn save_writes_prev_then_file_in_mode_600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("save");
+        let file = dir.join("deep").join("settings.json");
+        let req = |v: &[(&str, Option<&str>)]| Req { values: v.iter().map(|(k, x)| (k.to_string(), x.map(String::from))).collect(), args: vec![], restart: false, force: false };
+        let (s1, ch1) = save(&file, &req(&[("BARO_TMAX", Some("16384")), ("BARO_SPEC", Some("1"))])).expect("first save creates the parent");
+        assert_eq!(ch1, vec!["BARO_TMAX", "BARO_SPEC"]);
+        assert_eq!(s1.values["BARO_TMAX"], "16384");
+        let prev1 = read_json(&side(&file, ".prev")).expect("prev exists after the first save");
+        assert!(prev1["values"].as_object().unwrap().is_empty(), "no old file: prev is an empty settings file (the rollback target)");
+        let (_, ch2) = save(&file, &req(&[("BARO_TMAX", Some("32768")), ("BARO_SPEC", Some("1")), ("BARO_KVQ", None)])).expect("second save");
+        assert_eq!(ch2, vec!["BARO_TMAX"], "an unchanged value and the removal of an absent key are not changes");
+        let prev2 = read_json(&side(&file, ".prev")).unwrap();
+        assert_eq!(prev2["values"]["BARO_TMAX"], "16384", "prev holds the content before this save");
+        let now = read_saved(&file);
+        assert_eq!(now.values["BARO_TMAX"], "32768");
+        let (s3, ch3) = save(&file, &req(&[("BARO_SPEC", None)])).expect("remove");
+        assert_eq!((ch3, s3.values.contains_key("BARO_SPEC")), (vec!["BARO_SPEC".to_string()], false), "null removes a saved key");
+        for p in [&file, &side(&file, ".prev")] {
+            assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600, "{}", p.display());
+        }
+        assert!(read_json(&file).unwrap()["saved_at"].as_str().unwrap().ends_with('Z'));
+        assert!(std::fs::read_dir(file.parent().unwrap()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains(".tmp")), "no temp file left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_handler_refuses_in_order_and_writes_nothing() {
+        let dir = scratch("post");
+        let file = dir.join("s.json");
+        let app = crate::sse_tests::test_app();
+        let mut c = cfg_for("127.0.0.1", None);
+        c.file = file.clone();
+        let d = mini();
+        let pending = AtomicBool::new(false);
+        let mut h = headers("127.0.0.1:1", None);
+        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        let run = |c: &Cfg, h: &HeaderMap, body: &str| handle_post(&app, c, &d, h, body.as_bytes(), &pending).err().map(|e| (e.code.as_u16(), e.ty));
+        assert_eq!(run(&c, &h, r#"{"values":{"BARO_TMAX":"12"}}"#), Some((400, "invalid_setting")));
+        assert!(!file.exists(), "a refused request writes nothing");
+        assert_eq!(run(&c, &h, "{").map(|e| e.0), Some(400), "not JSON");
+        assert_eq!(run(&c, &h, r#"{"values":{"BARO_TMAX":"32768"},"restart":true}"#), Some((409, "restart_unavailable")), "no BARO_RELAUNCH");
+        assert!(!file.exists(), "a refused restart writes nothing");
+        let mut foreign = h.clone();
+        foreign.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(run(&c, &foreign, "{}"), Some((403, "bad_origin")));
+        let mut plain = h.clone();
+        plain.insert(header::CONTENT_TYPE, "text/plain".parse().unwrap());
+        assert_eq!(run(&c, &plain, "{}"), Some((415, "invalid_request_error")), "a simple cross-site form post cannot reach the parser");
+        let off = cfg_for("0.0.0.0", None);
+        assert_eq!(run(&off, &h, "{}"), Some((403, "settings_write_disabled")), "step 1 comes before the Origin check");
+        let ok = handle_post(&app, &c, &d, &h, br#"{"values":{"BARO_TMAX":"32768"}}"#, &pending).ok().expect("saved");
+        assert_eq!((ok.0["restart"].as_str(), ok.1, ok.0["changed"][0].as_str()), (Some("not_requested"), false, Some("BARO_TMAX")));
+        assert_eq!(read_saved(&file).values["BARO_TMAX"], "32768");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

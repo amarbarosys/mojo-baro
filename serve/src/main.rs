@@ -317,7 +317,7 @@ async fn main() {
         .route("/", get(web::index))
         .route("/web/{*path}", get(web::asset))
         .route("/health", get(health))
-        .route("/v1/settings", get(settings::get))
+        .route("/v1/settings", get(settings::get).post(settings::post))
         .route("/props", get(props))
         .route("/models", get(models))
         .route("/v1/models", get(models))
