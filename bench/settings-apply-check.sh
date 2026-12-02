@@ -112,6 +112,10 @@ health_ok() {
 wait_up() {
   local t0=$SECONDS pid
   while [ $((SECONDS - t0)) -le "$2" ]; do
+    if [ -n "$sup_pid" ] && ! kill -0 "$sup_pid" 2>/dev/null; then
+      tail -n 12 "$dir/supervisor.log" >&2
+      fail supervisor "the supervisor exited while waiting for $1 (log: $dir/supervisor.log)"
+    fi
     pid=$(listener_pid "$1")
     if [ -n "$pid" ] && [ "$pid" != "${3:-0}" ] && health_ok "$1"; then return 0; fi
     sleep 0.5
