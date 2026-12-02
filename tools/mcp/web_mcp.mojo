@@ -1,6 +1,8 @@
 """Web-mcp: MCP server on stdio (newline-delimited JSON-RPC 2.0) with two tools for agent mode, web_search and web_fetch.
 Both go through crawl4ai (POST /md, f=fit): a search is a results page fetched through it, then read into entries.
-Env: BARO_CRAWL4AI (default http://127.0.0.1:11235), BARO_CRAWL4AI_TOKEN or CRAWL4AI_API_TOKEN (bearer; never printed).
+Env: BARO_CRAWL4AI (default http://127.0.0.1:11235), BARO_CRAWL4AI_TOKEN or CRAWL4AI_API_TOKEN (bearer; never printed),
+WEB_MCP_DIRECT (comma list of host:port fetched with a plain GET and read as text, because crawl4ai refuses private addresses;
+off by default, the eval profile sets it for its page server), WEB_MCP_SKIP (backend names to skip, for tests).
 Build: mojo build tools/mcp/web_mcp.mojo -I . -I face -I tools/mcp -o .work/agent/web-mcp"""
 from std.os import getenv
 from json import Json, parse as json_parse
@@ -257,6 +259,131 @@ def search_tool(args: Json) raises -> String:
     raise Error("search backend refused: " + why)
 
 
+def html_to_text(html: String) -> String:
+    """Visible text of a small page: script and style dropped, block tags become line breaks, entities decoded, blanks collapsed."""
+    var b = html.as_bytes()
+    var low = lower_ascii(html)
+    var n = len(b)
+    var out = List[UInt8]()
+    var i = 0
+    while i < n:
+        var c = Int(b[i])
+        if c == 60:
+            var j = i + 1
+            while j < n and Int(b[j]) != 62:
+                j += 1
+            var k = i + 1
+            if k < n and Int(b[k]) == 47:
+                k += 1
+            var s = k
+            while k < n and ((Int(b[k]) >= 97 and Int(b[k]) <= 122) or (Int(b[k]) >= 48 and Int(b[k]) <= 57)):
+                k += 1
+            var tag = String(low[byte=s:k])
+            if (tag == "script" or tag == "style") and Int(b[i + 1]) != 47:
+                var e = low.find("</" + tag, j)
+                var e2 = low.find(">", e) if e >= 0 else -1
+                i = (e2 + 1) if e2 >= 0 else n
+                continue
+            if tag == "td" or tag == "th":
+                out.append(32)
+                out.append(124)
+                out.append(32)
+            elif tag == "p" or tag == "div" or tag == "br" or tag == "li" or tag == "tr" or tag == "table" or tag == "ul" or tag == "ol" or tag == "title" or tag == "section" or tag == "article" or tag == "header" or tag == "footer" or tag == "pre" or (tag.byte_length() == 2 and tag.startswith("h")):
+                out.append(10)
+            else:
+                out.append(32)
+            i = j + 1
+        elif c == 38:
+            var rest = String(low[byte=i : min(i + 8, n)])
+            if rest.startswith("&amp;"):
+                out.append(38)
+                i += 5
+            elif rest.startswith("&lt;"):
+                out.append(60)
+                i += 4
+            elif rest.startswith("&gt;"):
+                out.append(62)
+                i += 4
+            elif rest.startswith("&quot;"):
+                out.append(34)
+                i += 6
+            elif rest.startswith("&#39;"):
+                out.append(39)
+                i += 5
+            elif rest.startswith("&nbsp;"):
+                out.append(32)
+                i += 6
+            else:
+                out.append(38)
+                i += 1
+        else:
+            out.append(b[i])
+            i += 1
+    var lines = String(unsafe_from_utf8=Span(out)).split("\n")
+    var text = String("")
+    var blank = True
+    for ln in lines:
+        var words = String(ln).split()
+        var t = String(" ").join(words)
+        if t.byte_length() == 0:
+            if not blank:
+                text += "\n"
+            blank = True
+        else:
+            text += t + "\n"
+            blank = False
+    return String(text.strip())
+
+
+def lower_ascii(s: String) -> String:
+    var o = List[UInt8]()
+    for b in s.as_bytes():
+        o.append(b + 32 if (Int(b) >= 65 and Int(b) <= 90) else b)
+    return String(unsafe_from_utf8=Span(o))
+
+
+def direct_target(url: String) raises -> Tuple[String, Int, String]:
+    """(host, port, path) of an http url, when its host:port is listed in WEB_MCP_DIRECT (comma list); else host empty.
+    Listed hosts are fetched with a plain GET: crawl4ai refuses loopback and private addresses."""
+    var listed = getenv("WEB_MCP_DIRECT")
+    if listed.byte_length() == 0 or not url.startswith("http://"):
+        return (String(""), 0, String(""))
+    var rest = String(url[byte=7:])
+    var sl = rest.find("/")
+    var hostport = String(rest) if sl < 0 else String(rest[byte=0:sl])
+    var path = String("/") if sl < 0 else String(rest[byte=sl:])
+    var ok = False
+    for item in listed.split(","):
+        if String(String(item).strip()) == hostport:
+            ok = True
+    if not ok:
+        return (String(""), 0, String(""))
+    var c = hostport.find(":")
+    if c < 0:
+        return (hostport^, 80, path^)
+    return (String(hostport[byte=0:c]), Int(String(hostport[byte=c + 1 :])), path^)
+
+
+def page_text(url: String) raises -> String:
+    var d = direct_target(url)
+    if d[0].byte_length() == 0:
+        var md = crawl_md(url, "fit")
+        if String(md.strip()).byte_length() == 0:
+            md = crawl_md(url, "raw")
+        if String(md.strip()).byte_length() == 0:
+            raise Error("crawl4ai returned no text for " + url)
+        return md^
+    var r = http_request(d[0], d[1], "GET", d[2], "", "", 30000)
+    if r.status == 0:
+        raise Error("direct fetch failed: " + r.why)
+    if r.status != 200:
+        raise Error("direct fetch answered HTTP " + String(r.status))
+    var text = html_to_text(r.body) if r.body.find("<") >= 0 else r.body.copy()
+    if String(text.strip()).byte_length() == 0:
+        raise Error("the page has no text: " + url)
+    return text^
+
+
 def fetch_tool(args: Json) raises -> String:
     var url = String(args.text("url").strip())
     var lower = url.lower()
@@ -277,11 +404,7 @@ def fetch_tool(args: Json) raises -> String:
         max_chars = 1
     if max_chars > 60000:
         max_chars = 60000
-    var md = crawl_md(url, "fit")
-    if String(md.strip()).byte_length() == 0:
-        md = crawl_md(url, "raw")
-    if String(md.strip()).byte_length() == 0:
-        raise Error("crawl4ai returned no text for " + url)
+    var md = page_text(url)
     var total = char_count(md)
     if offset >= total:
         raise Error("offset " + String(offset) + " is beyond the end: the page text has " + String(total) + " characters")

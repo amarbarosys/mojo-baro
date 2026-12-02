@@ -1,6 +1,6 @@
 [agent]
 name = "eval"
-description = "The host profile plus the eval page server (127.0.0.1:18599 and the docker bridge 172.21.0.1:18599) in allow_hosts. For bench/agent-eval only."
+description = "The host profile plus the eval page server (127.0.0.1:18599) in allow_hosts, and web_fetch reads that one host directly (crawl4ai refuses private addresses). For bench/agent-eval only."
 max_steps = 16
 max_seconds = 600
 max_result_chars = 12000
@@ -17,7 +17,8 @@ grant = "open"
 prefix = ""
 startup_ms = 5000
 call_ms = 120000
-allow_hosts = ["127.0.0.1:18599", "172.21.0.1:18599"]
+env = { WEB_MCP_DIRECT = "127.0.0.1:18599" }
+allow_hosts = ["127.0.0.1:18599"]
 
   [[server.tool]]
   name = "web_search"
@@ -37,7 +38,7 @@ grant = "open"
 prefix = "browser_"
 startup_ms = 30000
 call_ms = 90000
-allow_hosts = ["127.0.0.1:18599", "172.21.0.1:18599"]
+allow_hosts = ["127.0.0.1:18599"]
 
   [[server.tool]]
   name = "snapshot"
