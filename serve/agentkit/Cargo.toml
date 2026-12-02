@@ -1,0 +1,28 @@
+[package]
+name = "baro-agentkit"
+version = "0.1.0"
+edition = "2021"
+description = "MCP client, agent profile loader, tool policy and per-family tool-call wires for baro-serve agent mode"
+license = "MIT"
+publish = false
+
+[lib]
+name = "agentkit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agentkit"
+path = "src/bin/agentkit.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "net", "time", "fs"] }
+tokio-stream = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+futures-core = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+toml = "0.9"
+libc = "0.2.189"
+
+[profile.release]
+opt-level = 2
