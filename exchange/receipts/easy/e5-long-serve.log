@@ -1,0 +1,38 @@
+plain GGUF (llama): engine and pack come from this checkout (serve/spark.mojo, pack --dense); checkout build, unverified
+mode: long
+id: llama-531b581265e3c68f
+[1/3] building the engine for this model shape, once (1 to 5 min; log /home/mario/.cache/baro/llama-531b581265e3c68f/build.log) ...
+      serve/spark.mojo, -D WMMA_TB=1 -D WMMA_C_F16=0
+engine: built in 178s -> /home/mario/.cache/baro/llama-531b581265e3c68f/engine-279b7cede6fa
+engine: miss /home/mario/.cache/baro/llama-531b581265e3c68f/engine-279b7cede6fa
+pack: hit /home/mario/.cache/baro/llama-531b581265e3c68f/packs/6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83 (116 tensors)
+tokenizer: /home/mario/.cache/baro/llama-531b581265e3c68f/packs/6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83/tokenizer.json
+receipt: id=llama-531b581265e3c68f engine=miss pack=hit elapsed_s=193 engine_path=/home/mario/.cache/baro/llama-531b581265e3c68f/engine-279b7cede6fa pack_path=/home/mario/.cache/baro/llama-531b581265e3c68f/packs/6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83 tokenizer=present tune_rows=0
+env from the file: BARO_MEGA=0 BARO_SPEC=0
+self-reported: every tok/s this server prints came from the harness the
+self-reported: model file carries, not from a harness a verifier chose.
+[3/3] serving http://127.0.0.1:18441  (OpenAI /v1, Anthropic /v1/messages, Ollama /api; browser page at /; Ctrl-C stops)
+baro-serve: port bound (127.0.0.1:18441); /health answers "starting" until the engine is ready
+tokenizer: /home/mario/.cache/baro/llama-531b581265e3c68f/packs/6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83/tokenizer.json (stop ids [128009, 128008])
+engine child pid: 2187279 (/home/mario/.cache/baro/llama-531b581265e3c68f/engine-279b7cede6fa)
+engine: MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT: 2
+engine: GGUF dynamic parse status: using comptime profile defaults (gguf: bad magic)
+engine: pack loaded 1850536064 bytes in 4.57165873 s  matrices: q8 0 kquant 81  act: float32
+engine: spark knobs: QKV_S 4 O_S 1 DOWN_S 1 HEAD_S 1
+engine: BARO_SP_MEGA: 0  grid: 96  tokens per launch: 0
+engine pid 2187279: starting -> idle (ready line)
+engine pool ready: 1 engine(s), limits Limits { tmax: 131072, mrows: 1, kmax: 0, spec_k: 0, pack: "/home/mario/.cache/baro/llama-531b581265e3c68f/packs/6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83", kv: "f32", tier: None, seqs: None }
+checkpoints: dir .work/checkpoints cap 8 identity Identity { pack: "0110afc68c56d37121ba195b783ff073d99aee21480134c98861019ddf4ebf86", runtime: "95dfb0b", tokenizer_sha: Some("bfda793ecab38ad2e6665eac1561d2633468acec43f361bc1c0a7f73370b9fb4"), weights_uuid: Some("0110afc68c56d37121ba195b783ff073"), portable: true }
+sampling defaults: top_k - top_p - min_p -
+listening on http://127.0.0.1:18441
+ready
+access: GET /health 200 0ms
+chat_template render: 272 chars
+engine: prompt tokens: 44 ( sem: 0 text: 44 ) gen: 16000
+engine: prefill_s: 0.052356627  prefill rows: 43  chunk: 0
+engine: generated: 60704 128009 
+engine: tok/s_gen: 265.9346726158026 ( 2 steps, 0.007520644 s )
+access: POST /v1/chat/completions 200 70ms
+shutting down
+engine pid 2187279: idle -> stopping (shutdown)
+engine pid 2187279: stopping -> dead (child exited after stdin EOF)

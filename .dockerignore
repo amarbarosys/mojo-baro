@@ -1,0 +1,11 @@
+.git
+.work
+.venv
+**/target
+exchange
+amdhq
+LocalTraining
+results
+assets
+android-baro
+phone
