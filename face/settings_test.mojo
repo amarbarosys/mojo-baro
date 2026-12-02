@@ -1,7 +1,7 @@
 """Tests settings.mojo with no engine, no window: contract fixture load, every field read, staging and un-staging, restart
 count, sampling JSON, and the refusals (duplicate key, missing field, bad type).
 usage: mojo build -I . -I face face/settings_test.mojo"""
-from settings import Settings
+from settings import Settings, NTABS, tab_lists
 
 
 def check(ok: Bool, what: String) raises:
@@ -25,6 +25,20 @@ def main() raises:
         for ln in f.read().split("\n"):
             want += 1 if ln == "[[setting]]" else 0
     check(len(real.items) == want, "real docs/settings.toml loads all " + String(want) + " entries, got " + String(len(real.items)))
+    for it in real.items:
+        var hit = False
+        for t in range(NTABS):
+            hit = hit or tab_lists(t, it.group)
+        check(hit, "group " + it.group + " (" + it.key + ") has no face tab")
+    var nowhere = False
+    for t in range(NTABS):
+        nowhere = nowhere or tab_lists(t, "zzz-no-such-group")
+    check(not nowhere and tab_lists(4, "tools") and not tab_lists(3, "tools"), "an unknown group has no tab; group tools is on the Front tab only")
+    real.tab, real.advanced = 4, True
+    var mcp = -1
+    for i in range(len(real.items)):
+        mcp = i if real.items[i].key == "BARO_MCP_URL" else mcp
+    check(mcp >= 0 and real.shown(mcp), "BARO_MCP_URL (group tools) is shown on the Front tab with Advanced on")
     var s = Settings.load("face/testdata/settings-sample.toml")
     check(len(s.items) == 5, "5 entries")
     check(s.items[0].key == "sampling.temperature" and s.items[0].type == "float" and s.items[0].ranged, "temperature")
@@ -60,4 +74,4 @@ def main() raises:
         raise Error("FAIL settings_test: missing file accepted")
     except e:
         check("cannot read" in String(e), "missing file named")
-    print("PASS settings_test: load, staging, restart count, sampling json, 5 refusals")
+    print("PASS settings_test: load, every group on a tab, staging, restart count, sampling json, 5 refusals")

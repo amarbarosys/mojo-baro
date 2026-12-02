@@ -18,6 +18,11 @@ def tab_group(i: Int) -> String:
     return String("sampling" if i == 1 else "engine" if i == 2 else "model" if i == 3 else "front" if i == 4 else "")
 
 
+def tab_lists(i: Int, group: String) -> Bool:
+    """True when tab i shows settings of `group`: its own group, and group tools on the Front tab (tools/operate-audit.mojo mirrors this)."""
+    return group == tab_group(i) or (i == 4 and group == "tools")
+
+
 comptime NTABS = 6
 
 
@@ -156,7 +161,7 @@ struct Settings(Movable):
 
     def shown(self, i: Int) -> Bool:
         ref it = self.items[i]
-        return it.group == tab_group(self.tab) and (self.advanced or it.level == "basic")
+        return tab_lists(self.tab, it.group) and (self.advanced or it.level == "basic")
 
     def sampling_json(self) -> String:
         """`"temperature":0.9,"stream":false` for the chat request body: sampling.* settings whose value is not the default
