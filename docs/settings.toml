@@ -2817,6 +2817,36 @@ summary = "Directory for compiled engines, manifests and packs (tools/baro, defa
 help = """Directory for compiled engines, manifests and packs (tools/baro, default ~/.cache/baro/<id>/). Packs reflink their vendor file, so these copies are the real disk cost (btrfs fi du before deleting)."""
 
 [[setting]]
+key = "BARO_HOST"
+group = "model"
+label = "BARO_HOST"
+type = "string"
+kind = "shell"
+default = "127.0.0.1"
+restart = true
+level = "basic"
+status = "stable"
+models = ["all"]
+sources = ["tools/baro"]
+summary = "Address tools/baro serve binds the front to (same as --host); 0.0.0.0 inside a container."
+help = """Address tools/baro serve binds the front to (same as --host). The default listens on loopback only; set 0.0.0.0 inside a container or to serve the LAN (no authentication on the API)."""
+
+[[setting]]
+key = "BARO_MODELS"
+group = "model"
+label = "BARO_MODELS"
+type = "path"
+kind = "shell"
+default = "~/Models"
+restart = false
+level = "basic"
+status = "stable"
+models = ["all"]
+sources = ["tools/baro", "tools/baro-pull.sh"]
+summary = "Where tools/baro lists GGUF files and baro pull stores them."
+help = """Where `tools/baro` with no arguments lists GGUF files (3 levels deep) and `baro pull` stores downloads (<dir>/<repo name>/<file>)."""
+
+[[setting]]
 key = "BARO_TARGET_ACCELERATOR"
 group = "model"
 label = "BARO_TARGET_ACCELERATOR"

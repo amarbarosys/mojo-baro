@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-244 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+246 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).
 
@@ -241,6 +241,8 @@ In GUI: the face lists every setting of group sampling, engine, model and front,
 | `BARO_YARN` | build | `1` | yes | stable | none recorded | Model tab, Advanced toggle | - |
 | `BARO_EXPERTS` | env | unset | yes | bench-only (internal) | internal, no standard | Model tab, Advanced toggle | - |
 | `BARO_CACHE` | shell | `~/.cache/baro` | yes | stable | none recorded | Model tab | - |
+| `BARO_HOST` | shell | `127.0.0.1` | yes | stable | none recorded | Model tab | - |
+| `BARO_MODELS` | shell | `~/Models` | no | stable | none recorded | Model tab | - |
 | `BARO_TARGET_ACCELERATOR` | shell | `gfx1100` | yes | stable | RDNA4 (gfx1200, gfx1201): see section 1 | Model tab, Advanced toggle | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
 | `BARO_POOL` | server-env | `1` | yes | stable | Many sessions on one engine: see section 1 | Front tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
 | `BARO_RUNTIME` | server-env | unset | yes | stable | none recorded | Front tab, Advanced toggle | - |
