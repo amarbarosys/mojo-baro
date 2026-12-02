@@ -201,11 +201,15 @@ def has_date(s: String) -> Bool:
     return False
 
 
-def looks_like_path(w0: String) -> Bool:
+def trim_end(w0: String) -> String:
     var e = w0.byte_length()
     while e > 0 and String(".,;:)\"'").find(String(w0[byte = e - 1 : e])) >= 0:
         e -= 1
-    var w = String(w0[byte = 0 : e])
+    return String(w0[byte = 0 : e])
+
+
+def looks_like_path(w0: String) -> Bool:
+    var w = trim_end(w0)
     for ext in words(".mojo .rs .sh .toml .md .py .json .tsv .gguf"):
         if w.endswith(ext):
             return True
@@ -231,7 +235,7 @@ def summary_problem(s: String) -> String:
     if s.find("receipt") >= 0 or s.find("ledger") >= 0:
         return "names a receipt or ledger"
     for w in s.split(" "):
-        if is_hash(String(w)):
+        if is_hash(trim_end(String(w))):
             return "has a commit hash"
         if looks_like_path(String(w)):
             return "has a file path: " + String(w)
