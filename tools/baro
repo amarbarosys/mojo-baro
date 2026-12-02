@@ -532,8 +532,10 @@ PYEOF
   fi
   # FR-Spec (BARO_FR, on by default): a qwen35 pack gets a 62080-row draft head once (tools/fr-draft.mojo: reflink copy of
   # pack.bin + two tensors; a q8 head's rows are requantized to q4). Output is unchanged, the verify step decides every token.
+  # Only cache packs: a --pack DIR belongs to the caller (a test fixture grew 143 MB here on 2026-12-02), and it stays as given.
   frids=$here/bench/fr/qwen35-ids-62080.txt
-  if [ -z "$tierdir" ] && [ "$(jq -r .arch "$work/model-id.json" 2>/dev/null)" = qwen35 ] && [ -s "$frids" ] && grep -qE '^output\.weight q[48] ' "$packdir/index.txt" \
+  if [ -n "$pack" ] && [ "$pbuilt" = 0 ]; then :
+  elif [ -z "$tierdir" ] && [ "$(jq -r .arch "$work/model-id.json" 2>/dev/null)" = qwen35 ] && [ -s "$frids" ] && grep -qE '^output\.weight q[48] ' "$packdir/index.txt" \
      && ! grep -q '^frdraft.ids ' "$packdir/index.txt"; then
     echo "adding the FR-Spec draft head ..."
     rm -rf "$packdir.fr"
