@@ -104,6 +104,9 @@ them, with types and ranges: [docs/settings.toml](docs/settings.toml)):
 
 <!-- settings-table:end -->
 
+The gear in the browser page shows every setting with a one-line explanation and applies a change with a restart
+([docs/settings-api.md](docs/settings-api.md)). All docs: [docs/README.md](docs/README.md).
+
 ## More
 
 [How it works](GUIDE.md#how-it-works) · [Results](GUIDE.md#results) · [What runs](GUIDE.md#what-runs) ·
