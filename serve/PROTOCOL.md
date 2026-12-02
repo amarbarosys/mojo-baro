@@ -369,6 +369,10 @@ without tools and the note "Budget reached. Answer now from the results you have
 `max_seconds`, `cancelled`). Result text per call is cut to the profile's `max_result_chars`, and to what is left of
 `max_total_result_chars` for the run.
 
+The window: tools and results grow the prompt every turn, so a request that asks for `max_tokens` near TMAX (16000 on
+16384) cannot be honoured turn after turn. When the engine answers `exceed_context_size_error`, the turn is retried once
+with `n_ctx - n_prompt_tokens - 16` (refused under 512) and the `turn_end` event carries the `max_tokens` used.
+
 **Sessions.** A chat request without `agent.session` runs in an ephemeral session: tools of `open` servers with class
 `read` only, no approver. `POST /v1/agent/sessions` makes a session that can hold grants and approve changing calls.
 
