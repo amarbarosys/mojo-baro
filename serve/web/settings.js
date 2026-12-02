@@ -612,7 +612,7 @@
     rec.el.classList.add("st-hit");
     S.view.hit = rec.el;
     rec.el.scrollIntoView({ block: "center" });
-    rec.input.focus({ preventScroll: true });
+    (rec.input.disabled ? rec.toggle : rec.input).focus({ preventScroll: true });
     return true;
   }
 
