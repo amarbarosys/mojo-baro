@@ -501,6 +501,37 @@ async fn an_image_result_becomes_a_blob() {
 }
 
 #[tokio::test]
+async fn a_streamed_run_sends_event_chunks_then_the_answer_then_done() {
+    let h = harness(false);
+    let be = Scripted::new(vec![call("echo", json!({"text": "hi"})), {
+        let mut a = answer("It said hi.");
+        a["choices"][0]["message"]["reasoning_content"] = json!("thinking it over");
+        a
+    }]);
+    let mut body = json!({"model": "m+agent:default", "stream": true, "messages": [{"role": "user", "content": "echo hi"}]});
+    let a = h.agent.clone();
+    let sel = select(&mut body, &a.cfg).unwrap().expect("the suffix turns agent mode on");
+    assert_eq!(body["model"], "m");
+    let resp = chat(a, be.clone(), sel, body).await.unwrap();
+    assert_eq!(resp.headers()["content-type"], "text/event-stream");
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let datas: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("data: ").or_else(|| l.strip_prefix("data:"))).collect();
+    assert_eq!(datas.last(), Some(&"[DONE]"), "{text}");
+    let chunks: Vec<Value> = datas.iter().filter(|d| **d != "[DONE]").map(|d| serde_json::from_str(d).unwrap()).collect();
+    let agent_types: Vec<&str> = chunks.iter().filter_map(|c| c["agent"]["type"].as_str()).collect();
+    for want in ["run_start", "tool_call", "tool_result", "run_end"] {
+        assert!(agent_types.contains(&want), "{want} missing from {agent_types:?}");
+    }
+    assert!(chunks.iter().filter(|c| c.get("agent").is_some()).all(|c| c["object"] == "chat.completion.chunk" && c["choices"][0]["delta"] == json!({})));
+    let deltas: Vec<&Value> = chunks.iter().filter(|c| c.get("agent").is_none()).map(|c| &c["choices"][0]["delta"]).collect();
+    assert_eq!(deltas[0]["reasoning_content"], "thinking it over");
+    assert_eq!(deltas[1]["content"], "It said hi.");
+    let fin = chunks.last().unwrap();
+    assert_eq!((fin["choices"][0]["finish_reason"].as_str(), fin["usage"]["total_tokens"].as_u64()), (Some("stop"), Some(30)));
+}
+
+#[tokio::test]
 async fn a_cancel_during_the_wait_stops_the_run() {
     let h = harness(false);
     let sess = h.agent.create_session("default", vec![]).unwrap();
