@@ -27,7 +27,13 @@ pub struct Setting {
     pub max: Option<f64>,
     pub choices: Vec<String>,
     pub lock: String,
+    /// A key, a token: GET and the POST answer show `MASK` in place of its value.
+    pub secret: bool,
 }
+
+/// What a secret setting's value reads as in every answer of this route. The value itself stays in the saved file (mode 600)
+/// and in the environment.
+pub const MASK: &str = "(hidden)";
 
 pub struct ServeArg {
     pub ty: String,
@@ -80,6 +86,7 @@ pub fn parse_data(text: &str) -> Result<Data, String> {
             max: s["max"].as_f64(),
             choices: s["choices"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(String::from)).collect()).unwrap_or_default(),
             lock: s["lock"].as_str().unwrap_or("").to_string(),
+            secret: s["secret"].as_bool().unwrap_or(false),
         };
         if st.kind != "request" {
             env_keys.push(key.clone());
@@ -171,17 +178,28 @@ pub fn read_saved(file: &Path) -> Saved {
     }
 }
 
+fn is_secret(d: &Data, key: &str) -> bool {
+    d.settings.get(key).is_some_and(|s| s.secret)
+}
+
+/// The values as an answer may show them: a secret setting reads `MASK`.
+fn masked(d: &Data, values: &Map<String, Value>) -> Map<String, Value> {
+    values.iter().map(|(k, v)| (k.clone(), if is_secret(d, k) { Value::String(MASK.into()) } else { v.clone() })).collect()
+}
+
 impl Saved {
-    pub fn json(&self) -> Value {
-        json!({"values": self.values, "args": self.args, "saved_at": self.saved_at})
+    pub fn json(&self, d: &Data) -> Value {
+        json!({"values": masked(d, &self.values), "args": self.args, "saved_at": self.saved_at})
     }
 }
 
 /// What the running server was started with: `FILE.applied`, written by the supervisor with its child's pid. A file whose pid is not
 /// this process is from an earlier server, so it says nothing about this one.
-fn applied(file: &Path) -> Value {
+fn applied(d: &Data, file: &Path) -> Value {
     match read_json(&side(file, ".applied")) {
-        Some(v) if v["pid"].as_u64() == Some(std::process::id() as u64) => json!({"values": v["values"], "args": v["args"]}),
+        Some(v) if v["pid"].as_u64() == Some(std::process::id() as u64) => {
+            json!({"values": v["values"].as_object().map(|m| masked(d, m)), "args": v["args"]})
+        }
         _ => Value::Null,
     }
 }
@@ -207,7 +225,7 @@ pub fn render(app: &crate::App, c: &Cfg, d: &Data) -> Value {
     let mut env = Map::new();
     for k in &d.env_keys {
         if let Some(v) = env_value(c, k) {
-            env.insert(k.clone(), Value::String(v));
+            env.insert(k.clone(), Value::String(if is_secret(d, k) { MASK.into() } else { v }));
         }
     }
     let l = &app.engine.limits;
@@ -218,8 +236,8 @@ pub fn render(app: &crate::App, c: &Cfg, d: &Data) -> Value {
         "write": {"enabled": c.write_ok, "reason": c.write_reason},
         "restart": {"mode": if c.relaunch.is_empty() { "none" } else { "relaunch" }, "reason": c.restart_reason, "command": c.relaunch},
         "file": c.file.display().to_string(),
-        "saved": read_saved(&c.file).json(),
-        "applied": applied(&c.file),
+        "saved": read_saved(&c.file).json(d),
+        "applied": applied(d, &c.file),
         "last_error": last_error(&c.file),
         "env": env,
         "engine": {
@@ -369,6 +387,9 @@ pub fn validate(d: &Data, body: &Value) -> Result<Req, SErr> {
         if !s.lock.is_empty() {
             return Err(bad_key(&k, format!("locked ({}): the launcher sets it", s.lock)));
         }
+        if s.secret && v.as_deref() == Some(MASK) {
+            return Err(bad_key(&k, format!("{MASK} is what this route shows for a secret, not its value: send the value, or null to remove it")));
+        }
         let v = v.map(|t| check_value(&s.ty, s.min, s.max, &s.choices, s.kind == "build", &t).map_err(|m| bad_key(&k, m))).transpose()?;
         values.push((k, v));
     }
@@ -469,7 +490,7 @@ pub fn handle_post(app: &crate::App, c: &Cfg, d: &Data, h: &HeaderMap, body: &[u
     let (saved, changed) = save(&c.file, &req).map_err(|m| err(StatusCode::INTERNAL_SERVER_ERROR, "settings_write_failed", m))?;
     let schedule = req.restart && !pending.swap(true, Ordering::SeqCst);
     eprintln!("settings: saved {} change(s) to {}{}", changed.len(), c.file.display(), if schedule { "; restart scheduled" } else { "" });
-    Ok((json!({"saved": saved.json(), "changed": changed, "restart": if schedule { "scheduled" } else { "not_requested" }}), schedule))
+    Ok((json!({"saved": saved.json(d), "changed": changed, "restart": if schedule { "scheduled" } else { "not_requested" }}), schedule))
 }
 
 pub async fn post(State(app): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
@@ -509,6 +530,7 @@ mod tests {
       {"key":"BARO_PROMPT","kind":"env","type":"path","min":null,"max":null,"choices":[],"lock":""},
       {"key":"BARO_TMAX_HEADROOM_GB","kind":"env","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""},
       {"key":"BARO_RELAUNCH","kind":"server-env","type":"string","min":null,"max":null,"choices":[],"lock":"launcher"},
+      {"key":"BARO_STATE_HMAC_KEY","kind":"server-env","type":"string","min":null,"max":null,"choices":[],"lock":"","secret":true},
       {"key":"sampling.temperature","kind":"request","type":"float","min":0.0,"max":2.0,"choices":[],"lock":""}],
       "serve_args":[{"flag":"--parallel","type":"int","min":1,"max":null},{"flag":"--warm","type":"bool"}]}"#;
 
@@ -573,6 +595,28 @@ mod tests {
         assert!(matches!(r, Err(ref e) if e.key.as_deref() == Some("BARO_TMAX")), "BARO_TMAX 100 is below the 16K floor");
         assert!(validate(&d, &json!({"values": {"BARO_TMAX": "32768"}})).is_ok());
         assert!(validate(&d, &json!({"values": {"sampling.temperature": "0.5"}})).is_err(), "a request field is refused");
+    }
+
+    #[test]
+    fn a_secret_is_saved_and_never_shown() {
+        let d = mini();
+        let key = "BARO_STATE_HMAC_KEY";
+        let dir = scratch("secret");
+        let mut c = Cfg::build("127.0.0.1", &[(key.to_string(), "env-k3y".to_string())], false, &|_| None);
+        c.file = dir.join("s.json");
+        let app = crate::sse_tests::test_app();
+        let mut h = headers("127.0.0.1:1", None);
+        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        let body = json!({"values": {key: "file-k3y", "BARO_TMAX": "32768"}}).to_string();
+        let (answer, _) = handle_post(&app, &c, &d, &h, body.as_bytes(), &AtomicBool::new(false)).ok().expect("saved");
+        assert_eq!((answer["saved"]["values"][key].as_str(), answer["saved"]["values"]["BARO_TMAX"].as_str()), (Some(MASK), Some("32768")));
+        assert_eq!(read_saved(&c.file).values[key], "file-k3y", "the file holds the value");
+        let shown = render(&app, &c, &d);
+        assert_eq!((shown["saved"]["values"][key].as_str(), shown["env"][key].as_str()), (Some(MASK), Some(MASK)));
+        let text = format!("{answer}{shown}");
+        assert!(!text.contains("k3y"), "no answer holds a secret value");
+        assert_eq!(refused(json!({"values": {key: MASK}})).2.as_deref(), Some(key), "the mask is not a value");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn headers(host: &str, origin: Option<&str>) -> HeaderMap {

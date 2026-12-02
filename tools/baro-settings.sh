@@ -18,12 +18,12 @@ log=$file.log
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail deps "$1 is not installed"; }
 
-declare -A kind lock argt
+declare -A kind lock argt secret
 load_data() {
   [ -f "$data" ] || fail data "$data is missing"
   jq -e '.settings and .serve_args' "$data" >/dev/null || fail data "$data is not the settings list"
-  local k kd l t
-  while IFS=$'\t' read -r k kd l; do kind[$k]=$kd; lock[$k]=$l; done < <(jq -r '.settings[] | [.key, .kind, (if .lock == "" then "-" else .lock end)] | @tsv' "$data")
+  local k kd l t s
+  while IFS=$'\t' read -r k kd l s; do kind[$k]=$kd; lock[$k]=$l; secret[$k]=$s; done < <(jq -r '.settings[] | [.key, .kind, (if .lock == "" then "-" else .lock end), (if .secret then 1 else 0 end)] | @tsv' "$data")
   while IFS=$'\t' read -r k t; do argt[$k]=$t; done < <(jq -r '.serve_args[] | [.flag, .type] | @tsv' "$data")
 }
 
@@ -36,9 +36,11 @@ show() {
   [ -f "$file" ] || { echo "no saved settings ($file does not exist)"; return 0; }
   load_data
   check_file
-  local k n=0
+  local k v n=0
   while IFS= read -r k; do
-    printf '%s=%s (%s)\n' "$k" "$(jq -r --arg k "$k" '.values[$k]' "$file")" "${kind[$k]:-not in the list}"
+    v=$(jq -r --arg k "$k" '.values[$k]' "$file")
+    if [ "${secret[$k]:-0}" = 1 ]; then v="(hidden)"; fi
+    printf '%s=%s (%s)\n' "$k" "$v" "${kind[$k]:-not in the list}"
     n=$((n + 1))
   done < <(jq -r '.values | keys[]' "$file")
   while IFS= read -r k; do

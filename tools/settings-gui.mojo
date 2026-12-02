@@ -125,6 +125,8 @@ def setting_json(t: Dict[String, TomlValue], section: String) raises -> String:
     o += ',"lock":' + jstr(tstr(t, "lock")) + ',"models":' + jlist(t, "models")
     o += ',"path":' + (path_json(key) if request else "null")
     o += ',"wire":' + (jstr(tstr(t, "wire") if "wire" in t else "scalar") if request else '""')
+    if "secret" in t and t["secret"].is_bool() and t["secret"].as_bool():
+        o += ',"secret":true'
     o += ',"summary":' + jstr(tstr(t, "summary")) + ',"help":' + jstr(tstr(t, "help")) + "}"
     return o^
 

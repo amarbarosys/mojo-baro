@@ -206,7 +206,7 @@
   function curText(e) {
     if (e.kind === "request") return store.request[e.key];
     if (isStaged(e)) { const v = bucket(e)[e.key]; return v === null ? undefined : v; }
-    return savedMap(e)[e.key];
+    return e.secret ? undefined : savedMap(e)[e.key];
   }
   const isSet = (e) => (e.kind === "request" ? store.request[e.key] !== undefined : isStaged(e) ? bucket(e)[e.key] !== null : savedMap(e)[e.key] !== undefined);
   const runningText = (e) => (S.srv && S.srv.env && !e.isArg ? S.srv.env[e.key] : undefined);
@@ -259,7 +259,8 @@
     if (e.type === "int" || e.type === "float") {
       el = h("input", { id, type: "number", inputmode: e.type === "int" ? "numeric" : "decimal", step: e.type === "int" ? "1" : "any", min: e.min === null || e.min === undefined ? false : String(e.min), max: e.max === null || e.max === undefined ? false : String(e.max) });
     } else {
-      el = h("input", { id, type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+      // A secret is typed blind and never read back: the server answers a mask for it, so the box starts empty.
+      el = h("input", { id, type: e.secret ? "password" : "text", autocomplete: e.secret ? "new-password" : "off", autocapitalize: "off", spellcheck: "false" });
     }
     return { el, read: () => el.value.trim(), write: (t) => { el.value = t === undefined ? "" : t; el.placeholder = e.wire === "csv-list" ? "a, b, c" : ph(); } };
   }
@@ -314,7 +315,8 @@
         let t = ctl.read();
         if (t === "") t = null;
         const base = savedMap(e)[e.key];
-        if (t === (base === undefined ? null : base)) delete bucket(e)[e.key]; else bucket(e)[e.key] = t;
+        // An empty secret box means "no change" (its saved value is never in the box); Reset to default removes it.
+        if (t === (base === undefined ? null : base) || (e.secret && t === null)) delete bucket(e)[e.key]; else bucket(e)[e.key] = t;
         const bad = validateStaged(e, t);
         err.textContent = bad;
         input.setAttribute("aria-invalid", bad ? "true" : "false");
@@ -716,7 +718,11 @@
   function appliedMatches(sent, srv) {
     const ap = srv && srv.applied;
     if (!ap) return false;
-    for (const [k, v] of Object.entries(sent.values)) { const got = (ap.values || {})[k]; if (v === null ? got !== undefined : !same(got, v)) return false; }
+    for (const [k, v] of Object.entries(sent.values)) {
+      const got = (ap.values || {})[k];
+      const secret = S.byKey.has(k) && S.byKey.get(k).secret;  // the server answers a mask: only "set or not" can be compared
+      if (v === null ? got !== undefined : secret ? got === undefined : !same(got, v)) return false;
+    }
     for (const [k, v] of Object.entries(sent.args)) { const got = (ap.args || {})[k]; if (v === null ? got !== undefined : !same(got, v)) return false; }
     return true;
   }

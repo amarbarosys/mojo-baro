@@ -35,6 +35,10 @@ Open, like `/health`. Fields (full example: design 5.1):
 | `env` | For every setting that is not a chat-request field: the value this process holds (what `--engine-env` sets counts); a missing key is unset. |
 | `engine` | `alive`, `state`, `queue`, and from the ready line `tmax`, `kv`, `spec_k`, `seqs`, `tier`, `pack` (`null` without an engine). |
 
+A setting marked `secret = true` in `docs/settings.toml` (a signing key, a bearer token) reads `(hidden)` in `saved`, `applied`,
+`env` and in the POST answer: the route says that it is set, never what it is. The page shows a password box that starts empty;
+an empty box changes nothing and "Reset to default" removes the saved value. `tools/baro-settings.sh show` prints the same mask.
+
 ## POST /v1/settings
 
 Body (JSON, `Content-Type: application/json`):
@@ -118,6 +122,8 @@ Without the supervisor the file is ignored. To look at it: `tools/baro-settings.
   `Origin` must equal `Host`, and a rebound `Host` is refused.
 - A LAN-bound server refuses writes unless the owner sets `BARO_SETTINGS_WRITE=1`. `GET` stays open like `/health`.
 - `FILE.prev` and `FILE` are written through a temp file and renamed at mode 600; two posts never interleave.
+- `GET` is open, so it never returns a secret: a `secret` setting reads `(hidden)` in every answer. Its value lives only in the
+  saved file (mode 600) and in the process environment. A POST that sends the mask as a value is refused.
 
 ## Check
 

@@ -9,7 +9,7 @@
 # (SamplerFields in serve/src/main.rs, plus max_tokens) match the sampling.* request keys; schema, ranges, sources,
 # presets; docs/settings-template.toml (read by tools/profile) lists the same keys; the README table is current.
 # Optional fields: lock ('' | model-shape | launcher; the GUI shows a locked key and refuses to set it) and wire (request kind only:
-# scalar | csv-list | json | json-schema). Summary rule for settings and presets: one plain phrase of at most 110 characters, no
+# scalar | csv-list | json | json-schema), secret (bool; the server and the page never show the value). Summary rule for settings and presets: one plain phrase of at most 110 characters, no
 # backtick, no "...", no date, no file path, no commit hash or receipt (those go in help).
 # Gotcha: --toml FILE checks a copy for the falsifier in tools/ci-checks.sh (a deleted or invented entry must fail).
 from std.sys import argv, exit, stderr
@@ -316,6 +316,11 @@ def run_main() raises:
                 errs.append(k + ": wire must be scalar, csv-list, json or json-schema")
             if tstr(t, "kind") != "request":
                 errs.append(k + ": wire is for request fields only")
+        if "secret" in t:
+            if not t["secret"].is_bool():
+                errs.append(k + ": secret must be a bool")
+            if tstr(t, "kind") == "request":
+                errs.append(k + ": a request field cannot be a secret")
         var sp = summary_problem(tstr(t, "summary"))
         if sp != "":
             errs.append(k + ": summary " + sp)
