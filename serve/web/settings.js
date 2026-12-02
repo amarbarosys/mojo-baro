@@ -769,7 +769,9 @@
     ui.filters = h("div", { class: "st-filters" });
     ui.banner = h("div", { class: "st-banner" });
     ui.list = h("div", { class: "st-list" });
-    ui.scroll = h("div", { class: "st-scroll", tabindex: "-1" }, ui.filters, ui.banner, ui.list);
+    ui.scroll = h("div", { class: "st-scroll", tabindex: "-1" },
+      h("div", { class: "st-tools" }, ui.count, h("label", { class: "st-switch st-adv", for: "st-advanced" }, ui.advanced, h("span", { text: "Show advanced" }))),
+      ui.filters, ui.banner, ui.list);
     ui.bar = h("div", { class: "st-bar", hidden: true });
     ui.close = h("button", { type: "button", class: "st-btn", id: "st-close", text: "Close" });
     ui.search.addEventListener("input", () => { S.view.query = ui.search.value; renderAll(); });
@@ -788,9 +790,8 @@
       h("div", { class: "st-top" },
         h("div", { class: "st-titlerow" }, h("h2", { id: "st-title", text: "Settings" }), ui.close),
         h("div", { class: "st-searchrow" },
-          h("label", { class: "st-searchlabel", for: "st-search", text: "Search settings" }), ui.search,
-          h("label", { class: "st-switch st-adv", for: "st-advanced" }, ui.advanced, h("span", { text: "Show advanced" }))),
-        ui.count, ui.tabs),
+          h("label", { class: "st-searchlabel", for: "st-search", text: "Search settings" }), ui.search),
+        ui.tabs),
       ui.scroll, ui.bar);
     return true;
   }

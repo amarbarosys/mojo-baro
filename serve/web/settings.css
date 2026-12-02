@@ -26,7 +26,8 @@
 .st-searchrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; }
 .st-searchlabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 #st-search { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--muted); background: var(--bg); }
-.st-countline { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.st-countline { margin: 0; font-size: 13px; color: var(--muted); }
+.st-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; }
 
 .st-tabs { display: flex; gap: 4px; margin-top: 6px; overflow-x: auto; scrollbar-width: thin; }
 .st-tab {
@@ -119,7 +120,7 @@
 .st-bar { flex: none; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--panel); }
 .st-count { margin: 0 0 6px; font-weight: 600; }
 .st-btnrow { display: flex; flex-wrap: wrap; gap: 8px; }
-.st-btnrow .st-btn { flex: 1 1 120px; }
+.st-btnrow .st-btn { flex: 1 1 auto; padding: 8px 10px; }
 .st-applytext { margin: 0 0 6px; font-size: 14px; }
 .st-fail { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 28vh; overflow-y: auto; }
 .st-note-bad { white-space: pre-wrap; max-height: 28vh; overflow-y: auto; }
