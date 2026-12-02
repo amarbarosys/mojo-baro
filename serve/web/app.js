@@ -232,8 +232,7 @@ modelStopBtn.addEventListener("click", async () => {
 function buildMessages(userText) {
   const msgs = [];
   if (settings.systemPrompt) msgs.push({ role: "system", content: settings.systemPrompt });
-  for (const m of conversation) msgs.push({ role: m.role, content: m.content });
-  msgs.push({ role: "user", content: userText });
+  for (const m of conversation) msgs.push({ role: m.role, content: m.content });  // sendMessage already pushed userText
   return msgs;
 }
 
