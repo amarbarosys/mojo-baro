@@ -1,0 +1,1 @@
+{"status":"ok","engine_state":"idle","engines":[{"state":"idle","depth":0,"reason":null}],"queue":0,"pool":[0],"tokenizer":true,"limits":{"tmax":16384,"mrows":1,"kmax":0,"spec_k":0,"seqs":null,"tier":null},"capacity":1,"pack":"/home/mario/.cache/baro/llama-531b581265e3c68f/packs/2791ec903c8f4d53ed4150163e79b6dcd7a477a658bcdfa702f5379c01894030"}

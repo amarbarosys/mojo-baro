@@ -27,7 +27,13 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [phone-adreno.md](phone-adreno.md): the phone GPU designs and tooling (Adreno 840, `phone/ph.sh`), 2026-11-20.
 - [ENGINE-PACK.md](ENGINE-PACK.md): what `tools/engine-pack.mojo` writes (`pack.bin`, `index.txt`, `identity.json`) and the codec flags.
 
+## Agent mode
+
+- [Agent mode](agent.md) explains how to use agent tools on served models.
+
 ## Design
+
+- [Agent lane design](design/agent-lane.md) records the server tool loop and its interfaces.
 
 - [STATE.md](STATE.md): the state layer a user meets: checkpoints, forks, turns, sharing, with the gates that test them.
 - [P1-STATE-API.md](P1-STATE-API.md): the three state routes and the LAT1 header; stale: the contract sections are unfrozen, read STATE.md first.

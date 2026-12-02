@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "baro-shell-v4";  // v4: generated settings page (settings.js, settings.css); a new name drops the cached v3 shell
+const CACHE = "baro-shell-v5";  // Settings and Agent share one shell revision.
 const DATA = "/web/settings-data.json";  // network-first: a new server binary must not show an old settings list
 const SHELL = [
   "/",
@@ -9,6 +9,8 @@ const SHELL = [
   "/web/app.css",
   "/web/settings.js",
   "/web/settings.css",
+  "/web/agent.js",
+  "/web/agent.css",
   "/web/manifest.webmanifest",
   "/web/icons/icon.svg",
 ];

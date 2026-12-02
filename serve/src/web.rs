@@ -43,6 +43,16 @@ const ASSETS: &[Asset] = &[
         content_type: "application/json",
     },
     Asset {
+        path: "agent.js",
+        bytes: include_bytes!("../web/agent.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Asset {
+        path: "agent.css",
+        bytes: include_bytes!("../web/agent.css"),
+        content_type: "text/css; charset=utf-8",
+    },
+    Asset {
         path: "manifest.webmanifest",
         bytes: include_bytes!("../web/manifest.webmanifest"),
         content_type: "application/manifest+json",

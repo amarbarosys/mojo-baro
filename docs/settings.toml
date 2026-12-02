@@ -4465,28 +4465,28 @@ key = "BARO_CRAWL4AI"
 group = "front"
 label = "BARO_CRAWL4AI"
 type = "string"
-kind = "server-env"
+kind = "env"
 default = "http://127.0.0.1:11235"
 restart = true
 level = "advanced"
 status = "experimental"
 models = ["all"]
-sources = ["serve/src/tool.rs"]
-summary = "Address of crawl4ai that the page-fetch tool endpoint uses for the phone app."
+sources = ["serve/src/tool.rs", "tools/mcp/web_mcp.mojo"]
+summary = "Base URL of crawl4ai for the phone app and the agent page-fetch tool."
 help = """baro-serve: crawl4ai base URL for POST /tool/crawl (the Baro phone app's page fetch)."""
 [[setting]]
 key = "BARO_CRAWL4AI_TOKEN"
 group = "front"
 label = "BARO_CRAWL4AI_TOKEN"
 type = "string"
-kind = "server-env"
+kind = "env"
 restart = true
 level = "advanced"
 status = "experimental"
 secret = true
 models = ["all"]
-sources = ["serve/src/tool.rs"]
-summary = "Bearer token for crawl4ai; falls back to CRAWL4AI_API_TOKEN; unset sends none."
+sources = ["serve/src/tool.rs", "tools/mcp/web_mcp.mojo"]
+summary = "Bearer token for crawl4ai. Falls back to CRAWL4AI_API_TOKEN."
 help = """baro-serve: bearer token for crawl4ai on POST /tool/crawl; falls back to CRAWL4AI_API_TOKEN. Unset: no token."""
 
 [[setting]]
@@ -4518,3 +4518,157 @@ models = ["spark"]
 sources = ["serve/spark.mojo"]
 summary = "Spark twins: pack for engine 1 (default is BARO_PACK); its layout must match engine 0."
 help = """spark twins: pack for engine 1 (default = BARO_PACK); layout is checked against engine 0 at load."""
+
+[[setting]]
+key = "BARO_AGENT"
+group = "front"
+label = "BARO_AGENT"
+type = "string"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/agent/mod.rs", "serve/PROTOCOL.md"]
+summary = "Agent profile every chat request uses when it has no agent field and no +agent model suffix."
+help = """Name of a profile in BARO_AGENT_PROFILES (profiles/agent/NAME.toml). Set, every /v1/chat/completions request without an agent field and without a +agent model suffix runs as an agent: the server offers the profile's tools, runs the calls itself and loops until the model answers. Unset, agent mode runs only when a request asks for it (agent field or model suffix). The request field agent:false turns it off per request. Agent mode skips the BARO_NEURONS loop for that request."""
+
+[[setting]]
+key = "BARO_AGENT_PROFILES"
+group = "front"
+label = "BARO_AGENT_PROFILES"
+type = "path"
+kind = "server-env"
+default = "./profiles/agent"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/agent/mod.rs"]
+summary = "Directory the agent profiles are read from."
+help = """Directory of profile files, one per agent profile (name = file name without .toml). Read when a session or a request starts, so an edit applies to the next one. A request for a profile while the directory is missing gets a 400 naming this setting."""
+
+[[setting]]
+key = "BARO_AGENT_HOST"
+group = "front"
+label = "BARO_AGENT_HOST"
+type = "bool"
+kind = "server-env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/agent/mod.rs", "serve/src/agent/http.rs"]
+summary = "1 lets a session be granted host servers (shell, files, desktop); unset refuses every grant."
+help = """1 lets POST /v1/agent/sessions grant the servers a profile marks grant = "session" (the host shell and files, the desktop). Unset, a grant request gets 403 and those servers never start. Every changing call still waits for a click on the exact call; a session is only created from this machine (loopback peer, no proxy header, own Host and Origin, JSON)."""
+
+[[setting]]
+key = "BARO_AGENT_DIR"
+group = "front"
+label = "BARO_AGENT_DIR"
+type = "path"
+kind = "env"
+default = "$HOME/.cache/baro/agent"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/agent/audit.rs", "tools/mcp/hercule_mcp.mojo"]
+summary = "Where agent sessions keep audit logs, full tool results and screenshots."
+help = """sessions/<id>/audit.jsonl (one event per line), results/<step>.txt (the full fenced text of each tool call) and blobs/ (images a tool returned). Directories are mode 0700, files 0600. Secrets and the approval key are redacted before anything is written."""
+
+[[setting]]
+key = "BARO_AGENT_MAX_STEPS"
+group = "front"
+label = "BARO_AGENT_MAX_STEPS"
+type = "int"
+kind = "server-env"
+default = 24
+min = 1
+max = 1000
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/agent/mod.rs"]
+summary = "Hard cap on tool calls in one agent run."
+help = """The most tool calls one agent run may make. A profile (max_steps) or a request (agent.max_steps) can only lower it. At the cap the model gets one more turn without tools and answers from the results it has (stop = max_steps)."""
+
+[[setting]]
+key = "BARO_AGENT_MAX_SECONDS"
+group = "front"
+label = "BARO_AGENT_MAX_SECONDS"
+type = "int"
+kind = "server-env"
+default = 900
+min = 1
+max = 86400
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/agent/mod.rs"]
+summary = "Hard cap on wall-clock seconds of one agent run."
+help = """Wall-clock seconds of one agent run: model turns, tool calls and waits for an approval together. A profile (max_seconds) or a request (agent.max_seconds) can only lower it. At the cap the model answers from what it has (stop = max_seconds)."""
+
+[[setting]]
+key = "BARO_REPO"
+group = "front"
+label = "BARO_REPO"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/agentkit/src/profile.rs"]
+summary = "Repository root for agent profile path expansion."
+help = """If unset, the profile loader looks for an ancestor containing serve and profiles."""
+
+[[setting]]
+key = "BARO_AGENT_BROWSER"
+group = "front"
+label = "BARO_AGENT_BROWSER"
+type = "path"
+kind = "shell"
+default = "/opt/vivaldi/vivaldi-bin"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["tools/agent/agent-browser.sh"]
+summary = "Browser executable used by the agent browser tool."
+help = """Set this before starting the agent browser tool."""
+
+[[setting]]
+key = "BARO_CUA_LAUNCH"
+group = "front"
+label = "BARO_CUA_LAUNCH"
+type = "path"
+kind = "shell"
+default = "/home/mario/Projects/hardware/VMs/launch-cua-linux.sh"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["tools/agent/cua-vm.sh"]
+summary = "Launcher used by the agent desktop VM tool."
+help = """Set this to the launcher script available on the host."""
+
+[[setting]]
+key = "BARO_DEVTOOLS_MCP"
+group = "front"
+label = "BARO_DEVTOOLS_MCP"
+type = "path"
+kind = "shell"
+default = "/home/mario/Projects/tools/amarbaro-devtools/mcp_server.py"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["tools/agent/devtools-mcp.sh"]
+summary = "Python server script used by the agent DevTools wrapper."
+help = """Set this to the DevTools MCP server script available on the host."""

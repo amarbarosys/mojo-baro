@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-297 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+307 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
@@ -345,10 +345,20 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_TRACE_FGB` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_SM_MUTANT` | build | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_BRAIN_DIR` | server-env | `~/Brain/baro-agent` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_CRAWL4AI` | server-env | `http://127.0.0.1:11235` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_CRAWL4AI_TOKEN` | server-env | unset | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_CRAWL4AI` | env | `http://127.0.0.1:11235` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_CRAWL4AI_TOKEN` | env | unset | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
 | `BARO_TWINS` | env | `1` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_PACK_B` | env | empty | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_AGENT` | server-env | empty | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_AGENT_PROFILES` | server-env | `./profiles/agent` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_AGENT_HOST` | server-env | `false` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_AGENT_DIR` | env | `$HOME/.cache/baro/agent` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_AGENT_MAX_STEPS` | server-env | `24` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_AGENT_MAX_SECONDS` | server-env | `900` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_REPO` | server-env | empty | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_AGENT_BROWSER` | shell | `/opt/vivaldi/vivaldi-bin` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_CUA_LAUNCH` | shell | `/home/mario/Projects/hardware/VMs/launch-cua-linux.sh` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_DEVTOOLS_MCP` | shell | `/home/mario/Projects/tools/amarbaro-devtools/mcp_server.py` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
 
 ## 3. Command-line flags
 
@@ -379,7 +389,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 269 | 28 | 297 |
+| settings | 279 | 28 | 307 |
 | capabilities | 24 | 10 | 34 |
 | flags | 7 | 11 | 18 |
 

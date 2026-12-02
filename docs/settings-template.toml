@@ -2033,3 +2033,58 @@ doc = "Folder the server reads the web page files from at request time instead o
 models = ["all"]
 group = "serving"
 
+[settings.BARO_AGENT]
+kind = "server-env"
+type = "string"
+default = ""
+doc = "Agent profile (profiles/agent/NAME.toml) every chat request uses when it has no agent field and no +agent model suffix; unset means agent mode runs only when a request asks for it."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_AGENT_PROFILES]
+kind = "server-env"
+type = "path"
+default = "./profiles/agent"
+doc = "Directory the agent profiles are read from; a request for a profile when it is missing gets a 400 that names this setting."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_AGENT_HOST]
+kind = "server-env"
+type = "bool"
+default = "0"
+doc = "1 lets a session be granted the servers a profile marks grant = \"session\" (host shell and files, desktop); unset means every grant request is refused with 403 and those servers never start."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_AGENT_DIR]
+kind = "server-env"
+type = "path"
+default = "$HOME/.cache/baro/agent"
+doc = "Where agent sessions (baro-serve) and the hercule tool server keep their audit log, the full result of every tool call and returned screenshots (directories mode 0700, files 0600)."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_AGENT_MAX_STEPS]
+kind = "server-env"
+type = "int"
+default = "24"
+doc = "Hard cap on tool calls in one agent run; a profile or a request can only lower it, and the model then answers from what it has."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_AGENT_MAX_SECONDS]
+kind = "server-env"
+type = "int"
+default = "900"
+doc = "Hard cap on wall-clock seconds of one agent run (model turns, tools and waits for an approval); a profile or a request can only lower it."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_REPO]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Repository root for agent profile path expansion. If unset, the loader looks for an ancestor containing serve and profiles."
+models = ["all"]
+group = "serving"
