@@ -318,6 +318,7 @@
         const bad = validateStaged(e, t);
         err.textContent = bad;
         input.setAttribute("aria-invalid", bad ? "true" : "false");
+        if (S.apply.phase === "idle") S.apply = { phase: "idle", text: "", failure: "", busy: null };
         renderBar();
       }
       if (ctl.refreshText) ctl.refreshText();
