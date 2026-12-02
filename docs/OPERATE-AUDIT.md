@@ -349,7 +349,7 @@ Found by the scan described at the top of `tools/operate-audit.mojo` (production
 | `BARO_MULTI_WORK` | tools/baro-multi-serve:29 |
 | `BARO_PACK_TOOL` | tools/bake.sh:74 |
 | `BARO_REBAKE_REF` | tools/baro-rebake.sh:61 |
-| `BARO_REPO` | serve/agentkit/src/profile.rs:127 |
+| `BARO_REPO` | serve/agentkit/src/profile.rs:132 |
 | `BARO_ROUTER_ADMIN_TOKEN` | serve/src/bin/router.rs:987 |
 | `BARO_ROUTER_ADVERTISE_IP` | serve/src/bin/router.rs:1225 |
 | `BARO_ROUTER_ENGINES` | serve/src/bin/router.rs:376 |
