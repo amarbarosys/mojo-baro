@@ -3574,21 +3574,6 @@ summary = "Folder the embedder build script writes the embedder program and norm
 help = """Read by embed/build.sh. The default is HOME/.cache/baro/embed, the place baro-serve looks for the embedder."""
 
 [[setting]]
-key = "BARO_KVG"
-group = "engine"
-label = "Int8 KV group size"
-type = "int"
-kind = "build"
-default = 256
-restart = true
-level = "advanced"
-status = "bench-only"
-models = ["qwen35", "qwen35moe"]
-sources = ["tools/state_diff.mojo"]
-summary = "Group size of int8 conversation-memory scales that the state-diff tool assumes; the engine has no such flag."
-help = """Only the usage text of tools/state_diff.mojo names -D BARO_KVG=N (default 256); that tool takes the value as its --kvg option. No get_defined read of BARO_KVG exists in the engine sources checked 2026-12-02, so building with it changes nothing. It appears here because the name is in the code and in the int8 round 2 protocol (bench/int8-moe-protocol.md)."""
-
-[[setting]]
 key = "BARO_MTP_STATS"
 group = "tools"
 label = "Bake draft stats"

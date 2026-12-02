@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-296 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+295 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
@@ -290,7 +290,6 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_CHAT_TEMPLATE_FILE` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
 | `BARO_DEVICES` | shell | `0,1` | no | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
 | `BARO_EMBED_DIR` | shell | `~/.cache/baro/embed` | no | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_KVG` | build | `256` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_MTP_STATS` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
 | `BARO_MULTI_WORK` | shell | unset | no | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
 | `BARO_PACK_TOOL` | shell | `tools/engine-pack.mojo` | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
@@ -378,7 +377,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 268 | 28 | 296 |
+| settings | 267 | 28 | 295 |
 | capabilities | 24 | 10 | 34 |
 | flags | 7 | 11 | 18 |
 
@@ -389,7 +388,7 @@ Found by the scan described at the top of `tools/operate-audit.mojo` (production
 
 | name | read at |
 | --- | --- |
-| `BARO_HOST` | tools/baro-settings.sh:122 |
+| `BARO_HOST` | tools/baro-settings.sh:123 |
 
 ### Documented, not read by the scanned code (0)
 

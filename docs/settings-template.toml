@@ -2001,14 +2001,6 @@ doc = "Set by baro chat for each tool call: the call's JSON arguments, read by t
 models = ["all"]
 group = "serving"
 
-[settings.BARO_KVG]
-kind = "build"
-type = "int"
-default = "256"
-doc = "Group size of int8 conversation-memory scales that the state-diff tool assumes; the engine has no such flag. Only the usage text of tools/state_diff.mojo names -D BARO_KVG=N (default 256); that tool takes the value as its --kvg option. No get_defined read of BARO_KVG exists in the engine sources checked 2026-12-02, so building with it changes nothing. It appears here because the name is in the code and in the int8 round 2 protocol (bench/int8-moe-protocol.md)."
-models = ["qwen35", "qwen35moe"]
-group = "build"
-
 [settings.BARO_SETTINGS_FILE]
 kind = "server-env"
 type = "path"
