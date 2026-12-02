@@ -8,12 +8,16 @@
 # Checks: every capability and flag has all its fields, status words are known, every settings name a capability lists is a
 # settings key or a name the code reads, every flag's setting exists. The "read, not documented" list is a scan of the
 # production directories (serve kernels tools face embed cpu): a quoted name after a call parenthesis (getenv, env::var, env_home), get_defined, $BARO_ and -D BARO_.
+# "In GUI?" is read, not typed: a setting row looks its key up in serve/web/settings-data.json (made by tools/settings-gui.mojo) and names the web tab and the face tab;
+# a capability or flag row keeps its hand-written `gui` field, which must be `yes (control): <Tab> tab ...` or `yes (shown, read-only: REASON): <Tab> tab ...` with <Tab> a title of tabs[] in that file.
+# --check also fails on any MISSING in the three tables and on a non-empty "read, not documented" list.
 from std.sys import argv, exit
 from std.subprocess import run
 from std.os.path import exists
 from std.collections import Dict
 from std.builtin.sort import sort
 from toml import parse, TomlValue
+from json import Json, parse as jparse
 
 
 
@@ -72,17 +76,53 @@ def dval(t: Dict[String, TomlValue]) raises -> String:
     return "`" + (String(v.as_int()) if v.is_int() else String(v.as_float())) + "`"
 
 
-def gui_of(group: String, level: String) -> String:
-    var tab = String("MISSING")
+def face_tab(group: String) -> String:
+    """Mirrors tab_group in face/settings.mojo: the face tab that lists a settings group (group tools shares the Front tab)."""
     if group == "sampling":
-        tab = "Sampling"
-    elif group == "engine":
-        tab = "Engine"
-    elif group == "model":
-        tab = "Model"
-    elif group == "front":
-        tab = "Front"
-    return tab if tab == "MISSING" else tab + " tab" + ("" if level == "basic" else ", Advanced toggle")
+        return "Sampling"
+    if group == "engine":
+        return "Engine"
+    if group == "model":
+        return "Model"
+    if group == "front" or group == "tools":
+        return "Front"
+    return ""
+
+
+def load_gui(r: String, mut titles: List[String]) raises -> Dict[String, String]:
+    """Setting key -> its `in GUI?` text, read from serve/web/settings-data.json; titles gets every tab title of that file."""
+    var path = r + "/serve/web/settings-data.json"
+    if not exists(path):
+        fail("gui", "serve/web/settings-data.json is missing: build and run .work/settings-gui")
+    var j = jparse(read(path))
+    var title_of = Dict[String, String]()
+    for t in j.get("tabs").items():
+        titles.append(t.text("title"))
+        for g in t.get("groups").items():
+            title_of[g.str()] = t.text("title")
+    var out = Dict[String, String]()
+    for s in j.get("settings").items():
+        var g = s.text("group")
+        if g not in title_of or face_tab(g) == "":
+            continue
+        var lock = s.text("lock")
+        var how = String("yes (control)")
+        if lock != "":
+            how = "yes (shown, read-only: " + (String("chosen by the launcher") if lock == "launcher" else (String("taken from the model file") if lock == "model-shape" else lock)) + ")"
+        out[s.text("key")] = how + ": web " + title_of[g] + " tab" + ("" if s.text("level") == "basic" else ", advanced") + "; face " + face_tab(g) + " tab"
+    return out^
+
+
+def gui_problem(g: String, titles: List[String]) -> String:
+    """Empty when g is `yes (control): <Tab> tab ...` or `yes (shown, read-only: REASON): <Tab> tab ...` and <Tab> is a tab title."""
+    var i = g.find("): ")
+    if not (g.startswith("yes (control)") or g.startswith("yes (shown, read-only: ")) or i < 0:
+        return "is not `yes (control): <Tab> tab` or `yes (shown, read-only: REASON): <Tab> tab`: " + g
+    var rest = String(g[byte=i + 3 :])
+    for t in titles:
+        if rest.startswith(t + " tab"):
+            return ""
+    return "names no tab of tabs[].title first: " + g
 
 
 def scan_reads(r: String) raises -> Dict[String, String]:
@@ -107,8 +147,10 @@ def need(t: Dict[String, TomlValue], fields: String, step: String, who: String) 
             fail(step, who + " lacks " + String(f))
 
 
-def render(r: String) raises -> String:
+def render(r: String, mut problems: List[String]) raises -> String:
     var sets = parse(read(r + "/docs/settings.toml"))["setting"].as_array()
+    var titles = List[String]()
+    var guis = load_gui(r, titles)
     var cdoc = parse(read(r + "/docs/operate-capabilities.toml"))
     var caps = cdoc["capability"].as_array()
     var flags = cdoc["flag"].as_array()
@@ -122,6 +164,9 @@ def render(r: String) raises -> String:
         need(t, "id name enable default best status gui check source settings", "capability", tstr(t, "id"))
         if String(" WORKS PARTIAL OFF FAILS ").find(" " + tstr(t, "status") + " ") < 0:
             fail("capability", tstr(t, "id") + " status " + tstr(t, "status"))
+        var gp = gui_problem(tstr(t, "gui"), titles)
+        if gp != "":
+            problems.append("gui: capability " + tstr(t, "id") + " gui " + gp)
         for k in t["settings"].as_array():
             var n = k.as_string()
             if not has(keys, n) and n not in reads:
@@ -134,6 +179,9 @@ def render(r: String) raises -> String:
         var s = tstr(t, "setting")
         if s != "" and s != "any env key" and not has(keys, s):
             fail("flag", tstr(t, "flag") + " names setting " + s)
+        var gp = gui_problem(tstr(t, "gui"), titles)
+        if gp != "":
+            problems.append("gui: flag " + tstr(t, "flag") + " gui " + gp)
     var o = String("# mojo-baro operate audit\n\n")
     o += "Generated by `tools/operate-audit.mojo` from `docs/settings.toml` (every setting) and `docs/operate-capabilities.toml` (capabilities, flags,\n"
     o += "best standards). Edit those, then rebuild and run the tool; `--check` fails when this file is stale. Status words are those of `docs/CAPABILITIES.md`:\n"
@@ -150,9 +198,11 @@ def render(r: String) raises -> String:
             nm += 1
     o += "\n## 2. Every setting\n\n" + String(len(sets)) + " entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),\n"
     o += "shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).\n"
-    o += "In GUI: the face lists every setting of group sampling, engine, model and front, Basic or behind the Advanced toggle (`face/settings.mojo:157-159`).\n\n"
+    o += "In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.\n\n"
     o += head(["setting", "kind", "default", "restart", "status", "best standard", "in GUI?", "check"])
     var dead = List[String]()
+    var sc = 0
+    var sr = 0
     for s in sets:
         var t = s.as_table()
         var key = tstr(t, "key")
@@ -164,7 +214,14 @@ def render(r: String) raises -> String:
             var ct = caps[cap_of[key]].as_table()
             best = tstr(ct, "name") + ": see section 1"
             chk = tstr(ct, "check")
-        o += row(["`" + key + "`", kind, dval(t), "yes" if t["restart"].as_bool() else "no", status + (" (internal)" if status == "bench-only" else ""), best, gui_of(tstr(t, "group"), tstr(t, "level")), chk])
+        var g = guis.get(key, "MISSING")
+        if g == "MISSING":
+            problems.append("gui: setting " + key + " is not in serve/web/settings-data.json (MISSING)")
+        o += row(["`" + key + "`", kind, dval(t), "yes" if t["restart"].as_bool() else "no", status + (" (internal)" if status == "bench-only" else ""), best, g, chk])
+        if g.startswith("yes (control)"):
+            sc += 1
+        elif g.startswith("yes (shown"):
+            sr += 1
         if (kind == "env" or kind == "build" or kind == "server-env" or kind == "shell") and status != "bench-only" and key not in reads:
             dead.append(key + " (" + kind + ", " + status + ")")
     o += "\n## 3. Command-line flags\n\n" + head(["tool", "flag", "what it does", "same as setting", "in GUI?"])
@@ -177,7 +234,23 @@ def render(r: String) raises -> String:
             undoc.append(e.key)
     sort(undoc)
     sort(dead)
-    o += "\n## 4. Gaps\n\n### Read by the code, not in `docs/settings.toml` (" + String(len(undoc)) + ")\n\n"
+    if len(undoc) > 0:
+        problems.append("undocumented: " + String(len(undoc)) + " names the code reads are not in docs/settings.toml, first " + undoc[0])
+    var cc = 0
+    var cr = 0
+    for c in caps:
+        var g = tstr(c.as_table(), "gui")
+        cc += 1 if g.startswith("yes (control)") else 0
+        cr += 1 if g.startswith("yes (shown") else 0
+    var fc = 0
+    var fr = 0
+    for f in flags:
+        var g = tstr(f.as_table(), "gui")
+        fc += 1 if g.startswith("yes (control)") else 0
+        fr += 1 if g.startswith("yes (shown") else 0
+    o += "\n## 4. Gaps\n\n### In the GUI, by kind\n\n" + head(["table", "yes (control)", "yes (shown, read-only)", "rows"])
+    o += row(["settings", String(sc), String(sr), String(len(sets))]) + row(["capabilities", String(cc), String(cr), String(len(caps))]) + row(["flags", String(fc), String(fr), String(len(flags))])
+    o += "\n### Read by the code, not in `docs/settings.toml` (" + String(len(undoc)) + ")\n\n"
     o += "Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,\n"
     o += "`tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.\n\n" + head(["name", "read at"])
     for n in undoc:
@@ -221,11 +294,17 @@ def main() raises:
             print("usage: operate-audit [--root DIR] [--check]")
             exit(1)
         i += 1
-    var text = render(r)
+    var problems = List[String]()
+    var text = render(r, problems)
     var caps_text = render_caps(r)
     var path = r + "/docs/OPERATE-AUDIT.md"
     var cpath = r + "/skills/mojo-baro-operate/references/capabilities.md"
     if check:
+        if len(problems) > 0:
+            print("FAIL " + problems[0] + (" (and " + String(len(problems) - 1) + " more)" if len(problems) > 1 else ""))
+            for k in range(1, min(len(problems), 6)):
+                print("  also " + problems[k])
+            exit(1)
         if not exists(path) or read(path) != text:
             fail("stale", "docs/OPERATE-AUDIT.md differs from the data: rebuild and run .work/operate-audit")
         if not exists(cpath) or read(cpath) != caps_text:
