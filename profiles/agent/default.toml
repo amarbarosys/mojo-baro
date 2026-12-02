@@ -1,0 +1,28 @@
+[agent]
+name = "default"
+description = "Web search and page fetch. No approval needed, nothing on this machine changes."
+max_steps = 12
+max_seconds = 300
+max_result_chars = 12000
+max_total_result_chars = 48000
+secrets = ["${ENV:CRAWL4AI_API_TOKEN}", "${ENV:BARO_CRAWL4AI_TOKEN}"]
+system = "Use web_search to find pages and web_fetch to read one. Name the url you took each fact from."
+
+[[server]]
+name = "web"
+transport = "stdio"
+command = ["${REPO}/.work/agent/web-mcp"]
+env_pass = ["BARO_CRAWL4AI", "BARO_CRAWL4AI_TOKEN", "CRAWL4AI_API_TOKEN"]
+grant = "open"
+prefix = ""
+startup_ms = 5000
+call_ms = 120000
+
+  [[server.tool]]
+  name = "web_search"
+  class = "read"
+
+  [[server.tool]]
+  name = "web_fetch"
+  class = "read"
+  url_args = ["url"]

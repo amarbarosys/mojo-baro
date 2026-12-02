@@ -1,0 +1,100 @@
+[agent]
+name = "browser"
+description = "Web search and fetch, plus a browser of its own (not yours). Reading is free; clicking and typing wait for your approval."
+max_steps = 16
+max_seconds = 600
+max_result_chars = 12000
+max_total_result_chars = 60000
+secrets = ["${ENV:CRAWL4AI_API_TOKEN}", "${ENV:BARO_CRAWL4AI_TOKEN}"]
+system = "Use web_search and web_fetch for text. Use browser_go to open a page and browser_snapshot to list its elements, then browser_click or browser_type with an @N from the last snapshot. The browser is a private one with no logins."
+
+[[server]]
+name = "web"
+transport = "stdio"
+command = ["${REPO}/.work/agent/web-mcp"]
+env_pass = ["BARO_CRAWL4AI", "BARO_CRAWL4AI_TOKEN", "CRAWL4AI_API_TOKEN"]
+grant = "open"
+prefix = ""
+startup_ms = 5000
+call_ms = 120000
+
+  [[server.tool]]
+  name = "web_search"
+  class = "read"
+
+  [[server.tool]]
+  name = "web_fetch"
+  class = "read"
+  url_args = ["url"]
+
+[[server]]
+name = "devtools"
+transport = "stdio"
+command = ["${REPO}/tools/agent/devtools-mcp.sh"]
+env_pass = []
+grant = "open"
+prefix = "browser_"
+startup_ms = 30000
+call_ms = 90000
+
+  [[server.tool]]
+  name = "snapshot"
+  class = "read"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "tabs"
+  class = "read"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "go"
+  class = "read"
+  pin = { port = 9261 }
+  url_args = ["url"]
+
+  [[server.tool]]
+  name = "open"
+  class = "read"
+  pin = { port = 9261 }
+  url_args = ["url"]
+
+  [[server.tool]]
+  name = "scroll"
+  class = "read"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "wait_for"
+  class = "read"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "ocr"
+  class = "read"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "table"
+  class = "read"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "click"
+  class = "mutate"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "type"
+  class = "mutate"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "set"
+  class = "mutate"
+  pin = { port = 9261 }
+
+  [[server.tool]]
+  name = "pick"
+  class = "mutate"
+  pin = { port = 9261 }

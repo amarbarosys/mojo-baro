@@ -1,0 +1,12 @@
+[agent]
+name = "good"
+
+[[server]]
+name = "web"
+transport = "stdio"
+command = ["web-mcp"]
+grant = "open"
+
+  [[server.tool]]
+  name = "web_search"
+  class = "read"

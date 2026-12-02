@@ -1,11 +1,13 @@
 "use strict";
 
-const CACHE = "baro-shell-v3";  // v2: thinking display + /health fallback; a new name drops the cached v1 shell
+const CACHE = "baro-shell-v4";  // v4: agent panel; v2: thinking display + /health fallback; a new name drops the cached old shell
 const SHELL = [
   "/",
   "/web/index.html",
   "/web/app.js",
   "/web/app.css",
+  "/web/agent.js",
+  "/web/agent.css",
   "/web/manifest.webmanifest",
   "/web/icons/icon.svg",
 ];

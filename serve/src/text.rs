@@ -243,6 +243,11 @@ impl Text {
         self.tok.decode(ids, false).map_err(|e| e.to_string())
     }
 
+    /// The model's chat template text, if the pack has one.
+    pub fn chat_template(&self) -> Option<&str> {
+        self.meta.chat_template.as_deref()
+    }
+
     /// Render the chat template (the pack's, else ChatML which is what Qwen
     /// ships) with the generation prompt appended. `tools`: the OpenAI
     /// `tools` array, passed to the template verbatim (A5, `tools on
@@ -262,6 +267,24 @@ impl Text {
     /// `<tool_call>NAME<arg_key>`): forcing one of ours onto it would corrupt the call (2026-11-07 cast survey).
     pub fn tool_wire_known(&self) -> bool {
         self.meta.chat_template.as_deref().is_some_and(|t| t.contains("<function=") || (t.contains("<tool_call>") && t.contains("\"name")))
+    }
+
+    /// Tool calls the front's own parser does not know: the family wire `agentkit::toolwire` detects from the template
+    /// (Spark `<tool_call>NAME<arg_key>`, Llama JSON, ...). None when the front's wire is known, the request has no
+    /// tools or the template teaches no known wire: the caller then keeps `parse_tool_calls`, byte for byte.
+    pub fn parse_other_wires(&self, text: &str, tools: Option<&Value>) -> Option<(String, Vec<(String, serde_json::Map<String, Value>)>)> {
+        if self.tool_wire_known() {
+            return None;
+        }
+        let names: Vec<String> = tools
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|t| t.pointer("/function/name").and_then(Value::as_str).map(String::from)).collect())
+            .unwrap_or_default();
+        let wire = agentkit::toolwire::detect(self.meta.chat_template.as_deref());
+        if names.is_empty() || wire == agentkit::toolwire::Wire::Unknown {
+            return None;
+        }
+        Some(agentkit::toolwire::parse(wire, text, &names))
     }
 
     pub fn apply_chat_template(
@@ -621,6 +644,27 @@ mod tests {
         ];
         let _ = t.role_boundaries(&msgs, None, None);
         assert!(t.render(&msgs, false, None, None).is_ok());
+    }
+
+    fn text_with_template(t: &str) -> Text {
+        Text { tok: Tokenizer::new(tokenizers::models::bpe::BPE::default()), meta: Meta { chat_template: Some(t.into()), ..Meta::default() }, stop_ids: vec![] }
+    }
+
+    #[test]
+    fn other_wires_parse_only_for_a_template_the_front_does_not_know() {
+        let tools = serde_json::json!([{"type": "function", "function": {"name": "get_weather", "parameters": {}}}]);
+        let raw = "<tool_call>get_weather<arg_key>location</arg_key><arg_value>Paris</arg_value></tool_call>";
+        let spark = text_with_template("{% if tools %}{{ tools|length }}{% endif %}<tool_call>{{ n }}<arg_key>{{ k }}</arg_key>");
+        assert!(!spark.tool_wire_known(), "the fixture must be a wire the front does not parse");
+        let (content, calls) = spark.parse_other_wires(raw, Some(&tools)).expect("a known family wire");
+        assert_eq!(content, "");
+        assert_eq!(calls, vec![("get_weather".to_string(), serde_json::json!({"location": "Paris"}).as_object().unwrap().clone())]);
+        assert!(spark.parse_other_wires(raw, None).is_none(), "no tools in the request: old path");
+        assert!(spark.parse_other_wires(raw, Some(&serde_json::json!([]))).is_none());
+        let qwen = text_with_template("<function={{ n }}><parameter={{ k }}>");
+        assert!(qwen.tool_wire_known() && qwen.parse_other_wires(raw, Some(&tools)).is_none(), "the front's own wire keeps parse_tool_calls");
+        let plain = text_with_template("{{ messages }}");
+        assert!(plain.parse_other_wires(raw, Some(&tools)).is_none(), "no wire, no delegation");
     }
 
     #[test]

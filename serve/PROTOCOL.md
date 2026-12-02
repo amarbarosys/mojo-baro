@@ -248,7 +248,7 @@ makes): about 0.5% of tok/s_gen on the 5-token receipt prompt.
 
 | route | body | notes |
 |---|---|---|
-| `GET /health` | | `status`, `queue` (waiting+running), `tokenizer` (bool), `limits` (the ready line), `pack` |
+| `GET /health` | | `status`, `queue` (waiting+running), `tokenizer` (bool), `limits` (the ready line), `pack`, `agent` (`{"default": NAME or null, "host": bool, "sessions": N}`) |
 | `GET /v1/models` | | one model, id = pack directory name |
 | `POST /v1/completions` | `prompt` (string, or array of token ids), `max_tokens` (omitted: up to the window, TMAX minus prompt), `stream`, `spec` (extension), `stop` (string or array of strings), `temperature`/`top_p`/`top_k`/`min_p`/`seed`/`presence_penalty`/`frequency_penalty`/`logprobs`, plus `hidden` and `logits_topk` | response adds `choices[0].tokens`, `timings`, and requested top-level `hidden` or `logits_topk` arrays. In SSE, each latent row is a data chunk after its token chunk. |
 | `POST /v1/chat/completions` | `messages`, `max_tokens`/`max_completion_tokens`, `stream`, `spec`, `stop`, the same C3 sampler and latent fields, `tools`, `chat_template_kwargs`, `response_format` | needs the tokenizer; template from `tokenizer-meta.json` (`chat_template`, Jinja via minijinja + pycompat) else ChatML. `tools` and `chat_template_kwargs` are passed to the template (A5 `0950c6f`); non-streaming output returns parsed `choices[0].message.tool_calls`, while SSE emits OpenAI-shaped function-name and argument fragments as the model's `<tool_call>` wire arrives. `response_format` `{"type":"json_schema","json_schema":{"schema":...}}` is enforced on dense/MoE and Spark engines. Latent rows follow the same SSE and non-streaming shapes. `serve/spark.mojo` engines refuse latent fields with 400. |
@@ -349,6 +349,99 @@ When `stream: true`, the server emits Anthropic SSE events:
 #### Token counting
 `POST /v1/messages/count_tokens` applies the loaded tokenizer and chat template to the
 rendered system prompt and message sequence, returning `{"input_tokens": N}`.
+
+### Agent mode (`/v1/agent/*` and the `agent` request field)
+
+Design: `docs/design/agent-lane.md` (sections 7 and 8). The server offers tools to the model, runs the calls itself,
+loops until the model answers and reports each step. Tools are MCP servers named in a profile
+(`BARO_AGENT_PROFILES`, default `./profiles/agent`, one `NAME.toml` each); baro-serve holds no tool code.
+
+**Switch** on `POST /v1/chat/completions` and `/chat/completions`, first match wins: body field `agent` (`false`,
+`true` = profile `default`, `"NAME"`, or `{"profile","session","max_steps","max_seconds"}`), then the model suffix
+`ANY+agent` / `ANY+agent:NAME` (cut from `model` before it is used), then `BARO_AGENT=NAME`. `agent:false` turns every
+other source off. A request with none of the three is the plain chat path, byte for byte (no `agent` object in the
+answer). Agent mode skips the `BARO_NEURONS` loop. Unknown profile or no profile directory: 400 (the text names
+`BARO_AGENT_PROFILES`); unknown `agent.session`: 404; a session already running a request: 409.
+
+**Budget**: steps = the profile's `max_steps`, lowered by `agent.max_steps`, capped by `BARO_AGENT_MAX_STEPS` (24);
+seconds the same with `BARO_AGENT_MAX_SECONDS` (900). At a limit, or after a cancel, the model gets one more turn
+without tools and the note "Budget reached. Answer now from the results you have." (`stop` = `max_steps`,
+`max_seconds`, `cancelled`). Result text per call is cut to the profile's `max_result_chars`, and to what is left of
+`max_total_result_chars` for the run.
+
+The window: tools and results grow the prompt every turn, so a request that asks for `max_tokens` near TMAX (16000 on
+16384) cannot be honoured turn after turn. When the engine answers `exceed_context_size_error`, the turn is retried once
+with `n_ctx - n_prompt_tokens - 16` (refused under 512) and the `turn_end` event carries the `max_tokens` used.
+
+**Sessions.** A chat request without `agent.session` runs in an ephemeral session: tools of `open` servers with class
+`read` only, no approver. `POST /v1/agent/sessions` makes a session that can hold grants and approve changing calls.
+
+| route | body | answer |
+|---|---|---|
+| `GET /v1/agent/config` | | `{"default","host","profiles_dir","limits":{"max_steps","max_seconds"}}` |
+| `GET /v1/agent/profiles` | | `[{"name","description","max_steps","max_seconds","servers":[{"name","grant","tools":[{"name","class"}]}]}]` read from the files, no server starts; a broken file is `{"name","error"}` |
+| `POST /v1/agent/sessions` | `{"profile","grants":[SERVER,...]}` | `{"session","approval_key","profile","grants","expires_at"}` (`Cache-Control: no-store`); the key is shown once and never again |
+| `GET /v1/agent/sessions/{id}` | | `{"session","profile","grants","state","pending":[approval],"used":{"steps","seconds"},"last_seq","created_at"}` |
+| `DELETE /v1/agent/sessions/{id}` | | 204; stops the session's servers (process group), answers a waiting approval with `cancelled` |
+| `GET /v1/agent/sessions/{id}/events?since=SEQ` | | SSE, `event: agent`, one event per `data:`; replays the audit file after `SEQ`, then live |
+| `POST /v1/agent/sessions/{id}/approvals/{aid}` | `{"decision":"approve"\|"deny"}`, header `x-baro-approval-key` | 200 `{"id","decision"}`; 403 wrong key or not a plain loopback call; 404 unknown; 409 already resolved |
+| `POST /v1/agent/sessions/{id}/cancel` | | `{"session","cancelled"}`; cancels the running request |
+| `GET /v1/agent/sessions/{id}/audit?since=SEQ` | | `application/x-ndjson`, the audit lines |
+| `GET /v1/agent/sessions/{id}/blobs/{bid}` | | the image a tool returned (`nosniff`; only `image/*` keep their type) |
+
+Creating a session, deciding an approval, cancelling and deleting need all of: a loopback peer address, no
+`x-forwarded-for`, `forwarded` or `via` header, `Host` and `Origin` (when sent) equal to this server's own loopback
+address and port, and (for the two POSTs with a body) `content-type: application/json`. Any other call: 403. A session
+with `grants` also needs `BARO_AGENT_HOST=1` (else 403); a grant must name a profile server with `grant = "session"`
+(else 400). Sessions live in memory: a restart forgets them, the audit files stay. Session servers stop after 30 minutes
+idle (they start again on the next run); a session expires after 12 hours.
+
+**Chat answer.** Non-streaming: the final turn's `chat.completion`, `usage` summed over the turns, plus
+`"agent": {"session","run","profile","stop","steps":[{"step","tool","class","args","status","ms","chars","truncated"}]}`.
+`stop`: `answer`, `max_steps`, `max_seconds`, `cancelled`, `client_tools`, `error` (HTTP 502 with
+`{"error":{...,"type":"agent_error"},"agent":{...}}`). Step numbers continue across the runs of one session
+(`results/<step>.txt` names the same number). Streaming (`"stream": true`): `chat.completion.chunk` lines; every event
+is a chunk with `"choices":[{"index":0,"delta":{}}]` and a top-level `"agent": EVENT` (a standard client ignores it);
+the final answer follows as `delta.reasoning_content`, then `delta.content` (and `delta.tool_calls` for
+`client_tools`), a finish chunk with `usage`, then `[DONE]`. Model turns run non-streaming inside the loop, so there
+are no token chunks between events; keep-alive comments cover long tools and approvals. A client that hangs up cancels
+the run.
+
+**Client tools.** The request's own `tools` are offered next to the server's (a client tool with a server tool's name
+is dropped). A turn that calls any client tool ends the run: the answer holds only the client calls
+(`finish_reason: "tool_calls"`, `stop: "client_tools"`); server calls of that turn are not run and appear as
+`skipped`.
+
+**Events** (chat stream `agent` field, session SSE and `audit.jsonl` share one shape; every event has `seq`, `ts`
+(ms), `session`, `run`, `type`). Strings are redacted (profile secrets, the approval key) before they are written or
+sent.
+
+| type | fields |
+|---|---|
+| `run_start` | `profile`, `tools:[{"name","class"}]`, `budget:{"max_steps","max_seconds"}` |
+| `turn_start` / `turn_end` | `turn`; end adds `tool_calls`, `usage`, `ms` |
+| `tool_call` | `step`, `id`, `tool`, `server`, `class`, `args` (the final args) |
+| `approval_required` | `step`, `approval:{"id","tool","args","display","after_untrusted":[TOOL,...],"expires_at"}` (120 s) |
+| `approval_resolved` | `id`, `decision`: `approve` `deny` `timeout` `cancelled` |
+| `tool_result` | `step`, `id`, `status` (`ok` `error` `denied` `blocked` `timeout` `skipped`), `ms`, `chars`, `truncated`, `preview` (400 chars), `blobs:[{"id","mime","bytes"}]`; a repeated call adds `cached: true` |
+| `guard` | `step`, `kind`, `detail`; kinds `self_approval` `url` `injection_marker` `unknown_tool` `duplicate`, plus `no_approver` and `server_unavailable` |
+| `run_end` | `stop`, `steps`, `ms`, `usage` |
+
+Audit: `$BARO_AGENT_DIR/sessions/<id>/audit.jsonl` (mode 0600), `results/<step>.txt` (the full fenced result),
+`blobs/<id>` and `blobs/<id>.mime`; directories 0700.
+
+**Rules the server enforces** (each has a `cargo test` in `serve/src/agent/tests.rs`): a class `mutate` call waits for
+an approval of the exact final arguments and the approved object is the one sent; deny and timeout run nothing; an
+approval needs the key given once to the session's creator; no tool result can approve (arguments that name this
+server's `/v1/agent` routes or hold a secret or the key are `blocked`); a repeated call returns its earlier result;
+ephemeral sessions never see class `mutate` or `session` servers; `session` servers need `BARO_AGENT_HOST=1` and a grant.
+Every result is wrapped in `<tool_result tool="NAME" trust="untrusted">` with closing tags neutralised.
+
+**Tool-call parsing.** Qwen XML and Hermes JSON answers parse as before. For a template that teaches another wire
+(Spark `<tool_call>NAME<arg_key>`, Llama JSON), non-streaming `choices[0].message.tool_calls` now come from
+`agentkit::toolwire`, only for names in the request's `tools`. Streaming requests on those wires still get no
+`tool_calls` deltas outside agent mode (the streaming parser is unchanged); inside agent mode every turn is
+non-streaming and parsed.
 
 ## P3a speech input
 

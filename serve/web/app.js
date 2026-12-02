@@ -295,6 +295,7 @@ async function sendMessage(userText) {
         ...(settings.logprobs ? { logprobs: true } : {}),
         chat_template_kwargs: { enable_thinking: Boolean(settings.thinking) },
         ...(settings.jsonSchema ? { response_format: { type: "json_schema", json_schema: { name: "response", schema: JSON.parse(settings.jsonSchema) } } } : {}),
+        ...(window.baroAgent ? window.baroAgent.requestFields() : {}),
       }),
     });
 
@@ -333,6 +334,7 @@ async function sendMessage(userText) {
         }
 
         if (obj.id) pendingResponseId = obj.id;
+        if (obj.agent && window.baroAgent) window.baroAgent.onChunk(obj);
         const delta = obj.choices && obj.choices[0] && obj.choices[0].delta;
         // the <think> steps arrive as reasoning_content; show them dimmed above the answer, not as an empty bubble
         const dt = delta && typeof delta.reasoning_content === "string" ? delta.reasoning_content : "";

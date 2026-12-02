@@ -1,0 +1,1 @@
+{"wire":"SparkArgKey","renders_tools":true,"takes_tool_role":true,"source":"template-derived","note":"model file not on this box (no download allowed); answers are the assistant segment of a round trip through the real chat_template (.work/agent/t1/derive_raw.py), template taken from the 2026-11-13 llms-skills pilot copy of the GGUF template"}

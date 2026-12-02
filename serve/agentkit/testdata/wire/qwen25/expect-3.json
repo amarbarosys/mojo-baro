@@ -1,0 +1,1 @@
+{"content":"","calls":[{"name":"get_weather","arguments":{"location":"Paris","unit":"celsius"}},{"name":"get_time","arguments":{"timezone":"Europe/Paris"}}]}
