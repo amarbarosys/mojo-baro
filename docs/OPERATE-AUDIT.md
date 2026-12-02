@@ -227,7 +227,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_SSM_NH_V` | build | `32` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
 | `BARO_SSM_STATE` | build | `128` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
 | `BARO_VOCAB` | build | `248320` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_PACK` | env | `.work/engine-pack-q4` | yes | stable | Context window: see section 1 | yes (control): web Model tab; face Model tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
+| `BARO_PACK` | env | `.work/engine-pack-q4` | yes | stable | Context window: see section 1 | yes (shown, read-only: chosen by the launcher): web Model tab; face Model tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
 | `BARO_GGUF` | env | unset | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
 | `BARO_TURBO` | build | `true` | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
 | `BARO_TURBO_Q8` | build | `false` | yes | experimental | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
@@ -297,10 +297,10 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_REBAKE_REF` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
 | `BARO_RUN_ENV` | shell | `BARO_MEGA=0 BARO_SPEC=0` | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
 | `BARO_TUNE_TABLE` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_SETTINGS_FILE` | server-env | unset | yes | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_SETTINGS_WRITE` | server-env | unset | yes | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_SETTINGS_FILE` | server-env | unset | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
+| `BARO_SETTINGS_WRITE` | server-env | unset | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
 | `BARO_RELAUNCH` | server-env | unset | no | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
-| `BARO_WEB_DIR` | server-env | unset | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_WEB_DIR` | server-env | unset | yes | experimental | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
 | `BARO_EXTRA_DFLAGS` | shell | empty | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Engine tab, advanced; face Engine tab | - |
 | `BARO_SERVE_ARGS_JSON` | shell | empty | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
 | `BARO_APPLY_TIMEOUT_S` | shell | `900` | no | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
@@ -378,22 +378,18 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 272 | 24 | 296 |
+| settings | 268 | 28 | 296 |
 | capabilities | 24 | 10 | 34 |
 | flags | 7 | 11 | 18 |
 
-### Read by the code, not in `docs/settings.toml` (5)
+### Read by the code, not in `docs/settings.toml` (1)
 
 Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,
 `tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.
 
 | name | read at |
 | --- | --- |
-| `BARO_FLAGS` | serve/src/settings.rs:541 |
-| `BARO_HOST` | tools/baro-settings.sh:120 |
-| `BARO_NOPE` | serve/src/settings.rs:530 |
-| `BARO_TEMP` | serve/src/settings.rs:542 |
-| `BARO_WARM_FILE` | serve/src/settings.rs:538 |
+| `BARO_HOST` | tools/baro-settings.sh:122 |
 
 ### Documented, not read by the scanned code (0)
 

@@ -114,8 +114,14 @@ Without the supervisor the file is ignored. To look at it: `tools/baro-settings.
 
 ## Safety model
 
-- The route sets only keys of the embedded list: no free environment name, so no `LD_PRELOAD`. Locked keys (`BARO_RELAUNCH`,
-  `BARO_EXTRA_DFLAGS`, `BARO_SERVE_ARGS_JSON`, build flags derived from the model file) are refused.
+- The route sets only keys of the embedded list: no free environment name, so no `LD_PRELOAD`. Locked keys are refused: the
+  launcher's own (`BARO_RELAUNCH`, `BARO_EXTRA_DFLAGS`, `BARO_SERVE_ARGS_JSON`, `BARO_PACK`), the ones that steer this route
+  (`BARO_SETTINGS_FILE`, `BARO_SETTINGS_WRITE`, and `BARO_WEB_DIR`, which serves a whole folder to any client), and the build
+  flags derived from the model file. The owner sets those in the shell that starts the server.
+- The list does hold settings that name a program or a library the server runs (`BARO_WHISPER_BIN`, `BARO_TTS_BIN`,
+  `BARO_GPU_WAIT`, `BARO_SHIM_LIB`, ...). Whoever may write settings may therefore run a program as the server's user. On a
+  loopback bind that is the owner. `BARO_SETTINGS_WRITE=1` on a network bind gives it to that network: there is no key on this
+  route.
 - Values never pass through a shell parser: the supervisor reads them from the file with `jq -r`, one key at a time, and exports them.
 - The restart command comes only from the launcher's environment. No request field reaches a command line.
 - A cross-site page cannot post: the body must be `application/json` (a simple form post is 415), the server sends no CORS header,

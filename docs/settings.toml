@@ -2635,10 +2635,11 @@ default = ".work/engine-pack-q4"
 restart = true
 level = "basic"
 status = "stable"
+lock = "launcher"
 models = ["all"]
 sources = ["cpu/engine_cpu.mojo", "serve/PROTOCOL.md", "serve/engine.mojo", "serve/front/main.mojo", "serve/moe_gate1.mojo", "serve/q4x.mojo"]
 summary = "Folder of the converted weights (the pack) that the engine loads."
-help = """Weight pack directory the engine loads (pack.bin + index.txt, experts.bin for a tier pack). The default is the one of the serving engine (serve/engine.mojo); the Gemma4 test engine defaults to .work/gemma4/pack and the MoE gate test to .work/moe-w1/pack. tools/baro always sets it."""
+help = """Weight pack directory the engine loads (pack.bin + index.txt, experts.bin for a tier pack). The default is the one of the serving engine (serve/engine.mojo); the Gemma4 test engine defaults to .work/gemma4/pack and the MoE gate test to .work/moe-w1/pack. tools/baro always sets it. Locked: the launcher passes the pack to the server, which hands it to the engine, so a saved value would never be read; pass --pack to tools/baro serve to pick another pack."""
 
 [[setting]]
 key = "BARO_GGUF"
@@ -3683,9 +3684,10 @@ restart = true
 level = "advanced"
 status = "stable"
 models = ["all"]
+lock = "launcher"
 sources = ["serve/src/settings.rs", "tools/baro-settings.sh"]
 summary = "File where the settings page saves its values; unset uses the baro folder in your config directory."
-help = """Unset: settings.json in a baro folder under XDG_CONFIG_HOME, else under ~/.config. The saved file is read only by tools/baro-settings.sh serve-supervised; a plain tools/baro serve never reads it."""
+help = """Unset: settings.json in a baro folder under XDG_CONFIG_HOME, else under ~/.config. The saved file is read only by tools/baro-settings.sh serve-supervised; a plain tools/baro serve never reads it. Locked: the file cannot name another file as itself, so set this in the shell that starts the server."""
 
 [[setting]]
 key = "BARO_SETTINGS_WRITE"
@@ -3697,9 +3699,10 @@ restart = true
 level = "advanced"
 status = "stable"
 models = ["all"]
+lock = "launcher"
 sources = ["serve/src/settings.rs"]
 summary = "1 lets the settings page save changes, 0 forbids it; unset allows it only on a local-only bind."
-help = """Unset: writes are on when the server binds to a loopback address and off otherwise. Set 1 to allow a server open to the network to save settings, 0 to refuse saves everywhere."""
+help = """Unset: writes are on when the server binds to a loopback address and off otherwise. Set 1 to allow a server open to the network to save settings, 0 to refuse saves everywhere. Locked: the switch that guards the settings route is not set through that route; set it in the shell that starts the server. With 1 on a network bind, anyone who reaches the port can change settings, program paths included: use it only on a network you trust."""
 
 [[setting]]
 key = "BARO_RELAUNCH"
@@ -3726,9 +3729,10 @@ restart = true
 level = "advanced"
 status = "experimental"
 models = ["all"]
+lock = "launcher"
 sources = ["serve/src/web.rs"]
 summary = "Folder the server reads the web page files from at request time instead of its built-in copy; for development."
-help = """Lets the web page be edited and reloaded without rebuilding the server. A path with .. or an absolute path is refused; a file that is missing falls back to the built-in copy."""
+help = """Lets the web page be edited and reloaded without rebuilding the server. A path with .. or an absolute path is refused; a file that is missing falls back to the built-in copy. Locked: every file of that folder is served to any client, so the folder is chosen in the shell that starts the server, never through the settings route."""
 
 [[setting]]
 key = "BARO_EXTRA_DFLAGS"
