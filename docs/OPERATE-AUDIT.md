@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-295 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+297 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
@@ -241,6 +241,8 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_YARN` | build | `1` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
 | `BARO_EXPERTS` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Model tab, advanced; face Model tab | - |
 | `BARO_CACHE` | shell | `~/.cache/baro` | yes | stable | none recorded | yes (control): web Model tab; face Model tab | - |
+| `BARO_HOST` | shell | `127.0.0.1` | yes | stable | none recorded | yes (control): web Server tab; face Front tab | - |
+| `BARO_MODELS` | shell | `~/Models` | no | stable | none recorded | yes (control): web Model tab; face Model tab | - |
 | `BARO_TARGET_ACCELERATOR` | shell | `gfx1100` | yes | stable | RDNA4 (gfx1200, gfx1201): see section 1 | yes (control): web Model tab, advanced; face Model tab | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
 | `BARO_POOL` | server-env | `1` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Server tab; face Front tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
 | `BARO_RUNTIME` | server-env | unset | yes | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
@@ -377,18 +379,17 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 267 | 28 | 295 |
+| settings | 269 | 28 | 297 |
 | capabilities | 24 | 10 | 34 |
 | flags | 7 | 11 | 18 |
 
-### Read by the code, not in `docs/settings.toml` (1)
+### Read by the code, not in `docs/settings.toml` (0)
 
 Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,
 `tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.
 
 | name | read at |
 | --- | --- |
-| `BARO_HOST` | tools/baro-settings.sh:123 |
 
 ### Documented, not read by the scanned code (0)
 

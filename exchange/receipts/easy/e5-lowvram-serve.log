@@ -1,0 +1,71 @@
+plain GGUF (qwen35): engine and pack come from this checkout (serve/engine.mojo, pack --q8); checkout build, unverified
+mode: low-vram (build: -D BARO_KVQ=int8)
+id: qwen35-c19706672fb25b4a
+[1/3] building the engine for this model shape, once (1 to 5 min; log /home/mario/.cache/baro/qwen35-c19706672fb25b4a/build.log) ...
+      serve/engine.mojo, -D BARO_MODEL=qwen35 
+engine: built in 282s -> /home/mario/.cache/baro/qwen35-c19706672fb25b4a/engine-934eccd1b359
+engine: miss /home/mario/.cache/baro/qwen35-c19706672fb25b4a/engine-934eccd1b359
+adding the FR-Spec draft head ...
+pack: hit /home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack (444 tensors)
+tokenizer: /home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack/tokenizer.json
+receipt: id=qwen35-c19706672fb25b4a engine=miss pack=hit elapsed_s=294 engine_path=/home/mario/.cache/baro/qwen35-c19706672fb25b4a/engine-934eccd1b359 pack_path=/home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack tokenizer=present tune_rows=0
+env from the file: BARO_MEGA=0 BARO_SPEC=0
+self-reported: every tok/s this server prints came from the harness the
+self-reported: model file carries, not from a harness a verifier chose.
+[3/3] serving http://127.0.0.1:18442  (OpenAI /v1, Anthropic /v1/messages, Ollama /api; browser page at /; Ctrl-C stops)
+baro-serve: port bound (127.0.0.1:18442); /health answers "starting" until the engine is ready
+tokenizer: /home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack/tokenizer.json (stop ids [248046, 248044])
+engine child pid: 2333334 (/home/mario/.cache/baro/qwen35-c19706672fb25b4a/engine-934eccd1b359)
+engine: MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT: 2
+engine: GTT: card /sys/class/drm/card1/device/ gtt_used 268730368
+engine: loading pack: 6782474752 bytes  tier tensors: 0  device bytes: 6782474752
+engine: pack loaded in 6.658192948 s
+engine: BARO_DRAFT_Q4: False
+engine: BARO_FR: True k 62080
+engine: BARO_DOT: False
+engine: pack q4 trunk: True
+engine: pack kq trunk: False
+engine: compute units: 96  megakernel grid: 96
+engine: BARO_MEGA: False
+engine: BARO_TURBO: True
+engine: BARO_MEGA_WIN: False
+engine: BARO_SERVE: True
+engine: spec k: 2  ngram min: 1
+engine: att split: 1088
+engine: BARO_REPLAY_M: 4  (replay window rows cap, MROWS 8 )
+engine: BARO_PREFILL: True  chunk 1024  min rows 16
+engine: BARO_PF_GEMM: wmma
+engine: BARO_SPEC: False
+engine: BARO_EXPERTS: off
+engine: TUNE rows 0 (no tune.txt)
+engine: window bufs: vram bytes 5114974208 for TMAX 32768
+engine: BARO_MOE_DOT: False
+engine: BARO_KVTAB: identity  kv pages: 256
+engine: BARO_KVQ: int8  kv dtype: int8  kv pool bytes: 545259520  kv bytes/token: 16640  seq_cap: 4
+engine: BARO_KV_SHARE: pages 0
+engine: state load stage: pinned 0.598081608 GB (buf + 2 x KV staging) for TMAX 32768
+engine: checkpoints: cap 8 , bytes 52.690944 MB each, period 1024
+engine pid 2333334: starting -> idle (ready line)
+engine pool ready: 1 engine(s), limits Limits { tmax: 32768, mrows: 8, kmax: 8, spec_k: 2, pack: "/home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack", kv: "int8", tier: Some("off"), seqs: Some(1) }
+checkpoints: dir .work/checkpoints cap 8 identity Identity { pack: "1ef3de3e7dd3a3cfd91b6ae35eb0d821d200350d27e7b8a3530d46050eacd581", runtime: "95dfb0b", tokenizer_sha: Some("2718ae83b1a9134c68549cb46eed52d8db5343a3f76ffe4f884d2b356f81d9d6"), weights_uuid: None, portable: false }
+sampling defaults: top_k - top_p - min_p -
+listening on http://127.0.0.1:18442
+ready
+access: GET /health 200 0ms
+chat_template render: 219 chars
+engine: BARO_SEQS: 1
+engine: BARO_SEQ_CAP: 4  BARO_SLOTS: 9
+engine: prompt tokens: 49  n: 16000  spec: False  temperature: 0.0
+engine: TMAX: 32768  kv dtype: int8  prefill chunk: 1024  prefill rows: 48  cached: 0  replay rows: 48
+engine: BARO_MARGIN: False
+engine: path: launch 
+engine: host_enqueue_s: 2.052364978  gpu_total_s: 2.052401018
+engine: mega fail word: 0 
+engine: mega barrier gen: 0
+engine: tokens: 95  prefill_s: 0.299576309  decode_s: 1.752824709
+engine: tok/s_total: 46.28725047728465  tok/s_gen: 53.62772416280446
+engine: GENERATED: 16 13 220 2972 2014 53983 279 5952 64700 561 1156 6587 279 6511 314 9338 11 321 279 1965 1902 381 6681 799 3299 13 198 17 13 220 2972 27382 1386 279 35495 64700 561 6511 314 9338 369 11751 13 198 18 13 220 2972 3840 84457 64700 561 7359 369 310 803 279 6511 303 799 3299 13 328 57590 1 369 264 3074 3299 13 198 19 13 220 2972 1774 6134 279 5764 64700 38256 279 3299 328 57590 1 430 279 4087 13 198 248069 271 57590 248046 
+access: POST /v1/chat/completions 200 2079ms
+shutting down
+engine pid 2333334: idle -> stopping (shutdown)
+engine pid 2333334: stopping -> dead (child exited after stdin EOF)

@@ -2834,6 +2834,36 @@ summary = "Folder for compiled engines, manifests and packs; the default is a ba
 help = """Directory for compiled engines, manifests and packs (tools/baro, default ~/.cache/baro/<id>/). Packs reflink their vendor file, so these copies are the real disk cost (btrfs fi du before deleting)."""
 
 [[setting]]
+key = "BARO_HOST"
+group = "front"
+label = "Listen address"
+type = "string"
+kind = "shell"
+default = "127.0.0.1"
+restart = true
+level = "basic"
+status = "stable"
+models = ["all"]
+sources = ["tools/baro", "tools/baro-settings.sh"]
+summary = "Address the server listens on; the default serves this machine only, 0.0.0.0 serves the network too."
+help = """Address tools/baro serve binds the front to (same as --host, which wins when both are given). The default listens on loopback only; set 0.0.0.0 inside a container or to serve the LAN (no authentication on the API). A server that listens on the network refuses settings changes unless BARO_SETTINGS_WRITE=1 was set in its shell, so after this is saved as a network address from the settings page, the way back is the shell: tools/baro-settings.sh show names the saved file."""
+
+[[setting]]
+key = "BARO_MODELS"
+group = "model"
+label = "Models folder"
+type = "path"
+kind = "shell"
+default = "~/Models"
+restart = false
+level = "basic"
+status = "stable"
+models = ["all"]
+sources = ["tools/baro", "tools/baro-pull.sh"]
+summary = "Folder where the launcher lists model files and where pulled models are stored."
+help = """Where `tools/baro` with no arguments lists GGUF files (3 levels deep) and `baro pull` stores downloads (<dir>/<repo name>/<file>)."""
+
+[[setting]]
 key = "BARO_TARGET_ACCELERATOR"
 group = "model"
 label = "BARO_TARGET_ACCELERATOR"
