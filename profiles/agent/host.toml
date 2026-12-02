@@ -134,8 +134,8 @@ call_ms = 130000
 [[server]]
 name = "cua"
 transport = "http"
-url = "${ENV:CUA_MCP_URL}"
-headers = { Authorization = "Bearer ${ENV:CUA_MCP_TOKEN}" }
+url = "${ENV:CUA_MCP_URL:-http://127.0.0.1:3000/mcp}"
+headers = { Authorization = "Bearer ${ENV:CUA_MCP_TOKEN:-}" }
 grant = "session"
 prefix = ""
 startup_ms = 5000
