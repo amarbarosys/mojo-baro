@@ -152,7 +152,10 @@ fn cmd_judge(args: &[String]) {
     let model_args = parse_json_args(&pos[1]);
     let args_final = policy::final_args(rule, &model_args);
     let ctx = Ctx { self_addrs: &self_addrs, secrets: &p.secrets, allow_hosts: &entry.allow_hosts };
-    println!("{}", verdict_line(&policy::judge(rule, &args_final, &ctx)));
+    match policy::judge(rule, &args_final, &ctx) {
+        Verdict::NeedApproval { .. } => println!("NeedApproval {}", policy::display(&pos[0], rule, &args_final)),
+        v => println!("{}", verdict_line(&v)),
+    }
 }
 
 async fn cmd_call(args: &[String]) {
@@ -174,8 +177,8 @@ async fn cmd_call(args: &[String]) {
     let ctx = Ctx { self_addrs: &self_addrs, secrets: &p.secrets, allow_hosts: &entry.allow_hosts };
     match policy::judge(rule, &final_a, &ctx) {
         Verdict::Block { kind, reason } => fail("judge", format!("blocked {kind}: {reason}")),
-        Verdict::NeedApproval { display } if !args.iter().any(|a| a == "--yes-mutate") => {
-            eprintln!("needs approval: {display} (rerun with --yes-mutate)");
+        Verdict::NeedApproval { .. } if !args.iter().any(|a| a == "--yes-mutate") => {
+            eprintln!("needs approval: {} (rerun with --yes-mutate)", policy::display(&pos[0], rule, &final_a));
             std::process::exit(3);
         }
         _ => {}
