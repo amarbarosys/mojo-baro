@@ -10,6 +10,7 @@
 //! The device runs one request at a time; the wire worker may admit later
 //! request lines before the current request completes.
 
+mod agent;
 mod audio;
 mod tool;
 mod brain;
@@ -298,6 +299,9 @@ async fn main() {
         eprintln!("embed-only: {} ready", embed::MODEL);
     }
     let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
+    let agent = Arc::new(agent::Agent::new(agent_cfg(), listener.local_addr().map(|a| a.port()).unwrap_or(opts.port), &listener.local_addr().map(|a| a.to_string()).unwrap_or_default()));
+    agent::install(agent.clone());
+    agent.spawn_reaper();
     if opts.warm {
         early.set("warming");
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
@@ -363,6 +367,7 @@ async fn main() {
         .route("/v1/state", get(state::list))
         .route("/v1/state/export", post(state::export))
         .route("/v1/state/import", post(state::import))
+        .merge(agent::http::routes(agent.clone()))
         .with_state(app.clone())
         // axum's 2 MB default refuses a 110k-token prompt; a full 262,144-token
         // context as text or token ids fits well under 64 MiB.
@@ -374,7 +379,7 @@ async fn main() {
     // The one line on stdout: scripts read the bound port from it. It still comes only when the server can serve.
     println!("listening on http://{addr}");
     println!("ready");
-    let serve = axum::serve(listener, router).with_graceful_shutdown(async {
+    let serve = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async {
         // A gate script's cleanup trap sends SIGTERM, not Ctrl+C's SIGINT;
         // without a handler for it the kernel's default disposition kills
         // this process immediately, skipping graceful shutdown entirely and
@@ -390,12 +395,14 @@ async fn main() {
     if let Err(e) = serve.await {
         eprintln!("baro-serve: {e}");
     }
+    agent.shutdown().await;
     app.engine.shutdown().await;
     app.audio.shutdown().await;
 }
 
 // ---- errors -----------------------------------------------------------------
 
+#[derive(Debug)]
 enum ApiError {
     Plain(StatusCode, String),
     Exceed { n_prompt_tokens: u64, n_ctx: u64 },
@@ -473,6 +480,24 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Agent mode settings (docs/design/agent-lane.md 7.1), read once at start. They are read here, in `main.rs`, because
+/// `tools/settings-check` scans `serve/src/*.rs` for `env::var("BARO_*")`.
+fn agent_cfg() -> agent::Cfg {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let count = |v: Result<String, std::env::VarError>, d: u32| v.ok().and_then(|s| s.trim().parse::<u32>().ok()).filter(|n| *n > 0).unwrap_or(d);
+    agent::Cfg {
+        default: std::env::var("BARO_AGENT").ok().map(|s| s.trim().to_string()).filter(|s| !matches!(s.as_str(), "" | "0" | "off" | "false")),
+        profiles_dir: PathBuf::from(std::env::var("BARO_AGENT_PROFILES").unwrap_or_else(|_| "./profiles/agent".into())),
+        host: std::env::var("BARO_AGENT_HOST").as_deref() == Ok("1"),
+        dir: PathBuf::from(std::env::var("BARO_AGENT_DIR").unwrap_or_else(|_| format!("{home}/.cache/baro/agent"))),
+        max_steps: count(std::env::var("BARO_AGENT_MAX_STEPS"), 24),
+        max_seconds: count(std::env::var("BARO_AGENT_MAX_SECONDS"), 900),
+        approval_wait: std::time::Duration::from_secs(120),
+        idle: std::time::Duration::from_secs(30 * 60),
+        session_ttl: std::time::Duration::from_secs(12 * 3600),
+    }
+}
+
 /// One stderr line per request: method, path, status, elapsed ms. Never the
 /// body or headers (coordinator, gate-3 gap b: proves a request reached
 /// `baro-serve` at all, e.g. one routed by PAIR's proxy).
@@ -506,6 +531,7 @@ async fn health(State(app): State<Shared>) -> (StatusCode, Json<Value>) {
         // Requests that decode at once across the pool: engines x the sequences each reports (1 on an older engine).
         "capacity": app.engine.pool_size() as u32 * app.engine.limits.seqs.unwrap_or(1),
         "pack": app.engine.limits.pack,
+        "agent": agent::global().map(|a| a.health()).unwrap_or(Value::Null),
     })))
 }
 
@@ -1987,6 +2013,11 @@ async fn neuron_hits(query: &str) -> String {
 const NEURON_ROUNDS: usize = 3;
 
 async fn chat_completions(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
+    if let Some(a) = agent::global() {
+        if let Some(sel) = agent::select(&mut body, &a.cfg)? {
+            return agent::chat(a.clone(), agent::RealBackend::new(app), sel, body).await;
+        }
+    }
     let parse = |b: Value| serde_json::from_value::<ChatReq>(b).map_err(|e| bad(e.to_string()));
     let on = std::env::var("BARO_NEURONS").as_deref() == Ok("1");
     let looped = on

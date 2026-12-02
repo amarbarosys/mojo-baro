@@ -241,6 +241,11 @@ impl Text {
         self.tok.decode(ids, false).map_err(|e| e.to_string())
     }
 
+    /// The model's chat template text, if the pack has one.
+    pub fn chat_template(&self) -> Option<&str> {
+        self.meta.chat_template.as_deref()
+    }
+
     /// Render the chat template (the pack's, else ChatML which is what Qwen
     /// ships) with the generation prompt appended. `tools`: the OpenAI
     /// `tools` array, passed to the template verbatim (A5, `tools on
