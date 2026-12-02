@@ -120,7 +120,7 @@ wait_up() {
     body=$(curl -s -m 2 "http://${BARO_HOST:-127.0.0.1}:$port/health" 2>/dev/null || true)
     st=$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)
     if [ "$st" = ok ] && listener_is "$1"; then return 0; fi
-    sleep 1
+    sleep 0.5
   done
 }
 
