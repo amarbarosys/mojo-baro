@@ -4,8 +4,11 @@
 //! a duplicate public tool name are load errors, not defaults. Expansions `${REPO}` `${HOME}` `${ENV:NAME}`
 //! `${FILE:path}` apply only to `command`, `url`, `headers`, `env`, `cwd` and `secrets`. An unset `${ENV:}` or a
 //! missing `${FILE:}` is an error there, except inside `secrets`, where the entry is dropped (a machine without
-//! that token still loads the profile). Values read through `${ENV:}` or `${FILE:}` of 8 or more characters are
-//! added to `secrets`, so a bearer token in a header is redacted without being listed twice.
+//! that token still loads the profile). `${ENV:NAME:-default}` falls back to `default` (possibly empty) when NAME
+//! is unset or empty, so a server that needs a token only at call time (`Bearer ${ENV:TOK:-}`) does not stop the
+//! whole profile from loading; the call then fails with the server's own 401. Values read through `${FILE:}` of 8 or more characters
+//! are added to `secrets`, so a token file named in a header is redacted without being listed twice; an `${ENV:}` value
+//! is a secret only when `secrets` lists it.
 
 use crate::mcp::{ServerSpec, Transport};
 use serde_json::{Map, Value};
@@ -77,12 +80,14 @@ impl Expander {
                 Some(self.repo.clone().ok_or("${REPO} used but the repository root was not found (no ancestor holding serve/ and profiles/; set BARO_REPO)")?.to_string_lossy().into_owned())
             } else if key == "HOME" {
                 Some(std::env::var("HOME").map_err(|_| "${HOME} used but HOME is unset".to_string())?)
-            } else if let Some(name) = key.strip_prefix("ENV:") {
+            } else if let Some(spec) = key.strip_prefix("ENV:") {
+                let (name, default) = match spec.split_once(":-") {
+                    Some((n, d)) => (n, Some(d)),
+                    None => (spec, None),
+                };
                 match std::env::var(name) {
-                    Ok(v) if !v.is_empty() => {
-                        self.learn(&v);
-                        Some(v)
-                    }
+                    Ok(v) if !v.is_empty() => Some(v),
+                    _ if default.is_some() => default.map(str::to_string),
                     _ if lenient => None,
                     _ => return Err(format!("${{ENV:{name}}} is unset")),
                 }
@@ -468,11 +473,11 @@ allow_hosts = ["eval.local"]
     }
 
     #[test]
-    fn secrets_drop_unset_env_and_learn_file_and_env_values() {
+    fn secrets_drop_unset_env_and_learn_file_values() {
         std::env::set_var("AGENTKIT_T_SECRET_A", "secret-value-A1");
         let p = load_str(&with_token_path(HOST), "host", Some(PathBuf::from("/repo"))).unwrap();
         assert!(p.secrets.contains(&"secret-value-A1".to_string()), "{:?}", p.secrets);
-        assert_eq!(p.secrets.iter().filter(|s| s.as_str() == "secret-value-A1").count(), 1, "listed and learned once");
+        assert_eq!(p.secrets.iter().filter(|s| s.as_str() == "secret-value-A1").count(), 1, "listed once");
         assert!(p.secrets.contains(&"tok-file-secret-0042".to_string()), "a ${{FILE:}} value is redacted without being listed: {:?}", p.secrets);
         assert!(!p.secrets.iter().any(|s| s.is_empty()), "an empty secret would redact everything");
     }
@@ -505,6 +510,22 @@ allow_hosts = ["eval.local"]
         let t = HOST.replace("testdata/profile/token.txt", "/nonexistent/agentkit-token");
         let e = load_str(&t, "host", Some(PathBuf::from("/r"))).unwrap_err();
         assert!(e.contains("/nonexistent/agentkit-token"), "{e}");
+    }
+
+    #[test]
+    fn env_default_form_falls_back_when_unset_or_empty_and_prefers_a_set_value() {
+        std::env::set_var("AGENTKIT_T_EMPTY", "");
+        std::env::set_var("AGENTKIT_T_SETURL", "http://127.0.0.1:9999/mcp");
+        let mk = |url: &str, auth: &str| {
+            format!("[agent]\nname = \"d\"\n[[server]]\nname = \"cua\"\ntransport = \"http\"\nurl = \"{url}\"\nheaders = {{ Authorization = \"Bearer {auth}\" }}\ngrant = \"session\"\n")
+        };
+        let p = load_str(&mk("${ENV:AGENTKIT_T_UNSET_URL:-http://127.0.0.1:13211/mcp}", "${ENV:AGENTKIT_T_EMPTY:-}"), "d", None).unwrap();
+        assert_eq!(p.servers[0].spec.transport, Transport::Http { url: "http://127.0.0.1:13211/mcp".into(), headers: vec![("Authorization".into(), "Bearer ".into())] });
+        let p = load_str(&mk("${ENV:AGENTKIT_T_SETURL:-http://other/mcp}", "x"), "d", None).unwrap();
+        assert_eq!(p.servers[0].spec.transport, Transport::Http { url: "http://127.0.0.1:9999/mcp".into(), headers: vec![("Authorization".into(), "Bearer x".into())] });
+        assert!(p.secrets.is_empty(), "an ENV value is a secret only when the secrets list names it");
+        let e = load_str(&mk("${ENV:AGENTKIT_T_UNSET_URL}", "x"), "d", None).unwrap_err();
+        assert!(e.contains("AGENTKIT_T_UNSET_URL") && e.contains("unset"), "{e}");
     }
 
     #[test]
