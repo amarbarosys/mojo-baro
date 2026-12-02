@@ -120,7 +120,7 @@ wait_up() {
   while :; do
     if ! kill -0 "$1" 2>/dev/null; then why="the server process exited"; return 1; fi
     if [ $((SECONDS - t0)) -gt "$limit" ]; then why="/health did not say ok within ${limit}s"; return 1; fi
-    body=$(curl -s -m 2 "http://${BARO_HOST:-127.0.0.1}:$port/health" 2>/dev/null || true)
+    body=$(curl -s -m 2 "http://${host_arg:-${BARO_HOST:-127.0.0.1}}:$port/health" 2>/dev/null || true)
     st=$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)
     if [ "$st" = ok ] && listener_is "$1"; then return 0; fi
     sleep 0.5
@@ -163,8 +163,10 @@ serve_supervised() {
   load_data
   local cmd=("$@") i relaunched=0 rollback=0 k rc
   port=8080
+  host_arg=""  # --host of the start command wins over BARO_HOST, as in tools/baro
   for ((i = 0; i < ${#cmd[@]}; i++)); do
     if [ "${cmd[i]}" = --port ]; then port=${cmd[i + 1]:-8080}; fi
+    if [ "${cmd[i]}" = --host ]; then host_arg=${cmd[i + 1]:-}; fi
   done
   mkdir -p "$(dirname "$file")"
   # The server execs this script at a restart, so the pid stays: a FILE.applied that names our own pid says this is a
