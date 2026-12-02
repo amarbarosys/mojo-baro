@@ -46,6 +46,19 @@ chat, completions, sampling, penalties, thinking, tools, json-schema, multiturn,
 
 Read the row of the capability you are about to change, then the Verify section below. Status words: WORKS, PARTIAL, OFF (works, default off), FAILS.
 
+## Change a setting in the browser
+
+Open the server's address in a browser and press the gear button. The page lists every setting of `docs/settings.toml` with its one-line summary, default, range and a "restart needed" badge; search finds any key, and the Capabilities and Launch tabs explain the capabilities and the `baro-serve` flags. The settings page is generated from `serve/web/settings-data.json` (`.work/settings-gui` writes it), so it cannot list a setting the docs lack.
+
+- Chat request fields (temperature, max_tokens, ...) apply to the next chat message.
+- Engine, model and server settings are staged. "Apply and restart" posts them to `POST /v1/settings`; the server saves them and relaunches through `tools/baro-settings.sh serve-supervised`, which rolls back a start that does not come up and keeps the reason in the saved-file `.error`. "Save only" saves without a restart.
+- Only a server started by `tools/baro serve` can relaunch. Another server can save, and the page shows the command to run. A LAN-bound server refuses writes unless `BARO_SETTINGS_WRITE=1`.
+- A plain `tools/baro serve` never reads the saved file; only the supervisor does. `tools/baro-settings.sh show` lists what is saved.
+- Build settings (`BARO_KVQ`) reach the engine as `-D` flags through the supervisor and give it its own cache slot; `env BARO_KVQ=int8 tools/baro serve` still does nothing.
+- Read the result back from the engine: `GET /v1/settings` `engine` (`tmax`, `kv`, `spec_k`, `seqs`) and `GET /health` `limits`, not from the value you sent.
+
+Routes, error codes and file formats: `docs/settings-api.md`. Every doc in the repo is listed in `docs/README.md`.
+
 ## Presets per goal
 
 These are starting points. The presets in docs/settings.toml say themselves that several values are a convention or unmeasured; measure on your card before you rely on one.
@@ -109,7 +122,7 @@ Read-back endpoints and their field names are in `health()`, `props()` and `mode
 | `BARO_SEQS`, `BARO_POOL` | `GET /health` `limits.seqs`, `pool`, `capacity` (`health()`) |
 | `BARO_SPEC_K`, `BARO_TIER` | `GET /health` `limits.spec_k`, `limits.tier` (`health()`) |
 | `BARO_SPEC`, `BARO_MEGA`, `BARO_PREFILL` | response `timings.path` (docs/operate-capabilities.toml, sampling and mega rows) |
-| `BARO_KVQ` | no read-back endpoint; use the response timings or the engine log |
+| `BARO_KVQ` | `GET /v1/settings` `engine.kv` (`get` in serve/src/settings.rs); the engine log |
 | `sampling.*` | the response `timings`; the seed check: same seed twice gives the same ids (docs/operate-capabilities.toml, sampling row) |
 
 `/props` in the README endpoint table says it reports window, speculation depth and KV type. The `props()` handler in serve/src/main.rs returns `n_ctx`, `model` and the template capabilities only. Use `/health` or the engine log for KV type.
@@ -125,6 +138,7 @@ Read-back endpoints and their field names are in `health()`, `props()` and `mode
 
 ## See also
 
-- [references/settings.md](references/settings.md): the Basic settings and the eight presets, one line each.
+- [references/settings.md](references/settings.md): the Basic settings and the eight presets, one line each; the full list is the settings page and `docs/settings.toml`.
+- `docs/settings-api.md` in the repo: the `/v1/settings` routes and the saved-file formats; `tools/baro-settings.sh` starts a server with the saved settings.
 - `docs/OPERATE-AUDIT.md` in the repo: the full capability, setting and flag tables with the GUI column and the gaps.
 - [references/capabilities.md](references/capabilities.md): every capability, generated.

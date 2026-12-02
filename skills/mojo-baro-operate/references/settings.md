@@ -2,6 +2,8 @@
 
 Source for every row: docs/settings.toml. Basic settings are those with `level = "basic"` (settings.toml, per `[[setting]]`). The face shows them by default (face/settings.mojo:159).
 
+This file lists the basic settings only. Every setting, with its summary, default, range and help, is on the browser settings page (gear button on the server's address; search finds any key) and in docs/settings.toml. The page saves and applies through `POST /v1/settings`, and `tools/baro-settings.sh serve-supervised` relaunches the server: docs/settings-api.md. The same list is behind `docs/OPERATE-AUDIT.md`.
+
 ## Basic settings
 
 One line each: key, group, default, restart needed, summary (docs/settings.toml).
@@ -40,7 +42,7 @@ Eight presets, three groups. Each line gives the name, group and the values it s
 - **Low VRAM** (fit): `BARO_KVQ` int8, `BARO_TMAX` 16384. Check with `pack-fit` before applying.
 - **Long context** (fit): `BARO_KVQ` int8, `BARO_TMAX` 131072, `BARO_SPEC` on, `BARO_MEGA` on.
 
-Caution for both fit presets: `BARO_KVQ` is a build flag (`-D`). The GUI Apply path passes it to `tools/baro serve` as an environment variable, and `tools/baro` only turns a profile's `[build]` section into `-D` flags (the profile block of `tools/baro`, from the comment "A profile (profiles/NAME.toml"; a static read, not run). After applying, confirm the KV type another way, or use the profile route (`profiles/turbo27b-coder.toml`). `GET /health` `limits.tmax` does show the window.
+Caution for both fit presets: `BARO_KVQ` is a build flag (`-D`). Through the settings page Apply, `tools/baro-settings.sh` passes it as a `-D` flag (`BARO_EXTRA_DFLAGS` in `tools/baro`, the same place a profile's `[build]` flags go) and the engine is rebuilt in its own cache slot. `env BARO_KVQ=int8 tools/baro serve MODEL` passes it as an environment variable, which does nothing. After applying, read the KV type back from `GET /v1/settings` `engine.kv`; `GET /health` `limits.tmax` shows the window. The profile route (`profiles/turbo27b-coder.toml`) works too.
 
 ## Do not enable
 
