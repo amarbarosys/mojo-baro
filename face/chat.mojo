@@ -26,6 +26,17 @@ comptime MAX_TOKENS = 16000  # the repo floor for any run (bench/min16k.sh)
 # ---- SSE: pure functions, tested offline by face/chat_test.mojo --------------------------------------------------
 
 
+def request_head(extra: String) -> String:
+    """The request body up to the message list. `extra` holds the request fields the settings changed
+    (`"temperature":0.9,...`, no `stream`); max_tokens is the repo floor unless `extra` carries its own."""
+    var head = String('{"stream":true')
+    if '"max_tokens":' not in extra:
+        head += ',"max_tokens":' + String(MAX_TOKENS)
+    if extra.byte_length() > 0:
+        head += "," + extra
+    return head + ',"messages":['
+
+
 def json_escape(s: String) -> String:
     var out = List[UInt8]()
     for b in s.as_bytes():
@@ -180,9 +191,11 @@ struct Chat(Movable):
     var send_at: SIMD[DType.float32, 2]
     var copy_at: SIMD[DType.float32, 2]
     var copied: String  # the text last handed to the clipboard
+    var extra: String  # request fields from the settings (Settings.request_json(True)); the app refreshes it each frame
 
     def __init__(out self, host: String, port: Int):
         self.host, self.port = host.copy(), port
+        self.extra = String("")
         self.msgs = List[Msg]()
         self.input = String("")
         self.off, self.follow, self.fd, self.header_done, self.streamed = 0, True, -1, False, 0
@@ -226,7 +239,7 @@ struct Chat(Movable):
             return
         self.msgs.append(Msg(True, self.input^))
         self.input = String("")
-        var body = String('{"stream":true,"max_tokens":') + String(MAX_TOKENS) + String(',"messages":[')
+        var body = request_head(self.extra)
         for i in range(len(self.msgs)):
             if i > 0:
                 body += ","

@@ -60,6 +60,7 @@ def draw(mut ui: Ui, inp: Input, status: String, frame: Int, mut chat: Chat, mut
     ui.begin(inp)
     var t = ui.theme.copy()
     if st.tab == 0:
+        chat.extra = st.request_json(True)  # the Sampling tab's values ride on the next request
         chat.draw(ui, inp, 20, PANE_Y, SPLIT, Float32(UH - 56))  # F1
         dash_pane(ui, dash, host, port, SPLIT + 20, PANE_Y, Float32(UW - 20), Float32(UH - 56))
     elif st.tab == 5:

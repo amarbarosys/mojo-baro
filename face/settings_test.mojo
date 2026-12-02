@@ -39,6 +39,21 @@ def main() raises:
     for i in range(len(real.items)):
         mcp = i if real.items[i].key == "BARO_MCP_URL" else mcp
     check(mcp >= 0 and real.shown(mcp), "BARO_MCP_URL (group tools) is shown on the Front tab with Advanced on")
+    # Every request field of the real file reaches the chat body: plain, list, JSON, schema and nested ones.
+    check(real.request_json(True) == "", "nothing staged: no request field is sent, got " + real.request_json(True))
+    var staged_n = 0
+    for i in range(len(real.items)):
+        var k = real.items[i].key.copy()
+        var v = String("0.9" if k == "sampling.temperature" else "a, b" if k == "request.stop" else "true" if k == "request.logprobs" else "false" if k == "chat_template_kwargs.enable_thinking" else '{"type":"object"}' if k == "request.response_format" else '[{"layer":3}]' if k == "request.steer" else "none" if k == "request.tool_choice" else "32768" if k == "BARO_TMAX" else "")
+        if v != "":
+            real.stage(i, v)
+            staged_n += 1
+    check(staged_n == 8, "the eight keys of this test exist in docs/settings.toml, found " + String(staged_n))
+    var rj = real.request_json(True)
+    for part in ['"temperature":0.9', '"stop":["a","b"]', '"logprobs":true', '"chat_template_kwargs":{"enable_thinking":false}', '"response_format":{"type":"json_schema","json_schema":{"name":"response","schema":{"type":"object"}}}', '"steer":[{"layer":3}]', '"tool_choice":"none"']:
+        check(String(part) in rj, "request json lacks " + String(part) + ": " + rj)
+    check("BARO_TMAX" not in rj and "32768" not in rj, "an engine setting is not a request field: " + rj)
+    real.staged = Dict[String, String]()
     var s = Settings.load("face/testdata/settings-sample.toml")
     check(len(s.items) == 5, "5 entries")
     check(s.items[0].key == "sampling.temperature" and s.items[0].type == "float" and s.items[0].ranged, "temperature")

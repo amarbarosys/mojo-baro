@@ -4,7 +4,7 @@ no [DONE], a refused connection, Stop closing the socket. No engine, no GPU, no 
 usage: mojo build -I . -I face face/chat_test.mojo"""
 from std.ffi import external_call
 from aio import tcp_listen, local_port, accept
-from chat import Chat, json_escape, sse_decode, sse_split
+from chat import Chat, json_escape, request_head, sse_decode, sse_split
 
 
 def check(ok: Bool, what: String) raises:
@@ -63,6 +63,9 @@ def run_case(reply: String, expect_text: String, expect_note: String) raises:
 
 def main() raises:
     check(json_escape('a"b\\c\nd') == 'a\\"b\\\\c\\nd', "json_escape")
+    check(request_head("") == '{"stream":true,"max_tokens":16000,"messages":[', "request head, no settings: " + request_head(""))
+    check(request_head('"temperature":0.9') == '{"stream":true,"max_tokens":16000,"temperature":0.9,"messages":[', "request head with a setting")
+    check(request_head('"max_tokens":20000,"top_k":40') == '{"stream":true,"max_tokens":20000,"top_k":40,"messages":[', "a max_tokens of the settings replaces the floor, once")
     var p = List[UInt8]()
     p.extend("data: x\n\ndata: y\n".as_bytes())
     var ev = sse_split(p)
@@ -89,12 +92,19 @@ def main() raises:
     var l2 = tcp_listen(0)
     var c2 = Chat("127.0.0.1", Int(local_port(l2)))
     c2.input = "hi"
+    c2.extra = '"temperature":0.9,"stop":["a"]'  # what Settings.request_json(True) hands over
     c2.submit()
     var srv = accept_one(l2)
     check(c2.busy(), "stop test: no stream")
     c2.stop()
     var buf = List[UInt8](length=4096, fill=0)
-    _ = external_call["recv", Int](srv, buf.unsafe_ptr(), UInt(4096), Int32(0))  # the request
+    var got = Int(external_call["recv", Int](srv, buf.unsafe_ptr(), UInt(4096), Int32(0)))  # the request
+    var seen = List[UInt8]()
+    for i in range(max(got, 0)):
+        seen.append(buf[i])
+    var sent = String(unsafe_from_utf8=Span(seen))
+    var want = '{"stream":true,"max_tokens":16000,"temperature":0.9,"stop":["a"],"messages":[{"role":"user","content":"hi"}]}'
+    check(sent.endswith(want), "the request on the socket does not end with the settings' fields and the message: " + sent)
     var n = Int(external_call["recv", Int](srv, buf.unsafe_ptr(), UInt(4096), Int32(0)))
     check(n == 0 and not c2.busy() and c2.note == "stopped", "stop did not close the stream (recv " + String(n) + ")")
     print("PASS chat_test: sse parse, 5 stream shapes, refused, stop closes the socket")
