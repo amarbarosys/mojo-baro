@@ -2321,7 +2321,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     // A5: tool_calls parsed out of the generated text for the non-streaming
     // response. The streaming path emits the same calls incrementally.
     let (reasoning, text_out) = ThinkSplit::split(think_open, &format!("{force}{text_out}"));
-    let (content, calls) = parse_tool_calls(&text_out);
+    let (content, calls) = t.parse_other_wires(&text_out, tools.as_ref()).unwrap_or_else(|| parse_tool_calls(&text_out));
     let mut message = json!({"role": "assistant", "content": content});
     if !reasoning.is_empty() {
         message["reasoning_content"] = json!(reasoning);
