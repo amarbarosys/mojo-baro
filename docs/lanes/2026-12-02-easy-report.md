@@ -17,14 +17,16 @@ missing from the stop list). All three are fixed.
 | E2 | `baro` with no args: usage + GGUFs | run | PASS |
 | E3 | `baro doctor` | here, bare PATH, inside the container | PASS (0 FAIL; 3 FAIL with fixes when broken) |
 | E4 | `baro enable/disable` | `bench/enable-check.sh` | PASS |
-| E5 | `--mode fast/long/low-vram` | refusal paths run | PARTIAL: long/low-vram builds not run |
+| E5 | `--mode fast/long/low-vram` | refusal paths + `bench/plain-serve-check.sh` with `BARO_SERVE_ARGS` | PASS: long on Llama 3.2 1B (log `tmax: 131072`, Paris, stop); low-vram on Qwythos 9B Q4_0 (log `BARO_KVQ: int8`, 16640 B/token, TMAX 32768, stop) |
 | E6 | `baro pull` | no-`--yes` path, unknown name | PARTIAL: real download not run (owner gate); catalog empty until repo names are read from the HF API |
 | E7 | one-screen README + GUIDE.md | settings-check, operate-audit-check | PASS |
 | E8 | `bench/fresh-start.sh` | fresh clone, empty cache | PASS, clone to first token 130 s |
 | E9 | Containerfile | `bench/container-check.sh` | PASS, image 11.1 GB |
 | E10 | `tools/baro-dist.sh` | unpack + install.sh | PASS to uv sync (21 MB tarball) |
 
-Preflight PASS 87b70766a71f (before this report). run-tests: see the merge commit.
+Preflight PASS 87b70766a71f (before this report). run-tests on the lane at 95dfb0b: rc=0, FAIL 0, PASS turn-api,
+ckpt-s4 PASS after the identity re-pin (pack.bin mtime had changed with the same bytes, so weights_uuid read null).
+Receipts: `exchange/receipts/easy/` (run-tests.log tail, e5.log, serve logs).
 
 ## Owner steps left
 
