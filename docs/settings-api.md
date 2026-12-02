@@ -74,8 +74,9 @@ The rollback target is not "the file before the last save". It is what the serve
 `FILE.applied`, or an empty settings file for a server the supervisor did not start. So a bad value that was saved without a
 restart and applied later still rolls back to a configuration that ran.
 
-With `BARO_SETTINGS_WRITE=1` on a LAN bind the Host name check is skipped (the browser reaches the box by its LAN name);
-`Origin` must still equal `Host`.
+With `BARO_SETTINGS_WRITE=1` on a network bind, `Host` may also be an IP literal or this machine's own name (also with
+`.local`): the browser reaches the box by an address the bind host `0.0.0.0` does not name. Any other name is refused, so a
+DNS-rebinding page fails here too. `Origin` must still equal `Host`.
 
 ## The saved file
 

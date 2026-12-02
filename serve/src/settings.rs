@@ -57,8 +57,11 @@ pub struct Cfg {
     pub restart_reason: String,
     pub write_ok: bool,
     pub write_reason: String,
-    /// `BARO_SETTINGS_WRITE=1`: the owner opened writes, so the Host name check is skipped (Origin must still equal Host).
+    /// `BARO_SETTINGS_WRITE=1`: the owner opened writes, so `Host` may also be an IP literal or this machine's name
+    /// (Origin must still equal Host).
     pub write_forced: bool,
+    /// This machine's host name (`/proc/sys/kernel/hostname`), empty when it cannot be read.
+    pub hostname: String,
 }
 
 static DATA_CELL: OnceLock<Data> = OnceLock::new();
@@ -134,7 +137,8 @@ impl Cfg {
             _ if is_loopback(host) => (true, String::new()),
             _ => (false, format!("bound to {host}, not loopback; set BARO_SETTINGS_WRITE=1 to allow writes")),
         };
-        Cfg { host: host.to_string(), engine_env: engine_env.to_vec(), file, relaunch, restart_reason, write_ok, write_reason, write_forced: w == "1" }
+        let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().to_string()).unwrap_or_default();
+        Cfg { host: host.to_string(), engine_env: engine_env.to_vec(), file, relaunch, restart_reason, write_ok, write_reason, write_forced: w == "1", hostname }
     }
 }
 
@@ -300,7 +304,14 @@ pub fn check_origin(c: &Cfg, h: &HeaderMap) -> Result<(), SErr> {
     let no = |m: &str| err(StatusCode::FORBIDDEN, "bad_origin", m);
     let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).ok_or_else(|| no("no Host header"))?;
     let name = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
-    if !c.write_forced && !is_loopback(name) && name != c.host {
+    // With writes opened on a network bind the browser reaches the box by an address the bind host does not name (0.0.0.0).
+    // An IP literal and this machine's own name need no DNS answer a remote page controls, so a rebound name is still refused.
+    let lan_name = || {
+        let ip = name.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok();
+        let own = !c.hostname.is_empty() && (name.eq_ignore_ascii_case(&c.hostname) || name.eq_ignore_ascii_case(&format!("{}.local", c.hostname)));
+        ip || own
+    };
+    if !is_loopback(name) && name != c.host && !(c.write_forced && lan_name()) {
         return Err(no(&format!("Host {host} is not this server's address")));
     }
     if let Some(o) = h.get(header::ORIGIN) {
@@ -691,9 +702,16 @@ mod tests {
         assert!(check_origin(&c, &headers("127.0.0.1:18481", Some("null"))).is_err(), "Origin null");
         assert!(check_origin(&c, &headers("evil.example:18481", None)).is_err(), "a rebound Host");
         assert!(check_origin(&c, &headers("evil.example", Some("http://evil.example"))).is_err(), "rebound Host with its own Origin");
-        let lan = cfg_for("192.168.1.5", Some("1"));
-        assert!(lan.write_ok && check_origin(&lan, &headers("192.168.1.5:8080", Some("http://192.168.1.5:8080"))).is_ok(), "owner opened writes");
+        let mut lan = cfg_for("0.0.0.0", Some("1"));
+        lan.hostname = "mybox".to_string();
+        assert!(lan.write_ok && check_origin(&lan, &headers("192.168.1.5:8080", Some("http://192.168.1.5:8080"))).is_ok(), "owner opened writes: an IP literal");
+        assert!(check_origin(&lan, &headers("[fe80::1]:8080", Some("http://[fe80::1]:8080"))).is_ok(), "an IPv6 literal");
+        assert!(check_origin(&lan, &headers("MyBox.local:8080", Some("http://MyBox.local:8080"))).is_ok(), "this machine's own name");
         assert!(check_origin(&lan, &headers("192.168.1.5:8080", Some("http://other:8080"))).is_err(), "Origin still has to match");
+        assert!(check_origin(&lan, &headers("evil.example:8080", Some("http://evil.example:8080"))).is_err(), "a rebound name is refused with writes opened too");
+        let mut local = cfg_for("127.0.0.1", None);
+        local.hostname = "mybox".to_string();
+        assert!(check_origin(&local, &headers("192.168.1.5:8080", None)).is_err() && check_origin(&local, &headers("mybox:8080", None)).is_err(), "a loopback bind takes loopback names only");
     }
 
     #[test]
