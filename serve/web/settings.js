@@ -336,6 +336,11 @@
       input.focus();
     });
     syncControl(rec);
+    if (e.kind === "request" && store.request[e.key] !== undefined) {
+      const msg = checkRequest(e);
+      err.textContent = msg;
+      input.setAttribute("aria-invalid", msg ? "true" : "false");
+    }
     refreshRow(rec);
     return rec;
   }
@@ -362,8 +367,7 @@
   function refreshRow(rec) {
     const { e } = rec;
     const b = [];
-    if (e.status === "experimental") b.push(badge("experimental", "warn"));
-    if (e.status === "bench-only") b.push(badge("bench-only", "mute"));
+    b.push(badge(e.status, e.status === "experimental" ? "warn" : e.status === "bench-only" ? "mute" : "ok"));
     if (e.kind !== "request" && e.restart) b.push(badge("restart needed", "info"));
     if (e.lock) b.push(badge(`locked: ${e.lock}`, "bad"));
     if (isStaged(e)) b.push(badge("changed, not saved", "warn"));
@@ -412,7 +416,7 @@
     ui.tabs.replaceChildren(...tabList().map((t) => {
       const n = t.groups.length ? inTab(t).length : t.id === "launch" ? S.args.length + (S.data.flags || []).length : t.id === "capabilities" ? (S.data.capabilities || []).length : 0;
       const sel = !S.view.query && S.view.tab === t.id;
-      const btn = h("button", { type: "button", role: "tab", class: "st-tab", id: `st-tab-${t.id}`, "aria-selected": String(sel), tabindex: sel ? "0" : "-1", "data-tab": t.id },
+      const btn = h("button", { type: "button", role: "tab", class: "st-tab", id: `st-tab-${t.id}`, "aria-selected": String(sel), tabindex: S.view.tab === t.id ? "0" : "-1", "data-tab": t.id },
         t.title, n ? h("span", { class: "st-tabn", text: String(n) }) : null);
       btn.addEventListener("click", () => selectTab(t.id));
       return btn;
@@ -723,6 +727,8 @@
   async function pollRestart(sent) {
     const t0 = Date.now();
     let sawDown = false;
+    const preMatch = appliedMatches(sent, S.srv);
+    const preError = S.srv ? S.srv.last_error : null;
     const done = (state) => { S.apply = { phase: "idle", text: "", failure: "", busy: null, ...state }; refreshAll(); renderBanner(); renderBar(); };
     S.apply = { phase: "restarting", text: "Restarting: waiting for the server...", failure: "", busy: null };
     renderBar();
@@ -740,8 +746,10 @@
       }
       const srv = await loadSrv();
       if (!srv) continue;
-      if (sawDown && srv.last_error) return done({ failure: srv.last_error });
-      if (appliedMatches(sent, srv)) { S.staged = { values: {}, args: {} }; return done({ text: `Applied. ${readBack(srv)}` }); }
+      const settled = sawDown || !preMatch || Date.now() - t0 > 8000;
+      if (srv.last_error && (sawDown || srv.last_error !== preError)) return done({ failure: srv.last_error });
+      if (srv.applied === null) { S.apply.text = "Restarting: the new server is up, waiting for its applied values..."; renderBar(); continue; }
+      if (settled && appliedMatches(sent, srv)) { S.staged = { values: {}, args: {} }; return done({ text: `Applied. ${readBack(srv)}` }); }
       if (sawDown) return done({ failure: `The server is back, but its applied values differ from what was sent. ${readBack(srv)}` });
     }
     done({ failure: `The server did not come back within ${Math.round(POLL_MAX_MS / 1000)} s. Look at the .log file beside the saved file.` });
@@ -761,7 +769,7 @@
     ui.filters = h("div", { class: "st-filters" });
     ui.banner = h("div", { class: "st-banner" });
     ui.list = h("div", { class: "st-list" });
-    ui.scroll = h("div", { class: "st-scroll", tabindex: "-1" }, ui.banner, ui.list);
+    ui.scroll = h("div", { class: "st-scroll", tabindex: "-1" }, ui.filters, ui.banner, ui.list);
     ui.bar = h("div", { class: "st-bar", hidden: true });
     ui.close = h("button", { type: "button", class: "st-btn", id: "st-close", text: "Close" });
     ui.search.addEventListener("input", () => { S.view.query = ui.search.value; renderAll(); });
@@ -782,7 +790,7 @@
         h("div", { class: "st-searchrow" },
           h("label", { class: "st-searchlabel", for: "st-search", text: "Search settings" }), ui.search,
           h("label", { class: "st-switch st-adv", for: "st-advanced" }, ui.advanced, h("span", { text: "Show advanced" }))),
-        ui.count, ui.tabs, ui.filters),
+        ui.count, ui.tabs),
       ui.scroll, ui.bar);
     return true;
   }

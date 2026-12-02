@@ -121,7 +121,8 @@
 .st-btnrow { display: flex; flex-wrap: wrap; gap: 8px; }
 .st-btnrow .st-btn { flex: 1 1 120px; }
 .st-applytext { margin: 0 0 6px; font-size: 14px; }
-.st-fail { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); font-size: 14px; overflow-wrap: anywhere; }
+.st-fail { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 28vh; overflow-y: auto; }
+.st-note-bad { white-space: pre-wrap; max-height: 28vh; overflow-y: auto; }
 
 @media (min-width: 640px) {
   .st-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
