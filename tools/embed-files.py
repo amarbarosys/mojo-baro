@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EXT = {"uregex": ROOT / "uregex", "minja": ROOT / "minja", "latentos": ROOT / "latentos", "grammar": ROOT / "grammar"}
 ARCH = {"qwythos": (["serve/window.mojo", "serve/registry.mojo"], "serve/engine.mojo"),
+        "q4x": (["serve/q4x.mojo", "tools/gguf_reader.mojo"], "serve/q4x.mojo"),
         # tools/gguf_reader.mojo: serve/spark.mojo imports it (07fb0dd) and the walk only follows kernels/ and serve/;
         # without it a spark bake served (the pack tool's closure carried it) but never verified (2026-10-12)
         "spark": (["serve/spark.mojo", "tools/gguf_reader.mojo"], "serve/spark.mojo"),

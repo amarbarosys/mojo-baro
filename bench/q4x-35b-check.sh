@@ -19,6 +19,7 @@ fi
 
 gpu-wait gpu > "$out/gpu.txt"
 sha256sum "$engine" > "$out/engine.sha256"
+unset BARO_SERVE BARO_PACK Q4X_STDIN Q4X_PREFILL Q4X_SPEC Q4X_MTP Q4X_FORCE Q4X_UNFUSED
 export Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_WARM="$warm" Q4X_WARM_PCT=95
 prompt=(760 6511 314 9338 369)
 

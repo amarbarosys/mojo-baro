@@ -656,6 +656,31 @@ struct Q4X:
             self.ctx.synchronize()
             _ = kh.unsafe_ptr()
             print("q4x: keep", ktot, "of", NL * NE, "routed experts from", kpath)
+        elif getenv("Q4X_ABLATE", "") != "":
+            self.keepon = True
+            var apath = getenv("Q4X_ABLATE", "")
+            var kh = self.ctx.enqueue_create_host_buffer[f32](NL * NE)
+            self.ctx.synchronize()
+            var kp = kh.unsafe_ptr()
+            for i in range(NL * NE):
+                kp[i] = 0
+            var acnt = 0
+            with open(apath, "r") as f:
+                for line in f.read().split("\n"):
+                    var parts = String(line).split(" ")
+                    if len(parts) < 2 or line.startswith("#"):
+                        continue
+                    var al = atol(String(parts[0]))
+                    var ae = atol(String(parts[1]))
+                    if al < 0 or al >= NL or ae < 0 or ae >= NE:
+                        raise Error("q4x: Q4X_ABLATE line out of range: " + String(line))
+                    if kp[al * NE + ae] == 0:
+                        kp[al * NE + ae] = Float32.MIN_FINITE
+                        acnt += 1
+            self.ctx.enqueue_copy(dst_buf=self.kbias, src_buf=kh)
+            self.ctx.synchronize()
+            _ = kh.unsafe_ptr()
+            print("q4x: ablate", acnt, "of", NL * NE, "routed experts from", apath)
         self.histd = self.ctx.enqueue_create_buffer[f32](self.rw * PLE_HIST * HCD)
         self.histd.enqueue_fill(0)
         self.convd = self.ctx.enqueue_create_buffer[f32](NL * self.rw * 3 * CONV_CH)
