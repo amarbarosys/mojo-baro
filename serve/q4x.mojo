@@ -1209,7 +1209,7 @@ struct Q4X:
     def hc_up_q80[XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], up: String) raises:
         var r = self.ix[up]
         self.cnt("hcup")
-        self.ctx.enqueue_function[amar_q4x_hcup_q80[XL]](X, BPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[up]), Int32(ggml_row_bytes(8, r.dims[0])), Int32(r.dims[0]), Self.da(self.xnb, 0), Self.da(self.curb, 0), Self.ha(self.xcur), grid_dim=(H // 8, self.T), block_dim=256)
+        self.ctx.enqueue_function[amar_q4x_hcup_q80[XL]](X, BPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[up]), Int32(ggml_row_bytes(8, r.dims[0])), Int32(r.dims[0]), Self.da(self.xnb, 0), Self.da(self.curb, 0), Self.ha(self.xcur), grid_dim=(H // 16, self.T), block_dim=256)
 
     def shexp_gu_q80[R: Int, XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], gn: String, un: String) raises:
         var r = self.ix[gn]

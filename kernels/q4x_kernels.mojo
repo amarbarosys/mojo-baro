@@ -610,28 +610,27 @@ def amar_q4x_hcdown_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin],
 
 
 def amar_q4x_hcup_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rowb: Int32, k: Int32, xn: FP, cur: FP, xq: BP):
-    """hc up GEMV (Q8_0) and amar_q4x_hcmix in one launch, batch T on block_idx.y."""
-    var i = Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE
+    """hc up GEMV (Q8_0) and amar_q4x_hcmix in one launch: 16 lanes per output element (2 rows/warp), batch T on block_idx.y."""
+    var i = Int(block_idx.x) * 16 + Int(thread_idx.x) // 16
     if i >= Q4X_H:
         return
     var t = Int(block_idx.y)
     var rows = SIMD[i32, 1](Int32(t))
-    var lane = Int(lane_id())
-    var h = lane % 2
-    var b = lane // 2
-    var dots = Array[SIMD[f32, 16], Q4X_HC](fill=SIMD[f32, 16](0))
-    while b < Int(k) // 32:
-        var activation = xf[1](X, rows, 2 * b + h, 0)
-        comptime for c in range(Q4X_HC):
-            var weight = q8_0_half(w, (c * Q4X_H + i) * Int(rowb) + b * 34, h)
-            dots[c] = fma(weight, activation, dots[c])
-        b += 16
+    var hlane = Int(lane_id()) % 16
+    var h = hlane % 2
+    var b = hlane // 2
+    var activation = xf[1](X, rows, 2 * b + h, 0)
     var acc = Float32(0)
     comptime for c in range(Q4X_HC):
-        var g = warp.sum(dots[c].reduce_add())
+        var weight = q8_0_half(w, (c * Q4X_H + i) * Int(rowb) + b * 34, h)
+        var g = (weight * activation).reduce_add()
+        var off = 8
+        while off > 0:
+            g += warp.shuffle_xor(g, UInt32(off))
+            off //= 2
         var x = xn[unsafe_offset=t * Q4X_HCD + c * Q4X_H + i]
         acc = x * q4x_sigmoid(g) if c == 0 else fma(x, q4x_sigmoid(g), acc)
-    if lane_id() == 0:
+    if hlane == 0:
         var v = acc * (1.0 / Q4X_HC)
         cur[unsafe_offset=t * Q4X_H + i] = v
         xq[unsafe_offset=t * Q4X_H + i] = v.cast[bf16]()
