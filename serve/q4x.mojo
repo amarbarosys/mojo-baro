@@ -2339,7 +2339,7 @@ struct Q4X:
         self.hc_mix(p + "nextn.hc_head_", -1)
         self.kv0 = kv
 
-    def draft(mut self, ids: List[Int], pos0: Int, k: Int) raises -> Int:
+    def draft(mut self, ids: List[Int], pos0: Int, k: Int, pmin: Float32 = 0) raises -> Int:
         var n = len(ids)
         comptime if LOGDE:
             self.dov_p = self.dov_d.copy()
@@ -2360,15 +2360,30 @@ struct Q4X:
             self.ctx.enqueue_copy(dst_buf=self.rb.create_sub_buffer[f32](0, HCD), src_buf=self.rb.create_sub_buffer[f32]((n - 1) * HCD, HCD))
             if k > 1:
                 self.ctx.synchronize()
-        for i in range(1, k):
-            self.mtp_pass(1, IPtr(unsafe_from_address=Int(dp) + 4 * (i - 1)), pos0 + n - 1 + i)
-            self.head(0, 1, IPtr(unsafe_from_address=Int(dp) + 4 * i), FPtr(unsafe_from_address=Int(pp) + 4 * i), self.dvoc)
-        self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, k), src_buf=self.vids.create_sub_buffer[i32](self.mcap, k))
-        self.ctx.enqueue_copy(dst_buf=self.vprh.create_sub_buffer[f32](0, k), src_buf=self.vprob.create_sub_buffer[f32](self.mcap, k))
-        self.ctx.synchronize()
+        var nd = k
+        if k > 1 and pmin > 0:
+            self.ctx.enqueue_copy(dst_buf=self.vprh.create_sub_buffer[f32](0, 1), src_buf=self.vprob.create_sub_buffer[f32](self.mcap, 1))
+            self.ctx.synchronize()
+            if self.vprh.unsafe_ptr()[0] < pmin:
+                self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, 1), src_buf=self.vids.create_sub_buffer[i32](self.mcap, 1))
+                self.ctx.synchronize()
+                nd = 1
+        if nd == k:
+            for i in range(1, k):
+                self.mtp_pass(1, IPtr(unsafe_from_address=Int(dp) + 4 * (i - 1)), pos0 + n - 1 + i)
+                self.head(0, 1, IPtr(unsafe_from_address=Int(dp) + 4 * i), FPtr(unsafe_from_address=Int(pp) + 4 * i), self.dvoc)
+                if i + 1 < k and pmin > 0:
+                    self.ctx.enqueue_copy(dst_buf=self.vprh.create_sub_buffer[f32](i, 1), src_buf=self.vprob.create_sub_buffer[f32](self.mcap + i, 1))
+                    self.ctx.synchronize()
+                    if self.vprh.unsafe_ptr()[i] < pmin:
+                        nd = i + 1
+                        break
+            self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, nd), src_buf=self.vids.create_sub_buffer[i32](self.mcap, nd))
+            self.ctx.enqueue_copy(dst_buf=self.vprh.create_sub_buffer[f32](0, nd), src_buf=self.vprob.create_sub_buffer[f32](self.mcap, nd))
+            self.ctx.synchronize()
         comptime if LOGDE:
             self.dov_live = True
-        return k
+        return nd
 
 
 def argmax(x: Vec) -> Int:
@@ -2592,8 +2607,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             win.append(g)
             var td0 = perf_counter_ns()
             if k > 0:
-                _ = eng.draft(hist, pos - len(hist) + 1, k)
-                for j in range(k):
+                var nd = eng.draft(hist, pos - len(hist) + 1, k, pmin)
+                for j in range(nd):
                     if eng.vprh.unsafe_ptr()[j] < pmin:
                         break
                     win.append(Int(eng.vidh.unsafe_ptr()[j]))
