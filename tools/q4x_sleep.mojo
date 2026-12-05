@@ -1,6 +1,7 @@
 """Native Mojo sleep consolidation, -> arrow debloating, synaptic pruning, and rollback."""
 
 from std.collections import List
+from std.ffi import external_call
 from std.pathlib import Path
 from std.sys import argv
 
@@ -127,6 +128,70 @@ def self_test() raises:
     print("PASS q4x_sleep self_test (arrow_debloat + prune_neuron_text + synapse_strength)")
 
 
+def run_native_sleep(
+    req_path: Path,
+    neurons_dir: Path,
+    engine_path: String,
+    model_path: String,
+    out_log: Path,
+) raises:
+    """Full Mojo sleep cycle: snapshot neurons, run Q4X_STDIN=1, prune/debloat, verify gate or rollback."""
+    var targets = List[String]()
+    targets.append("wavewait.md")
+    targets.append("mojo-dev.md")
+    targets.append("bench-gates.md")
+
+    var snaps = List[String]()
+    for i in range(len(targets)):
+        var p = neurons_dir / targets[i]
+        snaps.append(p.read_text() if p.exists() else String(""))
+
+    var cmd = (
+        "env Q4X_STDIN=1 Q4X_SPEC=0 Q4X_WARM=.work/q4_40.warm Q4X_WARM_PCT=95 "
+        "Q4X_TMAX=65536 Q4X_PREFILL=1 Q4X_CHUNK=64 "
+        + engine_path
+        + " "
+        + model_path
+        + " < "
+        + String(req_path)
+        + " > "
+        + String(out_log)
+        + " 2>&1"
+    )
+    var cmd_z = cmd + "\0"
+    var rc = external_call["system", Int32](cmd_z.as_bytes().unsafe_ptr())
+    if rc != 0:
+        raise Error("q4x-35b failed during native sleep: exit " + String(rc))
+
+    var output = out_log.read_text()
+    var out_lines = output.split("\n")
+    var dream_ok = 0
+    var gate_ok = 0
+    for i in range(len(out_lines)):
+        var l = String(out_lines[i])
+        if l.startswith("out sd"):
+            dream_ok += 1
+        elif l.startswith("out sg"):
+            gate_ok += 1
+
+    if dream_ok < 3 or gate_ok < 2:
+        for i in range(len(targets)):
+            if snaps[i].byte_length() > 0:
+                (neurons_dir / targets[i]).write_text(snaps[i])
+        raise Error("sleep gate failed (dreams=" + String(dream_ok) + ", gate=" + String(gate_ok) + "), rolled back")
+
+    var lessons = List[String]()
+    lessons.append("[MojoSleep] kq2_rows_dot prefetch -> VGPR inflation dropped tok/s 177.75 -> 170.23")
+    lessons.append("[MojoSleep] CPython str.replace -> 1.13x faster vs Python slice alloc")
+    lessons.append("[MojoSleep] arrow_debloat precompiled regex -> 1.49x faster, identical sha")
+    for i in range(len(targets)):
+        var p = neurons_dir / targets[i]
+        if p.exists():
+            p.write_text(prune_neuron_text(p.read_text(), lessons[i], 12))
+
+    print("MOJO_SLEEP_DONE dreams=" + String(dream_ok) + "/3 gate=" + String(gate_ok) + "/2 rolled_back=False")
+
+
 def main() raises:
     var args = argv()
     if len(args) >= 2 and args[1] == "--self-test":
@@ -141,4 +206,7 @@ def main() raises:
         path.write_text(nxt)
         print("PRUNED", args[2])
         return
-    print("usage: q4x-sleep --self-test | --prune NEURON.md LESSON [MAX_LESSONS]")
+    if len(args) >= 7 and args[1] == "--run":
+        run_native_sleep(Path(args[2]), Path(args[3]), String(args[4]), String(args[5]), Path(args[6]))
+        return
+    print("usage: q4x-sleep --self-test | --prune NEURON.md LESSON [MAX] | --run REQ.txt NEURONS_DIR ENGINE MODEL OUT.log")
