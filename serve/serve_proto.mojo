@@ -117,21 +117,35 @@ def json_str(line: String, mut i: Int, mut v: String) -> Bool:
     return True
 
 
+def json_space(b: UInt8) -> Bool:
+    return b == 32 or b == 9 or b == 10 or b == 13
+
+
 def json_int(line: String, mut i: Int, mut v: Int) -> Bool:
     var b = line.as_bytes()
     var neg = False
     if i < len(b) and b[i] == 45:
         neg = True
         i += 1
-    var have = False
-    v = 0
+    if i >= len(b) or b[i] < 48 or b[i] > 57:
+        return False
+    if b[i] == 48 and i + 1 < len(b) and b[i + 1] >= 48 and b[i + 1] <= 57:
+        return False
+    var upper = UInt64(Int.MAX) + UInt64(1 if neg else 0)
+    var magnitude = UInt64(0)
     while i < len(b) and b[i] >= 48 and b[i] <= 57:
-        v = v * 10 + Int(b[i] - 48)
+        var digit = UInt64(b[i] - 48)
+        if magnitude > (upper - digit) // 10:
+            return False
+        magnitude = magnitude * 10 + digit
         i += 1
-        have = True
-    if neg:
-        v = -v
-    return have
+    if i < len(b) and not (json_space(b[i]) or b[i] == 44 or b[i] == 93 or b[i] == 125):
+        return False
+    if neg and magnitude > UInt64(Int.MAX):
+        v = Int.MIN
+    else:
+        v = -Int(magnitude) if neg else Int(magnitude)
+    return True
 
 
 def json_float(line: String, mut i: Int, mut v: Float64) -> Bool:
@@ -228,9 +242,9 @@ def parse_request(
     if i < 0 or i >= len(b) or b[i] != 91:
         return "missing prompt array"
     i += 1
+    while i < len(b) and json_space(b[i]):
+        i += 1
     while True:
-        while i < len(b) and (b[i] == 32 or b[i] == 44):
-            i += 1
         if i >= len(b):
             return "unterminated prompt array"
         if b[i] == 93:
@@ -239,6 +253,19 @@ def parse_request(
         if not json_int(line, i, v) or v < 0:
             return "prompt must hold non-negative integers"
         prompt.append(v)
+        while i < len(b) and json_space(b[i]):
+            i += 1
+        if i >= len(b):
+            return "unterminated prompt array"
+        if b[i] == 93:
+            break
+        if b[i] != 44:
+            return "prompt tokens must be separated by commas"
+        i += 1
+        while i < len(b) and json_space(b[i]):
+            i += 1
+        if i < len(b) and b[i] == 93:
+            return "prompt must hold non-negative integers"
     has_spec = False
     i = json_key(line, "spec")
     if i >= 0:
