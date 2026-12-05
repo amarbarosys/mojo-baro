@@ -712,6 +712,8 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
     var kh = h % 16
     var sb = st.unsafe_offset(sq * Int(rw) * Q4X_SV * 16384 + h * 16384)
     var part = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4, 128]())
+    var part2 = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4, 128]())
+    var ns = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4]())
     var s0 = SIMD[f32, 16](0)
     var s1 = SIMD[f32, 16](0)
     for t in range(t0, t1):
@@ -739,7 +741,6 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
         comptime for gg in range(4):
             ssum += rebind[Scalar[f32]](part[gg, j])
         var dl = (v[unsafe_offset=h * 128 + j] - ssum) * beta
-        barrier()
         var acc = Float32(0)
         for k in range(16):
             var i = g * 32 + k
@@ -753,18 +754,26 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
             s1[k] = w
             dsp[unsafe_offset=i * 128 + j] = w
             acc += w * qn[unsafe_offset=kh * 128 + i]
-        part[g, j] = rebind[part.ElementType](acc)
+        part2[g, j] = rebind[part2.ElementType](acc)
         barrier()
-        var asum = Float32(0)
-        comptime for gg in range(4):
-            asum += rebind[Scalar[f32]](part[gg, j])
-        var ov = asum * scale
-        var ss = q4x_bsum[512]((ov * ov) if g == 0 else Float32(0))
-        var rs = 1 / sqrt(ss / Q4X_SD + Q4X_EPS)
         if g == 0:
+            var asum = Float32(0)
+            comptime for gg in range(4):
+                asum += rebind[Scalar[f32]](part2[gg, j])
+            var ov = asum * scale
+            var w = warp.sum(ov * ov)
+            if lane_id() == 0:
+                ns[tt // WARP_SIZE] = rebind[ns.ElementType](w)
+            barrier()
+            var ss = Float32(0)
+            comptime for ww in range(4):
+                ss += rebind[Scalar[f32]](ns[ww])
+            var rs = 1 / sqrt(ss / Q4X_SD + Q4X_EPS)
             var pv = ov * rs * nw[unsafe_offset=j] * q4x_sigmoid(z[unsafe_offset=t * Int(zst) + h * 128 + j])
             o[unsafe_offset=h * 128 + j] = pv
             xq[unsafe_offset=t * Int(xqst) + h * 128 + j] = pv.cast[bf16]()
+        else:
+            barrier()
 
 
 @always_inline
