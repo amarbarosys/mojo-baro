@@ -1062,6 +1062,10 @@ struct Q4X:
     def gemm[XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], gt: Int, wa: Int, tab: Int, tiles: Int, nt: Int, xmap: Int, ymap: Int, ya: Int, yst: Int, k: Int, n: Int, nsub: Int, rowb: Int, act: Int = 0, xq: Int = 0, xqst: Int = 0, scale: Float32 = 0) raises:
         if self.T == 1:
             self.launch[1](X, gt, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, act, xq, xqst, scale)
+        elif IS_35B and self.T == 2:
+            self.launch[2](X, gt, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, act, xq, xqst, scale)
+        elif IS_35B and self.T == 3:
+            self.launch[3](X, gt, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, act, xq, xqst, scale)
         else:
             self.launch[PF_R](X, gt, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, act, xq, xqst, scale)
 
@@ -2207,7 +2211,7 @@ struct Q4X:
         if n > 1:
             if r0 != 0:
                 raise Error("q4x: multi-row head starts at row 0")
-            self.launch[PF_R](X, r.gtype, wa, Int(self.ztab.unsafe_ptr()), Int(self.vtd.unsafe_ptr()) + 4 * self.v4off[n - 1], (n + PF_R - 1) // PF_R, 0, 0, Int(self.lgd.unsafe_ptr()), VOCAB, r.dims[0], nv, nv, rowb)
+            self.gemm(X, r.gtype, wa, Int(self.ztab.unsafe_ptr()), Int(self.vtd.unsafe_ptr()) + 4 * self.v4off[n - 1], (n + PF_R - 1) // PF_R, 0, 0, Int(self.lgd.unsafe_ptr()), VOCAB, r.dims[0], nv, nv, rowb)
         else:
             self.launch[1](X, r.gtype, wa, Int(self.ztab.unsafe_ptr()), Int(self.vtd.unsafe_ptr()) + 16 * r0, 1, 0, 0, Int(self.lgd.unsafe_ptr()), VOCAB, r.dims[0], nv, nv, rowb)
         self.ctx.enqueue_function[amar_q4x_argmax_p](Self.da(self.lgd, r0 * VOCAB), Int32(VOCAB), Int32(nv), Int32(AM_NB), Self.da(self.amp, 0), grid_dim=(AM_NB, n), block_dim=256)

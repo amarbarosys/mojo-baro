@@ -51,8 +51,8 @@ def xf[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], rows: SI
 
 
 @always_inline
-def wsum[R: Int](acc: Array[SIMD[f32, 16], R]) -> SIMD[f32, R]:
-    var out = SIMD[f32, R](0)
+def wsum[R: Int](acc: Array[SIMD[f32, 16], R]) -> SIMD[f32, 4 if R == 3 else R]:
+    var out = SIMD[f32, 4 if R == 3 else R](0)
     comptime for r in range(R):
         out[r] = warp.sum(acc[r].reduce_add())
     return out
@@ -84,8 +84,8 @@ def q8_0_half(w: UP, base: Int, h: Int) -> SIMD[f32, 16]:
 
 @always_inline
 def b32_rows_dot[half_fn: def(UP, Int, Int) thin -> SIMD[f32, 16], BYTES: Int, R: Int, XL: TensorLayout](
-    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb: Int, k: Int
-) -> SIMD[f32, R]:
+    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int
+) -> SIMD[f32, 4 if R == 3 else R]:
     var lane = Int(lane_id())
     var nb = k // 32
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
@@ -100,7 +100,7 @@ def b32_rows_dot[half_fn: def(UP, Int, Int) thin -> SIMD[f32, 16], BYTES: Int, R
 
 
 @always_inline
-def bf16_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb: Int, k: Int) -> SIMD[f32, R]:
+def bf16_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int) -> SIMD[f32, 4 if R == 3 else R]:
     var wp = W.unsafe_offset(rb).unsafe_bitcast[Scalar[bf16]]()
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
     var c = Int(lane_id())
@@ -114,8 +114,8 @@ def bf16_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin
 
 @always_inline
 def kq_rows_dot[lane_fn: def(UP, Int, Int) thin -> KLane, BYTES: Int, R: Int, XL: TensorLayout](
-    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb: Int, k: Int
-) -> SIMD[f32, R]:
+    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int
+) -> SIMD[f32, 4 if R == 3 else R]:
     var lane = Int(lane_id())
     var nb = k // 256
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
@@ -134,7 +134,7 @@ def kq_rows_dot[lane_fn: def(UP, Int, Int) thin -> KLane, BYTES: Int, R: Int, XL
 
 
 @always_inline
-def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, R], rb: Int, k: Int, L: Int) -> SIMD[f32, R]:
+def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int, L: Int) -> SIMD[f32, 4 if R == 3 else R]:
     var X64 = X.vectorize[1, 64]()
     var nb = k // 64
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
@@ -154,7 +154,7 @@ def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin
             var x1_x3 = xe_xo[1].deinterleave()
             acc[r] = acc[r] + fma(v0, x0_x2[0], fma(v1, x1_x3[0], fma(v2, x0_x2[1], v3 * x1_x3[1]))) * d
         b += L
-    var out = SIMD[f32, R](0)
+    var out = SIMD[f32, 4 if R == 3 else R](0)
     comptime for r in range(R):
         var v = acc[r].reduce_add()
         var off = 1
@@ -166,7 +166,7 @@ def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin
 
 
 @always_inline
-def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, R], rb: Int, k: Int, L: Int) -> SIMD[f32, R]:
+def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int, L: Int) -> SIMD[f32, 4 if R == 3 else R]:
     comptime if GT == 42:
         return q2_0_rows_dot[R](X, w, rows, rb, k, L)
     elif GT == 30:
@@ -191,10 +191,10 @@ def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOr
         return b32_rows_dot[q5_0_half, 22, R](X, w, rows, rb, k)
     elif GT == 12:
         comptime assert R == 1
-        return SIMD[f32, R](q4k_dot_blocks(X, w, Int(rows[0]), rb, k))
+        return SIMD[f32, 4 if R == 3 else R](q4k_dot_blocks(X, w, Int(rows[0]), rb, k))
     else:
         comptime assert R == 1 and GT == 14
-        return SIMD[f32, R](q6k_row_dot(X, w, Int(rows[0]), rb, k))
+        return SIMD[f32, 4 if R == 3 else R](q6k_row_dot(X, w, Int(rows[0]), rb, k))
 
 
 comptime KS16 = Tuple[SIMD[i8, 16], Scalar[f32], Scalar[f32], Int]
@@ -268,8 +268,8 @@ def iq4xs_s16(w: UP, base: Int, s: Int) -> KS16:
 
 @always_inline
 def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL: TensorLayout](
-    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb0: Int, rb1: Int, k: Int
-) -> Tuple[SIMD[f32, R], SIMD[f32, R]]:
+    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb0: Int, rb1: Int, k: Int
+) -> Tuple[SIMD[f32, 4 if R == 3 else R], SIMD[f32, 4 if R == 3 else R]]:
     var lane = Int(lane_id())
     var s = lane % 16
     var nb = k // 256
@@ -291,7 +291,7 @@ def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL:
 
 
 @always_inline
-def kq2_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb0: Int, rb1: Int, k: Int) -> Tuple[SIMD[f32, R], SIMD[f32, R]]:
+def kq2_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb0: Int, rb1: Int, k: Int) -> Tuple[SIMD[f32, 4 if R == 3 else R], SIMD[f32, 4 if R == 3 else R]]:
     comptime if GT == 11:
         return kq2_rows_dot[q3k_s16, Q3K_BYTES, R](X, W, rows, rb0, rb1, k)
     elif GT == 14:
@@ -351,7 +351,7 @@ def amar_q4x_gemm[GT: Int, R: Int, KQ2: Bool, XL: TensorLayout](
     if row >= Int(n):
         return
     var tsub = Int(n) // Int(nsub)
-    var rows = SIMD[i32, R](0)
+    var rows = SIMD[i32, 4 if R == 3 else R](0)
     comptime for i in range(R):
         var g = r0 + min(i, cnt - 1)
         rows[i] = Int32(g) if (Int(flags) & 1) == 0 else xmap[unsafe_offset=g]
@@ -380,7 +380,7 @@ comptime WP16 = MutPointer[Scalar[DType.uint16], MutAnyOrigin]
 
 
 @always_inline
-def fmv_dot[R: Int](wr: WP16, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, R]:
+def fmv_dot[R: Int](wr: WP16, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, 4 if R == 3 else R]:
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
     for i in range(Int(lane_id()) * 16, k, WARP_SIZE * 16):
         var wv = bitcast[f32, 16](wr.unsafe_offset(i).load[width=16]().cast[DType.uint32]() << 16)
@@ -403,7 +403,7 @@ def amar_q4x_fmv[R: Int](w: WP16, w2: WP16, n1: Int32, x: FP, xst: Int32, y: FP,
                 y[unsafe_offset=(r0 + r) * Int(yst) + row] = s[r]
 
 
-def fmv_dot32[R: Int](wr: FP, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, R]:
+def fmv_dot32[R: Int](wr: FP, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, 4 if R == 3 else R]:
     """fmv_dot over F32 weight rows (a GGUF that stores the router, inject and SSM alpha/beta as F32): same lanes and
     order, the weights are used as stored instead of rounded to BF16."""
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
