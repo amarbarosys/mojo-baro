@@ -27,16 +27,21 @@ comptime BP = MutPointer[Scalar[bf16], MutAnyOrigin]
 comptime UP = MutPointer[Scalar[u8], MutAnyOrigin]
 comptime IP = MutPointer[Scalar[i32], MutAnyOrigin]
 comptime LP = MutPointer[Scalar[DType.int64], MutAnyOrigin]
-comptime Q4X_H = 2560
+from std.sys import get_defined_int
+
+comptime Q4X_IS_35B = get_defined_int["Q4X_35B", 0]() != 0
+comptime Q4X_H = 2048 if Q4X_IS_35B else 2560
 comptime Q4X_HC = 4
 comptime Q4X_HCD = Q4X_HC * Q4X_H
 comptime Q4X_HD = 256
 comptime Q4X_SD = 128
 comptime Q4X_EPS = Float32(1e-6)
-comptime Q4X_CONV = 10240
-comptime Q4X_IO_DEC = 10240
-comptime Q4X_IO_BETA = 10288
-comptime Q4X_IO_O = 10336
+comptime Q4X_SV = 32 if Q4X_IS_35B else 48
+comptime Q4X_CONV = 8192 if Q4X_IS_35B else 10240
+comptime Q4X_CONV_H = Q4X_CONV // Q4X_SD
+comptime Q4X_IO_DEC = 8192 if Q4X_IS_35B else 10240
+comptime Q4X_IO_BETA = 8224 if Q4X_IS_35B else 10288
+comptime Q4X_IO_O = 8256 if Q4X_IS_35B else 10336
 comptime Q4X_SEL = 16
 
 
@@ -443,6 +448,17 @@ def amar_q4x_q4k_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
         y[unsafe_offset=t * Int(yst) + i] = q4k_value(w, Int(toks[unsafe_offset=t]) * Int(rowb), i)
 
 
+def amar_q4x_q80_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
+    var tt = Int(block_idx.x) * 64 + Int(thread_idx.x)
+    var t = Int(block_idx.y)
+    if tt < Int(k) // 32 * 2:
+        var b = tt // 2
+        var h = tt % 2
+        y.unsafe_offset(t * Int(yst) + b * 32 + h * 16).store(
+            q8_0_half(w, Int(toks[unsafe_offset=t]) * Int(rowb) + b * 34, h)
+        )
+
+
 def amar_q4x_q3k_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
     var tt = Int(block_idx.x) * 64 + Int(thread_idx.x)
     var t = Int(block_idx.y)
@@ -488,7 +504,7 @@ def gnorm_core(xp: FP, wp: FP, op: FP, xqp: BP, t: Int):
     for i in range(t, Q4X_H, 256):
         var v = xp[unsafe_offset=i]
         ss += v * v
-    var s = 1 / sqrt(q4x_bsum[256](ss) / Q4X_H + Q4X_EPS)
+    var s = 1 / sqrt(q4x_bsum[256](ss) / Float32(Q4X_H) + Q4X_EPS)
     for i in range(t, Q4X_H, 256):
         var v = xp[unsafe_offset=i] * s * wp[unsafe_offset=i]
         op[unsafe_offset=i] = v
@@ -565,6 +581,46 @@ def amar_q4x_hcup[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP
         xq[unsafe_offset=i] = v.cast[bf16]()
 
 
+def amar_q4x_hcdown_split(y: FP, yst: Int32, xlo: BP, inj: FP):
+    var t = Int(block_idx.x)
+    var i = Int(thread_idx.x)
+    var row = y.unsafe_offset(t * Int(yst))
+    xlo[unsafe_offset=t * Q4X_H + i] = q4x_silu(row[unsafe_offset=i] * Float32(1.0 / Q4X_HC)).cast[bf16]()
+    if i < Q4X_HC:
+        inj[unsafe_offset=t * Q4X_HC + i] = row[unsafe_offset=256 + i]
+
+
+def amar_q4x_hcdown_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rowb: Int32, xlo: BP, inj: FP):
+    """hc_down_inject (Q8_0, [HCD, 260]): 1 warp per output row, batch T on block_idx.y."""
+    var r = Int(block_idx.x) * 2 + Int(thread_idx.x) // WARP_SIZE
+    if r >= 260:
+        return
+    var t = Int32(block_idx.y)
+    var s = b32_rows_dot[q8_0_half, 34, 1](X, w, SIMD[i32, 1](t), r * Int(rowb), Q4X_HCD)[0]
+    if lane_id() == 0:
+        if r < 256:
+            xlo[unsafe_offset=Int(t) * Q4X_H + r] = q4x_silu(s * Float32(1.0 / Q4X_HC)).cast[bf16]()
+        else:
+            inj[unsafe_offset=Int(t) * Q4X_HC + r - 256] = s
+
+
+def amar_q4x_hcup_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rowb: Int32, k: Int32, xn: FP, cur: FP, xq: BP):
+    """hc up GEMV (Q8_0) and amar_q4x_hcmix in one launch, batch T on block_idx.y."""
+    var i = Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE
+    if i >= Q4X_H:
+        return
+    var t = Int(block_idx.y)
+    var acc = Float32(0)
+    comptime for c in range(Q4X_HC):
+        var g = b32_rows_dot[q8_0_half, 34, 1](X, w, SIMD[i32, 1](Int32(t)), (c * Q4X_H + i) * Int(rowb), Int(k))[0]
+        var x = xn[unsafe_offset=t * Q4X_HCD + c * Q4X_H + i]
+        acc = x * q4x_sigmoid(g) if c == 0 else fma(x, q4x_sigmoid(g), acc)
+    if lane_id() == 0:
+        var v = acc * (1.0 / Q4X_HC)
+        cur[unsafe_offset=t * Q4X_H + i] = v
+        xq[unsafe_offset=t * Q4X_H + i] = v.cast[bf16]()
+
+
 def amar_q4x_bcast(y: FP, yst: Int32, res: FP, rst: Int32):
     var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
     var t = Int(block_idx.y)
@@ -579,7 +635,7 @@ def amar_q4x_ssm_conv(y: FP, yst: Int32, st: FP, cw: FP, io: FP, iost: Int32, al
     var t1 = Int(seqs[unsafe_offset=2 * sq + 1])
     var stp = st.unsafe_offset(sq * Int(rw) * 3 * Q4X_CONV)
     var keep = max(Int(rw) - 1, 1)
-    if h < 80:
+    if h < Q4X_CONV_H:
         var c = h * Q4X_SD + j
         var sp0 = stp.unsafe_offset((Int(rc) % Int(rw)) * 3 * Q4X_CONV)
         var s0 = sp0[unsafe_offset=c * 3]
@@ -603,7 +659,7 @@ def amar_q4x_ssm_conv(y: FP, yst: Int32, st: FP, cw: FP, io: FP, iost: Int32, al
                 dp[unsafe_offset=c * 3] = s0
                 dp[unsafe_offset=c * 3 + 1] = s1
                 dp[unsafe_offset=c * 3 + 2] = s2
-    elif j < 48:
+    elif j < Q4X_SV:
         for t in range(t0, t1):
             var gl = alpha[unsafe_offset=t * Int(yst) + j] + dt[unsafe_offset=j]
             var sp = gl if gl > 20 else log1p(exp(gl))
@@ -620,11 +676,11 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
     var j = tt % 128
     var g = tt // 128
     var kh = h % 16
-    var sb = st.unsafe_offset(sq * Int(rw) * 48 * 16384 + h * 16384)
+    var sb = st.unsafe_offset(sq * Int(rw) * Q4X_SV * 16384 + h * 16384)
     var part = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4, 128]())
     for t in range(t0, t1):
-        var stp = sb.unsafe_offset(((Int(rc) + t - t0) % Int(rw)) * 48 * 16384)
-        var dsp = sb.unsafe_offset(((Int(rc) + t - t0 + 1) % Int(rw)) * 48 * 16384)
+        var stp = sb.unsafe_offset(((Int(rc) + t - t0) % Int(rw)) * Q4X_SV * 16384)
+        var dsp = sb.unsafe_offset(((Int(rc) + t - t0 + 1) % Int(rw)) * Q4X_SV * 16384)
         var iop = io.unsafe_offset(t * Int(iost))
         var qn = iop
         var kn = iop.unsafe_offset(2048)
@@ -887,31 +943,31 @@ def q4x_bmin_idx[NT: Int](v: Int32) -> Int32:
     return t
 
 
-def amar_q4x_router(lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int32, kb: FP, hk: Int32):
+def amar_q4x_router[NE: Int = 512](lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int32, kb: FP, hk: Int32):
     var tk = Int(block_idx.x)
     var i = Int(thread_idx.x)
     var selp = sel.unsafe_offset(tk * Q4X_SEL)
-    var ps = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[512]())
+    var ps = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[NE]())
     var dens = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[1]())
     var sl = stack_allocation[i32, address_space = AddressSpace.SHARED](row_major[16]())
     var v = lg[unsafe_offset=tk * Int(lgst) + i]
     if hk != 0:
         v += kb[unsafe_offset=i]
-    var mx = q4x_bmax[512](v)
+    var mx = q4x_bmax[NE](v)
     var e = exp(v - mx)
     ps[i] = rebind[ps.ElementType](e)
     barrier()
     if i == 0:
         var den = Float32(0)
-        for j in range(512):
+        for j in range(NE):
             den += rebind[Scalar[f32]](ps[j])
         dens[0] = rebind[dens.ElementType](den)
     barrier()
     var pv = e / rebind[Scalar[f32]](dens[0])
     var taken = False
     for r in range(Int(topk)):
-        var best = q4x_bmax[512](pv if not taken else Float32(-1))
-        var idx = q4x_bmin_idx[512](Int32(i) if (not taken and pv == best) else Int32(512))
+        var best = q4x_bmax[NE](pv if not taken else Float32(-1))
+        var idx = q4x_bmin_idx[NE](Int32(i) if (not taken and pv == best) else Int32(NE))
         if i == Int(idx):
             taken = True
         if i == 0:
@@ -945,8 +1001,8 @@ def amar_q4x_mtp_in(e: FP, est: Int32, enw: FP, h: FP, hnw: FP, x: BP):
     for j in range(i, Q4X_H, 256):
         se += ep[unsafe_offset=j] * ep[unsafe_offset=j]
         sh += hp[unsafe_offset=j] * hp[unsafe_offset=j]
-    var re = 1 / sqrt(q4x_bsum[256](se) / Q4X_H + Q4X_EPS)
-    var rh = 1 / sqrt(q4x_bsum[256](sh) / Q4X_H + Q4X_EPS)
+    var re = 1 / sqrt(q4x_bsum[256](se) / Float32(Q4X_H) + Q4X_EPS)
+    var rh = 1 / sqrt(q4x_bsum[256](sh) / Float32(Q4X_H) + Q4X_EPS)
     for j in range(i, Q4X_H, 256):
         xp[unsafe_offset=j] = (ep[unsafe_offset=j] * re * enw[unsafe_offset=j]).cast[bf16]()
         xp[unsafe_offset=Q4X_H + j] = (hp[unsafe_offset=j] * rh * hnw[unsafe_offset=c * Q4X_H + j]).cast[bf16]()

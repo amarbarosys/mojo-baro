@@ -98,10 +98,13 @@ struct ShardIndex(Movable):
         var size: Int
         var addr: Int
         with open(path, "r") as f:
+            size = Int(f.seek(0, 2)) # stdlib seek, not a raw lseek: a second lseek declaration conflicts with the stdlib one
             var cpath = path
             var fd = external_call["open64", Int32](cpath.as_c_string_slice().unsafe_ptr(), Int32(0))
-            size = Int(f.seek(0, 2)) # stdlib seek, not a raw lseek: a second lseek declaration conflicts with the stdlib one
+            if fd < 0:
+                raise Error("shard_index: open failed " + path)
             addr = external_call["mmap", Int](Int(0), size, Int32(PROT_READ), Int32(MAP_SHARED), fd, Int64(0))
+            _ = external_call["close", Int32](fd)
         if addr == -1:
             raise Error("shard_index: mmap failed " + path)
         self.maps.append(addr)

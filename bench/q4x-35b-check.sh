@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# usage: bench/q4x-35b-check.sh OUT ENGINE MODEL WARM [MIN_TOK_S]
+# MIN_TOK_S defaults to 0 for parity-only runs. The active GPU profile is recorded.
+set -euo pipefail
+
+out=${1:?output directory required}
+engine=${2:?35B binary required}
+model=${3:?35B GGUF required}
+warm=${4:?warm list or 0 required}
+minimum=${5:-0}
+fail() { echo "FAIL $1: $2" >&2; exit 1; }
+
+[[ -x "$engine" && -r "$model" ]] || fail setup "missing engine or model"
+[[ "$warm" == 0 || -r "$warm" ]] || fail setup "missing warm list"
+mkdir -p "$out"
+if [[ ! ${GPU_WAITING_ROOM_JOB:-} ]]; then
+    exec gpu-wait run --exclusive --mem 16 --timeout 150 -- bash "$0" "$out" "$engine" "$model" "$warm" "$minimum"
+fi
+
+gpu-wait gpu > "$out/gpu.txt"
+sha256sum "$engine" > "$out/engine.sha256"
+export Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_WARM="$warm" Q4X_WARM_PCT=95
+prompt=(760 6511 314 9338 369)
+
+env BARO_SERVE=1 BARO_PACK="$model" Q4X_TMAX=2048 "$engine" > "$out/protocol.log" 2>&1 <<'JSON' ||
+{"id":1,"prompt":[248320],"n":1}
+{"id":2,"prompt":[760],"n":2049}
+{"id":3,"prompt":[760,6511,314,9338,369],"n":1}
+JSON
+    fail protocol "engine exited, see $out/protocol.log"
+rg -Fq '{"id":1,"error":"prompt token outside the vocabulary"}' "$out/protocol.log" ||
+    fail protocol "out-of-range token was not rejected"
+rg -Fq '{"id":2,"error":"prompt+n exceeds tmax 2048"}' "$out/protocol.log" ||
+    fail protocol "excess length was not rejected"
+rg -Fq '{"id":3,"done":true,"n":1,' "$out/protocol.log" ||
+    fail protocol "valid request after errors did not complete"
+
+run() {
+    local arm=$1
+    shift
+    env "$@" "$engine" "$model" 256 "${prompt[@]}" > "$out/$arm.log" 2>&1 ||
+        fail "$arm" "engine exited, see $out/$arm.log"
+    awk '/^ids / {n++; if (NF != 257) exit 1; print $0} END {if (n != 1) exit 1}' \
+        "$out/$arm.log" > "$out/$arm.ids" || fail "$arm" "expected 256 generated IDs"
+}
+
+run greedy
+run prefill Q4X_PREFILL=1
+run spec Q4X_MTP="$model" Q4X_SPEC=3 Q4X_SPEC_P=0.5
+run greedy2
+for arm in prefill spec greedy2; do
+    cmp -s "$out/greedy.ids" "$out/$arm.ids" || fail "$arm" "greedy token mismatch"
+done
+
+awk -v minimum="$minimum" '
+    /^spec rounds / && $NF > 0 {
+        rate = 1000 / $NF
+        printf "PASS parity: prefill and speculative decode match all 256 greedy IDs\n"
+        printf "Speculative decode: %.2f tok/s\n", rate
+        if (rate <= minimum) {
+            printf "FAIL throughput: %.2f tok/s must exceed %.2f tok/s\n", rate, minimum
+            exit 1
+        }
+        seen = 1
+    }
+    END {if (!seen) exit 1}
+' "$out/spec.log" | tee "$out/receipt.txt"

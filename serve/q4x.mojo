@@ -51,7 +51,7 @@ usage: q4x FIRST_SHARD N_GEN TOK...      env Q4X_DUMP=1 prints block sums
        Q4X_SOFT=m after the prompt, m soft steps: input softmax(top-K logits) . token_embd rows (engine dequant),
            rescaled to Q4X_SOFT_NORM (0 = unscaled), PLE id = the step's greedy token; Q4X_SOFT_K=K (default 1024: top-64 missed cos 0.999 on 1 of 20 prompts);
            Q4X_SOFT_OUT=path writes the m f32 rows and path.ids (replay with Q4X_VEC / Q4X_VEC_IDS); needs Q4X_PREFILL=1
-       Q4X_MTP=path loads the MTP head (blk.48 of the model's mtp-*.gguf; routed experts requantized Q8_0 -> Q4_0, resident)
+       Q4X_MTP=path loads the MTP head (use the main GGUF for the embedded 35B head, or the separate Flash-Next MTP GGUF)
        Q4X_SPEC=K greedy speculative decoding with up to K MTP drafts per verify window (needs Q4X_MTP); a draft
            enters the window while the MTP head's probability is >= Q4X_SPEC_P (default 0.5). The recurrent states
            keep K+2 slots per layer, so a rejected draft costs no recompute; output ids equal plain decoding.
@@ -90,40 +90,43 @@ from xring import XRing, xr_pages
 from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
 from q4x_kernels import (
-    amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
-    amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcup, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
+    amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
+    amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
     amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, Q4X_SEL,
     amar_q4x_argmax_p, amar_q4x_argmax_r, amar_q4x_mtp_in, amar_q4x_mtp_tab, amar_q4x_attn_g,
     amar_q4x_attn_sc, amar_q4x_attn_sm, amar_q4x_attn_out,
 )
 
+from std.sys import get_defined_int
+
+comptime IS_35B = get_defined_int["Q4X_35B", 0]() != 0
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
 comptime u8 = DType.uint8
 comptime i32 = DType.int32
 comptime i64 = DType.int64
-comptime H = 2560
+comptime H = 2048 if IS_35B else 2560
 comptime HC = 4
 comptime HCD = HC * H
-comptime NL = 48
+comptime NL = 40 if IS_35B else 48
 comptime EPS = Float32(1e-6)
-comptime NE = 512
-comptime TOPK = 10
-comptime FF = 640
-comptime NQ = 24
+comptime NE = 256 if IS_35B else 512
+comptime TOPK = 8 if IS_35B else 10
+comptime FF = 512 if IS_35B else 640
+comptime NQ = 16 if IS_35B else 24
 comptime NKV = 2
 comptime HD = 256
 comptime NROT = 64
 comptime ROPE_BASE = Float32(10000000.0)
 comptime SK = 16
-comptime SV = 48
+comptime SV = 32 if IS_35B else 48
 comptime SD = 128
 comptime OD = SV * SD
-comptime CONV_CH = 10240
+comptime CONV_CH = 8192 if IS_35B else 10240
 comptime PLE_L = 1
-comptime PLE_HEADS = 16
-comptime PLE_DIM = 160
+comptime PLE_HEADS = 8 if IS_35B else 16
+comptime PLE_DIM = 128 if IS_35B else 160
 comptime PLE_EOS = 248044
 comptime PLE_HIST = 9
 comptime VOCAB = 248320
@@ -132,21 +135,21 @@ comptime IDX_D = 128
 comptime IDX_H = 4
 comptime IDX_R = 4
 comptime IDX_W = 2048 + IDX_R - 1
-comptime IO_N = 10336 + SV * SD
+comptime IO_N = (8256 + SV * SD) if IS_35B else (10336 + SV * SD)
 comptime ESTAGE = 32 << 20
 comptime WARM_PCT = 80
 comptime BELL_TIMEOUT_NS = 5_000_000_000
-comptime WSTAGE = 512 << 20
+comptime WSTAGE = (768 << 20) if IS_35B else (512 << 20)
 comptime NATT = NL // 4
-comptime YW = 16480
-comptime Y_Z = 10240
-comptime Y_BETA = 16384
-comptime Y_ALPHA = 16432
+comptime Y_Z = 8192 if IS_35B else 10240
+comptime Y_BETA = 12288 if IS_35B else 16384
+comptime Y_ALPHA = 12320 if IS_35B else 16432
 comptime Y_K = NQ * 2 * HD
 comptime Y_IDX = Y_K + 2 * NKV * HD
 comptime Y_SG = 12800
 comptime Y_SU = Y_SG + FF
 comptime Y_SD = Y_SU + FF
+comptime YW = max(12384 if IS_35B else 16480, Y_SD + H)
 comptime SM_GTS = 0
 comptime SMW = 16
 comptime PF_R = 4
@@ -228,6 +231,7 @@ struct Q4X:
     var slot_of: Dict[Int, Int]
     var slot_key: List[Int]
     var slot_ref: List[Bool]
+    var slot_epoch: List[Int32]
     var free_slots: List[Int]
     var hand: Int
     var misses: Int
@@ -370,8 +374,18 @@ struct Q4X:
         self.keep = List[Int]()
         var mpath = getenv("Q4X_MTP", "")
         self.mtp = mpath != ""
+        self.spec = Int(getenv("Q4X_SPEC", "0"))
+        var max_drafts = NE // TOPK - 1
+        if self.spec < 0 or self.spec > max_drafts:
+            raise Error("q4x: Q4X_SPEC must be in [0, " + String(max_drafts) + "]")
+        if self.spec > 0 and not self.mtp:
+            raise Error("q4x: Q4X_SPEC needs the MTP head (Q4X_MTP=path)")
+        self.dvoc = min(Int(getenv("Q4X_DRAFT_VOCAB", "65536")), VOCAB)
+        if self.mtp and self.dvoc < 1:
+            raise Error("q4x: Q4X_DRAFT_VOCAB must be >= 1")
         if self.mtp:
-            self.ix.add_file(mpath, "blk." + String(MTP_L) + ".")
+            if mpath != shard:
+                self.ix.add_file(mpath, "blk." + String(MTP_L) + ".")
             for nm in ["ffn_gate_inp.weight", "ffn_gate_inp_shexp.weight"]:
                 var key = "blk." + String(MTP_L) + "." + nm
                 var r = self.ix[key]
@@ -402,13 +416,14 @@ struct Q4X:
             self.ix.t[key] = TensorRef(Int(hb), nel * 2, 30, r.dims.copy(), r.shard, 0)
         if len(f2b) > 0:
             print("q4x: F32 -> BF16 on load:", len(f2b), "tensors (router, inject, ssm alpha/beta)")
-        self.spec = Int(getenv("Q4X_SPEC", "0"))
-        if self.spec > 0 and not self.mtp:
-            raise Error("q4x: Q4X_SPEC needs the MTP head (Q4X_MTP=path)")
         self.rw = self.spec + 2 if self.spec > 0 else 1
         self.rc = 0
         var g = self.ix.gguf.ints.copy()
-        if g.get("qwen4exp.embedding_length", 0) != H or g.get("qwen4exp.block_count", 0) != NL or g.get("qwen4exp.expert_count", 0) != NE or g.get("qwen4exp.expert_used_count", 0) != TOPK or g.get("qwen4exp.hyper_connection.count", 0) != HC or g.get("qwen4exp.ssm.time_step_rank", 0) != SV or g.get("qwen4exp.ssm.group_count", 0) != SK:
+        # The 35B GGUF counts its embedded prediction head in block_count.
+        var stored_blocks = NL + 1 if IS_35B else NL
+        if IS_35B and g.get("qwen4exp.nextn_predict_layers", 0) != 1:
+            raise Error("q4x: expected one embedded prediction block")
+        if g.get("qwen4exp.embedding_length", 0) != H or g.get("qwen4exp.block_count", 0) != stored_blocks or g.get("qwen4exp.expert_count", 0) != NE or g.get("qwen4exp.expert_used_count", 0) != TOPK or g.get("qwen4exp.hyper_connection.count", 0) != HC or g.get("qwen4exp.ssm.time_step_rank", 0) != SV or g.get("qwen4exp.ssm.group_count", 0) != SK:
             raise Error("q4x: GGUF shapes differ from the compiled qwen4exp shapes")
         _ = setenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "2", False)
         self.ctx = DeviceContext()
@@ -452,6 +467,8 @@ struct Q4X:
                     j = e
         for e in self.ix.t.items():
             if e.key in self.woff:
+                continue
+            if IS_35B and not self.mtp and e.key.startswith("blk." + String(MTP_L) + "."):
                 continue
             if self.dense_gpu(e.key, e.value):
                 self.woff[e.key] = total
@@ -664,7 +681,6 @@ struct Q4X:
         self.ehoff = List[Int]()
         self.vtd = self.ctx.enqueue_create_buffer[i32](4 * mc + 4 * mc * mc)
         self.amp = self.ctx.enqueue_create_buffer[f32](mc * AM_NB * 3)
-        self.dvoc = min(Int(getenv("Q4X_DRAFT_VOCAB", "65536")), VOCAB)
         self.v4off = List[Int]()
         self.vids = self.ctx.enqueue_create_buffer[i32](2 * mc)
         self.vprob = self.ctx.enqueue_create_buffer[f32](2 * mc)
@@ -727,6 +743,7 @@ struct Q4X:
         self.slot_of = Dict[Int, Int]()
         self.slot_key = List[Int](length=nslots, fill=-1)
         self.slot_ref = List[Bool](length=nslots, fill=False)
+        self.slot_epoch = List[Int32](length=nslots, fill=-1)
         self.free_slots = List[Int]()
         for c in range(nslots):
             self.free_slots.append(nslots - 1 - c)
@@ -790,7 +807,8 @@ struct Q4X:
         if warm == "" and exists(shard + ".warm"):
             warm = shard + ".warm"
         if warm != "" and warm != "0" and not self.paged:
-            var keep = len(self.slot_key) - len(self.slot_key) * WARM_PCT // 100
+            var wpct = max(0, min(98, Int(getenv("Q4X_WARM_PCT", String(WARM_PCT)))))
+            var keep = max(len(self.slot_key) - len(self.slot_key) * wpct // 100, TOPK)
             with open(warm, "r") as f:
                 for line in f.read().split("\n"):
                     if len(self.free_slots) <= keep:
@@ -798,7 +816,15 @@ struct Q4X:
                     var parts = String(line).split(" ")
                     if len(parts) < 2 or line.startswith("#"):
                         continue
-                    _ = self.fetch(atol(String(parts[0])), atol(String(parts[1])))
+                    var il = atol(String(parts[0]))
+                    var id = atol(String(parts[1]))
+                    if id < 0 or id >= NE or il < 0 or il > (MTP_L if IS_35B else NL - 1):
+                        raise Error("q4x: warm expert out of range: " + String(line))
+                    if IS_35B and il == MTP_L:
+                        continue
+                    if il * NE + id in self.slot_of:
+                        continue
+                    _ = self.fetch(il, id)
                     self.warmed += 1
                     if self.warmed % TOPK == 0:
                         self.ctx.synchronize()
@@ -897,8 +923,9 @@ struct Q4X:
         if len(self.free_slots) > 0:
             return self.free_slots.pop()
         var n = len(self.slot_key)
-        while self.slot_ref[self.hand]:
-            self.slot_ref[self.hand] = False
+        while self.slot_ref[self.hand] or self.slot_epoch[self.hand] == self.seq:
+            if self.slot_epoch[self.hand] != self.seq:
+                self.slot_ref[self.hand] = False
             self.hand = (self.hand + 1) % n
         var sl = self.hand
         self.hand = (self.hand + 1) % n
@@ -1000,12 +1027,12 @@ struct Q4X:
             self.go[23, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 23:
             self.go[23, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
-        elif gt == 12 and dense:
+        elif gt == 12 and (dense or IS_35B):
             self.go[12, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
-        elif gt == 14 and dense:
+        elif gt == 14 and (dense or IS_35B):
             self.go[14, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 13:
-            self.go[13, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[13, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 42:
             self.go[42, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 30:
@@ -1097,6 +1124,9 @@ struct Q4X:
         elif r.gtype == 12:
             self.cnt("q4k_row")
             self.ctx.enqueue_function[amar_q4x_q4k_row](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=(H // 256, self.T), block_dim=256)
+        elif r.gtype == 8:
+            self.cnt("q80_row")
+            self.ctx.enqueue_function[amar_q4x_q80_row](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H // 16 + 63) // 64, self.T), block_dim=64)
         else:
             raise Error("q4x: token_embd type " + String(r.gtype))
 
@@ -1141,14 +1171,31 @@ struct Q4X:
         self.cnt("hcup")
         self.ctx.enqueue_function[amar_q4x_hcup[XL]](X, BPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[up]), Int32(ggml_row_bytes(30, r.dims[0])), Int32(r.dims[0]), Self.da(self.xnb, 0), Self.da(self.curb, 0), Self.ha(self.xcur), grid_dim=(H // 8, 1), block_dim=256)
 
+    def hc_down_q80[XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], dn: String) raises:
+        var r = self.ix[dn]
+        self.cnt("hcdown")
+        self.ctx.enqueue_function[amar_q4x_hcdown_q80[XL]](X, BPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[dn]), Int32(ggml_row_bytes(8, r.dims[0])), Self.ha(self.xlo), Self.da(self.injb, 0), grid_dim=((r.dims[1] + 1) // 2, self.T), block_dim=64)
+
+    def hc_up_q80[XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], up: String) raises:
+        var r = self.ix[up]
+        self.cnt("hcup")
+        self.ctx.enqueue_function[amar_q4x_hcup_q80[XL]](X, BPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[up]), Int32(ggml_row_bytes(8, r.dims[0])), Int32(r.dims[0]), Self.da(self.xnb, 0), Self.da(self.curb, 0), Self.ha(self.xcur), grid_dim=(H // 8, self.T), block_dim=256)
+
     def hc_mix(mut self, pre: String, il: Int) raises:
         var y = Self.da(self.yb, 0)
         self.gnorm_res(pre + "norm.weight", Self.da(self.xnb, 0))
-        var fuse = self.T == 1 and not self.nofuse and self.ix[pre + "down.weight"].gtype == 30 and self.ix[pre + "up.weight"].gtype == 30
+        var fuse = self.T == 1 and not self.nofuse and (pre + "down.weight") in self.ix.t and self.ix[pre + "down.weight"].gtype == 30 and self.ix[pre + "up.weight"].gtype == 30
         var Xn = TileTensor(self.xxn, row_major(self.cap, Idx[HCD]))
         var inj = pre + "inject.weight"
         if fuse and inj in self.ix.t and self.ix[inj].gtype == 30 and self.ix[pre + "down.weight"].dims[1] % 8 == 0:
             self.hc_down(Xn, pre + "down.weight", inj)
+        elif (pre + "down_inject.weight") in self.ix.t:
+            var di = pre + "down_inject.weight"
+            if not self.nofuse and self.ix[di].gtype == 8 and self.ix[di].dims[0] == 8192 and self.ix[di].dims[1] == 260:
+                self.hc_down_q80(Xn, di)
+            else:
+                _ = self.gemv(di, Xn, y, YW)
+                self.ctx.enqueue_function[amar_q4x_hcdown_split](y, Int32(YW), Self.ha(self.xlo), Self.da(self.injb, 0), grid_dim=self.T, block_dim=256)
         else:
             _ = self.gemv(pre + "down.weight", Xn, y, YW, 1, Int(self.xlo.unsafe_ptr()), H, Float32(1.0 / HC))
             if inj in self.ix.t:
@@ -1159,6 +1206,8 @@ struct Q4X:
         var Xl = TileTensor(self.xlo, row_major(self.cap, Idx[H]))
         if fuse:
             self.hc_up(Xl, pre + "up.weight")
+        elif not self.nofuse and self.ix[pre + "up.weight"].gtype == 8 and self.ix[pre + "up.weight"].dims[0] == 256:
+            self.hc_up_q80(Xl, pre + "up.weight")
         else:
             _ = self.gemv(pre + "up.weight", Xl, y, YW)
             self.cnt("hcmix")
@@ -1173,9 +1222,15 @@ struct Q4X:
         var y = Self.da(self.yb, 0)
         var cur = Self.da(self.curb, 0)
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
-        _ = self.gemv(p + "attn_qkv.weight", Xc, y, YW)
-        _ = self.gemv(p + "attn_gate.weight", Xc, Self.da(self.yb, Y_Z), YW)
-        self.fmv(p + "ssm_beta.weight", cur, H, Self.da(self.yb, Y_BETA), YW, p + "ssm_alpha.weight")
+        if (p + "attn_qkv_gate.weight") in self.ix.t:
+            _ = self.gemv(p + "attn_qkv_gate.weight", Xc, y, YW)
+        else:
+            _ = self.gemv(p + "attn_qkv.weight", Xc, y, YW)
+            _ = self.gemv(p + "attn_gate.weight", Xc, Self.da(self.yb, Y_Z), YW)
+        if (p + "ssm_beta_alpha.weight") in self.ix.t:
+            _ = self.gemv(p + "ssm_beta_alpha.weight", Xc, Self.da(self.yb, Y_BETA), YW)
+        else:
+            self.fmv(p + "ssm_beta.weight", cur, H, Self.da(self.yb, Y_BETA), YW, p + "ssm_alpha.weight")
         var cst = Self.da(self.convd, il * self.rw * 3 * CONV_CH) if self.S == 1 else Self.da(self.convs, 0)
         var sst = Self.da(self.sd, il * self.rw * SV * SD * SD) if self.S == 1 else Self.da(self.sds, 0)
         var rc = Int32(self.rc) if self.S == 1 else Int32(0)
@@ -1188,7 +1243,7 @@ struct Q4X:
         self.ctx.enqueue_function[amar_q4x_ssm_conv](y, Int32(YW), cst, self.fp(p + "ssm_conv1d.weight"), Self.da(self.iob, 0), Int32(IO_N), Self.da(self.yb, Y_ALPHA), Self.da(self.yb, Y_BETA), self.fp(p + "ssm_dt.bias"), self.fp(p + "ssm_a"), seqs, rc, rw, grid_dim=(CONV_CH // SD + 1, self.S), block_dim=SD)
         self.cnt("delta")
         self.ctx.enqueue_function[amar_q4x_delta](sst, Self.da(self.iob, 0), Int32(IO_N), 1 / sqrt(Float32(SD)), Self.da(self.yb, Y_Z), Int32(YW), self.fp(p + "ssm_norm.weight"), Self.ha(self.xo), Int32(OD), seqs, rc, rw, grid_dim=(SV, self.S), block_dim=4 * SD)
-        self.dd("final_output", il, self.iob, 10336, SV * SD, IO_N)
+        self.dd("final_output", il, self.iob, 8256 if IS_35B else 10336, SV * SD, IO_N)
         _ = self.gemv(p + "ssm_out.weight", TileTensor(self.xo, row_major(self.cap, Idx[OD])), cur, H)
         self.dd("linear_attn_out", il, self.curb, 0, H, H)
 
@@ -1636,7 +1691,7 @@ struct Q4X:
         var cpu = self.cpumax > 0
         var sel = bell if T == 1 and not cpu else Self.ia(self.selb)
         self.cnt("router")
-        self.ctx.enqueue_function[amar_q4x_router](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), grid_dim=T, block_dim=NE)
+        self.ctx.enqueue_function[amar_q4x_router[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), grid_dim=T, block_dim=NE)
         var f0 = self.tick_prof()
         var sp = bell
         if cpu:
@@ -1732,6 +1787,7 @@ struct Q4X:
         var cy = List[Int]()
         var crow = List[Int]()
         var ncpu = 0
+        var staged = 0
         for e in range(NE):
             if gi[e] < 0:
                 continue
@@ -1757,9 +1813,17 @@ struct Q4X:
             elif key in self.slot_of:
                 sl = self.slot_of[key]
             else:
+                # The staging ring has TOPK pinned buffers. Drain copies
+                # before a wide batch starts overwriting those buffers.
+                if not self.zc:
+                    if staged == TOPK:
+                        self.ctx.synchronize()
+                        staged = 0
+                    staged += 1
                 sl = self.fetch(il, e)
             if not self.paged:
                 self.slot_ref[sl] = True
+                self.slot_epoch[sl] = self.seq
             tb[2 * gi[e]] = Int64(sl * self.slot)
             tb[2 * gi[e] + 1] = Int64(sl * self.slot + gs)
             tb[2 * NE + gi[e]] = Int64(sl * self.slot + gs + us)
@@ -1830,11 +1894,21 @@ struct Q4X:
                 var row = Int(mixed % UInt64(voc[hi])) + offs[hi]
                 var bp = BPtr(unsafe_from_address=r.addr + row * rb)
                 for b in range(PLE_DIM // 32):
-                    var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 18]) | (UInt16(bp[b * 18 + 1]) << 8))).cast[f32]()[0]
-                    for j in range(16):
-                        var q = Int(bp[b * 18 + 2 + j])
-                        emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(kv[q & 15])
-                        emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(kv[q >> 4])
+                    if r.gtype == 6:
+                        var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 22]) | (UInt16(bp[b * 22 + 1]) << 8))).cast[f32]()[0]
+                        var qh = UInt32(bp[b * 22 + 2]) | (UInt32(bp[b * 22 + 3]) << 8) | (UInt32(bp[b * 22 + 4]) << 16) | (UInt32(bp[b * 22 + 5]) << 24)
+                        for j in range(16):
+                            var q = Int(bp[b * 22 + 6 + j])
+                            var x0 = (q & 0x0F) | (Int((qh >> UInt32(j)) & 1) << 4)
+                            var x1 = (q >> 4) | (Int((qh >> UInt32(j + 16)) & 1) << 4)
+                            emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(x0 - 16)
+                            emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(x1 - 16)
+                    else:
+                        var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 18]) | (UInt16(bp[b * 18 + 1]) << 8))).cast[f32]()[0]
+                        for j in range(16):
+                            var q = Int(bp[b * 18 + 2 + j])
+                            emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(kv[q & 15])
+                            emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(kv[q >> 4])
 
     def ple(mut self) raises:
         var p = "blk." + String(PLE_L) + "."
@@ -2076,6 +2150,8 @@ struct Q4X:
     def prefill(mut self, ids: List[Int], seqlen: Int) raises -> Vec:
         if len(self.toks) != 0:
             raise Error("q4x: prefill needs a fresh engine")
+        if seqlen < 1:
+            raise Error("q4x: Q4X_SEQ must be >= 1")
         if len(ids) > self.kvmax:
             raise Error("q4x: prompt of " + String(len(ids)) + " tokens exceeds Q4X_TMAX " + String(self.kvmax))
         if seqlen < len(ids):
@@ -2178,7 +2254,7 @@ struct Q4X:
         var cur = Self.da(self.curb, 0)
         self.fmv(p + "ffn_gate_inp.weight", cur, H, Self.da(self.yb, 0), YW, p + "ffn_gate_inp_shexp.weight")
         self.seq += 1
-        self.ctx.enqueue_function[amar_q4x_router](Self.da(self.yb, 0), Int32(YW), Self.ia(self.selb), Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, 0), Int32(0), grid_dim=T, block_dim=NE)
+        self.ctx.enqueue_function[amar_q4x_router[NE]](Self.da(self.yb, 0), Int32(YW), Self.ia(self.selb), Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, 0), Int32(0), grid_dim=T, block_dim=NE)
         comptime if LOGDE:
             self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, T * Q4X_SEL), src_buf=self.selb.create_sub_buffer[i32](0, T * Q4X_SEL))
             self.ctx.synchronize()
@@ -2274,16 +2350,34 @@ def argmax(x: Vec) -> Int:
     return b
 
 
+def prompt_error(prompt: List[Int], ngen: Int, kvmax: Int) -> String:
+    if len(prompt) == 0:
+        return "empty prompt"
+    if ngen < 0:
+        return "n must be >= 0"
+    if len(prompt) > kvmax or max(ngen - 1, 0) > kvmax - len(prompt):
+        return "prompt+n exceeds tmax " + String(kvmax)
+    for tok in prompt:
+        if tok < 0 or tok >= VOCAB:
+            return "prompt token outside the vocabulary"
+    return ""
+
+
 def main() raises:
     var a = argv()
     var serve = getenv("BARO_SERVE", "") == "1"
+    if not serve and (len(a) < 2 or (getenv("Q4X_STDIN", "") == "" and len(a) < 3)):
+        raise Error("q4x: expected FIRST_SHARD N_GEN TOK...")
     var pack = getenv("BARO_PACK", "") if serve else String(a[1])
     var eng = Q4X(pack)
     var force = List[Int]()
     var fs = getenv("Q4X_FORCE", "")
     if fs != "":
         for t in fs.split(","):
-            force.append(Int(t))
+            var tok = Int(t)
+            if tok < 0 or tok >= VOCAB:
+                raise Error("q4x: Q4X_FORCE token outside the vocabulary")
+            force.append(tok)
     var nostop = List[List[Int]]()
     var nostr = List[String]()
     if serve:
@@ -2315,12 +2409,12 @@ def main() raises:
             var sp = 0
             var sn = Int64(0)
             var err = parse_request(line.value(), rid, prompt, n, spec, has_spec, stop, ckpt, sample, save, load, prefix, sm, sv, sp, sn)
-            if err == "" and len(prompt) < 1:
-                err = "empty prompt"
+            if err == "" and rid < 0:
+                err = "id must be >= 0"
             if err == "" and n < 1:
                 err = "n must be >= 1"
-            if err == "" and len(prompt) + n > eng.kvmax:
-                err = "prompt+n exceeds tmax " + String(eng.kvmax)
+            if err == "":
+                err = prompt_error(prompt, n, eng.kvmax)
             if err == "" and (sample.temperature > 0 or sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.embed == 1 or sample.hidden == 1 or sample.logits_topk > 0 or save != "" or load != ""):
                 err = "q4x serves greedy tokens only: sampling, penalties, logprobs, hidden, embed and state_save/state_load are not wired"
             if err != "":
@@ -2379,6 +2473,10 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
 
 
 def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String]) raises:
+    if rid < 0:
+        var err = prompt_error(prompt, ngen, eng.kvmax)
+        if err != "":
+            raise Error("q4x: " + err)
     var lg = Vec()
     var t0 = perf_counter_ns()
     if eng.pf:
@@ -2443,7 +2541,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     var gen = List[Int]()
     var finish = "length"
     var dt = 0.0
-    if eng.spec > 0 and len(lg) > 0:
+    if eng.spec > 0 and len(lg) > 0 and ngen > 0:
         var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.5")))
         var got = 0
         var rounds = 0
