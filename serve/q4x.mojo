@@ -1734,6 +1734,19 @@ struct Q4X:
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
         self.ctx.enqueue_function[amar_q4x_router[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), grid_dim=T, block_dim=NE)
+        var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
+        var sgn = p + "ffn_gate_shexp.weight"
+        var sun = p + "ffn_up_shexp.weight"
+        var fused_shexp = T <= 4 and not self.nofuse and self.ix[sgn].gtype == 8 and self.ix[sun].gtype == 8 and sgn not in self.fskip and sun not in self.fskip
+        if fused_shexp:
+            if T == 1:
+                self.shexp_gu_q80[1](Xc, sgn, sun)
+            elif T == 2:
+                self.shexp_gu_q80[2](Xc, sgn, sun)
+            elif T == 3:
+                self.shexp_gu_q80[3](Xc, sgn, sun)
+            else:
+                self.shexp_gu_q80[4](Xc, sgn, sun)
         var f0 = self.tick_prof()
         var sp = bell
         if cpu:
@@ -1886,22 +1899,10 @@ struct Q4X:
         var tiles = dbs + STG_TAB + 8 * G
         var xmd = dbs + STG_TAB
         var ymd = dbs + STG_TAB + 4 * G
-        var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
         var cur = Self.da(self.curb, 0)
         self.rl("experts_gateup")
         self.gemm(Xc, rg.gtype, ec, td, tiles, nt, xmd, 0, Int(self.yeu.unsafe_ptr()), 2 * FF, H, 2 * FF, FF, gb)
-        var sgn = p + "ffn_gate_shexp.weight"
-        var sun = p + "ffn_up_shexp.weight"
-        if T <= 4 and not self.nofuse and self.ix[sgn].gtype == 8 and self.ix[sun].gtype == 8 and sgn not in self.fskip and sun not in self.fskip:
-            if T == 1:
-                self.shexp_gu_q80[1](Xc, sgn, sun)
-            elif T == 2:
-                self.shexp_gu_q80[2](Xc, sgn, sun)
-            elif T == 3:
-                self.shexp_gu_q80[3](Xc, sgn, sun)
-            else:
-                self.shexp_gu_q80[4](Xc, sgn, sun)
-        else:
+        if not fused_shexp:
             _ = self.gemv(sgn, Xc, Self.da(self.yb, Y_SG), YW)
             _ = self.gemv(sun, Xc, Self.da(self.yb, Y_SU), YW)
         self.cnt("swiglu")
@@ -2397,8 +2398,6 @@ struct Q4X:
         self.head(n - 1, 1, dp, pp, self.dvoc)
         if n > 1:
             self.ctx.enqueue_copy(dst_buf=self.rb.create_sub_buffer[f32](0, HCD), src_buf=self.rb.create_sub_buffer[f32]((n - 1) * HCD, HCD))
-            if k > 1:
-                self.ctx.synchronize()
         var nd = k
         if k > 1 and pmin > 0:
             self.ctx.enqueue_copy(dst_buf=self.vprh.create_sub_buffer[f32](0, 1), src_buf=self.vprob.create_sub_buffer[f32](self.mcap, 1))
