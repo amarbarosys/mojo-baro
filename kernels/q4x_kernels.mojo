@@ -713,6 +713,8 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
     var kh = h % 16
     var sb = st.unsafe_offset(sq * Int(rw) * Q4X_SV * 16384 + h * 16384)
     var part = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4, 128]())
+    var s0 = SIMD[f32, 16](0)
+    var s1 = SIMD[f32, 16](0)
     for t in range(t0, t1):
         var stp = sb.unsafe_offset(((Int(rc) + t - t0) % Int(rw)) * Q4X_SV * 16384)
         var dsp = sb.unsafe_offset(((Int(rc) + t - t0 + 1) % Int(rw)) * Q4X_SV * 16384)
@@ -723,9 +725,15 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
         var dec = iop[unsafe_offset=Q4X_IO_DEC + h]
         var beta = iop[unsafe_offset=Q4X_IO_BETA + h]
         var o = iop.unsafe_offset(Q4X_IO_O)
+        if t == t0:
+            for k in range(16):
+                s0[k] = stp[unsafe_offset=(g * 32 + k) * 128 + j]
+                s1[k] = stp[unsafe_offset=(g * 32 + 16 + k) * 128 + j]
         var s = Float32(0)
-        for i in range(g * 32, g * 32 + 32):
-            s += stp[unsafe_offset=i * 128 + j] * dec * kn[unsafe_offset=kh * 128 + i]
+        for k in range(16):
+            s += s0[k] * dec * kn[unsafe_offset=kh * 128 + g * 32 + k]
+        for k in range(16):
+            s += s1[k] * dec * kn[unsafe_offset=kh * 128 + g * 32 + 16 + k]
         part[g, j] = rebind[part.ElementType](s)
         barrier()
         var ssum = Float32(0)
@@ -734,8 +742,16 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
         var dl = (v[unsafe_offset=h * 128 + j] - ssum) * beta
         barrier()
         var acc = Float32(0)
-        for i in range(g * 32, g * 32 + 32):
-            var w = stp[unsafe_offset=i * 128 + j] * dec + kn[unsafe_offset=kh * 128 + i] * dl
+        for k in range(16):
+            var i = g * 32 + k
+            var w = s0[k] * dec + kn[unsafe_offset=kh * 128 + i] * dl
+            s0[k] = w
+            dsp[unsafe_offset=i * 128 + j] = w
+            acc += w * qn[unsafe_offset=kh * 128 + i]
+        for k in range(16):
+            var i = g * 32 + 16 + k
+            var w = s1[k] * dec + kn[unsafe_offset=kh * 128 + i] * dl
+            s1[k] = w
             dsp[unsafe_offset=i * 128 + j] = w
             acc += w * qn[unsafe_offset=kh * 128 + i]
         part[g, j] = rebind[part.ElementType](acc)
