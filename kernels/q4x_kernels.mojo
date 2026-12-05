@@ -79,7 +79,7 @@ def q5_0_half(w: UP, base: Int, h: Int) -> SIMD[f32, 16]:
 @always_inline
 def q8_0_half(w: UP, base: Int, h: Int) -> SIMD[f32, 16]:
     var q = w.unsafe_offset(base + 2 + h * 16).unsafe_bitcast[Scalar[i8]]().load[width=16]()
-    return (SIMD[f32, 16](f16_at(w, base)) * q.cast[f32]()).cast[bf16]().cast[f32]()
+    return SIMD[f32, 16](f16_at(w, base)) * q.cast[f32]()
 
 
 @always_inline
