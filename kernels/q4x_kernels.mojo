@@ -273,8 +273,8 @@ def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL:
     var lane = Int(lane_id())
     var s = lane % 16
     var nb = k // 256
-    var acc0 = SIMD[f32, 4 if R == 3 else R](0)
-    var acc1 = SIMD[f32, 4 if R == 3 else R](0)
+    var acc0 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+    var acc1 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
     var b = lane // 16
     while b < nb:
         var r0 = lane16(W, rb0 + b * BYTES, s)
@@ -284,15 +284,10 @@ def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL:
         var v1 = r1[0].cast[f32]() * r1[1] - r1[2]
         comptime for t in range(R):
             var xk = xf(X, rows, c, t)
-            acc0[t] += (v0 * xk).reduce_add()
-            acc1[t] += (v1 * xk).reduce_add()
+            acc0[t] = fma(v0, xk, acc0[t])
+            acc1[t] = fma(v1, xk, acc1[t])
         b += 2
-    var o0 = SIMD[f32, 4 if R == 3 else R](0)
-    var o1 = SIMD[f32, 4 if R == 3 else R](0)
-    comptime for t in range(R):
-        o0[t] = warp.sum(acc0[t])
-        o1[t] = warp.sum(acc1[t])
-    return (o0, o1)
+    return (wsum(acc0), wsum(acc1))
 
 
 @always_inline
