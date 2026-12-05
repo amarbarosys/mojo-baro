@@ -9,16 +9,24 @@ model=${3:?35B GGUF required}
 warm=${4:?warm list or 0 required}
 minimum=${5:-0}
 reference=${6:-}
+number='^[+]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$'
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 
 [[ -x "$engine" && -r "$model" ]] || fail setup "missing engine or model"
 [[ "$warm" == 0 || -r "$warm" ]] || fail setup "missing warm list"
 [[ -z "$reference" || -r "$reference" ]] || fail setup "missing reference IDs"
+[[ "$minimum" =~ $number ]] || fail setup "invalid throughput floor"
+if [[ -n "$reference" ]]; then
+    for artifact in "$out"/{gpu.txt,engine.sha256,reference.sha256,receipt.txt,{protocol,greedy,greedy2,prefill,spec}.log,{greedy,greedy2,prefill,spec}.ids}; do
+        [[ ! "$reference" -ef "$artifact" ]] || fail setup "reference IDs overlap a run artifact"
+    done
+fi
 mkdir -p "$out"
 if [[ ! ${GPU_WAITING_ROOM_JOB:-} ]]; then
     exec gpu-wait run --exclusive --mem 16 --timeout 150 -- bash "$0" "$out" "$engine" "$model" "$warm" "$minimum" "$reference"
 fi
 
+rm -f -- "$out/receipt.txt" "$out/reference.sha256"
 gpu-wait gpu > "$out/gpu.txt"
 sha256sum "$engine" > "$out/engine.sha256"
 if [[ -n "$reference" ]]; then
@@ -63,16 +71,21 @@ for arm in prefill spec greedy2; do
     cmp -s "$out/greedy.ids" "$out/$arm.ids" || fail "$arm" "greedy token mismatch"
 done
 
-awk -v minimum="$minimum" '
-    /^spec rounds / && $NF > 0 {
-        rate = 1000 / $NF
+awk -v minimum="$minimum" -v number="$number" '
+    /^spec rounds / {
+        count++
+        if ($NF ~ number && $NF + 0 > 0) rate = 1000 / $NF
+    }
+    END {
+        if (count != 1 || rate <= 0) {
+            print "FAIL throughput: expected one positive generation timing"
+            exit 1
+        }
         printf "PASS parity: prefill and speculative decode match all 256 greedy IDs\n"
         printf "Speculative decode: %.2f tok/s\n", rate
         if (rate <= minimum) {
             printf "FAIL throughput: %.2f tok/s must exceed %.2f tok/s\n", rate, minimum
             exit 1
         }
-        seen = 1
     }
-    END {if (!seen) exit 1}
 ' "$out/spec.log" | tee "$out/receipt.txt"
