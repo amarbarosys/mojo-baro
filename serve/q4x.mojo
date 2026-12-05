@@ -1730,24 +1730,27 @@ struct Q4X:
         self.seq += 1
         var bell = IPtr(unsafe_from_address=self.bell)
         var cpu = self.cpumax > 0
-        var sel = bell if T == 1 and not cpu else Self.ia(self.selb)
+        var use_bell = T <= 64 and not cpu
+        var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
         self.ctx.enqueue_function[amar_q4x_router[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), grid_dim=T, block_dim=NE)
         var f0 = self.tick_prof()
         var sp = bell
         if cpu:
             self.ctx.enqueue_copy(dst_buf=self.hh.create_sub_buffer[f32](0, T * H), src_buf=self.curb.create_sub_buffer[f32](0, T * H))
-        if T == 1 and not cpu:
+        if use_bell:
             var t0 = perf_counter_ns()
-            while bell.unsafe_load[volatile=True]() < self.seq:
-                if perf_counter_ns() - t0 > BELL_TIMEOUT_NS:
-                    var b0 = bell.unsafe_load[volatile=True]()
-                    var ts = perf_counter_ns()
-                    self.ctx.synchronize()
-                    var b1 = bell.unsafe_load[volatile=True]()
-                    print("q4x: DOORBELL layer", il, "seq", self.seq, "bell", b0, "-> after synchronize", b1, "sync s", Float64(perf_counter_ns() - ts) / 1e9, "token", len(self.toks))
-                    if b1 < self.seq:
-                        raise Error("q4x: router doorbell of layer " + String(il) + " did not ring within 5 s (seq " + String(self.seq) + ")")
+            for tk in range(T):
+                var bp = bell.unsafe_offset(tk * Q4X_SEL)
+                while bp.unsafe_load[volatile=True]() < self.seq:
+                    if perf_counter_ns() - t0 > BELL_TIMEOUT_NS:
+                        var b0 = bp.unsafe_load[volatile=True]()
+                        var ts = perf_counter_ns()
+                        self.ctx.synchronize()
+                        var b1 = bp.unsafe_load[volatile=True]()
+                        print("q4x: DOORBELL layer", il, "tk", tk, "seq", self.seq, "bell", b0, "-> after synchronize", b1, "sync s", Float64(perf_counter_ns() - ts) / 1e9, "token", len(self.toks))
+                        if b1 < self.seq:
+                            raise Error("q4x: router doorbell of layer " + String(il) + " did not ring within 5 s (seq " + String(self.seq) + ")")
         else:
             self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, T * Q4X_SEL), src_buf=self.selb.create_sub_buffer[i32](0, T * Q4X_SEL))
             self.ctx.synchronize()
