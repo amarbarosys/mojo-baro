@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: bench/q4x-35b-check.sh OUT ENGINE MODEL WARM [MIN_TOK_S]
+# usage: bench/q4x-35b-check.sh OUT ENGINE MODEL WARM [MIN_TOK_S [REFERENCE_IDS]]
 # MIN_TOK_S defaults to 0 for parity-only runs. The active GPU profile is recorded.
 set -euo pipefail
 
@@ -8,17 +8,23 @@ engine=${2:?35B binary required}
 model=${3:?35B GGUF required}
 warm=${4:?warm list or 0 required}
 minimum=${5:-0}
+reference=${6:-}
 fail() { echo "FAIL $1: $2" >&2; exit 1; }
 
 [[ -x "$engine" && -r "$model" ]] || fail setup "missing engine or model"
 [[ "$warm" == 0 || -r "$warm" ]] || fail setup "missing warm list"
+[[ -z "$reference" || -r "$reference" ]] || fail setup "missing reference IDs"
 mkdir -p "$out"
 if [[ ! ${GPU_WAITING_ROOM_JOB:-} ]]; then
-    exec gpu-wait run --exclusive --mem 16 --timeout 150 -- bash "$0" "$out" "$engine" "$model" "$warm" "$minimum"
+    exec gpu-wait run --exclusive --mem 16 --timeout 150 -- bash "$0" "$out" "$engine" "$model" "$warm" "$minimum" "$reference"
 fi
 
 gpu-wait gpu > "$out/gpu.txt"
 sha256sum "$engine" > "$out/engine.sha256"
+if [[ -n "$reference" ]]; then
+    reference_hash=$(sha256sum < "$reference")
+    printf '%s  %s\n' "${reference_hash%% *}" "$reference" > "$out/reference.sha256"
+fi
 unset BARO_SERVE BARO_PACK Q4X_STDIN Q4X_PREFILL Q4X_SPEC Q4X_MTP Q4X_FORCE Q4X_UNFUSED
 export Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_WARM="$warm" Q4X_WARM_PCT=95
 prompt=(760 6511 314 9338 369)
@@ -46,6 +52,10 @@ run() {
 }
 
 run greedy Q4X_SPEC=0
+if [[ -n "$reference" ]]; then
+    [[ $(sha256sum < "$out/greedy.ids") == "$reference_hash" ]] ||
+        fail greedy "reference token mismatch"
+fi
 run prefill Q4X_PREFILL=1
 run spec Q4X_MTP="$model" Q4X_SPEC=3 Q4X_SPEC_P=0.5
 run greedy2 Q4X_SPEC=0
