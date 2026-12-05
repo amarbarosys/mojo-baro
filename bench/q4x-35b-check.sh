@@ -15,7 +15,9 @@ fail() { echo "FAIL $1: $2" >&2; exit 1; }
 [[ -x "$engine" && -r "$model" ]] || fail setup "missing engine or model"
 [[ "$warm" == 0 || -r "$warm" ]] || fail setup "missing warm list"
 [[ -z "$reference" || -r "$reference" ]] || fail setup "missing reference IDs"
-[[ "$minimum" =~ $number ]] || fail setup "invalid throughput floor"
+[[ "$minimum" =~ $number ]] &&
+    LC_ALL=C awk -v value="$minimum" -v number="$number" 'BEGIN {exit !(sprintf("%.17g", value + 0) ~ number)}' ||
+    fail setup "invalid throughput floor"
 if [[ -n "$reference" ]]; then
     for artifact in "$out"/{gpu.txt,engine.sha256,reference.sha256,receipt.txt,{protocol,greedy,greedy2,prefill,spec}.log,{greedy,greedy2,prefill,spec}.ids}; do
         [[ ! "$reference" -ef "$artifact" ]] || fail setup "reference IDs overlap a run artifact"
@@ -55,8 +57,17 @@ run() {
     shift
     env "$@" "$engine" "$model" 256 "${prompt[@]}" > "$out/$arm.log" 2>&1 ||
         fail "$arm" "engine exited, see $out/$arm.log"
-    awk '/^ids / {n++; if (NF != 257) exit 1; print $0} END {if (n != 1) exit 1}' \
-        "$out/$arm.log" > "$out/$arm.ids" || fail "$arm" "expected 256 generated IDs"
+    awk '
+        /^ids / {
+            n++
+            if (NF != 257) exit 1
+            for (i = 2; i <= NF; i++) {
+                if ($i !~ /^[0-9]+$/ || $i + 0 >= 248320) exit 1
+            }
+            print
+        }
+        END {if (n != 1) exit 1}
+    ' "$out/$arm.log" > "$out/$arm.ids" || fail "$arm" "expected 256 valid generated IDs"
 }
 
 run greedy Q4X_SPEC=0
@@ -71,14 +82,16 @@ for arm in prefill spec greedy2; do
     cmp -s "$out/greedy.ids" "$out/$arm.ids" || fail "$arm" "greedy token mismatch"
 done
 
-awk -v minimum="$minimum" -v number="$number" '
+LC_ALL=C awk -v minimum="$minimum" -v number="$number" '
     /^spec rounds / {
         count++
-        if ($NF ~ number && $NF + 0 > 0) rate = 1000 / $NF
+        if (NF >= 6 && $(NF - 2) == "gen" && $(NF - 1) == "ms/token" && $NF ~ number && $NF + 0 > 0) {
+            rate = 1000 / $NF
+        }
     }
     END {
-        if (count != 1 || rate <= 0) {
-            print "FAIL throughput: expected one positive generation timing"
+        if (count != 1 || rate <= 0 || sprintf("%.17g", rate) !~ number) {
+            print "FAIL throughput: expected one finite positive generation rate"
             exit 1
         }
         printf "PASS parity: prefill and speculative decode match all 256 greedy IDs\n"
