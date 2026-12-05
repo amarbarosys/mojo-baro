@@ -615,9 +615,20 @@ def amar_q4x_hcup_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w
     if i >= Q4X_H:
         return
     var t = Int(block_idx.y)
+    var rows = SIMD[i32, 1](Int32(t))
+    var lane = Int(lane_id())
+    var h = lane % 2
+    var b = lane // 2
+    var dots = Array[SIMD[f32, 16], Q4X_HC](fill=SIMD[f32, 16](0))
+    while b < Int(k) // 32:
+        var activation = xf[1](X, rows, 2 * b + h, 0)
+        comptime for c in range(Q4X_HC):
+            var weight = q8_0_half(w, (c * Q4X_H + i) * Int(rowb) + b * 34, h)
+            dots[c] = fma(weight, activation, dots[c])
+        b += 16
     var acc = Float32(0)
     comptime for c in range(Q4X_HC):
-        var g = b32_rows_dot[q8_0_half, 34, 1](X, w, SIMD[i32, 1](Int32(t)), (c * Q4X_H + i) * Int(rowb), Int(k))[0]
+        var g = warp.sum(dots[c].reduce_add())
         var x = xn[unsafe_offset=t * Q4X_HCD + c * Q4X_H + i]
         acc = x * q4x_sigmoid(g) if c == 0 else fma(x, q4x_sigmoid(g), acc)
     if lane_id() == 0:
