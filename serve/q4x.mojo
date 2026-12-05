@@ -372,9 +372,10 @@ struct Q4X:
     def __init__(out self, shard: String) raises:
         self.ix = ShardIndex(shard)
         self.keep = List[Int]()
-        var mpath = getenv("Q4X_MTP", "")
+        var def_spec = IS_35B and getenv("BARO_SERVE", "") != "1" and getenv("Q4X_STDIN", "") == "" and getenv("Q4X_PREFILL", "") == "" and Int(getenv("Q4X_SOFT", "0")) == 0 and getenv("Q4X_VEC", "") == "" and getenv("Q4X_DUMP", "") == ""
+        self.spec = Int(getenv("Q4X_SPEC", "3" if def_spec else "0"))
+        var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
-        self.spec = Int(getenv("Q4X_SPEC", "0"))
         var max_drafts = NE // TOPK - 1
         if self.spec < 0 or self.spec > max_drafts:
             raise Error("q4x: Q4X_SPEC must be in [0, " + String(max_drafts) + "]")
@@ -563,7 +564,7 @@ struct Q4X:
         self.mpe = List[DeviceEvent]()
         self.mpu = List[Bool]()
         self.mpn = 0
-        self.devarg = getenv("Q4X_DEVARG", "") != ""
+        self.devarg = getenv("Q4X_DEVARG", "1" if IS_35B else "") not in ["", "0"]
         print("q4x: devarg", 1 if self.devarg else 0)
         var ppath = getenv("Q4X_PACK", "")
         self.paged = ppath != ""
@@ -799,7 +800,7 @@ struct Q4X:
         self.pchk = getenv("Q4X_PACK_CHECK", "") != ""
         self.prof_path = getenv("Q4X_PROFILE", "")
         self.pc = List[Int](length=8, fill=0)
-        self.ple_pf = getenv("Q4X_PLE_PREFETCH", "") != ""
+        self.ple_pf = getenv("Q4X_PLE_PREFETCH", "1" if IS_35B else "") not in ["", "0"]
         if self.paged:
             var xp = XPack(ppath, True)
             if xp.nl != NL or xp.ne != NE:
@@ -832,7 +833,7 @@ struct Q4X:
         if warm == "" and exists(shard + ".warm"):
             warm = shard + ".warm"
         if warm != "" and warm != "0" and not self.paged:
-            var wpct = max(0, min(98, Int(getenv("Q4X_WARM_PCT", String(WARM_PCT)))))
+            var wpct = max(0, min(98, Int(getenv("Q4X_WARM_PCT", String(95 if IS_35B else WARM_PCT)))))
             var keep = max(len(self.slot_key) - len(self.slot_key) * wpct // 100, TOPK)
             with open(warm, "r") as f:
                 for line in f.read().split("\n"):

@@ -45,10 +45,10 @@ run() {
         "$out/$arm.log" > "$out/$arm.ids" || fail "$arm" "expected 256 generated IDs"
 }
 
-run greedy
+run greedy Q4X_SPEC=0
 run prefill Q4X_PREFILL=1
 run spec Q4X_MTP="$model" Q4X_SPEC=3 Q4X_SPEC_P=0.5
-run greedy2
+run greedy2 Q4X_SPEC=0
 for arm in prefill spec greedy2; do
     cmp -s "$out/greedy.ids" "$out/$arm.ids" || fail "$arm" "greedy token mismatch"
 done
