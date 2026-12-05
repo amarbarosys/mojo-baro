@@ -91,7 +91,7 @@ from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
 from q4x_kernels import (
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
-    amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
+    amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_shexp_gu_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
     amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, Q4X_SEL,
     amar_q4x_argmax_p, amar_q4x_argmax_r, amar_q4x_mtp_in, amar_q4x_mtp_tab, amar_q4x_attn_g,
@@ -1211,6 +1211,17 @@ struct Q4X:
         self.cnt("hcup")
         self.ctx.enqueue_function[amar_q4x_hcup_q80[XL]](X, BPtr(unsafe_from_address=Int(self.wd.unsafe_ptr()) + self.woff[up]), Int32(ggml_row_bytes(8, r.dims[0])), Int32(r.dims[0]), Self.da(self.xnb, 0), Self.da(self.curb, 0), Self.ha(self.xcur), grid_dim=(H // 8, self.T), block_dim=256)
 
+    def shexp_gu_q80[R: Int, XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], gn: String, un: String) raises:
+        var r = self.ix[gn]
+        self.cnt("shexp_gu")
+        var wb = Int(self.wd.unsafe_ptr())
+        self.ctx.enqueue_function[amar_q4x_shexp_gu_q80[R, XL]](
+            X, BPtr(unsafe_from_address=wb + self.woff[gn]), BPtr(unsafe_from_address=wb + self.woff[un]),
+            Int32(ggml_row_bytes(8, r.dims[0])), Int32(r.dims[0]), Int32(r.dims[1]),
+            Self.da(self.yb, 0), Int32(YW), Int32(Y_SG), Int32(Y_SU),
+            grid_dim=((r.dims[1] + 3) // 4, 1), block_dim=128,
+        )
+
     def hc_mix(mut self, pre: String, il: Int) raises:
         var y = Self.da(self.yb, 0)
         self.gnorm_res(pre + "norm.weight", Self.da(self.xnb, 0))
@@ -1876,8 +1887,20 @@ struct Q4X:
         var cur = Self.da(self.curb, 0)
         self.rl("experts_gateup")
         self.gemm(Xc, rg.gtype, ec, td, tiles, nt, xmd, 0, Int(self.yeu.unsafe_ptr()), 2 * FF, H, 2 * FF, FF, gb)
-        _ = self.gemv(p + "ffn_gate_shexp.weight", Xc, Self.da(self.yb, Y_SG), YW)
-        _ = self.gemv(p + "ffn_up_shexp.weight", Xc, Self.da(self.yb, Y_SU), YW)
+        var sgn = p + "ffn_gate_shexp.weight"
+        var sun = p + "ffn_up_shexp.weight"
+        if T <= 4 and not self.nofuse and self.ix[sgn].gtype == 8 and self.ix[sun].gtype == 8 and sgn not in self.fskip and sun not in self.fskip:
+            if T == 1:
+                self.shexp_gu_q80[1](Xc, sgn, sun)
+            elif T == 2:
+                self.shexp_gu_q80[2](Xc, sgn, sun)
+            elif T == 3:
+                self.shexp_gu_q80[3](Xc, sgn, sun)
+            else:
+                self.shexp_gu_q80[4](Xc, sgn, sun)
+        else:
+            _ = self.gemv(sgn, Xc, Self.da(self.yb, Y_SG), YW)
+            _ = self.gemv(sun, Xc, Self.da(self.yb, Y_SU), YW)
         self.cnt("swiglu")
         self.ctx.enqueue_function[amar_q4x_swiglu](Self.da(self.yeu, 0), Self.ha(self.xexp), Int32(FF), Int32(G * FF), Self.da(self.yb, Y_SG), Self.da(self.yb, Y_SU), Int32(YW), Self.ha(self.xsh), Int32(FF), Int32(T * FF), Int32(FF), grid_dim=(G * FF + T * FF + 255) // 256, block_dim=256)
         self.rl("experts_down")
@@ -2307,8 +2330,20 @@ struct Q4X:
         var tiles = Int(self.mtiles.unsafe_ptr())
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
         self.gemm(Xc, 2, ec, td, tiles, G, Int(self.mxmap.unsafe_ptr()), 0, Int(self.yeu.unsafe_ptr()), 2 * FF, H, 2 * FF, FF, (H // 32) * Q4_BYTES)
-        _ = self.gemv(p + "ffn_gate_shexp.weight", Xc, Self.da(self.yb, Y_SG), YW)
-        _ = self.gemv(p + "ffn_up_shexp.weight", Xc, Self.da(self.yb, Y_SU), YW)
+        var sgn = p + "ffn_gate_shexp.weight"
+        var sun = p + "ffn_up_shexp.weight"
+        if T <= 4 and not self.nofuse and self.ix[sgn].gtype == 8 and self.ix[sun].gtype == 8 and sgn not in self.fskip and sun not in self.fskip:
+            if T == 1:
+                self.shexp_gu_q80[1](Xc, sgn, sun)
+            elif T == 2:
+                self.shexp_gu_q80[2](Xc, sgn, sun)
+            elif T == 3:
+                self.shexp_gu_q80[3](Xc, sgn, sun)
+            else:
+                self.shexp_gu_q80[4](Xc, sgn, sun)
+        else:
+            _ = self.gemv(sgn, Xc, Self.da(self.yb, Y_SG), YW)
+            _ = self.gemv(sun, Xc, Self.da(self.yb, Y_SU), YW)
         self.ctx.enqueue_function[amar_q4x_swiglu](Self.da(self.yeu, 0), Self.ha(self.xexp), Int32(FF), Int32(G * FF), Self.da(self.yb, Y_SG), Self.da(self.yb, Y_SU), Int32(YW), Self.ha(self.xsh), Int32(FF), Int32(T * FF), Int32(FF), grid_dim=(G * FF + T * FF + 255) // 256, block_dim=256)
         self.gemm(TileTensor(self.xexp, row_major(self.cap * TOPK, Idx[FF])), 2, ec, td + 8 * 2 * NE, tiles, G, 0, Int(self.mymap.unsafe_ptr()), Int(self.ydn.unsafe_ptr()), H, FF, H, H, (FF // 32) * Q4_BYTES)
         _ = self.gemv(p + "ffn_down_shexp.weight", TileTensor(self.xsh, row_major(self.cap, Idx[FF])), Self.da(self.yb, Y_SD), YW)

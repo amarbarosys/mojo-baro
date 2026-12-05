@@ -626,6 +626,25 @@ def amar_q4x_hcup_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w
         xq[unsafe_offset=t * Q4X_H + i] = v.cast[bf16]()
 
 
+def amar_q4x_shexp_gu_q80[R: Int, XL: TensorLayout](
+    X: TileTensor[bf16, XL, MutAnyOrigin], wg: UP, wu: UP, rowb: Int32, k: Int32, n: Int32, y: FP, yst: Int32, ysg: Int32, ysu: Int32
+):
+    """Fused ffn_gate_shexp + ffn_up_shexp (Q8_0) for R in 1..4, sharing X loads and saturating 96 CUs."""
+    var row = Int(block_idx.x) * 4 + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var rows = SIMD[i32, 4 if R == 3 else R](0)
+    comptime for t in range(R):
+        rows[t] = Int32(t)
+    var rb = row * Int(rowb)
+    var sg = b32_rows_dot[q8_0_half, 34, R](X, wg, rows, rb, Int(k))
+    var su = b32_rows_dot[q8_0_half, 34, R](X, wu, rows, rb, Int(k))
+    if lane_id() == 0:
+        comptime for t in range(R):
+            y[unsafe_offset=t * Int(yst) + Int(ysg) + row] = sg[t]
+            y[unsafe_offset=t * Int(yst) + Int(ysu) + row] = su[t]
+
+
 def amar_q4x_bcast(y: FP, yst: Int32, res: FP, rst: Int32):
     var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
     var t = Int(block_idx.y)
