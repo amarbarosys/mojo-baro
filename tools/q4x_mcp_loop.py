@@ -52,16 +52,26 @@ def main() -> None:
 
         prompt = (
             f"<|im_start|>system\n{sys_prompt}<|im_end|>\n"
-            "<|im_start|>user\nUse `amarbaro-devtools` `go` to open `https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B`. Emit ONLY the `<tool_call>` JSON.<|im_end|>\n"
+            "<|im_start|>user\nUse `amarbaro-devtools` `go` to open `https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B`, then call `snapshot` to inspect it, and summarize in 1 line.<|im_end|>\n"
             "<|im_start|>assistant\n<think>\n</think>\n"
         )
-        out1 = run_qwen(tok, prompt, 96).split("<|im_end|>")[0]
-        print("QWEN_CALL:", out1)
-
-        m_url = re.search(r'"url"\s*:\s*"([^"]+)"', out1)
-        if m_url:
-            resp = mcp_call(proc, 2, "tools/call", {"name": "go", "arguments": {"url": m_url.group(1)}})
-            print("MCP_RESULT:", json.dumps(resp.get("result", resp))[:300])
+        req_id = 2
+        for turn in range(3):
+            out = run_qwen(tok, prompt, 96).split("<|im_end|>")[0]
+            print(f"QWEN_T{turn+1}:", out)
+            m_cmd = re.search(r'"command"\s*:\s*"([^"]+)"', out) or re.search(r'"name"\s*:\s*"([^"]+)"', out)
+            m_url = re.search(r'"url"\s*:\s*"([^"]+)"', out)
+            if not m_cmd:
+                break
+            cmd = m_cmd.group(1)
+            if cmd == "amarbaro-devtools" and m_url:
+                cmd = "go"
+            args = {"url": m_url.group(1)} if m_url else {}
+            resp = mcp_call(proc, req_id, "tools/call", {"name": cmd, "arguments": args})
+            req_id += 1
+            txt = json.dumps(resp.get("result", resp))[:400]
+            print(f"MCP_T{turn+1}:", txt)
+            prompt += out + f"<|im_end|>\n<|im_start|>user\n<tool_response>\n{txt}\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n"
     finally:
         proc.terminate()
 
