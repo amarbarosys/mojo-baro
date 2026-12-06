@@ -55,7 +55,7 @@ rg -Fq '{"id":3,"done":true,"n":1,' "$out/protocol.log" ||
 run() {
     local arm=$1
     shift
-    env "$@" "$engine" "$model" 256 "${prompt[@]}" > "$out/$arm.log" 2>&1 ||
+    env Q4X_TMAX=2048 "$@" "$engine" "$model" 256 "${prompt[@]}" > "$out/$arm.log" 2>&1 ||
         fail "$arm" "engine exited, see $out/$arm.log"
     awk '
         /^ids / {
