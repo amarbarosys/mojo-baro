@@ -4,6 +4,7 @@
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from tokenizers import Tokenizer
 
@@ -68,6 +69,9 @@ def main() -> None:
             if cmd == "amarbaro-devtools" and m_url:
                 cmd = "go"
             args = {"url": m_url.group(1)} if m_url else {}
+            if "--dry-run" in sys.argv:
+                print(f"DRY_RUN tool={cmd} args={json.dumps(args)}")
+                break
             resp = mcp_call(proc, req_id, "tools/call", {"name": cmd, "arguments": args})
             req_id += 1
             txt = json.dumps(resp.get("result", resp))[:400]
