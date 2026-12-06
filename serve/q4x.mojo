@@ -321,6 +321,9 @@ struct Q4X:
     var rw: Int
     var rc: Int
     var spec: Int
+    var loop_depth: Int
+    var loop_loaded: Bool
+    var loop_buf: DeviceBuffer[f32]
     var mtp: Bool
     var mexp: DeviceBuffer[u8]
     var mgs: Int
@@ -374,6 +377,10 @@ struct Q4X:
         self.keep = List[Int]()
         var def_spec = IS_35B and getenv("BARO_SERVE", "") != "1" and getenv("Q4X_STDIN", "") == "" and getenv("Q4X_PREFILL", "") == "" and Int(getenv("Q4X_SOFT", "0")) == 0 and getenv("Q4X_VEC", "") == "" and getenv("Q4X_DUMP", "") == ""
         self.spec = Int(getenv("Q4X_SPEC", "3" if def_spec else "0"))
+        var def_loop_dir = ".work/looped-qwen4-adapter/sushi/default_t3" if IS_35B else ""
+        var loop_dir = getenv("Q4X_LOOP_DIR", def_loop_dir)
+        self.loop_loaded = loop_dir != ""
+        self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "3" if (IS_35B and self.loop_loaded) else "1"))
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
         var max_drafts = NE // TOPK - 1
@@ -428,6 +435,21 @@ struct Q4X:
             raise Error("q4x: GGUF shapes differ from the compiled qwen4exp shapes")
         _ = setenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "2", False)
         self.ctx = DeviceContext()
+        self.loop_buf = self.ctx.enqueue_create_buffer[f32](25 * 4 * 2048 if self.loop_loaded else 1)
+        if self.loop_loaded:
+            var st_path = loop_dir + "/loop_adapter_mlx.safetensors"
+            with open(st_path, "r") as f:
+                var hdr_len_bytes = f.read_bytes(8)
+                var hlen = Int(hdr_len_bytes[0]) | (Int(hdr_len_bytes[1]) << 8) | (Int(hdr_len_bytes[2]) << 16) | (Int(hdr_len_bytes[3]) << 24)
+                _ = f.read_bytes(hlen)
+                var raw = f.read_bytes(25 * 4 * 2048 * 4)
+                var hb = self.ctx.enqueue_create_host_buffer[f32](25 * 4 * 2048)
+                var dst = hb.unsafe_ptr().unsafe_bitcast[UInt8]()
+                for i in range(len(raw)):
+                    dst[i] = raw[i]
+                self.ctx.enqueue_copy(dst_buf=self.loop_buf, src_buf=hb)
+                self.ctx.synchronize()
+            print("q4x: loop adapter loaded", st_path, "depth", self.loop_depth)
         self.slot = 0
         for il in range(NL):
             var q = "blk." + String(il) + "."
@@ -2050,25 +2072,11 @@ struct Q4X:
                 var tp0 = perf_counter_ns()
                 self.ple()
                 self.prof[7] += Int(perf_counter_ns() - tp0)
-            var pre = "blk." + String(il) + "."
-            var t0 = self.tick_prof()
-            self.hc_mix(pre + "hc_attn_", il)
-            var t1 = self.tick_prof()
-            if self.recr(il):
-                self.ssm_layer(il)
-            else:
-                self.attn_layer(il)
-            var t2 = self.tick_prof()
-            self.combine()
-            self.hc_mix(pre + "hc_ffn_", il)
-            var t3 = self.tick_prof()
-            self.ffn(il)
-            self.combine()
-            var t4 = self.tick_prof()
-            self.prof[0] += (t1 - t0) + (t3 - t2)
-            self.prof[1 if self.recr(il) else 2] += t2 - t1
-            self.prof[3] += t4 - t3
-            self.dd("l_last", il, self.rb, 0, HCD, HCD)
+            self.run_layer(il)
+            if il == 27 and self.loop_depth > 1:
+                for _p in range(1, self.loop_depth):
+                    for jl in range(12, 28):
+                        self.run_layer(jl)
         self.hc_mix("output_hc_", -1)
         self.dd("result_norm", -1, self.curb, 0, H, H)
         if self.hidon:
@@ -2135,6 +2143,27 @@ struct Q4X:
         self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, 1), src_buf=self.vids.create_sub_buffer[i32](0, 1))
         self.ctx.synchronize()
         return Int(self.vidh.unsafe_ptr()[0])
+
+    def run_layer(mut self, il: Int) raises:
+        var pre = "blk." + String(il) + "."
+        var t0 = self.tick_prof()
+        self.hc_mix(pre + "hc_attn_", il)
+        var t1 = self.tick_prof()
+        if self.recr(il):
+            self.ssm_layer(il)
+        else:
+            self.attn_layer(il)
+        var t2 = self.tick_prof()
+        self.combine()
+        self.hc_mix(pre + "hc_ffn_", il)
+        var t3 = self.tick_prof()
+        self.ffn(il)
+        self.combine()
+        var t4 = self.tick_prof()
+        self.prof[0] += (t1 - t0) + (t3 - t2)
+        self.prof[1 if self.recr(il) else 2] += t2 - t1
+        self.prof[3] += t4 - t3
+        self.dd("l_last", il, self.rb, 0, HCD, HCD)
 
     def step_vec(mut self, tok: Int, v: Vec) raises -> Vec:
         if len(v) != H:
@@ -2463,9 +2492,7 @@ def main() raises:
     var nostop = List[List[Int]]()
     var nostr = List[String]()
     if serve:
-        if eng.spec > 0:
-            raise Error("q4x: BARO_SERVE runs without Q4X_SPEC")
-        print("{\"ready\":true,\"tmax\":" + String(eng.kvmax) + ",\"mrows\":" + String(eng.cap if eng.pf else 1) + ",\"kmax\":0,\"spec_k\":0,\"pack\":\"" + pack + "\"}")
+        print("{\"ready\":true,\"tmax\":" + String(eng.kvmax) + ",\"mrows\":" + String(eng.cap if eng.pf else 1) + ",\"kmax\":0,\"spec_k\":" + String(eng.spec) + ",\"pack\":\"" + pack + "\"}")
         var pending = List[String]()
         while True:
             var line = Optional[String](pending.pop(0)) if len(pending) > 0 else read_line(0)
@@ -2635,11 +2662,21 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         var a0 = argmax(lg)
         out += " " + String(a0)
         got = 1
+        var spec_stop = False
+        if rid >= 0:
+            print("{\"id\":" + String(rid) + ",\"tok\":" + String(a0) + "}")
+            gen.append(a0)
+            if stopped(gen, stop):
+                finish = "stop"
+                spec_stop = True
+            elif cancel_pending(0, rid, pending):
+                finish = "cancelled"
+                spec_stop = True
         var g = force[0] if len(force) > 0 else a0
         var hist = List[Int]()
         hist.append(g)
         var pos = len(eng.toks)
-        while got < ngen:
+        while got < ngen and not spec_stop:
             var k = min(eng.spec, ngen - got - 1)
             var win = List[Int]()
             win.append(g)
@@ -2673,10 +2710,22 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 if got < ngen:
                     out += " " + String(a[j])
                     got += 1
+                    if rid >= 0:
+                        print("{\"id\":" + String(rid) + ",\"tok\":" + String(a[j]) + "}")
+                        gen.append(a[j])
+                        if stopped(gen, stop):
+                            finish = "stop"
+                            spec_stop = True
+                            break
+                        if cancel_pending(0, rid, pending):
+                            finish = "cancelled"
+                            spec_stop = True
+                            break
             g = force[got - 1] if got - 1 < len(force) else a[n - 1]
             hist.append(g)
             pos += n
         var t2 = perf_counter_ns()
+        dt = Float64(t2 - t1) / 1e9
         print("spec rounds", rounds, "k", eng.spec, "pmin", pmin, "drafted", drafted, "accepted", accepted, "tokens/round", Float64(got - 1) / Float64(max(rounds, 1)), "draft ms/round", Float64(tdraft) / 1e6 / Float64(max(rounds, 1)), "verify ms/round", Float64(tver) / 1e6 / Float64(max(rounds, 1)), "verify misses/round", Float64(mver) / Float64(max(rounds, 1)), "gen ms/token", Float64(t2 - t1) / 1e6 / Float64(max(got - 1, 1)))
         comptime if LOGDE:
             var t = List[Int](length=DOV_W, fill=0)
