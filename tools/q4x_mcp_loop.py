@@ -18,7 +18,7 @@ def mcp_call(proc: subprocess.Popen, req_id: int, method: str, params: dict) -> 
     msg = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}) + "\n"
     proc.stdin.write(msg)
     proc.stdin.flush()
-    while True:
+    for _ in range(256):
         line = proc.stdout.readline()
         if not line:
             return {"error": "MCP EOF"}
@@ -28,6 +28,7 @@ def mcp_call(proc: subprocess.Popen, req_id: int, method: str, params: dict) -> 
                 return obj
         except json.JSONDecodeError:
             continue
+    return {"error": "MCP max-line guard exceeded"}
 
 
 def run_qwen(tok: Tokenizer, prompt: str, n_tok: int = 128) -> str:
