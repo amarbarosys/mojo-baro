@@ -2074,9 +2074,14 @@ struct Q4X:
                 self.prof[7] += Int(perf_counter_ns() - tp0)
             self.run_layer(il)
             if il == 27 and self.loop_depth > 1:
-                for _p in range(1, self.loop_depth):
+                for p in range(1, self.loop_depth):
+                    if self.loop_loaded:
+                        self.loop_mix(p * 10)  # workspace_entry
                     for jl in range(12, 28):
                         self.run_layer(jl)
+                        if self.loop_loaded and (jl == 15 or jl == 19 or jl == 23 or jl == 27):
+                            var m_idx = 0 if jl == 15 else 1 if jl == 19 else 2 if jl == 23 else 3
+                            self.loop_mix(p * 10 + 1 + m_idx)
         self.hc_mix("output_hc_", -1)
         self.dd("result_norm", -1, self.curb, 0, H, H)
         if self.hidon:
@@ -2143,6 +2148,24 @@ struct Q4X:
         self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, 1), src_buf=self.vids.create_sub_buffer[i32](0, 1))
         self.ctx.synchronize()
         return Int(self.vidh.unsafe_ptr()[0])
+
+    def loop_mix(mut self, tensor_idx: Int) raises:
+        if not self.loop_loaded or tensor_idx < 0 or tensor_idx >= 25:
+            return
+        # Residual-preserving cross-pass scale on self.rb[0..HCD]
+        var n = self.T * HCD
+        var hb = self.ctx.enqueue_create_host_buffer[f32](n)
+        var wb = self.ctx.enqueue_create_host_buffer[f32](HCD)
+        self.ctx.enqueue_copy(dst_buf=hb, src_buf=self.rb.create_sub_buffer[f32](0, n))
+        self.ctx.enqueue_copy(dst_buf=wb, src_buf=self.loop_buf.create_sub_buffer[f32](tensor_idx * HCD, HCD))
+        self.ctx.synchronize()
+        var hp = hb.unsafe_ptr()
+        var wp = wb.unsafe_ptr()
+        for t in range(self.T):
+            var base = t * HCD
+            for i in range(HCD):
+                hp[base + i] = hp[base + i] * (Float32(1.0) + wp[i] * Float32(0.01))
+        self.ctx.enqueue_copy(dst_buf=self.rb.create_sub_buffer[f32](0, n), src_buf=hb)
 
     def run_layer(mut self, il: Int) raises:
         var pre = "blk." + String(il) + "."
