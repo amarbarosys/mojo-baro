@@ -43,6 +43,14 @@ def run_qwen(tok: Tokenizer, prompt: str, n_tok: int = 128) -> str:
     return tok.decode(out_ids, skip_special_tokens=False)
 
 
+def arg_val(flag: str, default: str = "") -> str:
+    if flag in sys.argv:
+        i = sys.argv.index(flag)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+
 def main() -> None:
     tok = Tokenizer.from_file(TOK_PATH)
     sys_prompt = Path(SYS_PATH).read_text()
@@ -52,9 +60,14 @@ def main() -> None:
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
         proc.stdin.flush()
 
+        user_prompt = arg_val(
+            "--prompt",
+            "Use `amarbaro-devtools` `go` to open `https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B`, then call `snapshot` to inspect it, and summarize in 1 line.",
+        )
+        expect_tool = arg_val("--expect-tool", "")
         prompt = (
             f"<|im_start|>system\n{sys_prompt}<|im_end|>\n"
-            "<|im_start|>user\nUse `amarbaro-devtools` `go` to open `https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B`, then call `snapshot` to inspect it, and summarize in 1 line.<|im_end|>\n"
+            f"<|im_start|>user\n{user_prompt}<|im_end|>\n"
             "<|im_start|>assistant\n<think>\n</think>\n"
         )
         req_id = 2
@@ -71,6 +84,8 @@ def main() -> None:
             args = {"url": m_url.group(1)} if m_url else {}
             if "--dry-run" in sys.argv:
                 print(f"DRY_RUN tool={cmd} args={json.dumps(args)}")
+                if expect_tool and cmd != expect_tool:
+                    sys.exit(1)
                 break
             resp = mcp_call(proc, req_id, "tools/call", {"name": cmd, "arguments": args})
             req_id += 1
