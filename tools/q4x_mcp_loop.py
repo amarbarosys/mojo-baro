@@ -133,22 +133,96 @@ def tool_catalog_text(tools: dict[str, ToolDef]) -> str:
 
 
 class EngineSession:
-    """Persistent session placeholder. Current q4x BARO_SERVE path needs protocol validation; use spawn mode for correctness."""
+    """Persistent BARO_SERVE session (model loaded once). Falls back to spawn-per-turn if not ready."""
 
     def __init__(self, engine: str, model: str):
         self.engine = engine
         self.model = model
+        self.proc: subprocess.Popen[str] | None = None
+        self._id = 0
+        self.ready: dict[str, Any] | None = None
+        self._start()
+
+    def _start(self) -> None:
+        env = os.environ.copy()
+        env["BARO_SERVE"] = "1"
+        env["BARO_PACK"] = self.model
+        env.setdefault("Q4X_TMAX", "2048")
+        env.setdefault("Q4X_SPEC", "0")
+        env.setdefault("Q4X_WARM", ".work/q4_40.warm")
+        env.setdefault("Q4X_WARM_PCT", "95")
+        env.setdefault("Q4X_PREFILL", "1")
+        env.setdefault("Q4X_CHUNK", "64")
+        env.setdefault("Q4X_DEVARG", "1")
+        self.proc = subprocess.Popen([self.engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+        assert self.proc.stdout
+        for _ in range(600000):
+            line = self.proc.stdout.readline()
+            if not line:
+                break
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("ready"):
+                self.ready = obj
+                return
+        self.close()
 
     def close(self) -> None:
-        return
+        if self.proc and self.proc.poll() is None:
+            try:
+                if self.proc.stdin:
+                    self.proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                self.proc.wait(timeout=5)
+            except Exception:
+                self.proc.terminate()
+        self.proc = None
 
-    def generate(self, tok: Tokenizer, prompt: str, n_tok: int) -> str:
+    def _spawn_generate(self, tok: Tokenizer, prompt: str, n_tok: int) -> str:
         ids = tok.encode(prompt).ids
         res = subprocess.run([self.engine, self.model, str(n_tok)] + [str(i) for i in ids], capture_output=True, text=True)
         out_ids: list[int] = []
         for line in res.stdout.splitlines():
             if line.startswith("ids "):
                 out_ids = [int(x) for x in line.split()[1:]]
+                break
+        return tok.decode(out_ids, skip_special_tokens=False)
+
+    def generate(self, tok: Tokenizer, prompt: str, n_tok: int) -> str:
+        if not self.proc or self.proc.poll() is not None or not self.ready:
+            return self._spawn_generate(tok, prompt, n_tok)
+        self._id += 1
+        ids = tok.encode(prompt).ids
+        req = {"id": self._id, "prompt": ids, "n": n_tok, "spec": False, "stop": []}
+        assert self.proc.stdin and self.proc.stdout
+        self.proc.stdin.write(json.dumps(req) + "\n")
+        self.proc.stdin.flush()
+        out_ids: list[int] = []
+        for _ in range(max(64, n_tok * 20)):
+            line = self.proc.stdout.readline()
+            if not line:
+                break
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("id") != self._id:
+                continue
+            if "tok" in obj:
+                out_ids.append(int(obj["tok"]))
+            if obj.get("done") or "error" in obj:
+                if "error" in obj and not out_ids:
+                    return f"<error>{obj.get('error')}</error>"
                 break
         return tok.decode(out_ids, skip_special_tokens=False)
 
