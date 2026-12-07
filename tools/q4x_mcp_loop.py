@@ -147,7 +147,7 @@ class EngineSession:
         env = os.environ.copy()
         env["BARO_SERVE"] = "1"
         env["BARO_PACK"] = self.model
-        env.setdefault("Q4X_TMAX", "2048")
+        env.setdefault("Q4X_TMAX", "16384")
         env.setdefault("Q4X_SPEC", "0")
         env.setdefault("Q4X_WARM", ".work/q4_40.warm")
         env.setdefault("Q4X_WARM_PCT", "95")
