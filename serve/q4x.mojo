@@ -729,7 +729,7 @@ struct Q4X:
         self.mgs = FF * (H // 32) * Q4_BYTES
         self.mds = H * (FF // 32) * Q4_BYTES
         self.mexp = self.ctx.enqueue_create_buffer[u8](3 * NE * self.mgs if self.mtp else 256)
-        var dtap_rows = self.cap if self.cap > 0 else 1
+        var dtap_rows = 8  # must match dflash SM
         self.dflash_taps = self.ctx.enqueue_create_buffer[f32](5 * dtap_rows * H if self.dflash_on else 64)
         self.dflash_tap_rows = dtap_rows
         self.df = List[DFlash]()
@@ -737,6 +737,8 @@ struct Q4X:
             if H != 2048 and H != 5120:
                 raise Error("dflash: unsupported H=" + String(H))
             var emb_off = self.woff["token_embd.weight"]
+            var eg = self.ix["token_embd.weight"].gtype
+            var ek = 0 if eg == 8 else 1
             var head_off = self.woff["output.weight"]
             var hg = self.ix["output.weight"].gtype
             var hk = 1
@@ -746,8 +748,8 @@ struct Q4X:
                 hk = 14  # GT_Q6K
             elif hg == 8:
                 hk = 0   # Q8_0
-            self.df.append(DFlash(self.ctx, self.dflash_pack, self.wd.copy(), emb_off, head_off, hk))
-            print("q4x: dflash2 on pack", self.dflash_pack, "head_gtype", hg, "head_kind", hk)
+            self.df.append(DFlash(self.ctx, self.dflash_pack, self.wd.copy(), emb_off, head_off, hk, ek))
+            print("q4x: dflash2 on pack", self.dflash_pack, "head_gtype", hg, "head_kind", hk, "emb_gtype", eg)
         self.ehth = self.ctx.enqueue_create_host_buffer[i32](4)
         self.mtab = self.ctx.enqueue_create_buffer[i64](3 * NE)
         var mc = self.mcap
@@ -2106,10 +2108,14 @@ struct Q4X:
             self.run_layer(il)
             if self.dflash_on and (il == 19 or il == 23 or il == 27 or il == 31 or il == 35):
                 var tap_i = 0 if il == 19 else (1 if il == 23 else (2 if il == 27 else (3 if il == 31 else 4)))
-                var n = min(self.T, self.dflash_tap_rows)
+                var n = self.T
+                if n > self.dflash_tap_rows:
+                    n = self.dflash_tap_rows
+                var src_row = self.T - n
+                # store last n rows (n<=SM=8) for dflash gather/inject
                 self.ctx.enqueue_copy(
                     dst_buf=self.dflash_taps.create_sub_buffer[f32](tap_i * self.dflash_tap_rows * H, n * H),
-                    src_buf=self.curb.create_sub_buffer[f32](0, n * H),
+                    src_buf=self.curb.create_sub_buffer[f32](src_row * H, n * H),
                 )
             if il == 27 and self.loop_depth > 1:
                 for p in range(1, self.loop_depth):
@@ -2762,7 +2768,9 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             if k > 0:
                 if eng.dflash_on:
                     # taps were captured by the last forward() (prefill/verify/step)
-                    eng.dflash_inject_window(apos, 1)
+                    var inj_n = 8 if apos + 1 >= 8 else apos + 1
+                    var inj_pos0 = apos - inj_n + 1
+                    eng.dflash_inject_window(inj_pos0, inj_n)
                     eng.df[0].draft(eng.ctx, g, apos)
                     var ids = eng.df[0].walk()
                     var nd = min(len(ids), k)

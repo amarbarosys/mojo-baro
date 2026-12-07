@@ -20,6 +20,8 @@ from window import gemm_w, tens_f32, tens_bf16, tens_q8q, tens_q8s
 from registry import quant_rows, gemm_q8dot
 from matmul_skinny import amar_skinny_reduce, amar_skinny_reduce_swiglu_bf16, SM
 from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, EW_THREADS
+from max.gpu import global_idx, block_idx
+from std.memory import bitcast
 from spark_kernels import amar_rope_plain
 from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_lattice, amar_df_gather, amar_df_topk
 
@@ -162,6 +164,29 @@ comptime rope_k = amar_rope_plain[DHD, type_of(kh_l), NEOX=True]
 comptime rope_k1 = amar_rope_plain[DHD, type_of(k1_l), NEOX=True]
 comptime swiglu_b = amar_skinny_reduce_swiglu_bf16[type_of(pffn_l), type_of(ffn_l), 1]
 comptime embed_d = amar_embed_lookup_pos[type_of(emb_l), type_of(x_l), type_of(tok_l)]
+
+def amar_embed_lookup_pos_q8[
+    OLayout: TensorLayout, KLayout: TensorLayout
+](
+    Table: UnsafePointer[UInt8, MutAnyOrigin],
+    table_off: Int64,
+    O: TileTensor[f32, OLayout, MutAnyOrigin],
+    Toks: TileTensor[DType.int32, KLayout, MutAnyOrigin],
+    pos: Int32,
+    n: Int32,
+):
+    comptime assert O.flat_rank == 2 and KLayout.flat_rank == 1
+    var idx = Int(global_idx.x)
+    if idx >= Int(n):
+        return
+    var token = Int(rebind[Scalar[DType.int32]](Toks[Int(pos) + Int(block_idx.y)]))
+    var row_bytes = (Int(n) // 32) * 34
+    var bo = Int(table_off) + token * row_bytes + (idx // 32) * 34
+    var p = Table + bo
+    var bits = UInt16(Int(p[0]) | (Int(p[1]) << 8))
+    var sc = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](bits)).cast[DType.float32]()
+    var q = Int(p[2 + (idx % 32)].cast[DType.int8]())
+    O[block_idx.y, idx] = O.ElementType(sc * Float32(q))
 comptime attn_d = amar_df_attn[DHD, DNQH, DNKVH, RING, SWA]
 comptime put_d = amar_df_put[DKV]
 comptime gather_d = amar_df_gather[DH, DFEAT // DH, SM]
@@ -180,6 +205,7 @@ struct DFlash(Movable):
     var sel_p: Int
     var tw: DeviceBuffer[DType.uint8]  # target weights holding token_embd (bf16) and the LM head
     var emb_off: Int
+    var emb_kind: Int  # 0=q8, 1=bf16
     var head_off: Int
     var head_kind: Int  # gemm_w kind: 1 q4, 0 q8
     var kr: DeviceBuffer[f32]  # [DNL, RING, DKV]
@@ -220,7 +246,7 @@ struct DFlash(Movable):
 
     def __init__(
         out self, ctx: DeviceContext, draft_dir: String, var tw: DeviceBuffer[DType.uint8], emb_off: Int,
-        head_off: Int, head_kind: Int,
+        head_off: Int, head_kind: Int, emb_kind: Int = 1,
     ) raises:
         var ix = read_index(draft_dir)
         if not ix.__contains__("fc.weight"):
@@ -288,6 +314,7 @@ struct DFlash(Movable):
             self.sel_p = ix["selector_predecessor.weight"][1]
         self.tw = tw^
         self.emb_off = emb_off
+        self.emb_kind = emb_kind
         self.head_off = head_off
         self.head_kind = head_kind
         self.kr = ctx.enqueue_create_buffer[f32](DNL * RING * DKV)
@@ -456,10 +483,16 @@ struct DFlash(Movable):
         ctx.enqueue_copy(dst_buf=self.toks, src_buf=self.toks_h)
         ctx.enqueue_copy(dst_buf=self.cells, src_buf=self.cells_h)
         self.upload_kpos(ctx)
-        ctx.enqueue_function[embed_d](
-            tens_bf16(ctx, self.tw, self.emb_off, VOCAB * DH, emb_l), tt(ctx, self.h, 0, x_l),
-            tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH), grid_dim=(ceildiv(DH, 256), NB), block_dim=256,
-        )
+        if self.emb_kind == 0:
+            ctx.enqueue_function[amar_embed_lookup_pos_q8[type_of(x_l), type_of(tok_l)]](
+                self.tw.unsafe_ptr(), Int64(self.emb_off), tt(ctx, self.h, 0, x_l), tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH),
+                grid_dim=(ceildiv(DH, 256), NB), block_dim=256,
+            )
+        else:
+            ctx.enqueue_function[embed_d](
+                tens_bf16(ctx, self.tw, self.emb_off, VOCAB * DH, emb_l), tt(ctx, self.h, 0, x_l),
+                tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH), grid_dim=(ceildiv(DH, 256), NB), block_dim=256,
+            )
         var scale = Float32(1.0) / sqrt(Float32(DHD))
         self.tick(ctx, 0)
         for l in range(DNL):
