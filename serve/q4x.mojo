@@ -94,7 +94,7 @@ from q4x_kernels import (
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_shexp_gu_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
-    amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, Q4X_SEL,
+    amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, amar_q4x_router_lookup, Q4X_SEL,
     amar_q4x_argmax_p, amar_q4x_argmax_r, amar_q4x_mtp_in, amar_q4x_mtp_tab, amar_q4x_attn_g,
     amar_q4x_attn_sc, amar_q4x_attn_sm, amar_q4x_attn_out,
 )
@@ -278,6 +278,7 @@ struct Q4X:
     var selb: DeviceBuffer[i32]
     var slot_table_d: DeviceBuffer[i32]
     var slot_table_h: HostBuffer[i32]
+    var sel_slots_d: DeviceBuffer[i32]
     var miss_flag_d: DeviceBuffer[i32]
     var selh: HostBuffer[i32]
     var dtd: DeviceBuffer[i32]
@@ -577,6 +578,7 @@ struct Q4X:
         for i in range(NL * NE):
             self.slot_table_h[i] = Int32(-1)
         self.ctx.enqueue_copy(dst_buf=self.slot_table_d, src_buf=self.slot_table_h)
+        self.sel_slots_d = self.ctx.enqueue_create_buffer[i32](cap * TOPK)
         self.miss_flag_d = self.ctx.enqueue_create_buffer[i32](1)
         self.selh = self.ctx.enqueue_create_host_buffer[i32](cap * Q4X_SEL)
         self.wtsb = self.ctx.enqueue_create_buffer[f32](cap * TOPK)
@@ -1805,7 +1807,7 @@ struct Q4X:
         var use_bell = T <= 64 and not cpu
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
-        self.ctx.enqueue_function[amar_q4x_router[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), grid_dim=T, block_dim=NE)
+        self.ctx.enqueue_function[amar_q4x_router_lookup[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), Self.ia(self.slot_table_d), Int32(il), Self.ia(self.sel_slots_d), Self.ia(self.miss_flag_d), grid_dim=T, block_dim=NE)
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
         var sgn = p + "ffn_gate_shexp.weight"
         var sun = p + "ffn_up_shexp.weight"
