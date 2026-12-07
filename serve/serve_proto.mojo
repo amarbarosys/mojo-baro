@@ -171,6 +171,8 @@ def json_float(line: String, mut i: Int, mut v: Float64) -> Bool:
             frac += Float64(Int(b[i] - 48)) * scale
             i += 1
             have = True
+    if i < len(b) and not (json_space(b[i]) or b[i] == 44 or b[i] == 93 or b[i] == 125):
+        return False
     v = ip + frac
     if neg:
         v = -v

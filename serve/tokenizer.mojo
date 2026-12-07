@@ -372,7 +372,7 @@ struct Tokenizer(Movable):
         comptime CONTR = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)"
         if self.pre == "qwen2" or self.pre == "deepseek-r1-qwen" or self.pre == "f2llmv2" or self.pre == "grok-2" or self.pre == "hunyuan" or self.pre == "kormo" or self.pre == "megrez" or self.pre == "solar-open" or self.pre == "stablelm2":
             self.patterns.append(Pattern(CONTR + r"|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"))
-        elif self.pre == "qwen35":
+        elif self.pre == "qwen35" or self.pre == "qwen4":
             self.patterns.append(Pattern(CONTR + r"|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"))
         elif self.pre == "llama3" or self.pre == "llama-bpe" or self.pre == "dbrx" or self.pre == "falcon-h1" or self.pre == "falcon3" or self.pre == "chatglm-bpe" or self.pre == "glm4" or self.pre == "jina-v5-nano" or self.pre == "lfm2" or self.pre == "llama-v3" or self.pre == "midm-2.0" or self.pre == "pixtral" or self.pre == "smaug-bpe":
             self.patterns.append(Pattern(CONTR + r"|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"))
