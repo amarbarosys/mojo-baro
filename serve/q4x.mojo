@@ -276,6 +276,9 @@ struct Q4X:
     var yeu: DeviceBuffer[f32]
     var ydn: DeviceBuffer[f32]
     var selb: DeviceBuffer[i32]
+    var slot_table_d: DeviceBuffer[i32]
+    var slot_table_h: HostBuffer[i32]
+    var miss_flag_d: DeviceBuffer[i32]
     var selh: HostBuffer[i32]
     var dtd: DeviceBuffer[i32]
     var dth: HostBuffer[i32]
@@ -569,6 +572,12 @@ struct Q4X:
         self.yeu = self.ctx.enqueue_create_buffer[f32](cap * TOPK * 2 * FF)
         self.ydn = self.ctx.enqueue_create_buffer[f32](cap * TOPK * H)
         self.selb = self.ctx.enqueue_create_buffer[i32](cap * Q4X_SEL)
+        self.slot_table_d = self.ctx.enqueue_create_buffer[i32](NL * NE)
+        self.slot_table_h = self.ctx.enqueue_create_host_buffer[i32](NL * NE)
+        for i in range(NL * NE):
+            self.slot_table_h[i] = Int32(-1)
+        self.ctx.enqueue_copy(dst_buf=self.slot_table_d, src_buf=self.slot_table_h)
+        self.miss_flag_d = self.ctx.enqueue_create_buffer[i32](1)
         self.selh = self.ctx.enqueue_create_host_buffer[i32](cap * Q4X_SEL)
         self.wtsb = self.ctx.enqueue_create_buffer[f32](cap * TOPK)
         self.dtd = self.ctx.enqueue_create_buffer[i32](4 * cap)
