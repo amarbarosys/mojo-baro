@@ -393,8 +393,6 @@ struct Q4X:
         self.mtp = mpath != ""
         self.dflash_pack = getenv("Q4X_DFLASH_PACK", "")
         self.dflash_on = self.dflash_pack != "" and getenv("Q4X_DFLASH", "0") == "1"
-        if self.dflash_on and self.spec < 7:
-            self.spec = 7
         var max_drafts = NE // TOPK - 1
         if self.spec < 0 or self.spec > max_drafts:
             raise Error("q4x: Q4X_SPEC must be in [0, " + String(max_drafts) + "]")
@@ -559,6 +557,8 @@ struct Q4X:
         self.gb = self.ctx.enqueue_create_buffer[f32](QS * NQ * HD)
         self.scd = self.ctx.enqueue_create_buffer[f32](QS * NQ * self.kvmax)
         self.mcap = self.spec + 1
+        if self.dflash_on and self.mcap < 8:
+            self.mcap = 8
         self.lgd = self.ctx.enqueue_create_buffer[f32](self.mcap * VOCAB)
         self.xxn = self.ctx.enqueue_create_buffer[bf16](cap * HCD)
         self.xlo = self.ctx.enqueue_create_buffer[bf16](cap * H)
@@ -2752,7 +2752,6 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         var hist = List[Int]()
         hist.append(g)
         var pos = len(eng.toks)
-        var df_need_tap = True  # prefill taps are batched rows; capture anchor row for first draft
         while got < ngen and not spec_stop:
             var spec_k = 7 if eng.dflash_on else eng.spec
             var k = min(spec_k, ngen - got - 1)
@@ -2762,8 +2761,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             var apos = len(eng.toks) - 1
             if k > 0:
                 if eng.dflash_on:
-                    if df_need_tap:
-                        eng.capture_taps(g, apos)
+                    # taps were captured by the last forward() (prefill/verify/step)
                     eng.dflash_inject_window(apos, 1)
                     eng.df[0].draft(eng.ctx, g, apos)
                     var ids = eng.df[0].walk()
@@ -2814,7 +2812,6 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                             break
             g = force[got - 1] if got - 1 < len(force) else a[n - 1]
             hist.append(g)
-            df_need_tap = False
             pos += n
         var t2 = perf_counter_ns()
         dt = Float64(t2 - t1) / 1e9
