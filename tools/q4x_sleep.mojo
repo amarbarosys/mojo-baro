@@ -42,6 +42,8 @@ def prune_neuron_text(cur: String, new_lesson: String, max_lessons: Int = 12) ->
             var s = String(line.strip())
             if s.startswith("- "):
                 lessons.append(s)
+            elif s.byte_length() > 0:
+                lessons.append("- " + s)
         else:
             if line.startswith("synapse_strength:"):
                 var parts = line.split(":")
@@ -94,6 +96,12 @@ def _emit_pruned_lessons(
             deduped.append(item)
 
     var n = len(deduped)
+    if max_lessons <= 0:
+        return
+    if max_lessons == 1:
+        if n > 0:
+            out.append(deduped[n - 1])
+        return
     if n <= max_lessons:
         for i in range(n):
             out.append(deduped[i])
