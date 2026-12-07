@@ -922,6 +922,7 @@ struct Q4X:
             self.misses = 0
             self.ebytes = 0
             print("q4x: warmed", self.warmed, "experts from", warm, "(", len(self.free_slots), "slots left free )")
+            self.ctx.enqueue_copy(dst_buf=self.slot_table_d, src_buf=self.slot_table_h)
 
     @staticmethod
     def q8_to_q4(src: Int, dst: Int, nblk: Int):
@@ -1019,7 +1020,9 @@ struct Q4X:
             self.hand = (self.hand + 1) % n
         var sl = self.hand
         self.hand = (self.hand + 1) % n
-        _ = self.slot_of.pop(self.slot_key[sl])
+        var old_key = self.slot_key[sl]
+        _ = self.slot_of.pop(old_key)
+        self.slot_table_h[old_key] = Int32(-1)
         return sl
 
     @staticmethod
@@ -1545,6 +1548,7 @@ struct Q4X:
         var sl = self.victim()
         self.slot_key[sl] = il * NE + id
         self.slot_of[il * NE + id] = sl
+        self.slot_table_h[il * NE + id] = Int32(sl)
         self.misses += 1
         self.ebytes += gs + us + ds
         var mlog = getenv("Q4X_MISS_LOG", "")
