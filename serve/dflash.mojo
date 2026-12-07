@@ -85,7 +85,7 @@ def wptr[dt: DType](w: DeviceBuffer[DType.uint8], byte_off: Int) -> Pointer[Scal
 
 
 def read_index(dir: String) raises -> Dict[String, Tuple[String, Int, Int]]:
-    """index.txt -> name: (dtype, byte offset, numel)."""
+    """index.txt -> name: (dtype, byte offset, byte size)."""
     var d = Dict[String, Tuple[String, Int, Int]]()
     with open(dir + "/index.txt", "r") as f:
         for line in f.read().splitlines():
@@ -102,15 +102,8 @@ def read_index(dir: String) raises -> Dict[String, Tuple[String, Int, Int]]:
 
 
 def nbytes(dt: String, n: Int) raises -> Int:
-    if dt == "q8":
-        return n + n // 16
-    if dt == "q4":
-        return n // 2 + n // 16
-    if dt == "bf16":
-        return 2 * n
-    if dt == "f32":
-        return 4 * n
-    raise Error("dflash: no size rule for dtype " + dt)
+    # n is byte size from index (pack stores raw tensor bytes).
+    return n
 
 
 def dev_load(ctx: DeviceContext, path: String, offs: List[Int], sizes: List[Int]) raises -> DeviceBuffer[DType.uint8]:
