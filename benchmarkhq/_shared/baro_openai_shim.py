@@ -9,7 +9,7 @@ TOK = Tokenizer.from_file(os.environ.get('BARO_TOKENIZER','.work/front-text/pack
 PORT = int(os.environ.get('PORT','8788'))
 
 env=os.environ.copy(); env['BARO_SERVE']='1'; env['BARO_PACK']=MODEL
-for k,v in {'Q4X_TMAX':'65536','Q4X_SPEC':'0','Q4X_WARM':'.work/q4_40.warm.all','Q4X_WARM_PCT':'98','Q4X_PREFILL':'1','Q4X_CHUNK':'64','Q4X_DEVARG':'1','Q4X_LOOP_DIR':'.work/looped-qwen4-adapter'}.items(): env.setdefault(k,v)
+for k,v in {'Q4X_TMAX':'65536','Q4X_SPEC':'0','Q4X_WARM':'.work/q4_40.warm.all','Q4X_WARM_PCT':'98','Q4X_PREFILL':'1','Q4X_CHUNK':'64','Q4X_DEVARG':'1','Q4X_LOOP_DIR':'.work/looped-qwen4-adapter/sushi/default_t3'}.items(): env.setdefault(k,v)
 proc=subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
 for _ in range(600000):
     line=proc.stdout.readline()
