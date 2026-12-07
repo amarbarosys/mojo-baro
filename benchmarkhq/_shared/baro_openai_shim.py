@@ -10,8 +10,7 @@ PORT = int(os.environ.get('PORT','8788'))
 
 env=os.environ.copy(); env['BARO_SERVE']='1'; env['BARO_PACK']=MODEL
 for k,v in {'Q4X_TMAX':'65536','Q4X_SPEC':'0','Q4X_WARM':'.work/q4_40.warm.all','Q4X_WARM_PCT':'98','Q4X_PREFILL':'1','Q4X_CHUNK':'64','Q4X_DEVARG':'1'}.items(): env.setdefault(k,v)
-cmd=[ENGINE] if os.environ.get('GPU_WAITING_ROOM_JOB') else ['/home/mario/.local/bin/gpu-wait','run','--exclusive','--mem','16','--timeout','3600','--','env','BARO_SERVE=1',f'BARO_PACK={MODEL}',ENGINE]
-proc=subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+proc=subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
 for _ in range(600000):
     line=proc.stdout.readline()
     if not line: raise SystemExit('engine died')
@@ -91,6 +90,7 @@ IDLE_S = int(os.environ.get('BARO_IDLE_S', '600'))
 last_req = time.monotonic()
 
 class IdleHTTPServer(HTTPServer):
+    allow_reuse_address = True
     def service_actions(self):
         if IDLE_S > 0 and time.monotonic() - last_req > IDLE_S:
             proc.terminate()
