@@ -6,10 +6,10 @@ from tokenizers import Tokenizer
 MODEL = os.environ.get('BARO_PACK','/home/mario/Downloads/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf')
 ENGINE = os.environ.get('BARO_ENGINE','.work/q4x-35b-dflash')
 TOK = Tokenizer.from_file(os.environ.get('BARO_TOKENIZER','.work/front-text/packs/bos/tokenizer.json'))
-PORT = int(os.environ.get('PORT','8787'))
+PORT = int(os.environ.get('PORT','8788'))
 
 env=os.environ.copy(); env['BARO_SERVE']='1'; env['BARO_PACK']=MODEL
-for k,v in {'Q4X_TMAX':'2048','Q4X_SPEC':'0','Q4X_WARM':'.work/q4_40.warm','Q4X_WARM_PCT':'95','Q4X_PREFILL':'1','Q4X_CHUNK':'64','Q4X_DEVARG':'1'}.items(): env.setdefault(k,v)
+for k,v in {'Q4X_TMAX':'65536','Q4X_SPEC':'0','Q4X_WARM':'.work/q4_40.warm.all','Q4X_WARM_PCT':'98','Q4X_PREFILL':'1','Q4X_CHUNK':'64','Q4X_DEVARG':'1'}.items(): env.setdefault(k,v)
 proc=subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
 for _ in range(600000):
     line=proc.stdout.readline()
@@ -32,20 +32,35 @@ def gen(prompt, max_tokens=64):
     return TOK.decode(out, skip_special_tokens=False)
 
 class H(BaseHTTPRequestHandler):
+    def _send(self, code, obj):
+        b=json.dumps(obj).encode(); self.send_response(code); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if self.path in ('/v1/models', '/models'):
+            self._send(200, {'object':'list','data':[{'id':'qwen4-35b-q4x','object':'model','owned_by':'amarbaro'}]})
+        elif self.path == '/health':
+            self._send(200, {'status':'ok'})
+        else:
+            self._send(404, {'error':'not found'})
     def do_POST(self):
         n=int(self.headers.get('content-length',0)); body=json.loads(self.rfile.read(n)) if n else {}
-        if self.path in ('/v1/completions','/v1/chat/completions'):
-            if 'prompt' in body:
-                prompt=body['prompt']
-                if isinstance(prompt,list): prompt=prompt[0]
-            else:
-                msgs=body.get('messages',[])
-                prompt='\n'.join(m.get('content','') for m in msgs)
-            text=gen(prompt, int(body.get('max_tokens',64)))
-            resp={'id':'cmpl-baro','object':'text_completion','choices':[{'text':text,'index':0,'finish_reason':'stop'}],'usage':{}}
+        max_tok=int(body.get('max_tokens', body.get('max_completion_tokens', 512)))
+        if self.path == '/v1/completions':
+            prompt=body.get('prompt','')
+            if isinstance(prompt,list): prompt=prompt[0]
+            text=gen(prompt, max_tok)
+            self._send(200, {'id':'cmpl-baro','object':'text_completion','choices':[{'text':text,'index':0,'finish_reason':'stop'}],'usage':{}})
+        elif self.path == '/v1/chat/completions':
+            msgs=body.get('messages',[])
+            parts=[]
+            for m in msgs:
+                c=m.get('content','')
+                if isinstance(c,list): c=' '.join(x.get('text','') for x in c if isinstance(x,dict))
+                parts.append(f"<|im_start|>{m.get('role','user')}\n{c}<|im_end|>")
+            parts.append("<|im_start|>assistant\n")
+            text=gen('\n'.join(parts), max_tok)
+            self._send(200, {'id':'chatcmpl-baro','object':'chat.completion','choices':[{'index':0,'message':{'role':'assistant','content':text},'finish_reason':'stop'}],'usage':{}})
         else:
-            resp={'error':'not found'}
-        b=json.dumps(resp).encode(); self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(b))); self.end_headers(); self.wfile.write(b)
+            self._send(404, {'error':'not found'})
     def log_message(self,*a): pass
 
 HTTPServer(('127.0.0.1',PORT), H).serve_forever()
