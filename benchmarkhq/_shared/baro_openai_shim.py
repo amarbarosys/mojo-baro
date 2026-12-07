@@ -84,4 +84,23 @@ class H(BaseHTTPRequestHandler):
             self._send(404, {'error':'not found'})
     def log_message(self,*a): pass
 
-HTTPServer(('127.0.0.1',PORT), H).serve_forever()
+IDLE_S = int(os.environ.get('BARO_IDLE_S', '600'))
+last_req = time.monotonic()
+
+class IdleHTTPServer(HTTPServer):
+    def service_actions(self):
+        if IDLE_S > 0 and time.monotonic() - last_req > IDLE_S:
+            proc.terminate()
+            raise SystemExit(0)
+
+if os.environ.get('LISTEN_FDS') == '1':
+    import socket
+    srv = IdleHTTPServer(('127.0.0.1', PORT), H, bind_and_activate=False)
+    srv.socket = socket.fromfd(3, socket.AF_INET, socket.SOCK_STREAM)
+    srv.socket.listen(5)
+else:
+    srv = IdleHTTPServer(('127.0.0.1', PORT), H)
+srv.timeout = 5
+while True:
+    srv.handle_request()
+    last_req = time.monotonic()
