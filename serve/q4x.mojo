@@ -732,6 +732,8 @@ struct Q4X:
         self.dflash_tap_rows = dtap_rows
         self.df = List[DFlash]()
         if self.dflash_on:
+            if H != 5120:
+                raise Error("dflash: current serve/dflash.mojo is hardcoded for DH=5120/80B; q4x H=" + String(H) + " needs a 35B dflash config")
             var emb_off = self.woff["token_embd.weight"]
             var head_off = self.woff["output.weight"]
             var hg = self.ix["output.weight"].gtype
