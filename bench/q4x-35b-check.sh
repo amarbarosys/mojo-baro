@@ -36,10 +36,10 @@ if [[ -n "$reference" ]]; then
     printf '%s  %s\n' "${reference_hash%% *}" "$reference" > "$out/reference.sha256"
 fi
 unset BARO_SERVE BARO_PACK Q4X_STDIN Q4X_PREFILL Q4X_SPEC Q4X_MTP Q4X_FORCE Q4X_UNFUSED
-export Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_WARM="$warm" Q4X_WARM_PCT=95
+export Q4X_DEVARG="${Q4X_DEVARG:-1}" Q4X_PLE_PREFETCH=1 Q4X_WARM="$warm" Q4X_WARM_PCT="${Q4X_WARM_PCT:-95}"
 prompt=(760 6511 314 9338 369)
 
-env BARO_SERVE=1 BARO_PACK="$model" Q4X_TMAX=2048 "$engine" > "$out/protocol.log" 2>&1 <<'JSON' ||
+env BARO_SERVE=1 BARO_PACK="$model" Q4X_TMAX="${Q4X_TMAX:-2048}" "$engine" > "$out/protocol.log" 2>&1 <<'JSON' ||
 {"id":1,"prompt":[248320],"n":1}
 {"id":2,"prompt":[760],"n":2049}
 {"id":3,"prompt":[760,6511,314,9338,369],"n":1}
@@ -55,7 +55,7 @@ rg -Fq '{"id":3,"done":true,"n":1,' "$out/protocol.log" ||
 run() {
     local arm=$1
     shift
-    env Q4X_TMAX=2048 "$@" "$engine" "$model" 256 "${prompt[@]}" > "$out/$arm.log" 2>&1 ||
+    env Q4X_TMAX="${Q4X_TMAX:-2048}" "$@" "$engine" "$model" 256 "${prompt[@]}" > "$out/$arm.log" 2>&1 ||
         fail "$arm" "engine exited, see $out/$arm.log"
     awk '
         /^ids / {
@@ -76,7 +76,7 @@ if [[ -n "$reference" ]]; then
         fail greedy "reference token mismatch"
 fi
 run prefill Q4X_PREFILL=1
-run spec Q4X_MTP="$model" Q4X_SPEC=3 Q4X_SPEC_P=0.5
+run spec Q4X_MTP="$model" Q4X_SPEC="${Q4X_BENCH_SPEC:-3}" Q4X_SPEC_P=0.5
 run greedy2 Q4X_SPEC=0
 for arm in prefill spec greedy2; do
     cmp -s "$out/greedy.ids" "$out/$arm.ids" || fail "$arm" "greedy token mismatch"

@@ -888,8 +888,8 @@ struct Q4X:
         if warm == "" and exists(shard + ".warm"):
             warm = shard + ".warm"
         if warm != "" and warm != "0" and not self.paged:
-            var wpct = max(0, min(98, Int(getenv("Q4X_WARM_PCT", String(95 if IS_35B else WARM_PCT)))))
-            var keep = max(len(self.slot_key) - len(self.slot_key) * wpct // 100, TOPK)
+            var wpct = max(0, min(100, Int(getenv("Q4X_WARM_PCT", String(95 if IS_35B else WARM_PCT)))))
+            var keep = max(len(self.slot_key) - len(self.slot_key) * wpct // 100, 0)
             with open(warm, "r") as f:
                 for line in f.read().split("\n"):
                     if len(self.free_slots) <= keep:
@@ -1538,6 +1538,10 @@ struct Q4X:
         self.slot_of[il * NE + id] = sl
         self.misses += 1
         self.ebytes += gs + us + ds
+        var mlog = getenv("Q4X_MISS_LOG", "")
+        if mlog != "":
+            with open(mlog, "a") as mf:
+                mf.write(String(il) + " " + String(id) + "\n")
         comptime if LOGDE:
             if self.dov_v:
                 var b = il * DOV_W
