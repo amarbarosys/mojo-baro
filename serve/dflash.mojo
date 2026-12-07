@@ -91,7 +91,13 @@ def read_index(dir: String) raises -> Dict[String, Tuple[String, Int, Int]]:
         for line in f.read().splitlines():
             var p = line.split(" ")
             if len(p) >= 4:
-                d[String(p[0])] = (String(p[1]), Int(p[2]), Int(p[3]))
+                d[String(p[0])] = (String(p[1]).lower(), Int(p[2]), Int(p[3]))
+                continue
+            var t = line.split("\t")
+            if len(t) == 5:
+                d[String(t[0])] = (String(t[1]).lower(), Int(t[3]), Int(t[4]))
+            elif len(t) >= 4:
+                d[String(t[0])] = (String(t[1]).lower(), Int(t[2]), Int(t[3]))
     return d^
 
 
@@ -222,21 +228,69 @@ struct DFlash(Movable):
         head_off: Int, head_kind: Int,
     ) raises:
         var ix = read_index(draft_dir)
+        if not ix.__contains__("fc.weight"):
+            var msg = "dflash: index parsed " + String(len(ix)) + " keys, missing fc.weight"
+            raise Error(msg)
         var size = 0
         for e in ix.items():
             size = max(size, e.value[1] + nbytes(e.value[0], e.value[2]))
         self.dw = dev_load(ctx, draft_dir + "/pack.bin", [0], [size])
+        var hf = ix.__contains__("hidden_norm.weight")
         self.lo = List[Int]()
         for l in range(DNL):
             comptime for j in range(15):
                 comptime nm = LNAMES[j]
-                self.lo.append(ix["blk." + String(l) + "." + nm][1])
-        self.fc = ix["fc.weight"][1]
-        self.enc_norm = ix["enc.output_norm.weight"][1]
-        self.out_norm = ix["output_norm.weight"][1]
-        self.sel_h = ix["selector_hidden.weight"][1]
-        self.sel_s = ix["selector_successor.weight"][1]
-        self.sel_p = ix["selector_predecessor.weight"][1]
+                var k = "blk." + String(l) + "." + nm
+                if hf:
+                    if nm == "attn_norm.weight":
+                        k = "layers." + String(l) + ".input_layernorm.weight"
+                    elif nm == "attn_conv_proj.weight":
+                        k = "layers." + String(l) + ".attention_conv.kernel_projection.weight"
+                    elif nm == "attn_conv_base":
+                        k = "layers." + String(l) + ".attention_conv.base_kernel"
+                    elif nm == "attn_q.weight":
+                        k = "layers." + String(l) + ".self_attn.q_proj.weight"
+                    elif nm == "attn_k.weight":
+                        k = "layers." + String(l) + ".self_attn.k_proj.weight"
+                    elif nm == "attn_v.weight":
+                        k = "layers." + String(l) + ".self_attn.v_proj.weight"
+                    elif nm == "attn_q_norm.weight":
+                        k = "layers." + String(l) + ".self_attn.q_norm.weight"
+                    elif nm == "attn_k_norm.weight":
+                        k = "layers." + String(l) + ".self_attn.k_norm.weight"
+                    elif nm == "attn_output.weight":
+                        k = "layers." + String(l) + ".self_attn.o_proj.weight"
+                    elif nm == "ffn_norm.weight":
+                        k = "layers." + String(l) + ".post_attention_layernorm.weight"
+                    elif nm == "ffn_conv_proj.weight":
+                        k = "layers." + String(l) + ".mlp_conv.kernel_projection.weight"
+                    elif nm == "ffn_conv_base":
+                        k = "layers." + String(l) + ".mlp_conv.base_kernel"
+                    elif nm == "ffn_gate.weight":
+                        k = "layers." + String(l) + ".mlp.gate_proj.weight"
+                    elif nm == "ffn_up.weight":
+                        k = "layers." + String(l) + ".mlp.up_proj.weight"
+                    elif nm == "ffn_down.weight":
+                        k = "layers." + String(l) + ".mlp.down_proj.weight"
+                if not ix.__contains__(k):
+                    raise Error("dflash: missing tensor " + k)
+                self.lo.append(ix[k][1])
+        var kfc = "fc.weight"
+        if not ix.__contains__(kfc):
+            raise Error("dflash: missing tensor " + kfc)
+        self.fc = ix[kfc][1]
+        if hf:
+            self.enc_norm = ix["hidden_norm.weight"][1]
+            self.out_norm = ix["norm.weight"][1]
+            self.sel_h = ix["candidate_selector.hidden_projection.weight"][1]
+            self.sel_s = ix["candidate_selector.successor_codebook"][1]
+            self.sel_p = ix["candidate_selector.predecessor_codebook"][1]
+        else:
+            self.enc_norm = ix["enc.output_norm.weight"][1]
+            self.out_norm = ix["output_norm.weight"][1]
+            self.sel_h = ix["selector_hidden.weight"][1]
+            self.sel_s = ix["selector_successor.weight"][1]
+            self.sel_p = ix["selector_predecessor.weight"][1]
         self.tw = tw^
         self.emb_off = emb_off
         self.head_off = head_off

@@ -84,6 +84,7 @@ from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, DeviceEvent, HostBuffer
 from layout import TileTensor, TensorLayout, row_major, Idx
 from shard_index import ShardIndex, TensorRef, ggml_row_bytes
+from dflash import DFlash
 from q4x_cpu import cpu_experts
 from xpack import XPack
 from xring import XRing, xr_pages
@@ -323,8 +324,14 @@ struct Q4X:
     var spec: Int
     var loop_depth: Int
     var loop_loaded: Bool
+    var loop_mix_on: Bool
     var loop_buf: DeviceBuffer[f32]
     var mtp: Bool
+    var dflash_pack: String
+    var dflash_on: Bool
+    var dflash_taps: DeviceBuffer[f32]
+    var dflash_tap_rows: Int
+    var df: List[DFlash]
     var mexp: DeviceBuffer[u8]
     var mgs: Int
     var mds: Int
@@ -377,12 +384,15 @@ struct Q4X:
         self.keep = List[Int]()
         var def_spec = IS_35B and getenv("BARO_SERVE", "") != "1" and getenv("Q4X_STDIN", "") == "" and getenv("Q4X_PREFILL", "") == "" and Int(getenv("Q4X_SOFT", "0")) == 0 and getenv("Q4X_VEC", "") == "" and getenv("Q4X_DUMP", "") == ""
         self.spec = Int(getenv("Q4X_SPEC", "3" if def_spec else "0"))
-        var def_loop_dir = ".work/looped-qwen4-adapter/sushi/default_t3" if IS_35B else ""
+        var def_loop_dir = ""
         var loop_dir = getenv("Q4X_LOOP_DIR", def_loop_dir)
         self.loop_loaded = loop_dir != ""
         self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "3" if (IS_35B and self.loop_loaded) else "1"))
+        self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "0") == "1"
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
+        self.dflash_pack = getenv("Q4X_DFLASH_PACK", "")
+        self.dflash_on = self.dflash_pack != ""
         var max_drafts = NE // TOPK - 1
         if self.spec < 0 or self.spec > max_drafts:
             raise Error("q4x: Q4X_SPEC must be in [0, " + String(max_drafts) + "]")
@@ -717,6 +727,23 @@ struct Q4X:
         self.mgs = FF * (H // 32) * Q4_BYTES
         self.mds = H * (FF // 32) * Q4_BYTES
         self.mexp = self.ctx.enqueue_create_buffer[u8](3 * NE * self.mgs if self.mtp else 256)
+        var dtap_rows = self.cap if self.cap > 0 else 1
+        self.dflash_taps = self.ctx.enqueue_create_buffer[f32](5 * dtap_rows * H if self.dflash_on else 64)
+        self.dflash_tap_rows = dtap_rows
+        self.df = List[DFlash]()
+        if self.dflash_on:
+            var emb_off = self.woff["token_embd.weight"]
+            var head_off = self.woff["output.weight"]
+            var hg = self.ix["output.weight"].gtype
+            var hk = 1
+            if hg == 12:
+                hk = 12  # GT_Q4K
+            elif hg == 14:
+                hk = 14  # GT_Q6K
+            elif hg == 8:
+                hk = 0   # Q8_0
+            self.df.append(DFlash(self.ctx, self.dflash_pack, self.wd.copy(), emb_off, head_off, hk))
+            print("q4x: dflash2 on pack", self.dflash_pack, "head_gtype", hg, "head_kind", hk)
         self.ehth = self.ctx.enqueue_create_host_buffer[i32](4)
         self.mtab = self.ctx.enqueue_create_buffer[i64](3 * NE)
         var mc = self.mcap
@@ -2073,13 +2100,20 @@ struct Q4X:
                 self.ple()
                 self.prof[7] += Int(perf_counter_ns() - tp0)
             self.run_layer(il)
+            if self.dflash_on and (il == 19 or il == 23 or il == 27 or il == 31 or il == 35):
+                var tap_i = 0 if il == 19 else (1 if il == 23 else (2 if il == 27 else (3 if il == 31 else 4)))
+                var n = min(self.T, self.dflash_tap_rows)
+                self.ctx.enqueue_copy(
+                    dst_buf=self.dflash_taps.create_sub_buffer[f32](tap_i * self.dflash_tap_rows * H, n * H),
+                    src_buf=self.curb.create_sub_buffer[f32](0, n * H),
+                )
             if il == 27 and self.loop_depth > 1:
                 for p in range(1, self.loop_depth):
-                    if self.loop_loaded:
+                    if self.loop_mix_on:
                         self.loop_mix(p * 10)  # workspace_entry
                     for jl in range(12, 28):
                         self.run_layer(jl)
-                        if self.loop_loaded and (jl == 15 or jl == 19 or jl == 23 or jl == 27):
+                        if self.loop_mix_on and (jl == 15 or jl == 19 or jl == 23 or jl == 27):
                             var m_idx = 0 if jl == 15 else 1 if jl == 19 else 2 if jl == 23 else 3
                             self.loop_mix(p * 10 + 1 + m_idx)
         self.hc_mix("output_hc_", -1)
@@ -2100,6 +2134,21 @@ struct Q4X:
             self.hidn += n
             with open(self.hidpath + ".n", "w") as f:
                 f.write(String(self.hidn) + "\n")
+
+    def dflash_inject_window(mut self, pos0: Int, n: Int) raises:
+        if not self.dflash_on or n <= 0:
+            return
+        var posv = List[Int]()
+        for i in range(n):
+            posv.append(pos0 + i)
+        var feat = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(self.dflash_taps.unsafe_ptr()))
+        self.df[0].inject(self.ctx, feat, posv, Optional[DeviceBuffer[f32]](self.dflash_taps))
+
+    def capture_taps(mut self, tok: Int, pos: Int) raises:
+        self.kv0 = pos
+        var one = List[Int]()
+        one.append(tok)
+        self.forward(one, 1)
 
     def logits(mut self) raises -> Vec:
         var t1 = self.dth.unsafe_ptr()
@@ -2150,7 +2199,7 @@ struct Q4X:
         return Int(self.vidh.unsafe_ptr()[0])
 
     def loop_mix(mut self, tensor_idx: Int) raises:
-        if not self.loop_loaded or tensor_idx < 0 or tensor_idx >= 25:
+        if not self.loop_mix_on or tensor_idx < 0 or tensor_idx >= 25:
             return
         # Residual-preserving cross-pass scale on self.rb[0..HCD]
         var n = self.T * HCD
@@ -2673,7 +2722,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     var gen = List[Int]()
     var finish = "length"
     var dt = 0.0
-    if eng.spec > 0 and len(lg) > 0 and ngen > 0:
+    if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0:
         var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.5")))
         var got = 0
         var rounds = 0
@@ -2699,17 +2748,30 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         var hist = List[Int]()
         hist.append(g)
         var pos = len(eng.toks)
+        var df_need_tap = True  # prefill taps are batched rows; capture anchor row for first draft
         while got < ngen and not spec_stop:
-            var k = min(eng.spec, ngen - got - 1)
+            var spec_k = 7 if eng.dflash_on else eng.spec
+            var k = min(spec_k, ngen - got - 1)
             var win = List[Int]()
             win.append(g)
             var td0 = perf_counter_ns()
+            var apos = len(eng.toks) - 1
             if k > 0:
-                var nd = eng.draft(hist, pos - len(hist) + 1, k, pmin)
-                for j in range(nd):
-                    if eng.vprh.unsafe_ptr()[j] < pmin:
-                        break
-                    win.append(Int(eng.vidh.unsafe_ptr()[j]))
+                if eng.dflash_on:
+                    if df_need_tap:
+                        eng.capture_taps(g, apos)
+                    eng.dflash_inject_window(apos, 1)
+                    eng.df[0].draft(eng.ctx, g, apos)
+                    var ids = eng.df[0].walk()
+                    var nd = min(len(ids), k)
+                    for j in range(nd):
+                        win.append(ids[j])
+                else:
+                    var nd = eng.draft(hist, pos - len(hist) + 1, k, pmin)
+                    for j in range(nd):
+                        if eng.vprh.unsafe_ptr()[j] < pmin:
+                            break
+                        win.append(Int(eng.vidh.unsafe_ptr()[j]))
             drafted += len(win) - 1
             var td1 = perf_counter_ns()
             var m0 = eng.misses
@@ -2724,6 +2786,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 if win[n] != want:
                     break
                 n += 1
+            if eng.dflash_on and n > 1:
+                eng.dflash_inject_window(apos, n)
             eng.accept(n)
             accepted += n - 1
             hist = List[Int]()
@@ -2746,6 +2810,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                             break
             g = force[got - 1] if got - 1 < len(force) else a[n - 1]
             hist.append(g)
+            df_need_tap = False
             pos += n
         var t2 = perf_counter_ns()
         dt = Float64(t2 - t1) / 1e9
