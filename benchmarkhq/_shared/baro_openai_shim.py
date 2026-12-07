@@ -19,19 +19,22 @@ for _ in range(600000):
     else:
         print(line.rstrip(), flush=True)
 
-def gen(prompt, max_tokens=64):
+def gen_stream(prompt, max_tokens=64):
     ids=TOK.encode(prompt).ids
     req={'id':int(time.time()*1000)%1000000,'prompt':ids,'n':max_tokens,'spec':False,'stop':[]}
-    proc.stdin.write(json.dumps(req)+'\n'); proc.stdin.flush(); out=[]
+    proc.stdin.write(json.dumps(req)+'\n'); proc.stdin.flush()
     for _ in range(200000):
         line=proc.stdout.readline()
         if not line: break
         if not line.startswith('{'): continue
         obj=json.loads(line)
         if obj.get('id')!=req['id']: continue
-        if 'tok' in obj: out.append(int(obj['tok']))
+        if 'tok' in obj:
+            yield TOK.decode([int(obj['tok'])], skip_special_tokens=False)
         if obj.get('done') or 'error' in obj: break
-    return TOK.decode(out, skip_special_tokens=False)
+
+def gen(prompt, max_tokens=64):
+    return ''.join(gen_stream(prompt, max_tokens))
 
 class H(BaseHTTPRequestHandler):
     def _send(self, code, obj):
@@ -66,7 +69,24 @@ class H(BaseHTTPRequestHandler):
                 else:
                     parts.append(f"<|im_start|>{m.get('role','user')}\n{c}<|im_end|>")
             parts.append("<|im_start|>assistant\n")
-            text=gen('\n'.join(parts), max_tok)
+            prompt='\n'.join(parts)
+            if body.get('stream'):
+                self.send_response(200)
+                self.send_header('content-type','text/event-stream')
+                self.send_header('cache-control','no-cache')
+                self.end_headers()
+                in_think=False
+                for tok in gen_stream(prompt, max_tok):
+                    if tok in ('<|im_end|>','<|endoftext|>'): break
+                    if tok == '<think>': in_think=True; continue
+                    if tok == '</think>': in_think=False; continue
+                    delta={'reasoning_content':tok} if in_think else {'content':tok}
+                    chunk={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':delta,'finish_reason':None}]}
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
+                done={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':{},'finish_reason':'stop'}]}
+                self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                return
+            text=gen(prompt, max_tok)
             msg={'role':'assistant','content':text}
             finish='stop'
             if '<tool_call>' in text:
