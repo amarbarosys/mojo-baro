@@ -852,6 +852,8 @@ def amar_q4x_attn(q: FP, g: FP, qst: Int32, kc: FP, vc: FP, sc: FP, scst: Int32,
         srow[unsafe_offset=tt] = p
         den += p
     den = q4x_bsum[256](den)
+    if den == 0:
+        den = 1
     var o = Float32(0)
     for tt in range(T):
         o += (srow[unsafe_offset=tt] / den) * vc[unsafe_offset=((s0 + tt) * Int(nkv) + kh) * Q4X_HD + i]
@@ -1013,7 +1015,7 @@ def amar_q4x_router[NE: Int = 512](lg: FP, lgst: Int32, sel: IP, wts: FP, seq: I
     if hk != 0:
         v += kb[unsafe_offset=i]
     var mx = q4x_bmax[NE](v)
-    var e = exp(v - mx)
+    var e = exp(v - mx) if mx >= Float32(-3.0e38) else Float32(1)
     ps[i] = rebind[ps.ElementType](e)
     barrier()
     if i == 0:
@@ -1027,6 +1029,8 @@ def amar_q4x_router[NE: Int = 512](lg: FP, lgst: Int32, sel: IP, wts: FP, seq: I
     for r in range(Int(topk)):
         var best = q4x_bmax[NE](pv if not taken else Float32(-1))
         var idx = q4x_bmin_idx[NE](Int32(i) if (not taken and pv == best) else Int32(NE))
+        if idx >= Int32(NE):
+            idx = Int32(0)
         if i == Int(idx):
             taken = True
         if i == 0:

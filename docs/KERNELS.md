@@ -134,16 +134,21 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_gnorm` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_gnorm_ffn` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcdown` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_hcdown_q80` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
+| `amar_q4x_hcdown_split` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_hcmix` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcup` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_hcup_q80` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_mtp_in` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_mtp_tab` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_ple_conv` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_ple_gate` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_q3k_row` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_lanes.mojo |
 | `amar_q4x_q4k_row` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
+| `amar_q4x_q80_row` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_qkprep` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
-| `amar_q4x_router` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_router` | `q4x_kernels.mojo` | `NE: Int = 512` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_shexp_gu_q80` | `q4x_kernels.mojo` | `R: Int, XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_ssm_conv` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_swiglu` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_realign_gather` | `realign_kernels.mojo` | `TLayout: TensorLayout, PLayout: TensorLayout, PartLayout: TensorLayout` |  | kernels/test_realign.mojo |
