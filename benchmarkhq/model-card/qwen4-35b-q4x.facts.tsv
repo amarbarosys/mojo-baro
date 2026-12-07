@@ -1,0 +1,13 @@
+field	value	source	status
+model_name	Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO	gguf filename	measured
+family	Qwen4 MoE	README/docs	claimed
+active_params	~3B	active experts	claimed
+total_params	~35B	model name	claimed
+quant	Q4_K_M	gguf filename	measured
+engine	mojo-baro q4x	serve/q4x.mojo	measured
+adapter	Looped-Qwen4 sushi/default_t3	.work/looped-qwen4-adapter	measured
+context_floor	>=16384	CLAUDE.md/measured policy	measured
+parity_gate	256/256 greedy (DFlash OFF)	.work/q4x-dflash-off-check4/receipt.txt	measured
+decode_tok_s	169.75 (current) / 177.75 (c17 champion)	receipts	measured
+gpu	AMD Radeon RX 7900 XTX (24GB)	host	measured
+tool_call_format	JSON {"name","arguments"}	tools/q4x_mcp_loop.mojo	measured

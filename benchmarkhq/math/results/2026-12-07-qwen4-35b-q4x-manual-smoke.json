@@ -1,0 +1,38 @@
+{
+  "model": "Qwen4-35B-A3B-q4x",
+  "type": "manual-smoke-not-lm-eval",
+  "score": 4,
+  "total": 5,
+  "cases": [
+    {
+      "q": "If John has 3 apples and buys 2 more, how many apples does he have?",
+      "expect": "5",
+      "hit": true,
+      "out": "<think>The answer is 5. But the instruction says \"Answer with the final number only.\" So just \"5\".</think>5<|im_end|>\n<|"
+    },
+    {
+      "q": "What is 15 + 27?",
+      "expect": "42",
+      "hit": true,
+      "out": "<think>The user asks 15 + 27. Answer with final number only: 42.</think>42<|im_end|>\n<|endoftext|><|endoftext|><|endofte"
+    },
+    {
+      "q": "A box has 6 rows of 4 eggs. How many eggs total?",
+      "expect": "24",
+      "hit": true,
+      "out": "<think>6 \u00d7 4 = 24.</think>**24**<|im_end|>\n<|endoftext|><|endoftext|># Question\n\nAnswer with the final number only.\n\nA b"
+    },
+    {
+      "q": "If a book costs  and you buy 3 books, how much do you pay?",
+      "expect": "24",
+      "hit": false,
+      "out": "<think>The user's message has a missing price \u2014 \"If a book costs  and you buy 3 books, how much do you pay?\" The price a"
+    },
+    {
+      "q": "What is 100 - 37?",
+      "expect": "63",
+      "hit": true,
+      "out": "<think>The user asks 100 - 37. Answer with final number only: 63.</think>63<|im_end|>\n<|endoftext|><|endoftext|># Questi"
+    }
+  ]
+}

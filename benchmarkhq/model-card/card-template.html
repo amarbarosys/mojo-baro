@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=block" rel="stylesheet">
+<style>
+:root{--font-mono:"JetBrains Mono",ui-monospace,monospace;--font-sans:"Inter",system-ui,sans-serif;
+--bg:#080B10;--surface:#0F141D;--surface-2:#121926;--border:#1E2736;--accent:#9DAE51;--accent-light:#B5C862;--accent-soft:rgba(157,174,81,.12);
+--text-1:#F3F6FA;--text-2:#94A3B8;--text-3:#77879E;--alert:#EF4444;--warn:#E0A44A;--muted:#4b566b;--grid-dot:rgba(157,174,81,.16)}
+*{box-sizing:border-box;margin:0}
+body{width:2000px;background:var(--bg);color:var(--text-1);font-family:var(--font-sans)}
+.page{padding:56px 64px 44px;background:radial-gradient(1100px 480px at 92% -8%,rgba(157,174,81,.14),transparent 62%),radial-gradient(var(--grid-dot) 1px,transparent 1.4px) 0 0/22px 22px,var(--bg)}
+header{display:flex;align-items:center;gap:36px;padding-bottom:30px;border-bottom:1px solid var(--border)}
+.kicker{font-family:var(--font-mono);font-size:15px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:50px;font-weight:800;letter-spacing:-.02em;line-height:1.08;margin-top:10px}h1 em{font-style:normal;color:var(--accent-light)}
+.meta{font-family:var(--font-mono);font-size:14px;color:var(--text-3);margin-top:12px}
+.group{margin-left:auto;text-align:right;flex:none}.group .n{font-family:var(--font-mono);font-size:56px;font-weight:800;color:var(--accent);line-height:1}
+.group .n small{font-size:24px;color:var(--text-3)}.group .t{font-family:var(--font-mono);font-size:14px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;margin-top:28px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:20px 22px}.w2{grid-column:span 2}.w3{grid-column:1/-1}
+.step{font-family:var(--font-mono);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h2{font-size:22px;font-weight:700;margin:6px 0 12px}
+p,li{font-size:14.5px;color:var(--text-2);line-height:1.5}b{color:var(--text-1);font-weight:600}ul{padding-left:18px}li{margin:3px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid #141B24;color:var(--text-2)}td.n{font-family:var(--font-mono);color:var(--text-1);white-space:nowrap}
+.pass{color:var(--accent-light);font-weight:700}.miss{color:var(--alert);font-weight:700}.wait{color:var(--warn);font-weight:700}
+footer{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;font-family:var(--font-mono);font-size:13px;color:var(--text-3)}
+</style></head><body><div class="page">
+<header><div><div class="kicker">amarbaro · model card · YYYY-MM-DD</div><h1>{{MODEL_NAME}} <em>{{VARIANT}}</em></h1><div class="meta">{{ARCH}} · {{QUANT}} · {{ENGINE}} · {{COMMIT}}</div></div><div class="group"><div class="n">{{MAIN_SCORE}}<small> {{MAIN_METRIC}}</small></div><div class="t">{{SCORE_LABEL}}</div></div></header>
+<div class="grid">
+<div class="card"><div class="step">1 · identity</div><h2>Model</h2><table>
+<tr><th>field</th><th>value</th><th>src</th></tr>
+<tr><td>model</td><td class="n">{{MODEL_NAME}}</td><td class="pass">measured</td></tr>
+<tr><td>quant</td><td class="n">{{QUANT}}</td><td class="pass">measured</td></tr>
+<tr><td>engine</td><td class="n">{{ENGINE}}</td><td class="pass">measured</td></tr>
+<tr><td>adapter</td><td class="n">{{ADAPTER}}</td><td class="wait">verify</td></tr>
+<tr><td>context</td><td class="n">{{CONTEXT}}</td><td class="pass">measured</td></tr>
+</table></div>
+<div class="card"><div class="step">2 · runtime</div><h2>Runtime</h2><table>
+<tr><th>field</th><th>value</th><th>src</th></tr>
+<tr><td>gpu</td><td class="n">{{GPU}}</td><td class="pass">measured</td></tr>
+<tr><td>tok/s</td><td class="n">{{TOKS}}</td><td class="pass">measured</td></tr>
+<tr><td>parity</td><td class="n">{{PARITY}}</td><td class="pass">measured</td></tr>
+<tr><td>cache</td><td class="n">{{CACHE}}</td><td class="wait">verify</td></tr>
+</table></div>
+<div class="card"><div class="step">3 · benchmarks</div><h2>Scores</h2><table>
+<tr><th>bench</th><th>score</th><th>src</th></tr>
+<tr><td>MMLU</td><td class="n">{{MMLU}}</td><td class="miss">missing</td></tr>
+<tr><td>GSM8K</td><td class="n">{{GSM8K}}</td><td class="miss">missing</td></tr>
+<tr><td>HumanEval</td><td class="n">{{HUMANEVAL}}</td><td class="miss">missing</td></tr>
+<tr><td>IFEval</td><td class="n">{{IFEVAL}}</td><td class="miss">missing</td></tr>
+</table></div>
+<div class="card w3"><div class="step">4 · notes</div><h2>Limits / Notes</h2>
+<ul><li>{{NOTE1}}</li><li>{{NOTE2}}</li><li>{{NOTE3}}</li></ul></div>
+</div>
+<footer><div>amarbaro.com · mojo-baro benchmarkhq</div><div>facts: benchmarkhq/model-card/facts.tsv</div></footer>
+</div></body></html>
