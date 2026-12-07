@@ -1,10 +1,10 @@
-"""MCP tool-dispatch loop (Milestone 1 skeleton) for Qwen4-35B on mojo-baro.
+"""MCP tool-dispatch loop (M1) for Qwen4-35B on mojo-baro.
 
-Goal: stdio JSON-RPC MCP client + tool registry + tool_call parser + BARO_SERVE engine session.
-M1 is a structure/skeleton; wire to real process I/O and JSON parser next.
+Parses <tool_call> JSON from model output and emits a JSON-RPC tools/call request.
+M1 end-to-end: model output -> this binary -> JSON-RPC line -> MCP server stdio.
 """
 
-from std.collections import List, Dict
+from std.collections import Dict
 
 
 struct ToolDef(Movable, Copyable):
@@ -41,15 +41,13 @@ struct ToolRegistry(Movable):
 
 
 struct McpClient(Movable):
-    """Stdio JSON-RPC MCP client (M1 skeleton)."""
+    """Stdio JSON-RPC MCP client (request builder)."""
 
     var name: String
-    var cmd: String
     var next_id: Int
 
-    def __init__(out self, name: String, cmd: String):
+    def __init__(out self, name: String):
         self.name = name
-        self.cmd = cmd
         self.next_id = 0
 
     def request_json(mut self, method: String, params_json: String) -> String:
@@ -61,17 +59,15 @@ struct McpClient(Movable):
 
 
 struct EngineSession(Movable):
-    """BARO_SERVE line-protocol session (M1 skeleton)."""
+    """BARO_SERVE line-protocol session (request builder)."""
 
     var engine: String
     var pack: String
-    var ready: Bool
     var next_id: Int
 
     def __init__(out self, engine: String, pack: String):
         self.engine = engine
         self.pack = pack
-        self.ready = False
         self.next_id = 0
 
     def request_json(mut self, prompt_ids_json: String, n: Int) -> String:
@@ -80,7 +76,7 @@ struct EngineSession(Movable):
 
 
 def parse_tool_call_json(text: String) -> ToolCall:
-    """M1 parser: extract first name/arguments from <tool_call> JSON block."""
+    """Extract first name/arguments from <tool_call> JSON block."""
     var start = text.find("<tool_call>")
     var end = text.find("</tool_call>")
     var body = String(text)
@@ -116,14 +112,15 @@ def parse_tool_call_json(text: String) -> ToolCall:
 
 
 def main() raises:
-    var reg = ToolRegistry()
-    reg.add(ToolDef("amarbaro-devtools", "tabs", "List browser tabs"))
-    var mcp = McpClient("amarbaro-devtools", "python3 /home/mario/Projects/tools/amarbaro-devtools/mcp_server.py")
-    var eng = EngineSession(".work/q4x-35b-dflash", "/home/mario/Downloads/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf")
-    var sample = "<tool_call>\n{\"name\":\"tabs\",\"arguments\":{}}\n</tool_call>"
-    var tc = parse_tool_call_json(sample)
-    print(tc.name)
-    print(tc.arguments_json)
-    print(mcp.request_json("tools/list", "{}"))
-    print(eng.request_json("[760,6511,314,9338,369]", 16))
-    print("m1 ok")
+    from std.sys.arg import argv
+    var args = argv()
+    if len(args) < 2:
+        print('usage: q4x-mcp-loop-m1 "<tool_call>...</tool_call>"')
+        return
+    var text = String(args[1])
+    var tc = parse_tool_call_json(text)
+    if tc.name == "":
+        print("NO_TOOL_CALL")
+        return
+    var mcp = McpClient("mcp")
+    print(mcp.tool_call_json(tc.name, tc.arguments_json))
