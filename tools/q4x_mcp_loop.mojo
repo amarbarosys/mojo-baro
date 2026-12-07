@@ -1,10 +1,14 @@
 """MCP tool-dispatch loop (M1) for Qwen4-35B on mojo-baro.
 
-Parses <tool_call> JSON from model output and emits a JSON-RPC tools/call request.
-M1 end-to-end: model output -> this binary -> JSON-RPC line -> MCP server stdio.
+Stdio loop:
+- input line: JSON/text containing <tool_call>... -> emits tools/call JSON-RPC
+- input line: "LIST" -> emits tools/list JSON-RPC
+- input line: "INIT" -> emits initialize + notifications/initialized
+- input line: "QUIT" -> exits
 """
 
 from std.collections import Dict
+from std.sys.arg import argv
 
 
 struct ToolDef(Movable, Copyable):
@@ -41,8 +45,6 @@ struct ToolRegistry(Movable):
 
 
 struct McpClient(Movable):
-    """Stdio JSON-RPC MCP client (request builder)."""
-
     var name: String
     var next_id: Int
 
@@ -54,25 +56,11 @@ struct McpClient(Movable):
         self.next_id += 1
         return '{"jsonrpc":"2.0","id":' + String(self.next_id) + ',"method":"' + method + '","params":' + params_json + '}'
 
+    def notify_json(self, method: String, params_json: String) -> String:
+        return '{"jsonrpc":"2.0","method":"' + method + '","params":' + params_json + '}'
+
     def tool_call_json(mut self, tool: String, args_json: String) -> String:
         return self.request_json("tools/call", '{"name":"' + tool + '","arguments":' + args_json + '}')
-
-
-struct EngineSession(Movable):
-    """BARO_SERVE line-protocol session (request builder)."""
-
-    var engine: String
-    var pack: String
-    var next_id: Int
-
-    def __init__(out self, engine: String, pack: String):
-        self.engine = engine
-        self.pack = pack
-        self.next_id = 0
-
-    def request_json(mut self, prompt_ids_json: String, n: Int) -> String:
-        self.next_id += 1
-        return '{"id":' + String(self.next_id) + ',"prompt":' + prompt_ids_json + ',"n":' + String(n) + ',"spec":false,"stop":[]}'
 
 
 def parse_tool_call_json(text: String) -> ToolCall:
@@ -112,15 +100,43 @@ def parse_tool_call_json(text: String) -> ToolCall:
 
 
 def main() raises:
-    from std.sys.arg import argv
     var args = argv()
-    if len(args) < 2:
-        print('usage: q4x-mcp-loop-m1 "<tool_call>...</tool_call>"')
+    # One-shot mode: q4x-mcp-loop-m1 '<tool_call>...'
+    if len(args) >= 2:
+        var text = String(args[1])
+        if text == "INIT":
+            var mcp = McpClient("mcp")
+            print(mcp.request_json("initialize", '{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"mojo-baro-q4x","version":"1.0"}}'))
+            print(mcp.notify_json("notifications/initialized", "{}"))
+            return
+        if text == "LIST":
+            var mcp = McpClient("mcp")
+            print(mcp.request_json("tools/list", "{}"))
+            return
+        var tc = parse_tool_call_json(text)
+        if tc.name == "":
+            print("NO_TOOL_CALL")
+            return
+        var mcp = McpClient("mcp")
+        print(mcp.tool_call_json(tc.name, tc.arguments_json))
         return
-    var text = String(args[1])
-    var tc = parse_tool_call_json(text)
-    if tc.name == "":
-        print("NO_TOOL_CALL")
-        return
+
+    # Stdio loop mode
     var mcp = McpClient("mcp")
-    print(mcp.tool_call_json(tc.name, tc.arguments_json))
+    print(mcp.request_json("initialize", '{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"mojo-baro-q4x","version":"1.0"}}'))
+    print(mcp.notify_json("notifications/initialized", "{}"))
+    while True:
+        try:
+            var line = input()
+            if line == "QUIT":
+                break
+            if line == "LIST":
+                print(mcp.request_json("tools/list", "{}"))
+                continue
+            var tc = parse_tool_call_json(String(line))
+            if tc.name != "":
+                print(mcp.tool_call_json(tc.name, tc.arguments_json))
+            else:
+                print("NO_TOOL_CALL")
+        except:
+            break
