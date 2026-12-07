@@ -4284,6 +4284,21 @@ summary = "DFlash2 draft: run its 8-bit matrix steps on the int8 dot kernel."
 help = """DFlash2 draft q8 GEMMs quantize their activations per 32 and run gemm_q8dot (attn + ffn 8.03 -> 5.3 ms per draft, D2c parity B1 0.9725); 0 keeps the bf16 gemm_q8 route."""
 
 [[setting]]
+key = "BARO_DF_DEBUG"
+group = "engine"
+label = "BARO_DF_DEBUG"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen4"]
+sources = ["serve/dflash.mojo"]
+summary = "DFlash2 draft debug: print tensor stats (NaN counts/max/selected ids) during draft."
+help = """Prints per-stage NaN counts/max values and selected ids from the DFlash2 draft. Syncs and logs; never in a timed run."""
+
+[[setting]]
 key = "BARO_DF_PROF"
 group = "engine"
 label = "BARO_DF_PROF"

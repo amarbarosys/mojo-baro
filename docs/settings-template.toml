@@ -1671,6 +1671,14 @@ doc = "DFlash2 draft q8 GEMMs quantize their activations per 32 and run gemm_q8d
 models = ["qwen35"]
 group = "speculation"
 
+[settings.BARO_DF_DEBUG]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "DFlash2 draft debug: print tensor stats (NaN counts/max/selected ids) during draft. Syncs and logs; never in a timed run."
+models = ["qwen35", "qwen4"]
+group = "speculation"
+
 [settings.BARO_DF_PROF]
 kind = "env"
 type = "bool"

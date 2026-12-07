@@ -183,10 +183,12 @@ def amar_embed_lookup_pos_q8[
     var row_bytes = (Int(n) // 32) * 34
     var bo = Int(table_off) + token * row_bytes + (idx // 32) * 34
     var p = Table + bo
-    var bits = UInt16(Int(p[0]) | (Int(p[1]) << 8))
-    var sc = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](bits)).cast[DType.float32]()
-    var q = Int(p[2 + (idx % 32)].cast[DType.int8]())
-    O[block_idx.y, idx] = O.ElementType(sc * Float32(q))
+    var lo = UInt16(p[0])
+    var hi = UInt16(p[1])
+    var bits = lo | (hi << 8)
+    var sc = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](bits))[0].cast[DType.float32]()
+    var q = Int8(p[2 + (idx % 32)].cast[DType.int8]())
+    O[block_idx.y, idx] = O.ElementType(sc * Float32(Int(q)))
 comptime attn_d = amar_df_attn[DHD, DNQH, DNKVH, RING, SWA]
 comptime put_d = amar_df_put[DKV]
 comptime gather_d = amar_df_gather[DH, DFEAT // DH, SM]
@@ -321,6 +323,9 @@ struct DFlash(Movable):
         self.vr = ctx.enqueue_create_buffer[f32](DNL * RING * DKV)
         self.kpos = List[Int32](length=RING, fill=-1)
         self.kpos_d = ctx.enqueue_create_buffer[DType.int32](RING)
+        _ = self.kr.enqueue_fill(Float32(0))
+        _ = self.vr.enqueue_fill(Float32(0))
+        _ = self.kpos_d.enqueue_fill(Int32(-1))
         self.featb = ctx.enqueue_create_buffer[bf16](SM * DFEAT)
         self.h = ctx.enqueue_create_buffer[f32](SM * DH)
         self.x0 = ctx.enqueue_create_buffer[f32](SM * DH)
@@ -483,7 +488,30 @@ struct DFlash(Movable):
         ctx.enqueue_copy(dst_buf=self.toks, src_buf=self.toks_h)
         ctx.enqueue_copy(dst_buf=self.cells, src_buf=self.cells_h)
         self.upload_kpos(ctx)
-        if self.emb_kind == 0:
+        var gguf_path = getenv("Q4X_GGUF_PATH", "")
+        if self.emb_kind == 0 and gguf_path != "":
+            var emb_data_off = Int(getenv("Q4X_EMB_GGUF_OFF", "0"))
+            var row_bytes = (DH // 32) * 34
+            var hh = ctx.enqueue_create_host_buffer[f32](NB * DH)
+            for r in range(NB):
+                var tok = Int(self.toks_h[r])
+                with open(gguf_path, "r") as f:
+                    _ = f.seek(Int(emb_data_off + tok * row_bytes))
+                    var raw = f.read_bytes(row_bytes)
+                    for blk in range(DH // 32):
+                        var bp = blk * 34
+                        var lo = Int(raw[bp])
+                        var hi = Int(raw[bp + 1])
+                        var bits = UInt16(lo | (hi << 8))
+                        var sc = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](bits))[0].cast[DType.float32]()
+                        for j in range(32):
+                            var qv = Int(Int8(bitcast[DType.int8, 1](SIMD[DType.uint8, 1](raw[bp + 2 + j]))))
+                            hh[r * DH + blk * 32 + j] = sc * Float32(qv)
+            ctx.enqueue_copy(dst_buf=self.h, src_buf=hh)
+            ctx.synchronize()
+            if getenv("BARO_DF_DEBUG", "") == "1":
+                print("df emb_cpu", hh[0], hh[1], hh[2], hh[DH-1])
+        elif self.emb_kind == 0:
             ctx.enqueue_function[amar_embed_lookup_pos_q8[type_of(x_l), type_of(tok_l)]](
                 self.tw.unsafe_ptr(), Int64(self.emb_off), tt(ctx, self.h, 0, x_l), tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH),
                 grid_dim=(ceildiv(DH, 256), NB), block_dim=256,
@@ -497,11 +525,68 @@ struct DFlash(Movable):
         self.tick(ctx, 0)
         for l in range(DNL):
             self.norm2(ctx, self.h, self.wl(l, L_ANORM), NB)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var nh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=nh, src_buf=self.h.create_sub_buffer[f32](0, DH))
+                var x0h = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=x0h, src_buf=self.x0.create_sub_buffer[f32](0, DH))
+                var xbh = ctx.enqueue_create_host_buffer[bf16](DH)
+                ctx.enqueue_copy(dst_buf=xbh, src_buf=self.xb.create_sub_buffer[bf16](0, DH))
+                ctx.synchronize()
+                var bad0=0; var badb=0
+                for i in range(DH):
+                    if x0h[i]!=x0h[i]: bad0+=1
+                    if xbh[i].cast[DType.float32]()!=xbh[i].cast[DType.float32](): badb+=1
+                print("df norm0", nh[0], nh[1], nh[DH-1], "x0_nan", bad0, "xb_nan", badb)
             self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_ACP), 0, self.dyn, NB)
             self.conv[bf16, False](ctx, self.x0, self.wl(l, L_ACB), self.xb, 0)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var xh = ctx.enqueue_create_host_buffer[bf16](DH)
+                ctx.enqueue_copy(dst_buf=xh, src_buf=self.xb.create_sub_buffer[bf16](0, DH))
+                ctx.synchronize()
+                var bad=0
+                for i in range(DH):
+                    var v = xh[i].cast[DType.float32]()
+                    if v!=v: bad+=1
+                print("df L0 xb_after_conv_nan", bad, "of", DH, "v0", xh[0].cast[DType.float32]())
             self.proj[DQ, DH](ctx, self.xb, self.dw, self.wl(l, L_Q), 0, self.q, NB)
             self.proj[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_K), 0, self.k, NB)
             self.proj[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_V), 0, self.v, NB)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var qh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=qh, src_buf=self.q.create_sub_buffer[f32](0, DH))
+                var kh = ctx.enqueue_create_host_buffer[f32](DKV)
+                ctx.enqueue_copy(dst_buf=kh, src_buf=self.k.create_sub_buffer[f32](0, DKV))
+                var vh = ctx.enqueue_create_host_buffer[f32](DKV)
+                ctx.enqueue_copy(dst_buf=vh, src_buf=self.v.create_sub_buffer[f32](0, DKV))
+                var dhb = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=dhb, src_buf=self.dyn.create_sub_buffer[f32](0, DH))
+                ctx.synchronize()
+                var badq=0; var badk=0; var badd=0; var badv=0
+                var mxv=Float32(0); var mxk=Float32(0)
+                for i in range(DH):
+                    if qh[i] != qh[i]:
+                        badq += 1
+                    if dhb[i] != dhb[i]:
+                        badd += 1
+                for i in range(DKV):
+                    if kh[i] != kh[i]:
+                        badk += 1
+                    else:
+                        var av = kh[i]
+                        if av < 0:
+                            av = -av
+                        if av > mxk:
+                            mxk = av
+                    if vh[i] != vh[i]:
+                        badv += 1
+                    else:
+                        var av2 = vh[i]
+                        if av2 < 0:
+                            av2 = -av2
+                        if av2 > mxv:
+                            mxv = av2
+                print("df L0 proj q_nan", badq, "k_nan", badk, "v_nan", badv, "dyn_nan", badd, "q0", qh[0], "kmax", mxk, "vmax", mxv)
             ctx.enqueue_function[rms_q](
                 tt(ctx, self.q, 0, qh_l), tens_f32(ctx, self.dw, self.wl(l, L_QN), DHD, hd_l), tt(ctx, self.q, 0, qh_l),
                 Int32(DHD), EPS, grid_dim=NB * DNQH, block_dim=EW_THREADS,
@@ -527,8 +612,42 @@ struct DFlash(Movable):
                 ptr(self.ao), Int32(pos0), Int32(NB), scale, grid_dim=(DNQH, NB), block_dim=DHD,
             )
             self.proj[DH, DQ](ctx, self.ao, self.dw, self.wl(l, L_O), 0, self.o, NB)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var aoh = ctx.enqueue_create_host_buffer[f32](DQ)
+                ctx.enqueue_copy(dst_buf=aoh, src_buf=self.ao.create_sub_buffer[f32](0, DQ))
+                var oh2 = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=oh2, src_buf=self.o.create_sub_buffer[f32](0, DH))
+                var qh2 = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=qh2, src_buf=self.q.create_sub_buffer[f32](0, DH))
+                ctx.synchronize()
+                var bado=0; var bada=0; var mxo=Float32(0); var mxa=Float32(0); var mxq=Float32(0)
+                for i in range(DH):
+                    var v=oh2[i]
+                    if v!=v: bado+=1
+                    elif v>mxo or -v>mxo: mxo = v if v>0 else -v
+                    var qv=qh2[i]
+                    if qv==qv and (qv>mxq or -qv>mxq): mxq = qv if qv>0 else -qv
+                for i in range(DQ):
+                    var v=aoh[i]
+                    if v!=v: bada+=1
+                    elif v>mxa or -v>mxa: mxa = v if v>0 else -v
+                print("df L0 attn ao_max", mxa, "ao_nan", bada, "o_max", mxo, "o_nan", bado, "q_max_after_norm", mxq)
             self.conv[f32, True](ctx, self.o, self.wl(l, L_ACB), self.h, 1)
             self.tick(ctx, 1)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var hh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=hh, src_buf=self.h.create_sub_buffer[f32](0, DH))
+                var oh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=oh, src_buf=self.o.create_sub_buffer[f32](0, DH))
+                var qh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=qh, src_buf=self.q.create_sub_buffer[f32](0, DH))
+                ctx.synchronize()
+                var badh=0; var bado2=0; var badq=0
+                for i in range(DH):
+                    if hh[i]!=hh[i]: badh+=1
+                    if oh[i]!=oh[i]: bado2+=1
+                    if qh[i]!=qh[i]: badq+=1
+                print("df L0 after_attn h_nan", badh, "o_nan", bado2, "q_nan", badq, "h0", hh[0])
             self.norm2(ctx, self.h, self.wl(l, L_FNORM), NB)
             self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_FCP), 0, self.dyn, NB)
             self.conv[bf16, False](ctx, self.x0, self.wl(l, L_FCB), self.xb, 0)
@@ -541,12 +660,51 @@ struct DFlash(Movable):
             self.proj[DH, DFFN](ctx, self.fb, self.dw, self.wl(l, L_D), 0, self.o, NB)
             self.conv[f32, True](ctx, self.o, self.wl(l, L_FCB), self.h, 1)
             self.tick(ctx, 2)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var hh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=hh, src_buf=self.h.create_sub_buffer[f32](0, DH))
+                ctx.synchronize()
+                var bad = 0
+                for i in range(DH):
+                    if hh[i] != hh[i]: bad += 1
+                print("df h_after_layer0_nan", bad, "of", DH, "v0", hh[0])
+        if getenv("BARO_DF_DEBUG", "") == "1":
+            var hh = ctx.enqueue_create_host_buffer[f32](DH)
+            ctx.enqueue_copy(dst_buf=hh, src_buf=self.h.create_sub_buffer[f32](0, DH))
+            ctx.synchronize()
+            var bad = 0
+            for i in range(DH):
+                if hh[i] != hh[i]: bad += 1
+            print("df h_pre_final_norm_nan", bad, "of", DH, "v0", hh[0])
         ctx.enqueue_function[rmsc_x](
             tt(ctx, self.h, 0, x_l), tens_f32(ctx, self.dw, self.out_norm, DH, h_l), tt(ctx, self.xb, 0, x_l),
             Int32(DH), EPS, grid_dim=NB, block_dim=EW_THREADS,
         )
+        if getenv("BARO_DF_DEBUG", "") == "1":
+            var xh = ctx.enqueue_create_host_buffer[f32](DH)
+            ctx.enqueue_copy(dst_buf=xh, src_buf=self.xb.create_sub_buffer[f32](0, DH))
+            ctx.synchronize()
+            var bad = 0
+            for i in range(DH):
+                if xh[i] != xh[i]: bad += 1
+            print("df xb_post_final_norm_nan", bad, "of", DH, "v0", xh[0])
         self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
         self.tick(ctx, 3)
+        if getenv("BARO_DF_DEBUG", "") == "1":
+            var lh = ctx.enqueue_create_host_buffer[f32](VOCAB)
+            ctx.enqueue_copy(dst_buf=lh, src_buf=self.logits.create_sub_buffer[f32](0, VOCAB))
+            ctx.synchronize()
+            var nbad = 0
+            var bi = 0
+            var bv = lh[0]
+            for i in range(VOCAB):
+                var v = lh[i]
+                if v != v:
+                    nbad += 1
+                if v > bv:
+                    bv = lh[i]
+                    bi = i
+            print("df logits_nan", nbad, "of", VOCAB, "top0", bi, "val", bv)
         self.proj[RANK, DH](ctx, self.xb, self.dw, self.sel_h, 0, self.gate, NB)
         ctx.enqueue_function[topk_d](
             ptr(self.logits), ptr(self.cand), ptr(self.unary), Int32(VOCAB), grid_dim=NB - 1, block_dim=256

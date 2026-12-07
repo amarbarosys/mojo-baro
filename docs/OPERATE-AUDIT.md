@@ -46,7 +46,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-307 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+308 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
@@ -333,6 +333,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_TMAX_HEADROOM_GB` | env | `1.5` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_DFLASH_PACK` | env | `.work/dflash2/draft-pack` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_DF_DOT` | env | `true` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_DF_DEBUG` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_DF_PROF` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_DF_SHIFT` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_FEWROW` | build | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
@@ -389,7 +390,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 279 | 28 | 307 |
+| settings | 280 | 28 | 308 |
 | capabilities | 24 | 10 | 34 |
 | flags | 7 | 11 | 18 |
 
