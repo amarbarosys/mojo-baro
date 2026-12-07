@@ -613,8 +613,8 @@ struct DFlash(Movable):
             )
             self.proj[DH, DQ](ctx, self.ao, self.dw, self.wl(l, L_O), 0, self.o, NB)
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
-                var aoh = ctx.enqueue_create_host_buffer[f32](DQ)
-                ctx.enqueue_copy(dst_buf=aoh, src_buf=self.ao.create_sub_buffer[f32](0, DQ))
+                var aoh = ctx.enqueue_create_host_buffer[bf16](DQ)
+                ctx.enqueue_copy(dst_buf=aoh, src_buf=self.ao.create_sub_buffer[bf16](0, DQ))
                 var oh2 = ctx.enqueue_create_host_buffer[f32](DH)
                 ctx.enqueue_copy(dst_buf=oh2, src_buf=self.o.create_sub_buffer[f32](0, DH))
                 var qh2 = ctx.enqueue_create_host_buffer[f32](DH)
@@ -628,7 +628,7 @@ struct DFlash(Movable):
                     var qv=qh2[i]
                     if qv==qv and (qv>mxq or -qv>mxq): mxq = qv if qv>0 else -qv
                 for i in range(DQ):
-                    var v=aoh[i]
+                    var v=aoh[i].cast[DType.float32]()
                     if v!=v: bada+=1
                     elif v>mxa or -v>mxa: mxa = v if v>0 else -v
                 print("df L0 attn ao_max", mxa, "ao_nan", bada, "o_max", mxo, "o_nan", bado, "q_max_after_norm", mxq)
