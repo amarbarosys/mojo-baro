@@ -524,6 +524,16 @@ struct DFlash(Movable):
         var scale = Float32(1.0) / sqrt(Float32(DHD))
         self.tick(ctx, 0)
         for l in range(DNL):
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var eh = ctx.enqueue_create_host_buffer[f32](DH)
+                ctx.enqueue_copy(dst_buf=eh, src_buf=self.h.create_sub_buffer[f32](0, DH))
+                ctx.synchronize()
+                var mxeh=Float32(0); var badeh=0
+                for i in range(DH):
+                    var ev=eh[i]
+                    if ev!=ev: badeh+=1
+                    elif ev>mxeh or -ev>mxeh: mxeh = ev if ev>0 else -ev
+                print("df L0 h_in_max", mxeh, "h_in_nan", badeh)
             self.norm2(ctx, self.h, self.wl(l, L_ANORM), NB)
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var nh = ctx.enqueue_create_host_buffer[f32](DH)
@@ -533,12 +543,23 @@ struct DFlash(Movable):
                 var xbh = ctx.enqueue_create_host_buffer[bf16](DH)
                 ctx.enqueue_copy(dst_buf=xbh, src_buf=self.xb.create_sub_buffer[bf16](0, DH))
                 ctx.synchronize()
-                var bad0=0; var badb=0
+                var bad0=0; var badb=0; var mxx0=Float32(0)
                 for i in range(DH):
-                    if x0h[i]!=x0h[i]: bad0+=1
+                    var xv = x0h[i]
+                    if xv!=xv: bad0+=1
+                    elif xv>mxx0 or -xv>mxx0: mxx0 = xv if xv>0 else -xv
                     if xbh[i].cast[DType.float32]()!=xbh[i].cast[DType.float32](): badb+=1
-                print("df norm0", nh[0], nh[1], nh[DH-1], "x0_nan", bad0, "xb_nan", badb)
+                print("df norm0", nh[0], nh[1], nh[DH-1], "x0_max", mxx0, "x0_nan", bad0, "xb_nan", badb)
             self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_ACP), 0, self.dyn, NB)
+            if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
+                var dynh = ctx.enqueue_create_host_buffer[f32](DDYN)
+                ctx.enqueue_copy(dst_buf=dynh, src_buf=self.dyn.create_sub_buffer[f32](0, DDYN))
+                ctx.synchronize()
+                var mxdyn=Float32(0)
+                for i in range(DDYN):
+                    var dv = dynh[i]
+                    if dv==dv and (dv>mxdyn or -dv>mxdyn): mxdyn = dv if dv>0 else -dv
+                print("df L0 dyn_max", mxdyn)
             self.conv[bf16, False](ctx, self.x0, self.wl(l, L_ACB), self.xb, 0)
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var xh = ctx.enqueue_create_host_buffer[bf16](DH)
