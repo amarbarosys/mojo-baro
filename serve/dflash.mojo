@@ -44,7 +44,7 @@ comptime NB = 8  # block_size: anchor + 7 masks
 comptime TOPK = 16
 comptime RANK = 256
 comptime COLS = TOPK + TOPK * TOPK
-comptime MASK = 248070
+comptime MASK = 248077
 comptime FREQ = Float32(1e7)
 comptime EPS = Float32(1e-6)
 # per-layer tensor order in DFlash.lo
