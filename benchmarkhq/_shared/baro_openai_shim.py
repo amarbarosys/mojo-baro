@@ -51,14 +51,35 @@ class H(BaseHTTPRequestHandler):
             self._send(200, {'id':'cmpl-baro','object':'text_completion','choices':[{'text':text,'index':0,'finish_reason':'stop'}],'usage':{}})
         elif self.path == '/v1/chat/completions':
             msgs=body.get('messages',[])
+            tools=body.get('tools',[])
             parts=[]
+            if tools:
+                tlist=[t.get('function',t) for t in tools]
+                parts.append(f"<|im_start|>system\nYou have tools. To call a tool, output ONLY:\n<tool_call>\n{{\"name\": \"<tool_name>\", \"arguments\": {{...}}}}\n</tool_call>\nTools:\n{json.dumps(tlist)}<|im_end|>")
             for m in msgs:
-                c=m.get('content','')
+                c=m.get('content','') or ''
                 if isinstance(c,list): c=' '.join(x.get('text','') for x in c if isinstance(x,dict))
-                parts.append(f"<|im_start|>{m.get('role','user')}\n{c}<|im_end|>")
+                if m.get('role')=='tool':
+                    parts.append(f"<|im_start|>user\n<tool_response>\n{c}\n</tool_response><|im_end|>")
+                else:
+                    parts.append(f"<|im_start|>{m.get('role','user')}\n{c}<|im_end|>")
             parts.append("<|im_start|>assistant\n")
             text=gen('\n'.join(parts), max_tok)
-            self._send(200, {'id':'chatcmpl-baro','object':'chat.completion','choices':[{'index':0,'message':{'role':'assistant','content':text},'finish_reason':'stop'}],'usage':{}})
+            msg={'role':'assistant','content':text}
+            finish='stop'
+            if '<tool_call>' in text:
+                import re
+                calls=[]
+                for idx,m in enumerate(re.finditer(r'<tool_call>\s*(\{.*?\})\s*</tool_call>', text, re.S)):
+                    try:
+                        tc=json.loads(m.group(1))
+                        calls.append({'id':f'call_{idx}','type':'function','function':{'name':tc['name'],'arguments':json.dumps(tc.get('arguments',{}))}})
+                    except Exception:
+                        pass
+                if calls:
+                    msg={'role':'assistant','content':None,'tool_calls':calls}
+                    finish='tool_calls'
+            self._send(200, {'id':'chatcmpl-baro','object':'chat.completion','choices':[{'index':0,'message':msg,'finish_reason':finish}],'usage':{}})
         else:
             self._send(404, {'error':'not found'})
     def log_message(self,*a): pass
