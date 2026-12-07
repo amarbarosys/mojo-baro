@@ -80,8 +80,39 @@ struct EngineSession(Movable):
 
 
 def parse_tool_call_json(text: String) -> ToolCall:
-    """M1: placeholder parser. M2: parse <tool_call> JSON and XML fallback."""
-    return ToolCall("", "{}")
+    """M1 parser: extract first name/arguments from <tool_call> JSON block."""
+    var start = text.find("<tool_call>")
+    var end = text.find("</tool_call>")
+    var body = String(text)
+    if start != -1 and end > start:
+        body = String(text[byte=start + 11:end])
+    var key = body.find("\"name\"")
+    if key == -1:
+        return ToolCall("", "{}")
+    var colon = body.find(":", key)
+    var q1 = body.find("\"", colon + 1)
+    var q2 = body.find("\"", q1 + 1)
+    if colon == -1 or q1 == -1 or q2 == -1:
+        return ToolCall("", "{}")
+    var name = String(body[byte=q1 + 1:q2])
+    var a = body.find("\"arguments\"")
+    var args = "{}"
+    if a != -1:
+        var b = body.find("{", a)
+        if b != -1:
+            var depth = 0
+            var i = b
+            while i < body.byte_length():
+                var ch = String(body[byte=i:i+1])
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        args = String(body[byte=b:i+1])
+                        break
+                i += 1
+    return ToolCall(name, args)
 
 
 def main() raises:
@@ -89,6 +120,10 @@ def main() raises:
     reg.add(ToolDef("amarbaro-devtools", "tabs", "List browser tabs"))
     var mcp = McpClient("amarbaro-devtools", "python3 /home/mario/Projects/tools/amarbaro-devtools/mcp_server.py")
     var eng = EngineSession(".work/q4x-35b-dflash", "/home/mario/Downloads/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf")
+    var sample = "<tool_call>\n{\"name\":\"tabs\",\"arguments\":{}}\n</tool_call>"
+    var tc = parse_tool_call_json(sample)
+    print(tc.name)
+    print(tc.arguments_json)
     print(mcp.request_json("tools/list", "{}"))
     print(eng.request_json("[760,6511,314,9338,369]", 16))
     print("m1 ok")
