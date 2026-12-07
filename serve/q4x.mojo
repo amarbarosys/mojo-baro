@@ -392,11 +392,13 @@ struct Q4X:
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
         self.dflash_pack = getenv("Q4X_DFLASH_PACK", "")
-        self.dflash_on = self.dflash_pack != ""
+        self.dflash_on = self.dflash_pack != "" and getenv("Q4X_DFLASH", "0") == "1"
+        if self.dflash_on and self.spec < 7:
+            self.spec = 7
         var max_drafts = NE // TOPK - 1
         if self.spec < 0 or self.spec > max_drafts:
             raise Error("q4x: Q4X_SPEC must be in [0, " + String(max_drafts) + "]")
-        if self.spec > 0 and not self.mtp:
+        if self.spec > 0 and not self.mtp and not self.dflash_on:
             raise Error("q4x: Q4X_SPEC needs the MTP head (Q4X_MTP=path)")
         self.dvoc = min(Int(getenv("Q4X_DRAFT_VOCAB", "65536")), VOCAB)
         if self.mtp and self.dvoc < 1:
@@ -732,8 +734,8 @@ struct Q4X:
         self.dflash_tap_rows = dtap_rows
         self.df = List[DFlash]()
         if self.dflash_on:
-            if H != 5120:
-                raise Error("dflash: current serve/dflash.mojo is hardcoded for DH=5120/80B; q4x H=" + String(H) + " needs a 35B dflash config")
+            if H != 2048 and H != 5120:
+                raise Error("dflash: unsupported H=" + String(H))
             var emb_off = self.woff["token_embd.weight"]
             var head_off = self.woff["output.weight"]
             var hg = self.ix["output.weight"].gtype

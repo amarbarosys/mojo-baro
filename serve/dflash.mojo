@@ -23,17 +23,19 @@ from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, 
 from spark_kernels import amar_rope_plain
 from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_lattice, amar_df_gather, amar_df_topk
 
+from std.sys import is_defined as _is_defined
+comptime DFLASH_35B = _is_defined["Q4X_35B"]()
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
-comptime DH = 5120  # draft hidden = target hidden (the draft embeds with the target token_embd)
+comptime DH = 2048 if DFLASH_35B else 5120  # draft hidden = target hidden
 comptime DNL = 5
-comptime DNQH = 32
-comptime DNKVH = 8
+comptime DNQH = 16 if DFLASH_35B else 32
+comptime DNKVH = 2 if DFLASH_35B else 8
 comptime DHD = 128
 comptime DQ = DNQH * DHD
 comptime DKV = DNKVH * DHD
-comptime DFFN = 17408
-comptime DFEAT = 5 * DH  # target taps 5/19/33/47/61, concatenated
+comptime DFFN = 6144 if DFLASH_35B else 17408
+comptime DFEAT = 5 * DH  # target taps concatenated
 comptime DGS = 16
 comptime DDYN = 4 * DH // DGS  # [2 side, 2 tap, groups]
 comptime RING = 4096
