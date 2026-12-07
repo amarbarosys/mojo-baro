@@ -1052,6 +1052,23 @@ def amar_q4x_router[NE: Int = 512](lg: FP, lgst: Int32, sel: IP, wts: FP, seq: I
         Atomic[Int32].store[ordering=Ordering.RELEASE](selp, seq)
 
 
+def amar_q4x_router_lookup[NE: Int = 512](
+    lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int32, kb: FP, hk: Int32,
+    slot_table: IP, il: Int32, sel_slots: IP, miss_flag: IP,
+):
+    amar_q4x_router[NE](lg, lgst, sel, wts, seq, topk, kb, hk)
+    if Int(thread_idx.x) == 0:
+        var tk = Int(block_idx.x)
+        var selp = sel.unsafe_offset(tk * Q4X_SEL)
+        var base = Int(il) * NE
+        for r in range(Int(topk)):
+            var e = Int(selp[unsafe_offset=1 + r])
+            var slot = slot_table[unsafe_offset=base + e]
+            sel_slots[unsafe_offset=tk * Int(topk) + r] = slot
+            if slot < Int32(0):
+                miss_flag[unsafe_offset=0] = Int32(1)
+
+
 def amar_q4x_mtp_in(e: FP, est: Int32, enw: FP, h: FP, hnw: FP, x: BP):
     var c = Int(block_idx.x)
     var t = Int(block_idx.y)
