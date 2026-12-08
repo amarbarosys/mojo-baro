@@ -248,16 +248,17 @@ def main() raises:
         return
 
     # plan/generate mode
-    if prefill == String(""):
-        prefill = "STEP: " if servers == String("none") else "<think>\n</think>\n"
-    var full = "<|im_start|>system\n" + sys_text + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n" + prefill
+    comptime NO_THINK = "<think>\n\n</think>\n\n"
+    if prefill == String("") and servers == String("none"):
+        prefill = "STEP: "
+    var full = "<|im_start|>system\n" + sys_text + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n" + NO_THINK + prefill
     var tok = Tokenizer(model)
     var ids = tok.encode(full)
-    var cmd = "env Q4X_LOOP_MIX=0 Q4X_LOOP_DIR= " + engine + " " + model + " " + String(n_tok) + " " + join_ids(ids)
+    var cmd = engine + " " + model + " " + String(n_tok) + " " + join_ids(ids)
     var raw = run(cmd)
     var out_ids = parse_ids_line(raw)
     var decoded = tok.decode(out_ids, False, True)
-    var final_text = String(String(prefill + String(decoded)).strip()) if prefill != String("<think>\n</think>\n") else String(String(decoded).strip())
+    var final_text = String(String(prefill + String(decoded)).strip())
     final_text = trim_schema(String(final_text))
     print("QWEN_T1: " + final_text)
     if out_clean != String(""):
