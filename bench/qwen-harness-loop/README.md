@@ -31,3 +31,6 @@ python3 bench/qwen-harness-loop/runner.py
 - No silent wrong answer: every wrong produces a lesson.
 - Keep lessons short, concrete, evidence-backed.
 - GPU/parity claims still need real gates (`bench/q4x-35b-check.sh` 256/256).
+- Every wrong step updates sleep memory + Brain note + SINDEX lesson.
+- Qwen prompt includes resource map (codebase-memory MCP, coios-hub/brainnet, amarbaro-devtools, iTools/skills) and KV/latent awareness.
+- **After every task: update relevant skills** (method + domain skill) with rule/receipt/lesson.

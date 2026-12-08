@@ -7,15 +7,19 @@ ROOT = pathlib.Path(__file__).resolve().parent
 CASES = ROOT / "cases.jsonl"
 LESSONS = ROOT / "lessons.md"
 ROUNDS = ROOT / "rounds"
+BRAIN_NOTE = pathlib.Path.home() / "Brain/mojo-baro/notes/2026-12-08-qwen-harness-loop-method.md"
+SINDEX = pathlib.Path.home() / "Brain/SINDEX/mojo-baro.md"
 ENDPOINT = os.environ.get("QWEN_URL", "http://127.0.0.1:8092/v1/completions")
 MODEL = os.environ.get("QWEN_MODEL", "local")
 
-SYSTEM = """You are Qwen working inside mojo-baro harness.
+SYSTEM = """You are Qwen4 (champion + loop adapter) working inside mojo-baro harness.
+You must use available resources naturally: codebase-memory MCP (search_graph/get_code_snippet) for code nav, coios-hub/brainnet recall for memory, amarbaro-devtools for web, iTools/skills for tasks, gpu-wait for GPU, bench gates for parity/perf.
 Rules:
 - Do the work. No vague claims.
 - Use exact format requested.
 - If evidence is missing, say UNVERIFIED.
 - Prefer concrete values/commands/file lines over prose.
+- Stress KV cache/latent state in perf/debug: note tmax/warm/cache-hit/miss/nosync/loop adapter.
 """
 
 
@@ -48,8 +52,24 @@ def load_lessons() -> str:
 def save_lesson(case_id: str, wrong: str, fix: str) -> None:
     LESSONS.parent.mkdir(parents=True, exist_ok=True)
     prev = load_lessons()
-    entry = f"\n## lesson {case_id} {time.strftime('%Y-%m-%d %H:%M:%S')}\n- wrong: {wrong[:300]}\n- fix: {fix[:500]}\n"
+    ts = time.strftime('%Y-%m-%d %H:%M:%S')
+    entry = f"\n## lesson {case_id} {ts}\n- wrong: {wrong[:300]}\n- fix: {fix[:500]}\n"
     LESSONS.write_text((prev + entry).strip() + "\n")
+    # brain + sindex update every wrong step
+    try:
+        if BRAIN_NOTE.exists():
+            b = BRAIN_NOTE.read_text()
+            line = f"- {ts} wrong {case_id}: {wrong[:180]}\n"
+            if line not in b:
+                BRAIN_NOTE.write_text(b.rstrip()+"\n"+line)
+        if SINDEX.exists():
+            sx = SINDEX.read_text()
+            marker = f"qwen-loop {case_id} wrong->fix"
+            if marker not in sx:
+                sx_entry = f"\n## {time.strftime('%Y-%m-%d')} {marker}\n- **Context:** bench/qwen-harness-loop auto lesson.\n- **Symptom:** {wrong[:180]}\n- **Failure class:** verify\n- **Missing step:** follow consolidated lesson/schema.\n- **Repair:** {fix[:220]}\n- **Caught by:** runner verify.\n"
+                SINDEX.write_text(sx.rstrip()+"\n"+sx_entry)
+    except Exception:
+        pass
 
 
 def verify(case: dict, out: str) -> tuple[bool, str]:
