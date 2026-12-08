@@ -91,17 +91,23 @@ class H(BaseHTTPRequestHandler):
                 self.send_header('cache-control','no-cache')
                 self.end_headers()
                 in_think=False
-                for tok in gen_stream(prompt, max_tok):
-                    if tok in ('<|im_end|>','<|endoftext|>'): break
-                    if tok == '<think>': in_think=True; continue
-                    if tok == '</think>': in_think=False; continue
-                    delta={'reasoning_content':tok} if in_think else {'content':tok}
-                    chunk={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':delta,'finish_reason':None}]}
-                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
-                done={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':{},'finish_reason':'stop'}]}
-                self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                try:
+                    for tok in gen_stream(prompt, max_tok):
+                        if tok in ('<|im_end|>','<|endoftext|>'): break
+                        if tok == '<think>': in_think=True; continue
+                        if tok == '</think>': in_think=False; continue
+                        delta={'reasoning_content':tok} if in_think else {'content':tok}
+                        chunk={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':delta,'finish_reason':None}]}
+                        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
+                    done={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':{},'finish_reason':'stop'}]}
+                    self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                except Exception as e:
+                    self.wfile.write(f"data: {json.dumps({'error':{'message':str(e),'type':'server_error'}})}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
                 return
-            text=gen(prompt, max_tok)
+            try:
+                text=gen(prompt, max_tok)
+            except Exception as e:
+                self._send(500, {'error':{'message':str(e),'type':'server_error'}}); return
             msg={'role':'assistant','content':text}
             finish='stop'
             if '<tool_call>' in text:
