@@ -31,7 +31,11 @@ def gen_stream(prompt, max_tokens=64):
         if obj.get('id')!=req['id']: continue
         if 'tok' in obj:
             yield TOK.decode([int(obj['tok'])], skip_special_tokens=False)
-        if obj.get('done') or 'error' in obj: break
+        if 'error' in obj:
+            print('SHIM_ENGINE_ERROR:', obj, file=sys.stderr, flush=True)
+            break
+        if obj.get('done'):
+            break
 
 def gen(prompt, max_tokens=64):
     return ''.join(gen_stream(prompt, max_tokens))
@@ -68,7 +72,9 @@ class H(BaseHTTPRequestHandler):
                     parts.append(f"<|im_start|>user\n<tool_response>\n{c}\n</tool_response><|im_end|>")
                 else:
                     parts.append(f"<|im_start|>{m.get('role','user')}\n{c}<|im_end|>")
-            parts.append("<|im_start|>assistant\n")
+            ctk=body.get('chat_template_kwargs') or {}
+            eth=body.get('enable_thinking', ctk.get('enable_thinking', True))
+            parts.append("<|im_start|>assistant\n<think>\n\n</think>\n\n" if eth is False else "<|im_start|>assistant\n")
             prompt='\n'.join(parts)
             if body.get('stream'):
                 self.send_response(200)
