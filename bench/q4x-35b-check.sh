@@ -39,7 +39,7 @@ unset BARO_SERVE BARO_PACK Q4X_STDIN Q4X_PREFILL Q4X_SPEC Q4X_MTP Q4X_FORCE Q4X_
 export Q4X_DEVARG="${Q4X_DEVARG:-1}" Q4X_PLE_PREFETCH=1 Q4X_WARM="$warm" Q4X_WARM_PCT="${Q4X_WARM_PCT:-95}"
 prompt=(760 6511 314 9338 369)
 
-env BARO_SERVE=1 BARO_PACK="$model" Q4X_TMAX="${Q4X_TMAX:-2048}" "$engine" > "$out/protocol.log" 2>&1 <<'JSON' ||
+env BARO_SERVE=1 BARO_PACK="$model" Q4X_TMAX=2048 "$engine" > "$out/protocol.log" 2>&1 <<'JSON' ||
 {"id":1,"prompt":[248320],"n":1}
 {"id":2,"prompt":[760],"n":2049}
 {"id":3,"prompt":[760,6511,314,9338,369],"n":1}
