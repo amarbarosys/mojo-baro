@@ -83,6 +83,8 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [lanes/2026-12-02-settings/docs.md](lanes/2026-12-02-settings/docs.md): report of task docs: link, archive and index counts, the skill check.
 - [lanes/2026-12-02-settings-report.md](lanes/2026-12-02-settings-report.md): the lane report: status per goal, every check with its result, what the review changed, open items, merge notes.
 
+- [2026-12-08-port-q4x-host-merge.md](2026-12-08-port-q4x-host-merge.md): port/q4x-host merge conflict resolution report.
+
 ## Lane easy (merged 2026-12-02)
 
 - [lanes/2026-12-02-easy-report.md](lanes/2026-12-02-easy-report.md): lane-easy report: from clone to first token (plain GGUF serve, doctor, pull, modes, container).
