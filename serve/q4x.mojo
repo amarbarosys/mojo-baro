@@ -371,6 +371,7 @@ struct Q4X:
     var nofuse: Bool
     var pend_ffn: Bool
     var paged: Bool
+    var force_slow: Bool
     var xp: List[XPack]
     var ring: List[XRing]
     var pg: List[XPager]
@@ -579,7 +580,7 @@ struct Q4X:
             self.slot_table_h[i] = Int32(-1)
         self.ctx.enqueue_copy(dst_buf=self.slot_table_d, src_buf=self.slot_table_h)
         self.sel_slots_d = self.ctx.enqueue_create_buffer[i32](cap * TOPK)
-        self.miss_flag_d = self.ctx.enqueue_create_buffer[i32](1)
+        self.miss_flag_d = self.ctx.enqueue_create_buffer[i32](2)
         self.selh = self.ctx.enqueue_create_host_buffer[i32](cap * Q4X_SEL)
         self.wtsb = self.ctx.enqueue_create_buffer[f32](cap * TOPK)
         self.dtd = self.ctx.enqueue_create_buffer[i32](4 * cap)
@@ -613,6 +614,7 @@ struct Q4X:
         print("q4x: devarg", 1 if self.devarg else 0)
         var ppath = getenv("Q4X_PACK", "")
         self.paged = ppath != ""
+        self.force_slow = getenv("Q4X_SLOW", "") != ""
         if not self.paged:
             _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
         if not self.paged and getenv("Q4X_ZC", "1") != "0":
@@ -1025,6 +1027,7 @@ struct Q4X:
         var old_key = self.slot_key[sl]
         _ = self.slot_of.pop(old_key)
         self.slot_table_h[old_key] = Int32(-1)
+        self.ctx.enqueue_copy(dst_buf=self.slot_table_d.create_sub_buffer[i32](old_key, 1), src_buf=self.slot_table_h.create_sub_buffer[i32](old_key, 1))
         return sl
 
     @staticmethod
@@ -1551,6 +1554,7 @@ struct Q4X:
         self.slot_key[sl] = il * NE + id
         self.slot_of[il * NE + id] = sl
         self.slot_table_h[il * NE + id] = Int32(sl)
+        self.ctx.enqueue_copy(dst_buf=self.slot_table_d.create_sub_buffer[i32](il * NE + id, 1), src_buf=self.slot_table_h.create_sub_buffer[i32](il * NE + id, 1))
         self.misses += 1
         self.ebytes += gs + us + ds
         var mlog = getenv("Q4X_MISS_LOG", "")
@@ -1807,7 +1811,7 @@ struct Q4X:
         var use_bell = T <= 64 and not cpu
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
-        self.ctx.enqueue_memset(self.miss_flag_d, 0)
+        self.ctx.enqueue_memset(self.miss_flag_d.create_sub_buffer[i32](0, 1), 0)
         self.ctx.enqueue_function[amar_q4x_router_lookup[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), Self.ia(self.slot_table_d), Int32(il), Self.ia(self.sel_slots_d), Self.ia(self.miss_flag_d), grid_dim=T, block_dim=NE)
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
         var sgn = p + "ffn_gate_shexp.weight"
@@ -1849,7 +1853,7 @@ struct Q4X:
         var cy = List[Int]()
         var f1 = f0
         var f2 = f0
-        if T == 1 and use_bell and not self.paged and not self.dump and not self.tron and not (self.mtron and self.mverify):
+        if T == 1 and use_bell and not self.paged and not self.dump and not self.tron and not (self.mtron and self.mverify) and not self.force_slow:
             self.ctx.enqueue_function[amar_q4x_build_tiles](
                 Self.ia(self.sel_slots_d),
                 LPtr(unsafe_from_address=dbs),

@@ -1067,6 +1067,7 @@ def amar_q4x_router_lookup[NE: Int = 512](
             sel_slots[unsafe_offset=tk * Int(topk) + r] = slot
             if slot < Int32(0):
                 miss_flag[unsafe_offset=0] = Int32(1)
+                miss_flag[unsafe_offset=1] = Int32(1)
 
 
 def amar_q4x_build_tiles(
@@ -1074,12 +1075,12 @@ def amar_q4x_build_tiles(
     T: Int32, topk: Int32, slot_bytes: Int64, base_off: Int64,
     ne: Int32, miss_flag: IP,
 ):
-    if miss_flag[unsafe_offset=0] != Int32(0):
-        return
     var n = Int(T) * Int(topk)
     var ne2 = 2 * Int(ne)
     for k in range(n):
         var slot = Int64(sel_slots[unsafe_offset=k])
+        if slot < 0:
+            slot = 0
         var off = slot * slot_bytes
         tab[unsafe_offset=2 * k] = off
         tab[unsafe_offset=2 * k + 1] = off + base_off
