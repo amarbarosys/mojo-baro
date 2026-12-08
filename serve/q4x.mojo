@@ -372,6 +372,7 @@ struct Q4X:
     var pend_ffn: Bool
     var paged: Bool
     var force_slow: Bool
+    var nosync: Bool
     var xp: List[XPack]
     var ring: List[XRing]
     var pg: List[XPager]
@@ -615,6 +616,7 @@ struct Q4X:
         var ppath = getenv("Q4X_PACK", "")
         self.paged = ppath != ""
         self.force_slow = getenv("Q4X_SLOW", "") != ""
+        self.nosync = getenv("Q4X_NOSYNC", "") != ""
         if not self.paged:
             _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
         if not self.paged and getenv("Q4X_ZC", "1") != "0":
@@ -1811,7 +1813,8 @@ struct Q4X:
         var use_bell = T <= 64 and not cpu
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
-        self.ctx.enqueue_memset(self.miss_flag_d.create_sub_buffer[i32](0, 1), 0)
+        if not self.nosync:
+            self.ctx.enqueue_memset(self.miss_flag_d.create_sub_buffer[i32](0, 1), 0)
         self.ctx.enqueue_function[amar_q4x_router_lookup[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), Self.ia(self.slot_table_d), Int32(il), Self.ia(self.sel_slots_d), Self.ia(self.miss_flag_d), grid_dim=T, block_dim=NE)
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
         var sgn = p + "ffn_gate_shexp.weight"
@@ -1864,13 +1867,19 @@ struct Q4X:
                 Self.ia(self.miss_flag_d),
                 grid_dim=1, block_dim=1,
             )
-            self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, 1), src_buf=self.miss_flag_d)
-            self.ctx.synchronize()
-            if self.selh[0] == 0:
+            if self.nosync:
                 fast_hit = True
                 nt = G
                 f1 = self.tick_prof()
                 f2 = f1
+            else:
+                self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, 1), src_buf=self.miss_flag_d)
+                self.ctx.synchronize()
+                if self.selh[0] == 0:
+                    fast_hit = True
+                    nt = G
+                    f1 = self.tick_prof()
+                    f2 = f1
         if not fast_hit:
             var sp = bell
             if cpu:
@@ -2244,12 +2253,18 @@ struct Q4X:
         self.kv0 = pos
         var one = List[Int]()
         one.append(tok)
+        if self.nosync:
+            self.ctx.enqueue_memset(self.miss_flag_d.create_sub_buffer[i32](0, 2), 0)
         self.forward(one, 1)
         self.dn += 1
         self.rc = (self.rc + 1) % self.rw
         self.head(0, 1, Self.ia(self.vids), Self.da(self.vprob, 0))
+        if self.nosync:
+            self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, 2), src_buf=self.miss_flag_d.create_sub_buffer[i32](0, 2))
         self.ctx.enqueue_copy(dst_buf=self.vidh.create_sub_buffer[i32](0, 1), src_buf=self.vids.create_sub_buffer[i32](0, 1))
         self.ctx.synchronize()
+        if self.nosync and self.selh[0] != 0:
+            raise Error("q4x: fast path miss (Q4X_NOSYNC=1) at pos " + String(pos) + "; use bench-perfect warm or unset Q4X_NOSYNC")
         return Int(self.vidh.unsafe_ptr()[0])
 
     def loop_mix(mut self, tensor_idx: Int) raises:
