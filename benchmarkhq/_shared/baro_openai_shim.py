@@ -65,7 +65,10 @@ class H(BaseHTTPRequestHandler):
         if self.path == '/v1/completions':
             prompt=body.get('prompt','')
             if isinstance(prompt,list): prompt=prompt[0]
-            text=gen(prompt, max_tok)
+            try:
+                text=gen(prompt, max_tok)
+            except Exception as e:
+                self._send(500, {'error':{'message':str(e),'type':'server_error'}}); return
             self._send(200, {'id':'cmpl-baro','object':'text_completion','choices':[{'text':text,'index':0,'finish_reason':'stop'}],'usage':{}})
         elif self.path == '/v1/chat/completions':
             msgs=body.get('messages',[])
@@ -91,18 +94,34 @@ class H(BaseHTTPRequestHandler):
                 self.send_header('cache-control','no-cache')
                 self.end_headers()
                 in_think=False
+                stopped=False
+                client_gone=False
                 try:
                     for tok in gen_stream(prompt, max_tok):
-                        if tok in ('<|im_end|>','<|endoftext|>'): break
+                        if tok in ('<|im_end|>','<|endoftext|>'):
+                            stopped=True
+                        if stopped or client_gone:
+                            continue
                         if tok == '<think>': in_think=True; continue
                         if tok == '</think>': in_think=False; continue
                         delta={'reasoning_content':tok} if in_think else {'content':tok}
                         chunk={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':delta,'finish_reason':None}]}
-                        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
-                    done={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':{},'finish_reason':'stop'}]}
-                    self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                        try:
+                            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
+                        except OSError:
+                            client_gone=True
+                    if not client_gone:
+                        done={'id':'chatcmpl-baro','object':'chat.completion.chunk','choices':[{'index':0,'delta':{},'finish_reason':'stop'}]}
+                        try:
+                            self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                        except OSError:
+                            pass
                 except Exception as e:
-                    self.wfile.write(f"data: {json.dumps({'error':{'message':str(e),'type':'server_error'}})}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                    if not client_gone:
+                        try:
+                            self.wfile.write(f"data: {json.dumps({'error':{'message':str(e),'type':'server_error'}})}\n\ndata: [DONE]\n\n".encode()); self.wfile.flush()
+                        except OSError:
+                            pass
                 return
             try:
                 text=gen(prompt, max_tok)
