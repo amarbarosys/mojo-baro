@@ -10,6 +10,9 @@ from bexp import exp
 from max.gpu.memory import AddressSpace
 from layout import TileTensor, TensorLayout
 
+comptime Q4X_GEMM_SPLIT_LOADS = get_defined_int["Q4X_GEMM_SPLIT_LOADS", 0]() != 0
+comptime Q4X_GEMM_QB_PREFETCH = get_defined_int["Q4X_GEMM_QB_PREFETCH", 0]() != 0
+
 comptime f32 = DType.float32
 comptime f16 = DType.float16
 comptime bf16 = DType.bfloat16
@@ -395,30 +398,56 @@ def q4k_dot_blocks[
     var s = lane % 8
     var pair = s // 2
     var half = (s % 2) * 16
-    while b < nb:
-        var base = row_base + b * Q4K_BYTES
-        var hdr = W.unsafe_offset(base).load[width=16]()
-        var d = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[0]) | (Int(hdr[1]) << 8))))[0].cast[f32]()
-        var dm = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[2]) | (Int(hdr[3]) << 8))))[0].cast[f32]()
-        var g0 = 2 * pair
-        var g1 = g0 + 1
-        var hw = bitcast[DType.uint32, 4](hdr)
-        var p0 = q4k_sm_w(hw, g0)
-        var p1 = q4k_sm_w(hw, g1)
-        var sc0 = p0[0]
-        var mn0 = p0[1]
-        var sc1 = p1[0]
-        var mn1 = p1[1]
-        var qb = W.unsafe_offset(base + 16 + pair * 32 + half).load[width=16]()
-        var lo = (qb & 0x0F).cast[f32]()
-        var hi = (qb >> 4).cast[f32]()
-        var v0 = (SIMD[f32, 16](d * Scalar[f32](sc0)) * lo - SIMD[f32, 16](dm * Scalar[f32](mn0))).cast[bf16]().cast[f32]()
-        var v1 = (SIMD[f32, 16](d * Scalar[f32](sc1)) * hi - SIMD[f32, 16](dm * Scalar[f32](mn1))).cast[bf16]().cast[f32]()
-        var k0 = b * Q4K + g0 * 32 + half
-        var a0 = rebind[SIMD[bf16, 16]](Xv[x_row, k0 // 16]).cast[f32]()
-        var a1 = rebind[SIMD[bf16, 16]](Xv[x_row, (k0 + 32) // 16]).cast[f32]()
-        acc = fma(v0, a0, fma(v1, a1, acc))
-        b += 4
+    comptime if Q4X_GEMM_QB_PREFETCH:
+        while b < nb:
+            var base = row_base + b * Q4K_BYTES
+            var qb = W.unsafe_offset(base + 16 + pair * 32 + half).load[width=16]()
+            var hdr = W.unsafe_offset(base).load[width=16]()
+            var d = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[0]) | (Int(hdr[1]) << 8))))[0].cast[f32]()
+            var dm = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[2]) | (Int(hdr[3]) << 8))))[0].cast[f32]()
+            var g0 = 2 * pair
+            var g1 = g0 + 1
+            var hw = bitcast[DType.uint32, 4](hdr)
+            var p0 = q4k_sm_w(hw, g0)
+            var p1 = q4k_sm_w(hw, g1)
+            var sc0 = p0[0]
+            var mn0 = p0[1]
+            var sc1 = p1[0]
+            var mn1 = p1[1]
+            var lo = (qb & 0x0F).cast[f32]()
+            var hi = (qb >> 4).cast[f32]()
+            var v0 = (SIMD[f32, 16](d * Scalar[f32](sc0)) * lo - SIMD[f32, 16](dm * Scalar[f32](mn0))).cast[bf16]().cast[f32]()
+            var v1 = (SIMD[f32, 16](d * Scalar[f32](sc1)) * hi - SIMD[f32, 16](dm * Scalar[f32](mn1))).cast[bf16]().cast[f32]()
+            var k0 = b * Q4K + g0 * 32 + half
+            var a0 = rebind[SIMD[bf16, 16]](Xv[x_row, k0 // 16]).cast[f32]()
+            var a1 = rebind[SIMD[bf16, 16]](Xv[x_row, (k0 + 32) // 16]).cast[f32]()
+            acc = fma(v0, a0, fma(v1, a1, acc))
+            b += 4
+    else:
+        while b < nb:
+            var base = row_base + b * Q4K_BYTES
+            var hdr = W.unsafe_offset(base).load[width=16]()
+            var d = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[0]) | (Int(hdr[1]) << 8))))[0].cast[f32]()
+            var dm = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[2]) | (Int(hdr[3]) << 8))))[0].cast[f32]()
+            var g0 = 2 * pair
+            var g1 = g0 + 1
+            var hw = bitcast[DType.uint32, 4](hdr)
+            var p0 = q4k_sm_w(hw, g0)
+            var p1 = q4k_sm_w(hw, g1)
+            var sc0 = p0[0]
+            var mn0 = p0[1]
+            var sc1 = p1[0]
+            var mn1 = p1[1]
+            var qb = W.unsafe_offset(base + 16 + pair * 32 + half).load[width=16]()
+            var lo = (qb & 0x0F).cast[f32]()
+            var hi = (qb >> 4).cast[f32]()
+            var v0 = (SIMD[f32, 16](d * Scalar[f32](sc0)) * lo - SIMD[f32, 16](dm * Scalar[f32](mn0))).cast[bf16]().cast[f32]()
+            var v1 = (SIMD[f32, 16](d * Scalar[f32](sc1)) * hi - SIMD[f32, 16](dm * Scalar[f32](mn1))).cast[bf16]().cast[f32]()
+            var k0 = b * Q4K + g0 * 32 + half
+            var a0 = rebind[SIMD[bf16, 16]](Xv[x_row, k0 // 16]).cast[f32]()
+            var a1 = rebind[SIMD[bf16, 16]](Xv[x_row, (k0 + 32) // 16]).cast[f32]()
+            acc = fma(v0, a0, fma(v1, a1, acc))
+            b += 4
     return warp.sum(acc.reduce_add())
 
 
