@@ -94,7 +94,7 @@ from q4x_kernels import (
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_shexp_gu_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
-    amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, amar_q4x_router_lookup, Q4X_SEL,
+    amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, amar_q4x_router_lookup, amar_q4x_build_tiles, Q4X_SEL,
     amar_q4x_argmax_p, amar_q4x_argmax_r, amar_q4x_mtp_in, amar_q4x_mtp_tab, amar_q4x_attn_g,
     amar_q4x_attn_sc, amar_q4x_attn_sm, amar_q4x_attn_out,
 )
