@@ -227,7 +227,6 @@ def main(argv=None):
                 usage = resp.get("usage", {}) or {}
                 tokens = usage.get("completion_tokens")
                 timings = resp.get("timings", {}) or {}
-                tokens = tokens or timings.get("tok_s_gen")  # fallback marker
 
             # metrics
             strict_ok = None
