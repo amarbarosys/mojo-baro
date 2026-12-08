@@ -1,0 +1,28 @@
+# Qwen4-35B on Mojo-Baro (baro-serve / local champion)
+# Use with: baro-serve --engine .work/q4x-dev --pack ... --tokenizer ... --chat-template-file .work/qwen4-chat/chat-template.jinja
+# System prompt: ~/Brain/mojo-baro/qwen4-system-prompt.md
+
+[model]
+name = "qwen4-35b-a3b-baro"
+engine = ".work/q4x-dev"
+pack = "/home/mario/Models/Qwen4-35B-A3B-BARO/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf"
+tokenizer = ".work/qwen4-chat/tokenizer.json"
+chat_template = ".work/qwen4-chat/chat-template.jinja"
+
+[env]
+Q4X_TMAX = "16384"
+Q4X_WARM = "/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm"
+Q4X_WARM_PCT = "95"
+Q4X_DEVARG = "1"
+Q4X_PLE_PREFETCH = "1"
+Q4X_SPEC = "3"
+Q4X_SPEC_P = "0.7"
+Q4X_MTP = "/home/mario/Models/Qwen4-35B-A3B-BARO/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf"
+Q4X_LOOP_DIR = "/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter"
+Q4X_LOOP_MIX = "1"
+Q4X_LOOP_DEPTH = "1"
+# NO Q4X_NOSYNC (degenerates non-bench prompts)
+# NO Q4X_PREFILL=1 with Q4X_SPEC>0
+
+[prompt]
+system = "/home/mario/Brain/mojo-baro/qwen4-system-prompt.md"

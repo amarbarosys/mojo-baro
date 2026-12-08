@@ -1,0 +1,24 @@
+# Qwen4-35B on Mojo-Baro for omp harness
+# Same model/template as baro-serve champion; different system prompt.
+
+[model]
+name = "qwen4-35b-a3b-baro-omp"
+base_url = "http://127.0.0.1:8092/v1"
+model = "local"
+chat_template = ".work/qwen4-chat/chat-template.jinja"  # model format (read-only)
+
+[env]
+Q4X_TMAX = "16384"
+Q4X_WARM = "/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm"
+Q4X_WARM_PCT = "95"
+Q4X_DEVARG = "1"
+Q4X_PLE_PREFETCH = "1"
+Q4X_SPEC = "3"
+Q4X_SPEC_P = "0.7"
+Q4X_MTP = "/home/mario/Models/Qwen4-35B-A3B-BARO/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf"
+Q4X_LOOP_DIR = "/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter"
+Q4X_LOOP_MIX = "1"
+Q4X_LOOP_DEPTH = "1"
+
+[prompt]
+system = "/home/mario/Brain/mojo-baro/qwen4-omp-system-prompt.md"
