@@ -18,11 +18,17 @@ FIELDS = ["CLAIM:", "EVIDENCE:", "FIX:", "CHECK:", "VERDICT:"]
 
 def call_model(prompt):
     body = json.dumps({"model": MODEL, "prompt": prompt, "temperature": 0, "max_tokens": MAX_TOKENS}).encode()
-    req = urllib.request.Request(URL, data=body, headers={"Content-Type": "application/json"})
-    t0 = time.time()
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-        data = json.loads(resp.read().decode())
-    return data["choices"][0].get("text", ""), time.time() - t0
+    last=None
+    for _ in range(3):
+        try:
+            req = urllib.request.Request(URL, data=body, headers={"Content-Type": "application/json"})
+            t0 = time.time()
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                data = json.loads(resp.read().decode())
+            return data["choices"][0].get("text", ""), time.time() - t0
+        except Exception as e:
+            last=e; time.sleep(2)
+    raise last
 
 
 def score(item, text, latency):
@@ -38,7 +44,9 @@ def main():
     rows = []
     for i, item in enumerate(items, 1):
         prompt = (
-            "Given problem/action/check/result trace, answer with schema:\n"
+            "Given problem/action/check/result trace, answer with schema. No markdown fences, no preamble.\n"
+            "Example:\nCLAIM: build failed due to missing import\nEVIDENCE: compile error shows missing symbol\nFIX: add import\nCHECK: mojo build file.mojo\nVERDICT: fixed after import\n\n"
+            "Now answer for this trace:\n"
             "CLAIM:\nEVIDENCE:\nFIX:\nCHECK:\nVERDICT:\n\n"
             f"Trace:\nproblem: {item.get('problem','')}\naction: {item.get('action','')}\n"
             f"check: {item.get('check','')}\nresult: {item.get('result','')}\n"
