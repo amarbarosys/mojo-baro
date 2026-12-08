@@ -1069,6 +1069,27 @@ def amar_q4x_router_lookup[NE: Int = 512](
                 miss_flag[unsafe_offset=0] = Int32(1)
 
 
+def amar_q4x_build_tiles(
+    sel_slots: IP, tab: LP, tiles: IP, xmap: IP, ymap: IP,
+    T: Int32, topk: Int32, slot_bytes: Int64, base_off: Int64,
+    n_tiles: Int32, miss_flag: IP,
+):
+    if miss_flag[unsafe_offset=0] != Int32(0):
+        return
+    var n = Int(T) * Int(topk)
+    for k in range(n):
+        var slot = Int64(sel_slots[unsafe_offset=k])
+        tab[unsafe_offset=k] = base_off + slot * slot_bytes
+        xmap[unsafe_offset=k] = Int32(k // Int(topk))
+        ymap[unsafe_offset=k] = Int32(k)
+        for tl in range(Int(n_tiles)):
+            var o = (k * Int(n_tiles) + tl) * 4
+            tiles[unsafe_offset=o] = Int32(k)
+            tiles[unsafe_offset=o + 1] = Int32(tl)
+            tiles[unsafe_offset=o + 2] = Int32(0)
+            tiles[unsafe_offset=o + 3] = Int32(1)
+
+
 def amar_q4x_mtp_in(e: FP, est: Int32, enw: FP, h: FP, hnw: FP, x: BP):
     var c = Int(block_idx.x)
     var t = Int(block_idx.y)
