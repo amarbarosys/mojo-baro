@@ -320,6 +320,37 @@ impl Engine {
     }
 }
 
+fn is_degenerate_tail(tail: &[u32]) -> bool {
+    if tail.len() < 32 {
+        return false;
+    }
+    let last = &tail[tail.len() - 32..];
+    let mut uniq = last.to_vec();
+    uniq.sort_unstable();
+    uniq.dedup();
+    if uniq.len() <= 2 {
+        return true;
+    }
+    let n = tail.len();
+    for period in [1usize, 2, 3, 4, 6, 8, 12, 16] {
+        if n < period * 4 {
+            continue;
+        }
+        let mut ok = true;
+        let start = n - period * 4;
+        for i in start..n {
+            if tail[i] != tail[start + (i - start) % period] {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
 /// `BARO_POOL` engine processes (default 1 = today's single engine), each
 /// with its own pack load and its own request queue. `submit` routes to the
 /// engine with the fewest requests waiting or running (ties -> lowest
@@ -471,6 +502,7 @@ async fn worker(
     let mut order = VecDeque::<u64>::new();
     let mut line_buf = String::with_capacity(128);
     let mut dead: Option<String> = None;
+    let mut degen_tail = HashMap::<u64, Vec<u32>>::new();
     loop {
         // Idle: wait for a job, a stop, or the child's own death (an engine that dies while idle is seen now,
         // with its exit status, not at the next write).
@@ -490,6 +522,7 @@ async fn worker(
         }
         active.clear();
         order.clear();
+        degen_tail.clear();
         let mut cancelled = std::collections::HashSet::<u64>::new();
         let mut rx_open = true;
         let mut error = None;
@@ -537,9 +570,28 @@ async fn worker(
                 read_res = reader.read_line(&mut line_buf) => match read_res {
                     Ok(n) if n > 0 => match parse_line(&line_buf) {
                         EngineMsg::Tok { id, tok, logprob, top_logprobs } => {
-                            if let Some(out) = active.get(&id) {
-                                if out.send(Event::Tok { tok, logprob, top_logprobs }).is_err() {
+                            if active.contains_key(&id) {
+                                let tail = degen_tail.entry(id).or_default();
+                                tail.push(tok);
+                                if tail.len() > 64 {
+                                    let drop_n = tail.len() - 64;
+                                    tail.drain(0..drop_n);
+                                }
+                                let degenerate = is_degenerate_tail(tail);
+                                if degenerate {
+                                    if let Some(out) = active.remove(&id) {
+                                        let _ = out.send(Event::Error("degenerate output detected (repetition loop)".into()));
+                                        queued.fetch_sub(1, Ordering::SeqCst);
+                                        order.retain(|queued_id| *queued_id != id);
+                                        *current.lock().await = order.front().copied();
+                                    }
+                                    degen_tail.remove(&id);
                                     dropped = Some(id);
+                                } else if let Some(out) = active.get(&id) {
+                                    if out.send(Event::Tok { tok, logprob, top_logprobs }).is_err() {
+                                        degen_tail.remove(&id);
+                                        dropped = Some(id);
+                                    }
                                 }
                             } else {
                                 eprintln!("engine: line for unknown request ignored: {}", line_buf.trim_end());
@@ -567,6 +619,7 @@ async fn worker(
                             }
                         }
                         EngineMsg::Done { id, stats } => {
+                            degen_tail.remove(&id);
                             if let Some(out) = active.remove(&id) {
                                 let _ = out.send(Event::Done(stats));
                                 queued.fetch_sub(1, Ordering::SeqCst);
@@ -577,6 +630,7 @@ async fn worker(
                             }
                         }
                         EngineMsg::Ipc { id, value } => {
+                            degen_tail.remove(&id);
                             if let Some(out) = active.remove(&id) {
                                 let _ = out.send(Event::Ipc(*value));
                                 queued.fetch_sub(1, Ordering::SeqCst);
@@ -587,6 +641,7 @@ async fn worker(
                             }
                         }
                         EngineMsg::Error { id, error: message } => {
+                            degen_tail.remove(&id);
                             if let Some(out) = active.remove(&id) {
                                 let _ = out.send(Event::Error(message));
                                 queued.fetch_sub(1, Ordering::SeqCst);
