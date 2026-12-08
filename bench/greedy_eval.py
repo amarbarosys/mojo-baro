@@ -100,23 +100,24 @@ def load_tasks(path, limit=None):
 
 
 def extract_first(text, regex):
-    """take_first extraction: return first regex match group."""
+    """take_first extraction: return first regex capture group (or whole match)."""
     if not regex:
         return None
     m = re.search(regex, text)
     if m is None:
         return None
-    return m.group(0)
+    return m.group(1) if m.lastindex and m.lastindex >= 1 else m.group(0)
 
 
 def extract_group_minus1(text, regex):
-    """flexible-extract: group_select -1 => last match group 0."""
+    """flexible-extract: group_select -1 => last match capture group (or whole match)."""
     if not regex:
         return None
     matches = list(re.finditer(regex, text))
     if not matches:
         return None
-    return matches[-1].group(0)
+    m = matches[-1]
+    return m.group(1) if m.lastindex and m.lastindex >= 1 else m.group(0)
 
 
 def strict_match(text, answer, regexes_to_ignore=None):
