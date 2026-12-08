@@ -91,6 +91,7 @@ from xring import XRing, xr_pages
 from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
 from q4x_kernels import (
+    amar_q4x_loop_scale,
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_shexp_gu_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
@@ -329,6 +330,7 @@ struct Q4X:
     var loop_depth: Int
     var loop_loaded: Bool
     var loop_mix_on: Bool
+    var loop_mix_device: Bool
     var loop_buf: DeviceBuffer[f32]
     var mtp: Bool
     var dflash_pack: String
@@ -395,6 +397,7 @@ struct Q4X:
         self.loop_loaded = loop_dir != ""
         self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "3" if (IS_35B and self.loop_loaded) else "1"))
         self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "0") == "1"
+        self.loop_mix_device = self.loop_mix_on and getenv("Q4X_LOOP_MIX_DEVICE", "0") == "1"
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
         self.dflash_pack = getenv("Q4X_DFLASH_PACK", "")
@@ -463,6 +466,10 @@ struct Q4X:
                 var dst = hb.unsafe_ptr().unsafe_bitcast[UInt8]()
                 for i in range(len(raw)):
                     dst[i] = raw[i]
+                if self.loop_mix_device:
+                    var factors = hb.unsafe_ptr()
+                    for i in range(len(raw) // 4):
+                        factors[i] = Float32(1.0) + factors[i] * Float32(0.01)
                 self.ctx.enqueue_copy(dst_buf=self.loop_buf, src_buf=hb)
                 self.ctx.synchronize()
             print("q4x: loop adapter loaded", st_path, "depth", self.loop_depth)
@@ -2269,6 +2276,12 @@ struct Q4X:
 
     def loop_mix(mut self, tensor_idx: Int) raises:
         if not self.loop_mix_on or tensor_idx < 0 or tensor_idx >= 25:
+            return
+        if self.loop_mix_device:
+            self.ctx.enqueue_function[amar_q4x_loop_scale](
+                Self.da(self.rb, 0), Self.da(self.loop_buf, tensor_idx * HCD), Int32(HCD),
+                grid_dim=(HCD // 256, self.T), block_dim=256,
+            )
             return
         # Residual-preserving cross-pass scale on self.rb[0..HCD]
         var n = self.T * HCD

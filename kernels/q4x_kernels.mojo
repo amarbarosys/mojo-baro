@@ -655,6 +655,12 @@ def amar_q4x_shexp_gu_q80[R: Int, XL: TensorLayout](
             y[unsafe_offset=t * Int(yst) + Int(ysu) + row] = su[t]
 
 
+def amar_q4x_loop_scale(res: FP, scale: FP, width: Int32):
+    var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
+    var offset = Int(block_idx.y) * Int(width) + i
+    res[unsafe_offset=offset] = res[unsafe_offset=offset] * scale[unsafe_offset=i]
+
+
 def amar_q4x_bcast(y: FP, yst: Int32, res: FP, rst: Int32):
     var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
     var t = Int(block_idx.y)
