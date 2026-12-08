@@ -30,6 +30,7 @@ comptime LP = MutPointer[Scalar[DType.int64], MutAnyOrigin]
 from std.sys import get_defined_int
 
 comptime Q4X_IS_35B = get_defined_int["Q4X_35B", 0]() != 0
+comptime Q4X_GEMM_SPLIT_LOADS = get_defined_int["Q4X_GEMM_SPLIT_LOADS", 0]() != 0
 comptime Q4X_H = 2048 if Q4X_IS_35B else 2560
 comptime Q4X_HC = 4
 comptime Q4X_HCD = Q4X_HC * Q4X_H
@@ -88,15 +89,36 @@ def b32_rows_dot[half_fn: def(UP, Int, Int) thin -> SIMD[f32, 16], BYTES: Int, R
 ) -> SIMD[f32, 4 if R == 3 else R]:
     var lane = Int(lane_id())
     var nb = k // 32
-    var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
-    var b = lane // 2
-    var h = lane % 2
-    while b < nb:
-        var v = half_fn(W, rb + b * BYTES, h)
+    comptime if Q4X_GEMM_SPLIT_LOADS:
+        var acc0 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+        var acc1 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+        var b = lane // 2
+        var h = lane % 2
+        while b + 16 < nb:
+            var v0 = half_fn(W, rb + b * BYTES, h)
+            var v1 = half_fn(W, rb + (b + 16) * BYTES, h)
+            comptime for r in range(R):
+                acc0[r] = fma(v0, xf(X, rows, 2 * b + h, r), acc0[r])
+                acc1[r] = fma(v1, xf(X, rows, 2 * (b + 16) + h, r), acc1[r])
+            b += 32
+        while b < nb:
+            var v = half_fn(W, rb + b * BYTES, h)
+            comptime for r in range(R):
+                acc0[r] = fma(v, xf(X, rows, 2 * b + h, r), acc0[r])
+            b += 16
         comptime for r in range(R):
-            acc[r] = fma(v, xf(X, rows, 2 * b + h, r), acc[r])
-        b += 16
-    return wsum(acc)
+            acc0[r] = acc0[r] + acc1[r]
+        return wsum(acc0)
+    else:
+        var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+        var b = lane // 2
+        var h = lane % 2
+        while b < nb:
+            var v = half_fn(W, rb + b * BYTES, h)
+            comptime for r in range(R):
+                acc[r] = fma(v, xf(X, rows, 2 * b + h, r), acc[r])
+            b += 16
+        return wsum(acc)
 
 
 @always_inline
