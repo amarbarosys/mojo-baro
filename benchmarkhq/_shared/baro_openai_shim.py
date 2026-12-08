@@ -23,6 +23,7 @@ def gen_stream(prompt, max_tokens=64):
     ids=TOK.encode(prompt).ids
     req={'id':int(time.time()*1000)%1000000,'prompt':ids,'n':max_tokens,'spec':False,'stop':[]}
     proc.stdin.write(json.dumps(req)+'\n'); proc.stdin.flush()
+    bad_tok=None
     for _ in range(200000):
         line=proc.stdout.readline()
         if not line: break
@@ -30,11 +31,19 @@ def gen_stream(prompt, max_tokens=64):
         obj=json.loads(line)
         if obj.get('id')!=req['id']: continue
         if 'tok' in obj:
-            yield TOK.decode([int(obj['tok'])], skip_special_tokens=False)
+            tid = int(obj['tok'])
+            if tid < 0 or tid >= TOK.get_vocab_size():
+                if bad_tok is None:
+                    bad_tok = tid
+                    print(f'SHIM_INVALID_TOK: {tid}', file=sys.stderr, flush=True)
+            elif bad_tok is None:
+                yield TOK.decode([tid], skip_special_tokens=False)
         if 'error' in obj:
             print('SHIM_ENGINE_ERROR:', obj, file=sys.stderr, flush=True)
-            break
+            raise RuntimeError(str(obj['error']))
         if obj.get('done'):
+            if bad_tok is not None:
+                raise RuntimeError(f'engine emitted invalid token id {bad_tok}')
             break
 
 def gen(prompt, max_tokens=64):
