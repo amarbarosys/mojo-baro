@@ -1807,6 +1807,7 @@ struct Q4X:
         var use_bell = T <= 64 and not cpu
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
+        self.ctx.enqueue_memset(self.miss_flag_d, 0)
         self.ctx.enqueue_function[amar_q4x_router_lookup[NE]](Self.da(self.yb, 0), Int32(YW), sel, Self.da(self.wtsb, 0), self.seq, Int32(TOPK), Self.da(self.kbias, il * NE), Int32(1 if self.keepon else 0), Self.ia(self.slot_table_d), Int32(il), Self.ia(self.sel_slots_d), Self.ia(self.miss_flag_d), grid_dim=T, block_dim=NE)
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
         var sgn = p + "ffn_gate_shexp.weight"
@@ -1822,26 +1823,6 @@ struct Q4X:
             else:
                 self.shexp_gu_q80[4](Xc, sgn, sun)
         var f0 = self.tick_prof()
-        var sp = bell
-        if cpu:
-            self.ctx.enqueue_copy(dst_buf=self.hh.create_sub_buffer[f32](0, T * H), src_buf=self.curb.create_sub_buffer[f32](0, T * H))
-        if use_bell:
-            var t0 = perf_counter_ns()
-            for tk in range(T):
-                var bp = bell.unsafe_offset(tk * Q4X_SEL)
-                while bp.unsafe_load[volatile=True]() < self.seq:
-                    if perf_counter_ns() - t0 > BELL_TIMEOUT_NS:
-                        var b0 = bp.unsafe_load[volatile=True]()
-                        var ts = perf_counter_ns()
-                        self.ctx.synchronize()
-                        var b1 = bp.unsafe_load[volatile=True]()
-                        print("q4x: DOORBELL layer", il, "tk", tk, "seq", self.seq, "bell", b0, "-> after synchronize", b1, "sync s", Float64(perf_counter_ns() - ts) / 1e9, "token", len(self.toks))
-                        if b1 < self.seq:
-                            raise Error("q4x: router doorbell of layer " + String(il) + " did not ring within 5 s (seq " + String(self.seq) + ")")
-        else:
-            self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, T * Q4X_SEL), src_buf=self.selb.create_sub_buffer[i32](0, T * Q4X_SEL))
-            self.ctx.synchronize()
-            sp = IPtr(unsafe_from_address=Int(self.selh.unsafe_ptr()))
         var rg = self.ix[p + "ffn_gate_exps.weight"]
         var ru = self.ix[p + "ffn_up_exps.weight"]
         var rd = self.ix[p + "ffn_down_exps.weight"]
@@ -1852,127 +1833,167 @@ struct Q4X:
             raise Error("q4x: gate and up experts of layer " + String(il) + " differ in type")
         var gs = gb * FF
         var us = ub * FF
-        var cnt = List[Int](length=NE + 1, fill=0)
-        for t in range(T):
-            if self.mtron and self.mverify:
-                var mtline = "V " + String(self.mtround) + " " + String(il) + " " + String(t)
-                for j in range(TOPK):
-                    mtline += " " + String(Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j]))
-                self.mtr.write(mtline + "\n")
-            if self.tron:
-                var line = String(il)
-                for j in range(TOPK):
-                    line += " " + String(Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j]))
-                self.tr.write(line + "\n")
-            for j in range(TOPK):
-                cnt[Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j]) + 1] += 1
-        var nu = 0
-        var gi = List[Int](length=NE, fill=-1)
-        for e in range(NE):
-            if cnt[e + 1] > 0:
-                gi[e] = nu
-                nu += 1
-            cnt[e + 1] += cnt[e]
-        comptime if LOGDE:
-            if self.dov_v:
-                var b = il * DOV_W
-                for e in range(NE):
-                    if gi[e] >= 0:
-                        self.dov_s[b] += 1
-                        if self.dov_d[e] != 0:
-                            self.dov_s[b + 1] += 1
-                        if self.dov_p[e] != 0:
-                            self.dov_s[b + 2] += 1
-        if nu + TOPK > len(self.slot_key):
-            raise Error("q4x: layer " + String(il) + " routes to " + String(nu) + " experts, the cache has " + String(len(self.slot_key)) + " slots; raise Q4X_ECACHE_GB")
-        var fillp = cnt.copy()
         var G = T * TOPK
-        var sb = Int(self.stgh.unsafe_ptr())
-        var xm = IPtr(unsafe_from_address=sb + STG_TAB)
-        var ym = IPtr(unsafe_from_address=sb + STG_TAB + 4 * G)
-        for t in range(T):
-            for j in range(TOPK):
-                var e = Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j])
-                xm[fillp[e]] = Int32(t)
-                ym[fillp[e]] = Int32(t * TOPK + j)
-                fillp[e] += 1
-        var f1 = self.tick_prof()
-        if self.paged:
-            if cpu:
-                raise Error("q4x: Q4X_CPUMISS does not run with Q4X_PACK")
-            var keys = List[Int]()
-            var kuse = List[Int]()
-            for e in range(NE):
-                if gi[e] >= 0:
-                    keys.append(il * NE + e)
-                    kuse.append(cnt[e + 1] - cnt[e])
-            self.pdone = Int(self.seq) - 1
-            self.page_keys(keys, kuse, Int(self.seq))
-        var tl = IPtr(unsafe_from_address=sb + STG_TAB + 8 * G)
-        var tb = LPtr(unsafe_from_address=sb)
-        var nt = 0
-        var cg = List[Int]()
-        var cu = List[Int]()
-        var cd = List[Int]()
-        var cx = List[Int]()
-        var cy = List[Int]()
-        var crow = List[Int]()
-        var ncpu = 0
-        var staged = 0
-        for e in range(NE):
-            if gi[e] < 0:
-                continue
-            if ncpu < self.cpumax and il * NE + e not in self.slot_of:
-                ncpu += 1
-                for q in range(cnt[e], cnt[e + 1]):
-                    cg.append(rg.addr + e * gs)
-                    cu.append(ru.addr + e * us)
-                    cd.append(rd.addr + e * ggml_row_bytes(rd.gtype, FF) * H)
-                    cx.append(Int(self.hh.unsafe_ptr()) + 4 * Int(xm[q]) * H)
-                    cy.append(Int(self.cpuy.unsafe_ptr()) + 4 * len(crow) * H)
-                    crow.append(Int(ym[q]))
-                continue
-            for r0 in range(cnt[e], cnt[e + 1], R):
-                tl[nt * 4] = Int32(gi[e])
-                tl[nt * 4 + 1] = Int32(r0)
-                tl[nt * 4 + 2] = Int32(min(R, cnt[e + 1] - r0))
-                nt += 1
-            var key = il * NE + e
-            var sl: Int
-            if self.paged:
-                sl = self.pg[0].v_get(key)
-            elif key in self.slot_of:
-                sl = self.slot_of[key]
-            else:
-                # The staging ring has TOPK pinned buffers. Drain copies
-                # before a wide batch starts overwriting those buffers.
-                if not self.zc:
-                    if staged == TOPK:
-                        self.ctx.synchronize()
-                        staged = 0
-                    staged += 1
-                sl = self.fetch(il, e)
-            if not self.paged:
-                self.slot_ref[sl] = True
-                self.slot_epoch[sl] = self.seq
-            tb[2 * gi[e]] = Int64(sl * self.slot)
-            tb[2 * gi[e] + 1] = Int64(sl * self.slot + gs)
-            tb[2 * NE + gi[e]] = Int64(sl * self.slot + gs + us)
-        for j in range(len(self.mpc)):
-            if self.mpu[j]:
-                self.mpc[j].stream().record_event(self.mpe[j])
-                self.ctx.stream().enqueue_wait_for(self.mpe[j])
-                self.mpu[j] = False
-        var ec = Int(self.ec.unsafe_ptr())
-        var used = STG_TAB + 8 * G + 16 * nt
-        self.cnt("copy ffn_staging")
-        self.ctx.enqueue_copy(dst_buf=self.stgd.create_sub_buffer[u8](0, used), src_buf=self.stgh.create_sub_buffer[u8](0, used))
-        var f2 = self.tick_prof()
         var dbs = Int(self.stgd.unsafe_ptr())
         var td = dbs
         var tiles = dbs + STG_TAB + 8 * G
         var xmd = dbs + STG_TAB
         var ymd = dbs + STG_TAB + 4 * G
+        var nt = 0
+        var fast_hit = False
+        var crow = List[Int]()
+        var cg = List[Int]()
+        var cu = List[Int]()
+        var cd = List[Int]()
+        var cx = List[Int]()
+        var cy = List[Int]()
+        var f1 = f0
+        var f2 = f0
+        if T == 1 and use_bell and not self.paged and not self.dump and not self.tron and not (self.mtron and self.mverify):
+            self.ctx.enqueue_function[amar_q4x_build_tiles](
+                Self.ia(self.sel_slots_d),
+                LPtr(unsafe_from_address=dbs),
+                IPtr(unsafe_from_address=tiles),
+                IPtr(unsafe_from_address=xmd),
+                IPtr(unsafe_from_address=ymd),
+                Int32(T), Int32(TOPK), Int64(self.slot), Int64(gs), Int32(NE),
+                Self.ia(self.miss_flag_d),
+                grid_dim=1, block_dim=1,
+            )
+            self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, 1), src_buf=self.miss_flag_d)
+            self.ctx.synchronize()
+            if self.selh[0] == 0:
+                fast_hit = True
+                nt = G
+                f1 = self.tick_prof()
+                f2 = f1
+        if not fast_hit:
+            var sp = bell
+            if cpu:
+                self.ctx.enqueue_copy(dst_buf=self.hh.create_sub_buffer[f32](0, T * H), src_buf=self.curb.create_sub_buffer[f32](0, T * H))
+            if use_bell:
+                var t0 = perf_counter_ns()
+                for tk in range(T):
+                    var bp = bell.unsafe_offset(tk * Q4X_SEL)
+                    while bp.unsafe_load[volatile=True]() < self.seq:
+                        if perf_counter_ns() - t0 > BELL_TIMEOUT_NS:
+                            var b0 = bp.unsafe_load[volatile=True]()
+                            var ts = perf_counter_ns()
+                            self.ctx.synchronize()
+                            var b1 = bp.unsafe_load[volatile=True]()
+                            print("q4x: DOORBELL layer", il, "tk", tk, "seq", self.seq, "bell", b0, "-> after synchronize", b1, "sync s", Float64(perf_counter_ns() - ts) / 1e9, "token", len(self.toks))
+                            if b1 < self.seq:
+                                raise Error("q4x: router doorbell of layer " + String(il) + " did not ring within 5 s (seq " + String(self.seq) + ")")
+            else:
+                self.ctx.enqueue_copy(dst_buf=self.selh.create_sub_buffer[i32](0, T * Q4X_SEL), src_buf=self.selb.create_sub_buffer[i32](0, T * Q4X_SEL))
+                self.ctx.synchronize()
+                sp = IPtr(unsafe_from_address=Int(self.selh.unsafe_ptr()))
+            var cnt = List[Int](length=NE + 1, fill=0)
+            for t in range(T):
+                if self.mtron and self.mverify:
+                    var mtline = "V " + String(self.mtround) + " " + String(il) + " " + String(t)
+                    for j in range(TOPK):
+                        mtline += " " + String(Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j]))
+                    self.mtr.write(mtline + "\n")
+                if self.tron:
+                    var line = String(il)
+                    for j in range(TOPK):
+                        line += " " + String(Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j]))
+                    self.tr.write(line + "\n")
+                for j in range(TOPK):
+                    cnt[Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j]) + 1] += 1
+            var nu = 0
+            var gi = List[Int](length=NE, fill=-1)
+            for e in range(NE):
+                if cnt[e + 1] > 0:
+                    gi[e] = nu
+                    nu += 1
+                cnt[e + 1] += cnt[e]
+            comptime if LOGDE:
+                if self.dov_v:
+                    var b = il * DOV_W
+                    for e in range(NE):
+                        if gi[e] >= 0:
+                            self.dov_s[b] += 1
+                            if self.dov_d[e] != 0:
+                                self.dov_s[b + 1] += 1
+                            if self.dov_p[e] != 0:
+                                self.dov_s[b + 2] += 1
+            if nu + TOPK > len(self.slot_key):
+                raise Error("q4x: layer " + String(il) + " routes to " + String(nu) + " experts, the cache has " + String(len(self.slot_key)) + " slots; raise Q4X_ECACHE_GB")
+            var fillp = cnt.copy()
+            var sb = Int(self.stgh.unsafe_ptr())
+            var xm = IPtr(unsafe_from_address=sb + STG_TAB)
+            var ym = IPtr(unsafe_from_address=sb + STG_TAB + 4 * G)
+            for t in range(T):
+                for j in range(TOPK):
+                    var e = Int(sp[unsafe_offset=t * Q4X_SEL + 1 + j])
+                    xm[fillp[e]] = Int32(t)
+                    ym[fillp[e]] = Int32(t * TOPK + j)
+                    fillp[e] += 1
+            f1 = self.tick_prof()
+            if self.paged:
+                if cpu:
+                    raise Error("q4x: Q4X_CPUMISS does not run with Q4X_PACK")
+                var keys = List[Int]()
+                var kuse = List[Int]()
+                for e in range(NE):
+                    if gi[e] >= 0:
+                        keys.append(il * NE + e)
+                        kuse.append(cnt[e + 1] - cnt[e])
+                self.pdone = Int(self.seq) - 1
+                self.page_keys(keys, kuse, Int(self.seq))
+            var tl = IPtr(unsafe_from_address=sb + STG_TAB + 8 * G)
+            var tb = LPtr(unsafe_from_address=sb)
+            var ncpu = 0
+            var staged = 0
+            for e in range(NE):
+                if gi[e] < 0:
+                    continue
+                if ncpu < self.cpumax and il * NE + e not in self.slot_of:
+                    ncpu += 1
+                    for q in range(cnt[e], cnt[e + 1]):
+                        cg.append(rg.addr + e * gs)
+                        cu.append(ru.addr + e * us)
+                        cd.append(rd.addr + e * ggml_row_bytes(rd.gtype, FF) * H)
+                        cx.append(Int(self.hh.unsafe_ptr()) + 4 * Int(xm[q]) * H)
+                        cy.append(Int(self.cpuy.unsafe_ptr()) + 4 * len(crow) * H)
+                        crow.append(Int(ym[q]))
+                    continue
+                for r0 in range(cnt[e], cnt[e + 1], R):
+                    tl[nt * 4] = Int32(gi[e])
+                    tl[nt * 4 + 1] = Int32(r0)
+                    tl[nt * 4 + 2] = Int32(min(R, cnt[e + 1] - r0))
+                    nt += 1
+                var key = il * NE + e
+                var sl: Int
+                if self.paged:
+                    sl = self.pg[0].v_get(key)
+                elif key in self.slot_of:
+                    sl = self.slot_of[key]
+                else:
+                    if not self.zc:
+                        if staged == TOPK:
+                            self.ctx.synchronize()
+                            staged = 0
+                        staged += 1
+                    sl = self.fetch(il, e)
+                if not self.paged:
+                    self.slot_ref[sl] = True
+                    self.slot_epoch[sl] = self.seq
+                tb[2 * gi[e]] = Int64(sl * self.slot)
+                tb[2 * gi[e] + 1] = Int64(sl * self.slot + gs)
+                tb[2 * NE + gi[e]] = Int64(sl * self.slot + gs + us)
+            for j in range(len(self.mpc)):
+                if self.mpu[j]:
+                    self.mpc[j].stream().record_event(self.mpe[j])
+                    self.ctx.stream().enqueue_wait_for(self.mpe[j])
+                    self.mpu[j] = False
+            var used = STG_TAB + 8 * G + 16 * nt
+            self.cnt("copy ffn_staging")
+            self.ctx.enqueue_copy(dst_buf=self.stgd.create_sub_buffer[u8](0, used), src_buf=self.stgh.create_sub_buffer[u8](0, used))
+            f2 = self.tick_prof()
+        var ec = Int(self.ec.unsafe_ptr())
         var cur = Self.da(self.curb, 0)
         self.rl("experts_gateup")
         self.gemm(Xc, rg.gtype, ec, td, tiles, nt, xmd, 0, Int(self.yeu.unsafe_ptr()), 2 * FF, H, 2 * FF, FF, gb)

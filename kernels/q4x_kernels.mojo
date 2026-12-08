@@ -1072,22 +1072,25 @@ def amar_q4x_router_lookup[NE: Int = 512](
 def amar_q4x_build_tiles(
     sel_slots: IP, tab: LP, tiles: IP, xmap: IP, ymap: IP,
     T: Int32, topk: Int32, slot_bytes: Int64, base_off: Int64,
-    n_tiles: Int32, miss_flag: IP,
+    ne: Int32, miss_flag: IP,
 ):
     if miss_flag[unsafe_offset=0] != Int32(0):
         return
     var n = Int(T) * Int(topk)
+    var ne2 = 2 * Int(ne)
     for k in range(n):
         var slot = Int64(sel_slots[unsafe_offset=k])
-        tab[unsafe_offset=k] = base_off + slot * slot_bytes
+        var off = slot * slot_bytes
+        tab[unsafe_offset=2 * k] = off
+        tab[unsafe_offset=2 * k + 1] = off + base_off
+        tab[unsafe_offset=ne2 + k] = off + 2 * base_off
         xmap[unsafe_offset=k] = Int32(k // Int(topk))
         ymap[unsafe_offset=k] = Int32(k)
-        for tl in range(Int(n_tiles)):
-            var o = (k * Int(n_tiles) + tl) * 4
-            tiles[unsafe_offset=o] = Int32(k)
-            tiles[unsafe_offset=o + 1] = Int32(tl)
-            tiles[unsafe_offset=o + 2] = Int32(0)
-            tiles[unsafe_offset=o + 3] = Int32(1)
+        var o = k * 4
+        tiles[unsafe_offset=o] = Int32(k)
+        tiles[unsafe_offset=o + 1] = Int32(k)
+        tiles[unsafe_offset=o + 2] = Int32(1)
+        tiles[unsafe_offset=o + 3] = Int32(0)
 
 
 def amar_q4x_mtp_in(e: FP, est: Int32, enw: FP, h: FP, hnw: FP, x: BP):
