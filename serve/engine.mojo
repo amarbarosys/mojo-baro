@@ -727,8 +727,9 @@ def parse_a3b_request(line: String, tmax: Int, mut req_id: Int, mut prompt: List
         return "A3B requires spec=false"
     if len(stop) > 0 or len(ckpt) > 0 or state_save != "" or state_load != "" or state_prefix:
         return "A3B accepts only prompt, n, and temperature=0"
-    if json_key(line, "force") >= 0 or json_key(line, "schema") >= 0 or sample.temperature != 0:
-        return "A3B accepts only greedy requests"
+    # greedy-only: accept temperature==0 and ignore benign extra fields (lm-eval compat)
+    if sample.temperature != 0:
+        return "A3B accepts only greedy requests (temperature must be 0)"
     return ""
 
 
