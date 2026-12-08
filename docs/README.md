@@ -247,6 +247,7 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [lanes/turbobake-report.md](lanes/turbobake-report.md): Report of lane turbobake: the self-describing bake of the Qwen3.8-27B Turbo coder gguf; `tools/baro verify` PASS
 - [lanes/turbokernel-loaded.md](lanes/turbokernel-loaded.md): Lane turbokernel: mandatory skills and protocols, as loaded on 2026-11-02
 - [lanes/turbokernel-report.md](lanes/turbokernel-report.md): Lane turbokernel: decode kernel for Qwen3.8-27B Turbo (qwen35, Q4_K_M, MTP)
+- [lanes/2026-12-05-q4x-35b.md](lanes/2026-12-05-q4x-35b.md): Q4X-35B lane notes
 
 ## releases/: release notes
 
