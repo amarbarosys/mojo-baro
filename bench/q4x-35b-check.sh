@@ -76,7 +76,7 @@ if [[ -n "$reference" ]]; then
         fail greedy "reference token mismatch"
 fi
 run prefill Q4X_PREFILL=1
-run spec Q4X_MTP="$model" Q4X_SPEC="${Q4X_BENCH_SPEC:-3}" Q4X_SPEC_P=0.5
+run spec Q4X_MTP="$model" Q4X_SPEC="${Q4X_BENCH_SPEC:-3}" Q4X_SPEC_P="${Q4X_SPEC_P:-0.7}"
 run greedy2 Q4X_SPEC=0
 for arm in prefill spec greedy2; do
     cmp -s "$out/greedy.ids" "$out/$arm.ids" || fail "$arm" "greedy token mismatch"

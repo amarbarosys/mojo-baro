@@ -392,11 +392,11 @@ struct Q4X:
         self.keep = List[Int]()
         var def_spec = IS_35B and getenv("BARO_SERVE", "") != "1" and getenv("Q4X_STDIN", "") == "" and getenv("Q4X_PREFILL", "") == "" and Int(getenv("Q4X_SOFT", "0")) == 0 and getenv("Q4X_VEC", "") == "" and getenv("Q4X_DUMP", "") == ""
         self.spec = Int(getenv("Q4X_SPEC", "3" if def_spec else "0"))
-        var def_loop_dir = ""
+        var def_loop_dir = "/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter" if IS_35B else ""
         var loop_dir = getenv("Q4X_LOOP_DIR", def_loop_dir)
-        self.loop_loaded = loop_dir != ""
-        self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "3" if (IS_35B and self.loop_loaded) else "1"))
-        self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "0") == "1"
+        self.loop_loaded = loop_dir != "" and exists(loop_dir + "/loop_adapter_mlx.safetensors")
+        self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "1" if (IS_35B and self.loop_loaded) else "1"))
+        self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "1" if IS_35B else "0") == "1"
         self.loop_mix_device = self.loop_mix_on and getenv("Q4X_LOOP_MIX_DEVICE", "0") == "1"
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
@@ -2805,7 +2805,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     var finish = "length"
     var dt = 0.0
     if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0:
-        var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.5")))
+        var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.7")))
         var got = 0
         var rounds = 0
         var drafted = 0
