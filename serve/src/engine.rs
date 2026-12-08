@@ -735,6 +735,19 @@ async fn write_line(stdin: &mut ChildStdin, line: String) -> Result<(), String> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn degen_tail_detects_repeat_loops() {
+        assert!(!is_degenerate_tail(&[1u32,2,3,4]));
+        let same = vec![7u32; 32];
+        assert!(is_degenerate_tail(&same));
+        let mut period = Vec::new();
+        for _ in 0..16 { period.extend_from_slice(&[1u32,2,3,4]); }
+        assert!(is_degenerate_tail(&period));
+        let ok: Vec<u32> = (0u32..64).collect();
+        assert!(!is_degenerate_tail(&ok));
+    }
+
+
     /// An `Engine` with no child process: the test owns the queue's receiver.
     fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
