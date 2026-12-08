@@ -1,0 +1,1 @@
+tag=B gguf=/home/mario/Models/forge-1-gemma-4-e2b-f16/Forge-1-E2B-F16.gguf engine=/home/mario/Projects/mojo/mojo-baro-lanes/gemma4-port/.work/gemma4/engine sha=db2333f3ba28391a pack=/home/mario/Projects/mojo/mojo-baro-lanes/gemma4-port/.work/gemma4/pack env='BARO_TMAX=16384 ' spec=0 llama.cpp=956591f45 tree=0896f54

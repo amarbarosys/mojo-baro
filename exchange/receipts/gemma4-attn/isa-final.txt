@@ -1,0 +1,15 @@
+amar_attn_decode_ge6A6A_742bd01b65735a5b vgpr 171 sgpr  49 spill   0 lds  32K wg 256
+amar_attn_decode_ge6A6A_ad74c58e4522a69e vgpr 114 sgpr  53 spill   0 lds  32K wg 1024
+amar_attn_merge_gem6A6A_2ecd937b3468afbe vgpr  22 sgpr  18 spill   0 lds   0K wg 1024
+amar_attn_decode_ge6A6A_ca0548c5eb2e91f7 vgpr 114 sgpr  53 spill   0 lds  32K wg 1024
+amar_attn_decode_ge6A6A_7d19187dccc4efd9 vgpr 223 sgpr  48 spill   0 lds  32K wg 256
+amar_attn_merge_gem6A6A_c9227b8aec07f37e vgpr  22 sgpr  18 spill   0 lds   0K wg 1024
+amar_attn_decode_ge6A6A_98a7a099f14517b7 vgpr 128 sgpr  53 spill   0 lds   2K wg 1024
+s_amar_attn_decode_6A6A_f116c987004a69c2 vgpr  37 sgpr  46 spill   0 lds   2K wg 1024
+s_amar_attn_split_p6A6A_932d7ca5b5eefe75 vgpr  35 sgpr  46 spill   0 lds   2K wg 1024
+s_amar_attn_split_m6A6A_16329fda15aa5866 vgpr   8 sgpr  18 spill   0 lds   0K wg 1024
+s_amar_attn_decode_6A6A_7e14df140e5c3861 vgpr  45 sgpr  46 spill   0 lds   4K wg 1024
+s_amar_attn_split_p6A6A_9198fe8d1a066997 vgpr  43 sgpr  46 spill   0 lds   4K wg 1024
+s_amar_attn_split_m6A6A_6ace78134762676c vgpr   8 sgpr  18 spill   0 lds   0K wg 1024
+amar_attn_decode_ge6A6A_93489563b01ec0bd vgpr 114 sgpr  53 spill   0 lds  32K wg 1024
+14 instances match 'attn_', 0 with spills

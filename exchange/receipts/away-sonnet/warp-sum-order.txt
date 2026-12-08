@@ -1,0 +1,7 @@
+# test_warp_sum_order, gfx1100, 2026-11-15, commit 81db01a, gpu-wait run --timeout 120 --vram 1
+trials where all 32 lanes of warp.sum hold the same bits: 4096 of 4096
+xor-asc : lane0 mismatches 0 of 4096  any-lane mismatches 0  differing bits total 0  highest differing bit -1
+xor-desc : lane0 mismatches 2562 of 4096  any-lane mismatches 2562  differing bits total 5535  highest differing bit 14
+seq-fold : lane0 mismatches 2988 of 4096  any-lane mismatches 2988  differing bits total 6956  highest differing bit 14
+down-halving : lane0 mismatches 2562 of 4096  any-lane mismatches 2562  differing bits total 5535  highest differing bit 14
+PASS test_warp_sum_order: warp.sum on this device == xor-asc 32-lane tree, bit for bit, lane 0 and all lanes

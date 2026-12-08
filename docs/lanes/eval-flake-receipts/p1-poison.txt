@@ -1,0 +1,5 @@
+# p1: clean vs NaN-poison preload, q4096k1 n256 (job mwqslv0u6xcb)
+CLEAN bpb=1.0160864747976406 rc=0 
+POISON bpb=1.0160864747976406 rc=0 POISON allocs=18 filled=18 bytes=11890061312 byte=255 pad=2097152
+PASS poison: 1.0160864747976406 bit-equal to clean
+rc=0

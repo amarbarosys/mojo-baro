@@ -71,7 +71,7 @@ The engine keeps printing its usual diagnostics (`pack loaded in`,
 | `{"id":ID,"done":true,"n":N,"prefill_s":..,"decode_s":..,"tok_s":..,"finish":"length"\|"stop"\|"cancelled"}` | after the last token | `n` = tokens actually generated (`<=` request `n`: less than requested when `finish` is `"stop"` or `"cancelled"`), `tok_s` = `(n-1)/decode_s` (0 when n<=1), matching the one-shot `tok/s_gen`. With spec: `"drafted"`, `"accepted"`, `"k"`. |
 | `{"id":ID,"embed":[F,...]}` | once, only when the request carries `"embed":true`; after the first token line, before `done` | `H` floats: the post-final-norm hidden state of the LAST PROMPT TOKEN, L2-normalized on the engine side (P0a-e). The request runs with the head unfolded (as a sampled request does), because the folded head never writes that row; tokens are unchanged. Send `n:1`, `spec:false`. The spark engine and the multi-sequence path (`BARO_SEQS > 1`) answer an error line instead. Gate: `bench/p0ae-embed-gate.sh` (cosine against llama.cpp `--pooling last`). |
 | `{"id":ID,"hidden":[F,...]}` | once after each generated token when the request carries `"hidden":true` | `H` raw f32 post-final-norm values for the hidden row that produced the preceding token. Dense/MoE engine only. The request uses the non-spec launch path. |
-| `{"id":ID,"logits_topk":[{"id":T,"logit":F},...]}` | once after each generated token when the request carries `"logits_topk":K` | The top `K` raw pre-penalty logits, `1 <= K <= 20`, ordered by descending value. Dense/MoE engine only. |
+| `{"id":ID,"logits_topk":[{"id":T,"logit":F},...]}` | once after each generated token when the request carries `"logits_topk":K` | The top `K` raw pre-penalty logits, `1 <= K <= 20`, ordered by descending value. Dense/MoE engine and spark (spark: the row that produced the token, read after the token line's sync). Spark also takes `implants`, `implants_lo`, `implants_k`, `implants_scale`, `implants_layer` with `BARO_IMPLANTS=FILE`, and `BARO_CAPTURE=DIR` (field `x` only), as engine.mojo (mojo-neuron `docs/format-implants.md`, gate `scripts/spark-implants-check.sh`). |
 | `{"id":ID,"error":"..."}` | instead of tokens | request rejected before any GPU work: bad JSON, missing/negative fields, empty prompt, `n < 1`, `len(prompt)+n > tmax`. The loop continues. |
 
 `id` is echoed from the request. The engine parses `id` first, so an error
@@ -98,8 +98,10 @@ a hang, a log line or a number. All fields are additive: a reader that ignores t
 by the front as the warning `grammar_rejected_tokens`. An idle or stale `{"cancel":ID}` is dropped with
 the log line `cancel: id N is not decoding, dropped`; one parser serves every engine.
 
-Not exercised by a run on the card: a live non-zero `fail` (no knob forces the barrier timeout), KV pool
-exhaustion, `captured`, and `grejected` on a served grammar. Their fields are tested on CPU with injected values.
+Exercised on the card 2026-11-15 (`bench/fsm-wire-gate.sh` probes, `bench/fsm-http-502-gate.sh`): a live non-zero `fail`
+(test knob `BARO_TEST_FAILWORD=1` presets the fail word; real front answers 502 `engine_invalid_tokens`), KV pool
+exhaustion mid-decode (`BARO_SEQS=3 BARO_KV_POOL=1`: error line then `finish:"error"`), `captured`, and the `grejected`
+word on a served grammar. Still CPU only: a non-zero `grejected` count and the admission refusal `kv pool full` (429).
 
 HTTP side (`baro-serve`): `/health` carries `engine_state` (`starting`, `idle`, `busy`, `dead`,
 `stopping`) and per engine `{state, depth, reason}`; the port answers `503` with phase `starting` or
@@ -246,7 +248,7 @@ makes): about 0.5% of tok/s_gen on the 5-token receipt prompt.
 
 | route | body | notes |
 |---|---|---|
-| `GET /health` | | `status`, `queue` (waiting+running), `tokenizer` (bool), `limits` (the ready line), `pack` |
+| `GET /health` | | `status`, `queue` (waiting+running), `tokenizer` (bool), `limits` (the ready line), `pack`, `agent` (`{"default": NAME or null, "host": bool, "sessions": N}`) |
 | `GET /v1/models` | | one model, id = pack directory name |
 | `POST /v1/completions` | `prompt` (string, or array of token ids), `max_tokens` (omitted: up to the window, TMAX minus prompt), `stream`, `spec` (extension), `stop` (string or array of strings), `temperature`/`top_p`/`top_k`/`min_p`/`seed`/`presence_penalty`/`frequency_penalty`/`logprobs`, plus `hidden` and `logits_topk` | response adds `choices[0].tokens`, `timings`, and requested top-level `hidden` or `logits_topk` arrays. In SSE, each latent row is a data chunk after its token chunk. |
 | `POST /v1/chat/completions` | `messages`, `max_tokens`/`max_completion_tokens`, `stream`, `spec`, `stop`, the same C3 sampler and latent fields, `tools`, `chat_template_kwargs`, `response_format` | needs the tokenizer; template from `tokenizer-meta.json` (`chat_template`, Jinja via minijinja + pycompat) else ChatML. `tools` and `chat_template_kwargs` are passed to the template (A5 `0950c6f`); non-streaming output returns parsed `choices[0].message.tool_calls`, while SSE emits OpenAI-shaped function-name and argument fragments as the model's `<tool_call>` wire arrives. `response_format` `{"type":"json_schema","json_schema":{"schema":...}}` is enforced on dense/MoE and Spark engines. Latent rows follow the same SSE and non-streaming shapes. `serve/spark.mojo` engines refuse latent fields with 400. |
@@ -254,6 +256,11 @@ makes): about 0.5% of tok/s_gen on the 5-token receipt prompt.
 | `POST /v1/cancel` | `{"id": "cmpl-7"}` / `{"id": "chatcmpl-7"}` (the response `id`, or the SSE `id` field of its first chunk -- read while the request is still streaming) | `{"cancelled": bool}`; `true` only if that request was the one actively decoding. A queued-but-not-started or already-finished id returns `false`. |
 | `POST /tokenize` | `{"content": "...", "add_special": false}` | `{"tokens": [...]}` |
 | `POST /detokenize` | `{"tokens": [...]}` | `{"content": "..."}` |
+| `POST /v1/messages` | `messages`, `model`, `max_tokens`, `system`, `stream`, `stop_sequences`, `tools`, `tool_choice`, `temperature`, `top_p`, `thinking` | Anthropic Messages API. Translates request directly to the model chat template without an intermediate proxy. Returns an Anthropic message object or SSE event sequence. Auth accepts `x-api-key` and `Authorization: Bearer`. |
+| `POST /v1/messages/count_tokens` | `messages`, `system`, `tools`, `tool_choice`, `thinking` | Returns token count of the rendered chat template: `{"input_tokens": N}`. |
+| `POST /tool/crawl` | `{"url": "https://..."}` | The Baro phone app's page fetch, done by crawl4ai on this machine (`BARO_CRAWL4AI`, default `http://127.0.0.1:11235`; bearer token from `BARO_CRAWL4AI_TOKEN` or `CRAWL4AI_API_TOKEN`). Only http(s) URLs. Returns `{"text": markdown, "source": "crawl4ai"}`, at most 64 KB; 400 for a bad URL, 502 when crawl4ai fails. |
+| `GET /brain/pull` | none | The Baro phone app's Agent-Brain folder (`BARO_BRAIN_DIR`, default `~/Brain/baro-agent`) as a zip of stored entries, each with its mtime in the 0x5455 extra field. An empty zip while the folder does not exist. Symlinks and files over 1 MB are left out. |
+| `POST /brain/push` | zip body (stored entries) | The phone's merged folder. A new or identical file is written or skipped; a changed file is overwritten unless its own mtime is newer, then the pushed text is kept as `<file>.conflict-<YYYY-MM-DD>`. Returns `{"written", "conflicts", "unchanged"}`; 400 for compressed entries, a path that leaves the folder, or over 500 files / 1 MB each / 16 MB. |
 
 ### Ollama compatibility surface (P0a)
 
@@ -295,6 +302,146 @@ flag, and malformed-flag refusal.
 Errors are `{"error": {"message", "type", "code"}}` with the HTTP status:
 `400` bad request (empty prompt, over-length, bad JSON), `503` no
 tokenizer / queue full / engine gone, `502` engine error mid-request.
+
+### Anthropic Messages compatibility surface
+
+`baro-serve` implements the Anthropic Messages API natively on loopback to support Claude Code
+and Anthropic SDK clients without an intermediate proxy.
+
+#### Authentication and headers
+Requests accept either `x-api-key: <key>` or `Authorization: Bearer <key>`. Anthropic version
+headers (`anthropic-version`, `anthropic-beta`) are accepted and ignored.
+
+#### Endpoints
+- `POST /v1/messages`: Execute a completion or streaming turn.
+- `POST /v1/messages/count_tokens`: Count input tokens for a prompt.
+
+#### Wire translation
+The adapter converts Anthropic format to the internal ChatML / Jinja chat template input:
+- System prompt: `system` (string or array of text content blocks) maps to `role: system`.
+- Messages: `messages` array of `{role, content}` objects.
+- Content blocks:
+  - `text`: Plain text payload.
+  - `tool_use`: Translated to function call with `id`, `name`, and serialized JSON arguments.
+  - `tool_result`: Translated to tool response with `tool_call_id` and string content.
+  - `thinking`: Converted to `<think>...</think>` tags for reasoning models.
+  - `image`: Refused immediately with HTTP 400 (`invalid_request_error`).
+- Tool definitions: `tools` array with `name`, `description`, and JSON schema `input_schema`.
+- Tool choice: `auto`, `any` (forced call), `tool` (named function), or `none`.
+- Sampler fields: `max_tokens`, `temperature`, `top_p`, `stop_sequences`.
+
+#### Non-streaming response
+Returns `{"id": "msg_<id>", "type": "message", "role": "assistant", "model": "...", "content": [...], "stop_reason": "...", "stop_sequence": null, "usage": {"input_tokens": N, "output_tokens": N}}`.
+- `stop_reason` values: `end_turn`, `max_tokens`, `tool_use`, `stop_sequence`.
+- Content blocks contain `text`, `thinking` (with `signature: ""`), or `tool_use` objects.
+
+#### Streaming SSE sequence
+When `stream: true`, the server emits Anthropic SSE events:
+1. `event: message_start` with initial message metadata and `input_tokens`.
+2. `event: content_block_start` with block `index` and type (`text`, `thinking`, or `tool_use`).
+3. `event: content_block_delta` with deltas: `text_delta`, `thinking_delta`, `signature_delta`, or `input_json_delta`.
+4. `event: content_block_stop` with block `index`.
+5. `event: message_delta` with final `stop_reason`, `stop_sequence`, and `output_tokens`.
+6. `event: message_stop` with empty object `{}`.
+7. Keepalive: `event: ping\ndata: {"type":"ping"}`.
+8. Streaming error: `event: error\ndata: {"type":"error","error":{"type":"api_error","message":"..."}}`.
+
+#### Token counting
+`POST /v1/messages/count_tokens` applies the loaded tokenizer and chat template to the
+rendered system prompt and message sequence, returning `{"input_tokens": N}`.
+
+### Agent mode (`/v1/agent/*` and the `agent` request field)
+
+Design: `docs/design/agent-lane.md` (sections 7 and 8). The server offers tools to the model, runs the calls itself,
+loops until the model answers and reports each step. Tools are MCP servers named in a profile
+(`BARO_AGENT_PROFILES`, default `./profiles/agent`, one `NAME.toml` each); baro-serve holds no tool code.
+
+**Switch** on `POST /v1/chat/completions` and `/chat/completions`, first match wins: body field `agent` (`false`,
+`true` = profile `default`, `"NAME"`, or `{"profile","session","max_steps","max_seconds"}`), then the model suffix
+`ANY+agent` / `ANY+agent:NAME` (cut from `model` before it is used), then `BARO_AGENT=NAME`. `agent:false` turns every
+other source off. A request with none of the three is the plain chat path, byte for byte (no `agent` object in the
+answer). Agent mode skips the `BARO_NEURONS` loop. Unknown profile or no profile directory: 400 (the text names
+`BARO_AGENT_PROFILES`); unknown `agent.session`: 404; a session already running a request: 409.
+
+**Budget**: steps = the profile's `max_steps`, lowered by `agent.max_steps`, capped by `BARO_AGENT_MAX_STEPS` (24);
+seconds the same with `BARO_AGENT_MAX_SECONDS` (900). At a limit, or after a cancel, the model gets one more turn
+without tools and the note "Budget reached. Answer now from the results you have." (`stop` = `max_steps`,
+`max_seconds`, `cancelled`). Result text per call is cut to the profile's `max_result_chars`, and to what is left of
+`max_total_result_chars` for the run.
+
+The window: tools and results grow the prompt every turn, so a request that asks for `max_tokens` near TMAX (16000 on
+16384) cannot be honoured turn after turn. When the engine answers `exceed_context_size_error`, the turn is retried once
+with `n_ctx - n_prompt_tokens - 16` (refused under 512) and the `turn_end` event carries the `max_tokens` used.
+
+**Sessions.** A chat request without `agent.session` runs in an ephemeral session: tools of `open` servers with class
+`read` only, no approver. `POST /v1/agent/sessions` makes a session that can hold grants and approve changing calls.
+
+| route | body | answer |
+|---|---|---|
+| `GET /v1/agent/config` | | `{"default","host","profiles_dir","limits":{"max_steps","max_seconds"}}` |
+| `GET /v1/agent/profiles` | | `[{"name","description","max_steps","max_seconds","servers":[{"name","grant","tools":[{"name","class"}]}]}]` read from the files, no server starts; a broken file is `{"name","error"}` |
+| `POST /v1/agent/sessions` | `{"profile","grants":[SERVER,...]}` | `{"session","approval_key","profile","grants","expires_at"}` (`Cache-Control: no-store`); the key is shown once and never again |
+| `GET /v1/agent/sessions/{id}` | | `{"session","profile","grants","state","pending":[approval],"used":{"steps","seconds"},"last_seq","created_at"}` |
+| `DELETE /v1/agent/sessions/{id}` | | 204; stops the session's servers (process group), answers a waiting approval with `cancelled` |
+| `GET /v1/agent/sessions/{id}/events?since=SEQ` | | SSE, `event: agent`, one event per `data:`; replays the audit file after `SEQ`, then live |
+| `POST /v1/agent/sessions/{id}/approvals/{aid}` | `{"decision":"approve"\|"deny"}`, header `x-baro-approval-key` | 200 `{"id","decision"}`; 403 wrong key or not a plain loopback call; 404 unknown; 409 already resolved |
+| `POST /v1/agent/sessions/{id}/cancel` | | `{"session","cancelled"}`; cancels the running request |
+| `GET /v1/agent/sessions/{id}/audit?since=SEQ` | | `application/x-ndjson`, the audit lines |
+| `GET /v1/agent/sessions/{id}/blobs/{bid}` | | the image a tool returned (`nosniff`; only `image/*` keep their type) |
+
+Creating a session, deciding an approval, cancelling and deleting need all of: a loopback peer address, no
+`x-forwarded-for`, `forwarded` or `via` header, `Host` and `Origin` (when sent) equal to this server's own loopback
+address and port, and (for the two POSTs with a body) `content-type: application/json`. Any other call: 403. A session
+with `grants` also needs `BARO_AGENT_HOST=1` (else 403); a grant must name a profile server with `grant = "session"`
+(else 400). Sessions live in memory: a restart forgets them, the audit files stay. Session servers stop after 30 minutes
+idle (they start again on the next run); a session expires after 12 hours.
+
+**Chat answer.** Non-streaming: the final turn's `chat.completion`, `usage` summed over the turns, plus
+`"agent": {"session","run","profile","stop","steps":[{"step","tool","class","args","status","ms","chars","truncated"}]}`.
+`stop`: `answer`, `max_steps`, `max_seconds`, `cancelled`, `client_tools`, `error` (HTTP 502 with
+`{"error":{...,"type":"agent_error"},"agent":{...}}`). Step numbers continue across the runs of one session
+(`results/<step>.txt` names the same number). Streaming (`"stream": true`): `chat.completion.chunk` lines; every event
+is a chunk with `"choices":[{"index":0,"delta":{}}]` and a top-level `"agent": EVENT` (a standard client ignores it);
+the final answer follows as `delta.reasoning_content`, then `delta.content` (and `delta.tool_calls` for
+`client_tools`), a finish chunk with `usage`, then `[DONE]`. Model turns run non-streaming inside the loop, so there
+are no token chunks between events; keep-alive comments cover long tools and approvals. A client that hangs up cancels
+the run.
+
+**Client tools.** The request's own `tools` are offered next to the server's (a client tool with a server tool's name
+is dropped). A turn that calls any client tool ends the run: the answer holds only the client calls
+(`finish_reason: "tool_calls"`, `stop: "client_tools"`); server calls of that turn are not run and appear as
+`skipped`.
+
+**Events** (chat stream `agent` field, session SSE and `audit.jsonl` share one shape; every event has `seq`, `ts`
+(ms), `session`, `run`, `type`). Strings are redacted (profile secrets, the approval key) before they are written or
+sent.
+
+| type | fields |
+|---|---|
+| `run_start` | `profile`, `tools:[{"name","class"}]`, `budget:{"max_steps","max_seconds"}` |
+| `turn_start` / `turn_end` | `turn`; end adds `tool_calls`, `usage`, `ms` |
+| `tool_call` | `step`, `id`, `tool`, `server`, `class`, `args` (the final args) |
+| `approval_required` | `step`, `approval:{"id","tool","args","display","after_untrusted":[TOOL,...],"expires_at"}` (120 s) |
+| `approval_resolved` | `id`, `decision`: `approve` `deny` `timeout` `cancelled` |
+| `tool_result` | `step`, `id`, `status` (`ok` `error` `denied` `blocked` `timeout` `skipped`), `ms`, `chars`, `truncated`, `preview` (400 chars), `blobs:[{"id","mime","bytes"}]`; a repeated call adds `cached: true` |
+| `guard` | `step`, `kind`, `detail`; kinds `self_approval` `url` `injection_marker` `unknown_tool` `duplicate`, plus `no_approver` and `server_unavailable` |
+| `run_end` | `stop`, `steps`, `ms`, `usage` |
+
+Audit: `$BARO_AGENT_DIR/sessions/<id>/audit.jsonl` (mode 0600), `results/<step>.txt` (the full fenced result),
+`blobs/<id>` and `blobs/<id>.mime`; directories 0700.
+
+**Rules the server enforces** (each has a `cargo test` in `serve/src/agent/tests.rs`): a class `mutate` call waits for
+an approval of the exact final arguments and the approved object is the one sent; deny and timeout run nothing; an
+approval needs the key given once to the session's creator; no tool result can approve (arguments that name this
+server's `/v1/agent` routes or hold a secret or the key are `blocked`); a repeated call returns its earlier result;
+ephemeral sessions never see class `mutate` or `session` servers; `session` servers need `BARO_AGENT_HOST=1` and a grant.
+Every result is wrapped in `<tool_result tool="NAME" trust="untrusted">` with closing tags neutralised.
+
+**Tool-call parsing.** Qwen XML and Hermes JSON answers parse as before. For a template that teaches another wire
+(Spark `<tool_call>NAME<arg_key>`, Llama JSON), non-streaming `choices[0].message.tool_calls` now come from
+`agentkit::toolwire`, only for names in the request's `tools`. Streaming requests on those wires still get no
+`tool_calls` deltas outside agent mode (the streaming parser is unchanged); inside agent mode every turn is
+non-streaming and parsed.
 
 ## P3a speech input
 

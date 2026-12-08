@@ -1,0 +1,10 @@
+kernels.attn.amar_attn_prefill_wmma
+kernels.dattn.amar_dattn_split
+kernels.matmul_skinny.amar_matmul_skinny_q4rowb
+kernels.mega.amar_mega_token
+kernels.mega.amar_mega_window
+kernels.moe.amar_moe_down_q4k_dot
+kernels.sample.amar_topn_probs
+kernels.ssm.amar_ssm_delta_chunk_w
+kernels.ssm.amar_ssm_delta_step
+kernels.turbo_rows.amar_turbo_rows

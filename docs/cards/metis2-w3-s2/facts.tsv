@@ -1,0 +1,19 @@
+field	value	source	status
+params	179335168	.work/metis2/run-w3 eval log "np"	MEASURED
+shape	d2048 L3 H32 hd64 FF5632 V12288	.work/metis2/bin d2048l3v12288 build line	MEASURED
+tokenizer	tok4 c4-a8 superbpe V12288 sha c1066e20	.work/tok4/final/tokenizer.json	MEASURED
+params_sha	becfd49b	sha256 .work/metis2/s2/run-garbled/m/params.f32	MEASURED
+gguf_f32	717.7 MB sha 7c0dbca953b7cc81	ls .work/metis2/s2/final-garbled/metis2.gguf	MEASURED
+tokens_seen	737,280,000 + 9.8M stage	45000 x 16384 (CKPT step 45000)	MEASURED
+train_wall	3.5 h, 276 ms/update, AI-2700	.work/metis2/chunks.txt	MEASURED
+mfu	about 51% (6N FLOPs)	derived from 271 ms at 170.9M (probe2)	MEASURED
+heldout_bpb	1.3348 (champion 1.1735)	.work/metis2/s2/eval-garbled bpb1/bpb2	MEASURED
+toolgate	47/56, max 1 call per message	.work/metis2/s2/result.txt	MEASURED
+phonegate	5/64, test 4/48	.work/metis2/s2/result.txt	MEASURED
+askcheck	0/20 (S2b arm: 18/20 no system, over-asks with app turn)	.work/metis2/s2/result*.txt	MEASURED
+data_caveat	new-data corpus and S2 data garbled by tr	docs/rules.md 2026-11-24	MEASURED
+q8_q4	not built	-	MISSING
+spark_tok_s	not measured	-	MISSING
+llamacpp_tok_s	not measured	-	MISSING
+apk_flip4	not run	-	MISSING
+license	not set	-	MISSING

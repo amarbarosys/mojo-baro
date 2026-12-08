@@ -6,7 +6,7 @@ Usage: tools/state_diff.py [--moe] [--kvg N] REFERENCE.state OTHER.state
 Reads BAROST01 (f32 KV) and BAROST03 (the int8 KV pool verbatim: per page, layer and KV head a
 128 x HD int8 block plus a 512-byte tail of one f32 scale per token row), dequantised to f32. --moe
 uses the qwen35moe KV shape (10 attention layers, 2 KV heads), default the dense one (8, 4). --kvg N
-reads an engine built with -D BARO_KVG=N (one scale per N values, HD/N scales per row; default 256). K and V
+reads a pool with one scale per N values (HD/N scales per row; default 256, what the engine on main writes). K and V
 also print one row per attention layer (rel L2, max abs), so a quantisation error that lives in one
 layer stands out from the mean, beside "quant-only": the reference K/V quantised the int8 pool's way
 (per token row, amax / 127, round) and compared with itself. quant-only is the step's own error;

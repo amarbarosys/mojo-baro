@@ -6,10 +6,13 @@
 set -u
 cd "$(dirname "$0")/.."
 # Raise this when a rule is added to bench/PROTOCOL-RULES.md, so dropping any
-# existing rule fails the check. It read 6 while the file had grown to 20.
-PROTOCOL_RULES_N=20
+# existing rule fails the check. It read 6, then 20, while the file had grown to 34.
+PROTOCOL_RULES_N=34
 fails=0
-step() { printf '\n== %s\n' "$1"; }
+mkdir -p .work; : > .work/ci-times.tsv; t_cur=""; t_0=$(date +%s.%N)
+t_tick() { local t; t=$(date +%s.%N); [ -n "$t_cur" ] && awk -v n="$t_cur" -v a="$t_0" -v b="$t" 'BEGIN{printf "%.1f\t%s\n", b-a, n}' >> .work/ci-times.tsv; t_0=$t; }
+trap 't_tick; t_cur=""' EXIT
+step() { t_tick; t_cur=$1; printf '\n== %s\n' "$1"; }
 ok()   { echo "  OK  $1"; }
 bad()  { echo "  FAIL $1"; fails=$((fails + 1)); }
 skip() { echo "  SKIP $1"; }
@@ -106,11 +109,28 @@ step "vendored uregex/, toml/ and the front libraries match their upstream"
 # A third field `subset` marks a package vendored in part (bento: http, server, sync only): upstream files
 # that are not vendored are not drift there.
 M=$HOME/Projects/mojo
-for pkg_up in "uregex:$M/mojo-uregex/src/uregex" "toml:$HOME/Projects/imports/databooth-mojo-toml/src/toml" \
-    "aio:$M/mojo-aio/src/aio" "json:$M/mojo-json/src/json" "posix:$M/mojo-posix/src/posix" \
-    "systemd:$M/mojo-systemd/src/systemd" "bento:$M/mojo-bento/src/bento:subset"; do
-  pkg=${pkg_up%%:*}; up=${pkg_up#*:}; subset=""
+for pkg_up in "uregex:$M/mojo-libs/libs/uregex/src/uregex" "toml:$HOME/Projects/imports/databooth-mojo-toml/src/toml" \
+    "aio:$M/mojo-libs/libs/aio/src/aio" "json:$M/mojo-libs/libs/json/src/json" "posix:$M/mojo-libs/libs/posix/src/posix" \
+    "systemd:$M/mojo-libs/libs/posix/src/posix/systemd" "bento:$M/mojo-libs/libs/bento/src/bento:subset" "imkit:$M/mojo-libs/libs/imkit/src/imkit:tag=v0.9.0"; do
+  pkg=${pkg_up%%:*}; up=${pkg_up#*:}; subset=""; tag=""
   case $up in *:subset) subset=1; up=${up%:subset} ;; esac
+  # imkit is pinned to a release tag: its upstream checkout moves on, so compare against the tag's blobs
+  case $up in *:tag=*) tag=${up##*:tag=}; up=${up%:tag=*} ;; esac
+  if [ -n "$tag" ]; then
+    repo=${up%/src/*}
+    if [ ! -d "$repo/.git" ]; then ok "$pkg: upstream not on this machine, nothing to compare"; continue; fi
+    drift=""
+    for f in "$pkg"/*.mojo; do
+      base=$(basename "$f")
+      if ! git -C "$repo" cat-file -e "$tag:src/$pkg/$base" 2>/dev/null; then drift="$drift $base(missing-upstream)"
+      elif ! diff -q <(tail -n +7 "$f") <(git -C "$repo" show "$tag:src/$pkg/$base") >/dev/null; then drift="$drift $base"; fi
+    done
+    for base in $(git -C "$repo" ls-tree --name-only "$tag" "src/$pkg/" | xargs -n1 basename); do
+      [ -f "$pkg/$base" ] || drift="$drift $base(missing-vendored)"
+    done
+    if [ -z "$drift" ]; then ok "$pkg: vendored copy is in sync with $tag"; else bad "$pkg: drifted from $tag:$drift"; fi
+    continue
+  fi
   if [ ! -d "$up" ]; then ok "$pkg: upstream not on this machine, nothing to compare"; continue
   fi
   drift=""
@@ -127,6 +147,25 @@ for pkg_up in "uregex:$M/mojo-uregex/src/uregex" "toml:$HOME/Projects/imports/da
   else bad "$pkg: drifted from $up:$drift"; fi
 done
 
+step "embed/ (bge-small embedder) matches newera tools/, norm.tsv matches its oracle"
+# embed/bge.mojo, wordpiece.mojo and oracle/bge_*.py are vendored from newera tools/ (one header line added).
+# wordpiece.mojo carries one patch, encode(max_len=256 default), so the server can cut at 512; the sed below is that patch.
+NE=$HOME/Projects/newera/tools
+if [ ! -d "$NE" ]; then ok "upstream not on this machine, nothing to compare"
+else
+  drift=""
+  diff -q <(tail -n +2 embed/bge.mojo) "$NE/bge.mojo" >/dev/null || drift="$drift bge.mojo"
+  diff -q <(tail -n +2 embed/wordpiece.mojo) <(sed -e 's/def encode(self, text: String) raises/def encode(self, text: String, max_len: Int = 256) raises/' \
+    -e 's/truncated to 256 like tokenizer.enable_truncation(256)/truncated to max_len like tokenizer.enable_truncation(max_len)/' \
+    -e 's/if len(ids) > 255:/if len(ids) > max_len - 1:/' -e 's/ids.resize(255, 0)/ids.resize(max_len - 1, 0)/' "$NE/wordpiece.mojo") >/dev/null || drift="$drift wordpiece.mojo"
+  for f in bge_onnx_oracle.py bge_tokenizer_oracle.py bge_cosine_oracle.py bge_norm_oracle.py; do
+    diff -q <(tail -n +2 "embed/oracle/$f") "$NE/$f" >/dev/null || drift="$drift oracle/$f"
+  done
+  if [ -z "$drift" ]; then ok "vendored copy is in sync with $NE"; else bad "embed/ drifted from $NE:$drift"; fi
+fi
+if python3 -I embed/oracle/bge_norm_oracle.py | cmp -s - embed/norm.tsv; then ok "embed/norm.tsv equals bge_norm_oracle.py output"
+else bad "embed/norm.tsv differs from embed/oracle/bge_norm_oracle.py output"; fi
+
 step "latentos/ is the one copy (plan 12 M1): AMDHQ src/latentos points here"
 # serve/latent.mojo and serve/engine.mojo import latentos, whose package and
 # boot actors live here. AMDHQ keeps design, receipts, labiso/ and its
@@ -142,6 +181,59 @@ else bad "AMDHQ src/latentos is a directory, a second copy; run AMDHQ tools/late
 step "docs/settings-template.toml matches source settings (tools/settings-check.py)"
 if s_out=$(python3 tools/settings-check.py 2>&1); then ok "$s_out"
 else bad "$s_out"; fi
+
+step "docs/settings.toml matches the code, presets valid, README table current (tools/settings-check.mojo)"
+if "$MOJO" build tools/settings-check.mojo -I . -o .work/settings-check > .work/ci-settings-build.log 2>&1; then
+  if s_out=$(.work/settings-check 2>&1); then ok "$s_out"; else bad "$s_out"; fi
+  # falsifiers: a deleted entry and an invented entry must each fail the check
+  awk '/^\[\[setting\]\]/{buf=$0; getline; if($0 ~ /key = "BARO_TMAX"/){skip=1} else {skip=0; print buf}} /^\[\[preset\]\]/{skip=0} !skip{print}' docs/settings.toml > .work/ci-settings-deleted.toml
+  sed 's/^key = "BARO_POOL"/key = "BARO_ZZ_NOT_IN_CODE"/' docs/settings.toml > .work/ci-settings-invented.toml
+  if .work/settings-check --toml .work/ci-settings-deleted.toml 2>&1 | grep -q 'missing from docs/settings.toml: BARO_TMAX'; then ok "falsifier: a deleted entry fails"; else bad "settings-check passed a docs/settings.toml with BARO_TMAX deleted"; fi
+  if .work/settings-check --toml .work/ci-settings-invented.toml 2>&1 | grep -q 'not read by the code: BARO_ZZ_NOT_IN_CODE'; then ok "falsifier: an invented entry fails"; else bad "settings-check passed a docs/settings.toml with an entry the code does not read"; fi
+else bad "tools/settings-check.mojo failed to build, see .work/ci-settings-build.log"; fi
+
+step "docs/OPERATE-AUDIT.md matches docs/settings.toml and docs/operate-capabilities.toml, every cell of the in-GUI column is read from the GUI data, nine planted defects fail (tools/operate-audit-check.sh)"
+if o_out=$(tools/operate-audit-check.sh 2>&1); then ok "$(tail -1 <<<"$o_out")"; else bad "$(tail -2 <<<"$o_out" | tr '\n' ' ')"; fi
+
+step "serve/web/settings-data.json is the current render of docs/settings.toml, a changed summary fails (tools/settings-gui.mojo)"
+if "$MOJO" build tools/settings-gui.mojo -I . -o .work/settings-gui > .work/ci-settings-gui-build.log 2>&1; then
+  if g_out=$(.work/settings-gui --check 2>&1); then ok "$g_out"; else bad "$g_out"; fi
+  rm -rf .work/ci-sg; mkdir -p .work/ci-sg/docs .work/ci-sg/serve/web
+  cp docs/settings.toml docs/settings-template.toml docs/operate-capabilities.toml .work/ci-sg/docs/; cp serve/web/settings-data.json .work/ci-sg/serve/web/
+  sed -i '0,/^summary = "/s//summary = "X changed: /' .work/ci-sg/docs/settings.toml
+  if .work/settings-gui --root .work/ci-sg --check 2>&1 | grep -q 'FAIL stale'; then ok "falsifier: a changed summary fails with FAIL stale"; else bad "settings-gui --check passed a copy with one summary changed"; fi
+  rm -rf .work/ci-sg
+else bad "tools/settings-gui.mojo failed to build, see .work/ci-settings-gui-build.log"; fi
+
+step "no BARO_ key is hard-coded in the web page (serve/web/settings.js, index.html, app.js)"
+if w_hits=$(grep -nE 'BARO_[A-Z0-9_]+' serve/web/settings.js serve/web/index.html serve/web/app.js); then bad "hard-coded: $(head -3 <<<"$w_hits" | tr '\n' ' ')"
+else ok "keys come from serve/web/settings-data.json only"; fi
+
+step "serve/src/web.rs embeds the settings files and serve/web/sw.js caches the settings shell"
+w_miss=""
+for f in settings.js settings.css settings-data.json; do grep -q "\"$f\"" serve/src/web.rs || w_miss="$w_miss web.rs:$f"; done
+for f in settings.js settings.css; do grep -q "\"/web/$f\"" serve/web/sw.js || w_miss="$w_miss sw.js:$f"; done
+if [ -z "$w_miss" ]; then ok "web.rs lists the 3 files, sw.js SHELL names settings.js and settings.css"; else bad "missing:$w_miss"; fi
+
+step "tools/baro-settings.sh parses and, with no saved file, shows nothing and exits 0"
+rm -f .work/ci-no-such-settings.json
+if [ ! -f tools/baro-settings.sh ]; then bad "tools/baro-settings.sh is missing"
+elif ! bash -n tools/baro-settings.sh; then bad "bash -n tools/baro-settings.sh failed"
+elif b_out=$(BARO_SETTINGS_FILE=.work/ci-no-such-settings.json tools/baro-settings.sh show 2>&1); then ok "show: $(head -1 <<<"$b_out")"
+else bad "tools/baro-settings.sh show exited non-zero: $(head -2 <<<"$b_out" | tr '\n' ' ')"; fi
+
+step "docs: links resolve, docs/README.md lists every doc, the skills name real paths (tools/docs-check.mojo)"
+if "$MOJO" build tools/docs-check.mojo -I . -o .work/docs-check > .work/ci-docs-check-build.log 2>&1; then
+  for d_cmd in "links" "index --check" "skill skills/mojo-baro-operate/SKILL.md"; do
+    if d_out=$(.work/docs-check $d_cmd 2>&1); then ok "$d_cmd: $(tail -1 <<<"$d_out")"; else bad "docs-check $d_cmd: $(head -3 <<<"$d_out" | tr '\n' ' ')"; fi
+  done
+  if [ -f "$HOME/Brain/Skills/own/mojo-baro/SKILL.md" ]; then
+    if d_out=$(.work/docs-check skill "$HOME/Brain/Skills/own/mojo-baro/SKILL.md" 2>&1); then ok "skill mojo-baro: $(tail -1 <<<"$d_out")"; else bad "docs-check skill mojo-baro: $(head -3 <<<"$d_out" | tr '\n' ' ')"; fi
+  else skip "~/Brain is not on this machine: the mojo-baro skill is not checked"; fi
+else bad "tools/docs-check.mojo failed to build, see .work/ci-docs-check-build.log"; fi
+step "WindowState is built only by WindowState.fresh() (serve/window.mojo)"
+w_hits=$(git grep -n 'WindowState(pos=' -- '*.mojo' | grep -v '^serve/window.mojo:' || true)
+if [ -z "$w_hits" ]; then ok "no field-by-field WindowState outside window.mojo"; else bad "built by hand: $(head -3 <<<"$w_hits" | tr '\n' ' ')"; fi
 
 step "referenced protocol and doc files exist"
 if python3 - <<'PY'
@@ -204,7 +296,7 @@ for f in bench/*.mojo bench/e11b/e11b_harness.mojo; do
   echo "$MOJO build ${accel[*]} ${emit[*]} $f -o .work/ci-bench-bin-$(basename "$f" .mojo) -I . -I kernels -I serve -I bench ${link[*]}"
 done > .work/ci-bench-cmds.txt
 if [ "$hasmax" = 0 ]; then skip "bench builds: no MAX on this host"; benchbad=1; else
-tools/build-many.sh ci-bench < .work/ci-bench-cmds.txt > .work/ci-bench-build.log 2>&1 || { bad "bench builds: $(tail -1 .work/ci-bench-build.log)"; grep '  FAIL' .work/ci-bench-build.log | head -5; benchbad=1; }
+BUILD_KEY_ROOTLESS=1 tools/build-many.sh ci-bench < .work/ci-bench-cmds.txt > .work/ci-bench-build.log 2>&1 || { bad "bench builds: $(tail -1 .work/ci-bench-build.log)"; grep '  FAIL' .work/ci-bench-build.log | head -5; benchbad=1; }
 fi
 [ "$benchbad" = 0 ] && ok "$benchn bench sources build"
 [ -n "$benchskip" ] && echo "  skip ('# ci-checks: needs' marker, extra link flags):$benchskip"

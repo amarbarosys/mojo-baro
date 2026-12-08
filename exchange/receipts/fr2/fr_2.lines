@@ -1,0 +1,4 @@
+BARO_FR: True k 62080
+mega fail word: 0 
+mtp: drafted 744  accepted 651  k 2
+{"id":1,"done":true,"n":1024,"prefill_s":0.070876083,"decode_s":5.210360829,"tok_s":196.33956909589688,"cached":0,"prefill_rows":12,"pf_rows":0,"restore_s":0.010515126,"checkpoints":1,"load_s":0.0,"load_read_s":0.0,"load_parse_s":0.0,"load_pin_s":0.0,"load_host_s":0.0,"load_h2d_s":0.0,"wall_s":5.292178318,"finish":"length","fail":0,"path":"spec","grammar":"none","drafted":744,"accepted":651,"k":2}

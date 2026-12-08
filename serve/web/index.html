@@ -9,6 +9,8 @@
   <link rel="apple-touch-icon" href="/web/icons/icon.svg">
   <meta name="theme-color" content="#0f1117">
   <link rel="stylesheet" href="/web/app.css">
+  <link rel="stylesheet" href="/web/settings.css">
+  <link rel="stylesheet" href="/web/agent.css">
 </head>
 <body>
   <header>
@@ -30,6 +32,7 @@
 
     <div class="header-right">
       <span id="telemetry-badge" class="telemetry-badge" title="Generation Telemetry">0 tok/s</span>
+      <button id="agent-btn" class="icon-btn" aria-label="Agent panel" aria-expanded="false" aria-controls="agent-panel" type="button" title="Agent: tools for the model">&#129302;</button>
       <button id="new-chat-btn" class="icon-btn" aria-label="New chat" type="button" title="New Chat">&#10133;</button>
     </div>
   </header>
@@ -45,83 +48,15 @@
   </form>
 
   <div id="settings-backdrop" class="sheet-backdrop" hidden>
-    <div class="sheet" role="dialog" aria-label="Settings">
-      <h2>Generation & Model Settings</h2>
-
-      <div class="field">
-        <label for="server-address">Server Address</label>
-        <input id="server-address" type="text" placeholder="http://127.0.0.1:8094" inputmode="url">
-      </div>
-
-      <div class="field">
-        <label for="temperature">Temperature <span id="temperature-val">0.7</span></label>
-        <input id="temperature" type="range" min="0" max="2" step="0.1" value="0.7">
-      </div>
-
-      <div class="field">
-        <label for="max-tokens">Max Tokens</label>
-        <input id="max-tokens" type="number" min="1" max="8192" value="512">
-      </div>
-
-      <div class="field-grid">
-        <div>
-          <label for="top-p">Top-p</label>
-          <input id="top-p" type="number" min="0" max="1" step="0.01" value="1">
-        </div>
-        <div>
-          <label for="top-k">Top-k</label>
-          <input id="top-k" type="number" min="0" value="0">
-        </div>
-        <div>
-          <label for="min-p">Min-p</label>
-          <input id="min-p" type="number" min="0" max="1" step="0.01" value="0">
-        </div>
-        <div>
-          <label for="seed">Seed</label>
-          <input id="seed" type="number" placeholder="random">
-        </div>
-      </div>
-
-      <div class="field-grid" style="margin-top: 10px;">
-        <div>
-          <label for="frequency-penalty">Freq Penalty</label>
-          <input id="frequency-penalty" type="number" step="0.1" value="0">
-        </div>
-        <div>
-          <label for="presence-penalty">Presence Penalty</label>
-          <input id="presence-penalty" type="number" step="0.1" value="0">
-        </div>
-      </div>
-
-      <div class="field" style="margin-top: 10px;">
-        <label for="stop-sequences">Stop Sequences</label>
-        <input id="stop-sequences" type="text" placeholder="comma-separated">
-      </div>
-
-      <div class="checkbox-grid">
-        <label><input id="spec" type="checkbox"> Speculative decoding</label>
-        <label><input id="thinking" type="checkbox" checked> Enable thinking</label>
-        <label><input id="hidden" type="checkbox"> Include hidden states</label>
-        <label><input id="logprobs" type="checkbox"> Include logprobs</label>
-      </div>
-
-      <div class="field" style="margin-top: 10px;">
-        <label for="json-schema">JSON Schema</label>
-        <textarea id="json-schema" placeholder="Optional JSON schema"></textarea>
-      </div>
-
-      <div class="field">
-        <label for="system-prompt">System Prompt</label>
-        <textarea id="system-prompt" placeholder="Optional system prompt..."></textarea>
-      </div>
-
-      <div class="row-buttons">
-        <button type="button" id="settings-close">Close</button>
-        <button type="button" id="settings-clear" class="primary">Clear Conversation</button>
-      </div>
+    <div class="sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="st-title">
+      <div id="settings-root"></div>
     </div>
   </div>
 
+  <aside id="agent-panel" class="agent-panel" aria-label="Agent" hidden></aside>
+
+  <script src="/web/settings.js" defer></script>
   <script src="/web/app.js" defer></script>
+  <script src="/web/agent.js" defer></script>
 </body>
 </html>

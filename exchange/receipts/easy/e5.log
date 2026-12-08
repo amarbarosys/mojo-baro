@@ -1,0 +1,20 @@
+plain GGUF (llama): engine and pack come from this checkout (serve/spark.mojo, pack --dense); checkout build, unverified
+mode: long
+[1/3] building the engine for this model shape, once (1 to 5 min; log /home/mario/.cache/baro/llama-531b581265e3c68f/build.log) ...
+receipt: id=llama-531b581265e3c68f engine=miss pack=hit elapsed_s=193 engine_path=/home/mario/.cache/baro/llama-531b581265e3c68f/engine-279b7cede6fa pack_path=/home/mario/.cache/baro/llama-531b581265e3c68f/packs/6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83 tokenizer=present tune_rows=0
+[3/3] serving http://127.0.0.1:18441  (OpenAI /v1, Anthropic /v1/messages, Ollama /api; browser page at /; Ctrl-C stops)
+reply: Paris
+PASS plain-serve-check Llama-3.2-1B-Instruct-Q4_K_M.gguf chat_s=0.09 tokens=2 finish=stop
+rc_long=0
+plain GGUF (qwen35): engine and pack come from this checkout (serve/engine.mojo, pack --q8); checkout build, unverified
+mode: low-vram (build: -D BARO_KVQ=int8)
+[1/3] building the engine for this model shape, once (1 to 5 min; log /home/mario/.cache/baro/qwen35-c19706672fb25b4a/build.log) ...
+receipt: id=qwen35-c19706672fb25b4a engine=miss pack=hit elapsed_s=294 engine_path=/home/mario/.cache/baro/qwen35-c19706672fb25b4a/engine-934eccd1b359 pack_path=/home/mario/Projects/mojo/mojo-baro/.work/e11b-qwythos-pack tokenizer=present tune_rows=0
+[3/3] serving http://127.0.0.1:18442  (OpenAI /v1, Anthropic /v1/messages, Ollama /api; browser page at /; Ctrl-C stops)
+engine: window bufs: vram bytes 5114974208 for TMAX 32768
+engine: BARO_KVQ: int8  kv dtype: int8  kv pool bytes: 545259520  kv bytes/token: 16640  seq_cap: 4
+engine: state load stage: pinned 0.598081608 GB (buf + 2 x KV staging) for TMAX 32768
+engine: TMAX: 32768  kv dtype: int8  prefill chunk: 1024  prefill rows: 48  cached: 0  replay rows: 48
+reply: Paris
+PASS plain-serve-check Qwythos-9B-Claude-Mythos-5-1M-MTP-Q4_0-pure.gguf chat_s=2.11 tokens=95 finish=stop
+rc_low=0

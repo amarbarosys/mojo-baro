@@ -1,0 +1,270 @@
+key	toml default	code default	file:line	verdict
+BARO_DEFAULT_TOP_K	unset	unset (no cutoff)	serve/src/main.rs:1133	match: None when the variable is unset
+BARO_DEFAULT_TOP_P	unset	unset (no cutoff)	serve/src/main.rs:1132	match: None when the variable is unset
+BARO_DEFAULT_MIN_P	unset	unset (no cutoff)	serve/src/main.rs:1134	match: None when the variable is unset
+BARO_EMU_GFX12_ROWS	false	False	kernels/arch.mojo:7	match
+BARO_CPU	false	0	serve/spark.mojo:905	match
+BARO_SEQ_CAP	4	4	serve/registry.mojo:69	match
+BARO_KQ_D	2	2	kernels/gemv_kq.mojo:50	match
+BARO_DOT_UNROLL	1	1	kernels/mega.mojo:39	match
+BARO_SLOTS	9	KMAX + 1 = 9	serve/registry.mojo:70	match: KMAX is SM = 8 (kernels/matmul_skinny.mojo), so 9
+BARO_KVQ	f32	f32 dense, int8 on qwen35moe	kernels/attn.mojo:16	explained: the default is per family; the table shows the dense value and the help says int8 for qwen35moe
+BARO_MOE_G	96	96	serve/registry.mojo:193	match
+BARO_TRACE_SUM	0	0	serve/spark.mojo:132	match
+BARO_IMP_MUTANT	0	0	serve/spark.mojo:134	match
+BARO_ACT_BF16	0	0	serve/spark.mojo:133	match
+BARO_SP_QKV_S	4	4	serve/spark.mojo:111	match
+BARO_QKN_MUTANT	0	0	serve/spark.mojo:125	match
+BARO_SP_O_S	1	1	serve/spark.mojo:112	match
+BARO_SP_DOWN_S	1	1	serve/spark.mojo:113	match
+BARO_SP_HEAD_S	1	1	serve/spark.mojo:114	match
+BARO_SERVE	false	0	serve/engine.mojo:1824	match: engine default 0; other readers (q4x, gemma4) default empty or 0, both off
+BARO_TMAX	32768	baro-serve sets 32768 when unset; engine alone auto (free VRAM); cpu engine 16384	serve/src/main.rs:196; serve/engine.mojo:1858; cpu/engine_cpu.mojo:323	fixed: table default 16384 -> 32768 (what baro-serve sets, the serving path); help states the engine-alone auto rule; the stale 1088 text is gone
+BARO_TUNE	true	1	serve/tune.mojo:16	match
+BARO_PROMPT	<pack>/prompt-tokens.txt	PACKDIR/prompt-tokens.txt	serve/engine.mojo:2681	match: pack folder plus prompt-tokens.txt
+BARO_CHAT	unset	(empty)	serve/spark.mojo:1463	match
+BARO_GEN	64	64	serve/gemma4.mojo:356	match
+BARO_PROMPT_TEXT	unset	(empty)	serve/spark.mojo:1462	match
+BARO_ROPE_FUSE	true	1	serve/spark.mojo:1101	match
+BARO_PREFILL_ROWS	true	1	serve/spark.mojo:1106	match
+BARO_MEGA	true	1 if the model allows and fits, else 0	serve/engine.mojo:1755	explained: depends on family and pack; table shows the dense value (documented in summary and help)
+BARO_MEGA_WIN	false	0	serve/engine.mojo:1798	match
+BARO_PREFILL	true	1	serve/engine.mojo:1889	match
+BARO_PF_ATT	exact	exact	serve/window.mojo:1186	match
+BARO_PF_SSM	exact	exact	serve/window.mojo:1187	match
+BARO_PF_OVERLAP	true	1	serve/expert_tier.mojo:690	match
+BARO_PREFILL_C	1024	CP = 1024	serve/engine.mojo:1865	match: CP is 1024 in serve/registry.mojo:56
+MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT	2	2 (set by the engine when unset)	serve/engine.mojo:1743	match: external MAX variable; the engine sets 2 when unset
+BARO_PF_MIN_TIER	96	96	serve/engine.mojo:1917	match
+BARO_ATT_SPLIT	false	0	serve/engine.mojo:1862	match
+BARO_ATT_SPLIT_T	unset	engine TMAX (split off); spark 128	serve/engine.mojo:1861; serve/spark.mojo:1102	explained: no single default; both values are in the help
+BARO_DOT	false	0	serve/engine.mojo:1780	match
+BARO_KVTAB	identity	identity	serve/engine.mojo:1811	match
+BARO_SPEC	true	1	serve/engine.mojo:1796	match: the engine default is 1; one site compares with dflash2
+BARO_SPEC_K	2	2 unless the pack holds spec-k.txt	serve/engine.mojo:1827-1843	match: kcfg starts at 2, the pack file or the variable can change it
+BARO_SPEC_DBG	false	0	serve/engine.mojo:1930	match
+BARO_FR	true	1	serve/engine.mojo:1776	match
+BARO_NGRAM	false	0	serve/engine.mojo:1926	match
+BARO_NGRAM_MIN	1	1	serve/engine.mojo:1848	match
+BARO_TIER	unset	unset (experts stay in VRAM)	serve/engine.mojo:1758	match
+BARO_TIER_PINNED	true	1	serve/engine.mojo:1890	match
+BARO_TIER_MMAP	true	1	serve/expert_tier.mojo:458	match
+BARO_TIER_ZC	true	1	serve/expert_tier.mojo:399	match
+BARO_TIER_CPU	false	0	serve/expert_tier.mojo:398	match
+BARO_TIER_BELL	true	1	serve/expert_tier.mojo:548	match
+BARO_TIER_BELL_LAG	4	4	serve/expert_tier.mojo:552	match
+BARO_TIER_BYTES	true	1	serve/expert_tier.mojo:431	match
+BARO_TIER_CPU_MAX	8	8	serve/expert_tier.mojo:167	match
+BARO_MOE_DOT	true	1	serve/harness.mojo:658	match
+BARO_TIER_HOT	false	0	serve/expert_tier.mojo:411	match
+BARO_TIER_HOTCAP	128	128	serve/expert_tier.mojo:412	match
+BARO_TIER_STAMP	false	0	serve/expert_tier.mojo:1235	match
+BARO_TIER_PIN_FILE	unset	(empty)	serve/expert_tier.mojo:482	match
+BARO_CKPT	8	8	serve/engine.mojo:2049	match
+BARO_KV_SHARE	0	0	serve/engine.mojo:2057	match
+BARO_SEQS	1	1	serve/engine.mojo:2058	match
+BARO_KV_POOL	0	0	serve/harness.mojo:313	match
+BARO_CKPT_END	true	1	serve/engine.mojo:1513	match
+BARO_SEQS_PF	all	all	serve/engine.mojo:1514	match
+BARO_SEQS_RESERVE	512	512	serve/engine.mojo:1156	match
+BARO_SEQS_ROWS	true	1	serve/engine.mojo:1507	match
+BARO_ROWS_BATCH	true	1	serve/rows.mojo:219	match
+BARO_ROWS_WMMA_MIN	0	0	serve/rows.mojo:160	match
+BARO_ROWS_GEMV	true	1	serve/rows.mojo:216	match
+BARO_SEQS_TIME	false	0	serve/engine.mojo:1509	match
+BARO_PAIR_TRACE	false	0	serve/engine.mojo:1366	match
+BARO_PF_GEMM	wmma	wmma	serve/window.mojo:1138	match
+BARO_STATE_KV7	false	0	serve/engine.mojo:189	match
+BARO_STATE_SAVE	unset	(empty)	serve/engine.mojo:2053	match
+BARO_STATE_LOAD	unset	(empty)	serve/engine.mojo:2052	match
+BARO_STATE_INT8	false	engine 0 (f32); baro-serve unset = int8	serve/engine.mojo:188; serve/src/state.rs:399	fixed: table default true -> false to match the engine that writes the file; the engine and state.rs disagree when unset, written in the help and reported
+BARO_LATENT_SOCK	unset	(empty)	serve/engine.mojo:2070	match
+BARO_EMBD_HOST	false	0	serve/harness.mojo:220	match
+BARO_SHIM_LIB	libamarbaro_shim.so	libamarbaro_shim.so	serve/latent_ipc.mojo:89	match
+BARO_SEMANTIC_MANIFEST	unset	(empty)	serve/spark.mojo:1058	match
+BARO_SEMANTIC_INPUT	unset	(empty)	serve/spark.mojo:1059	match
+BARO_SEMANTIC_POSITIONS	8	8	serve/spark.mojo:1060	match
+BARO_SEMANTIC_BINDING_SHA256	unset	(empty)	serve/spark.mojo:1045	match
+BARO_SEMANTIC_RECEIVER_SHA256	unset	(empty)	serve/spark.mojo:1044	match
+BARO_SEMANTIC_SENDER_SHA256	unset	(empty)	serve/spark.mojo:1043	match
+BARO_SEMANTIC_RECEIVER_RUNTIME_SHA256	unset	(empty)	serve/spark.mojo:1046	match
+BARO_SEMANTIC_SCOPE_SHA256	unset	(empty)	serve/spark.mojo:1050	match
+BARO_SEMANTIC_SOURCE_LAYER	0	0	serve/spark.mojo:1051	match
+BARO_SEMANTIC_INJECTION_SITE	0	0	serve/spark.mojo:1052	match
+BARO_SEMANTIC_TASK_DOMAIN	0	0	serve/spark.mojo:1053	match
+BARO_SEMANTIC_SCOPE_REVISION	0	0	serve/spark.mojo:1056	match
+BARO_SEMANTIC_AUTHORITY_EPOCH	0	0	serve/spark.mojo:1057	match
+BARO_SEMANTIC_SENDER_RUNTIME_SHA256	unset	(empty)	serve/spark.mojo:1048	match
+BARO_SEMANTIC_SENDER_TOKENIZER_SHA256	unset	(empty)	serve/spark.mojo:1049	match
+BARO_SEMANTIC_NORMALIZATION_ID	0	0	serve/spark.mojo:1054	match
+BARO_SEMANTIC_ADAPTER_VERSION	1	1	serve/spark.mojo:1055	match
+BARO_SEMANTIC_ADAPTER_DIR	unset	(empty)	serve/engine.mojo:1037	match
+BARO_SEMANTIC_NOW_S	0	0	serve/spark.mojo:1061	match
+BARO_PROFILE	0	0	serve/engine.mojo:1814	match
+BARO_FFN	12288	12288	serve/model_qwen35.mojo:6	match
+BARO_NANPROBE	0	0	serve/window.mojo:1712	match
+BARO_VRAM_LOG	0	0	serve/engine.mojo:2911	match
+BARO_GTT_WARN_BYTES	1073741824	1073741824	serve/harness.mojo:379	match
+BARO_GTT_REFUSE	0	0	serve/harness.mojo:386	match
+BARO_FORCE	unset	(empty)	serve/engine.mojo:1945	match
+BARO_MARGIN	false	0	serve/engine.mojo:2722	match
+BARO_DUMP	unset	(empty)	serve/engine.mojo:1815	match
+BARO_DUMP4	false	0	serve/engine.mojo:1817	match
+BARO_DUMP_DIR	unset	(empty)	serve/engine.mojo:3128	match
+BARO_DUMP_LAYER	0	engine 0; cpu engine -1	serve/engine.mojo:1818; cpu/engine_cpu.mojo:160	explained: the CPU engine uses -1 for no layer; stated in the help
+BARO_DUMP_LOGITS	unset	(empty)	serve/engine.mojo:3436	match
+BARO_DUMP_LOGITS_DIR	unset	(empty)	serve/engine.mojo:1822	match
+BARO_TRACE_SUM_DIR	unset	(empty)	serve/spark.mojo:1100	match
+BARO_MOE_ARMS	8	8	kernels/test_moe_block.mojo:575	match
+BARO_MOE_BENCH	false	0	kernels/test_moe_block.mojo:551	match
+BARO_MOE_LAYER	3	3	serve/moe_gate1.mojo:77	match
+BARO_PREFIX_TOKENS	bench/prefill-prompts/p8192.tokens	bench/prefill-prompts/p8192.tokens	kernels/test_prefix.mojo:419	match
+BARO_REPLAY_M	4	4	serve/engine.mojo:1912	match
+BARO_SEMANTIC_DUMP	unset	(empty)	serve/spark.mojo:1062	match
+BARO_SEMANTIC_RECEIVER_TOKENIZER_SHA256	unset	(empty)	serve/spark.mojo:1047	match
+BARO_SEMANTIC_DUMP_APPEND	false	0	serve/spark.mojo:1691	match
+BARO_CERT	unset	(empty)	serve/cert_hook.mojo:25	match
+BARO_SHARED_EXP	false	False	kernels/bexp.mojo:15	match
+BARO_ABLATE	unset	(empty)	serve/spark.mojo:935	match
+BARO_DUMP_LAYERS	unset	(empty)	serve/spark.mojo:932	match
+BARO_STEER	unset	(empty)	serve/engine.mojo:1889	match
+BARO_STEER_SERVE	false	0	serve/engine.mojo:1887	match
+BARO_DUMP_MODIN	unset	(empty)	serve/spark.mojo:949	match
+BARO_PROBE	unset	(empty)	serve/reflex.mojo:98	match
+BARO_REFLEX	off	off	serve/reflex.mojo:128	match
+BARO_REFLEX_K	8	8	serve/reflex.mojo:129	match
+BARO_REFLEX_M	2	2	serve/reflex.mojo:130	match
+BARO_REFLEX_W	32	32	serve/reflex.mojo:131	match
+BARO_REFLEX_F	3	3	serve/reflex.mojo:132	match
+BARO_RECORD_DIR	unset	(empty)	serve/reflex.mojo:99	match
+BARO_CAPTURE	unset	(empty)	serve/engine.mojo:1874	match
+BARO_CAPTURE_LAYERS	unset	unset (engine empty; spark 0)	serve/harness.mojo:527; serve/spark.mojo:991	explained: no single default; unset means no layers named
+BARO_TEST_FAILWORD	false	0	serve/engine.mojo:2670	fixed: table default added as false
+BARO_CAPTURE_FIELDS	xyr	xyr	serve/engine.mojo:1879	match
+BARO_CAPTURE_MODEL	unset	the pack folder	serve/engine.mojo:1974	explained: computed default, stated in the help
+BARO_IMPLANTS	unset	(empty)	serve/engine.mojo:1888	match
+BARO_MODEL	qwen35	qwen35	serve/model.mojo:5	match
+BARO_IMG_CAP	4096	4096	serve/registry.mojo:302	match
+BARO_H	unset	dense 4096; qwen35moe 2048	serve/model_qwen35.mojo:4; serve/model_qwen35moe.mojo:4	fixed: table default removed (differs by family), both values in the help, models now both families
+BARO_N_LAYERS	unset	dense 32; qwen35moe 40	serve/model_qwen35.mojo:11; serve/model_qwen35moe.mojo:13	fixed: table default removed (differs by family), both values in the help, models now both families
+BARO_ATT_EVERY	4	4	serve/model_qwen35.mojo:12	match
+BARO_NQH	16	16	serve/model_qwen35.mojo:8	match
+BARO_NKVH	unset	dense 4; qwen35moe 2	serve/model_qwen35.mojo:9; serve/model_qwen35moe.mojo:12	fixed: table default removed (differs by family), both values in the help, models now both families
+BARO_HD	256	256	serve/model_qwen35.mojo:7	match
+BARO_NROT	64	64	serve/model_qwen35.mojo:16	match
+BARO_N_EXP	256	256	serve/model_qwen35moe.mojo:7	match
+BARO_TOPK	8	8	serve/model_qwen35moe.mojo:8	match
+BARO_E_FFN	512	512	serve/model_qwen35moe.mojo:6	match
+BARO_SH_FFN	512	512	serve/model_qwen35moe.mojo:9	match
+BARO_SSM_NH_K	16	16	kernels/ssm.mojo:15	match
+BARO_SSM_NH_V	32	32	kernels/ssm.mojo:16	match
+BARO_SSM_STATE	128	128	kernels/ssm.mojo:17	match
+BARO_VOCAB	248320	248320	serve/model_qwen35.mojo:5	match
+BARO_PACK	.work/engine-pack-q4	serving engine .work/engine-pack-q4; gemma4 test .work/gemma4/pack; moe gate test .work/moe-w1/pack	serve/engine.mojo:1762	fixed: table default .work/moe-w1/pack (a test) -> .work/engine-pack-q4 (the serving engine); other defaults in the help
+BARO_GGUF	unset	(empty)	serve/spark.mojo:1465	match
+BARO_TURBO	true	1	serve/window.mojo:59	match
+BARO_TURBO_Q8	false	0	serve/window.mojo:60	match
+BARO_TURBO_DOT2	true	1	serve/window.mojo:62	match
+BARO_WIN_LDS	true	1	kernels/mega.mojo:40	match
+BARO_WIN_DCH	3	3	kernels/mega.mojo:41	match
+BARO_DRAFT_Q4	false	0	serve/engine.mojo:1774	match
+BARO_DRAFT_CACHE_ONLY	false	0	serve/expert_tier.mojo:478	match
+BARO_WEIGHTS_EXPORT	unset	(empty)	serve/harness.mojo:212	match
+BARO_WEIGHTS_IMPORT	unset	(empty)	serve/harness.mojo:211	match
+BARO_YARN	1	1	serve/model_qwen35.mojo:22	match
+BARO_EXPERTS	unset	(empty)	serve/engine.mojo:1760	match
+BARO_CACHE	~/.cache/baro	$HOME/.cache/baro	tools/baro:236	match: ~ is the home directory
+BARO_TARGET_ACCELERATOR	gfx1100	gfx1100	tools/baro:376	match
+BARO_POOL	1	1	serve/src/main.rs:261	match
+BARO_RUNTIME	unset	unset (git short commit)	serve/src/checkpoints.rs:221	match
+BARO_LOG_RENDER	false	off (only the exact text 1 turns it on)	serve/src/main.rs:2149	match
+BARO_CKPT_API	8	8	serve/src/checkpoints.rs:383	match
+BARO_CKPT_DIR	.work/checkpoints	.work/checkpoints	serve/src/checkpoints.rs:382	match
+BARO_STATE_HMAC_KEY	unset	unset (unsigned)	serve/src/state.rs:240	match
+BARO_CKPT_DISK_BYTES	0	unset (0 and unset both mean no cap)	serve/src/checkpoints.rs:384	match: a value of 0 is filtered out like unset
+BARO_BRAIN_ASK	$HOME/iTools/bin/brain-ask	$HOME/iTools/bin/brain-ask	serve/src/main.rs:1975	match
+BARO_NEURONS	true	1	tools/baro:306	match
+BARO_MCP_URL	http://127.0.0.1:8080	http://127.0.0.1:8080	tools/mcp/baro_mcp.mojo:88	match
+BARO_MCP_REPO		unset (two levels above the binary)	tools/mcp/baro_mcp.mojo:80	explained: the table shows empty; the real default is computed, stated in the summary
+BARO_NEURONS_INBOX	$HOME/Brain/mojo/mojo-baro/checked-answers.md	$HOME/Brain/mojo/mojo-baro/checked-answers.md	serve/src/main.rs:2068	match
+BARO_NEURONS_NET	text	text	serve/src/main.rs:1974	match
+BARO_WIRE_PACK	.work/ailab/pack-kq	.work/ailab/pack-kq (relative to the serve folder)	serve/src/text.rs:497; serve/src/text.rs:757	match: test only
+BARO_DETOK_N	256	256	serve/src/text.rs:814	match: test only
+BARO_PARSE_N	1	1	serve/src/protocol.rs:508	match: test only
+BARO_SSE_N	64	64	serve/src/main.rs:2606	match: test only
+BARO_WHISPER_BIN	~/Models/whisper.cpp/build/bin/whisper-server	$HOME/Models/whisper.cpp/build/bin/whisper-server	serve/src/audio.rs:89	match
+BARO_WHISPER_MODEL	~/Models/whisper/ggml-large-v3-turbo-q5_0.bin	$HOME/Models/whisper/ggml-large-v3-turbo-q5_0.bin	serve/src/audio.rs:90	match
+BARO_WHISPER_LANGUAGE	en	en	serve/src/audio.rs:91	match
+BARO_WHISPER_BEAM	5	5	serve/src/audio.rs:92	match
+BARO_WHISPER_THREADS	8	8	serve/src/audio.rs:93	match
+BARO_WHISPER_PORT	8090	8090	serve/src/audio.rs:94	match
+BARO_WHISPER_IDLE_SECS	300	300	serve/src/audio.rs:95	match
+BARO_WHISPER_NO_GPU	false	0 (only the exact text 1 turns it on)	serve/src/audio.rs:96	match
+BARO_GPU_WAIT	~/.local/bin/gpu-wait	$HOME/.local/bin/gpu-wait	serve/src/audio.rs:97	match
+BARO_TTS_BIN	~/Projects/ai-models/tts-local/scripts/tts-piper	$HOME/Projects/ai-models/tts-local/scripts/tts-piper	serve/src/audio.rs:98	match
+BARO_TTS_VOICE	en_US-lessac-medium	en_US-lessac-medium	serve/src/audio.rs:99	match
+BARO_TTS_OUT_DIR	.work/baro-tts	.work/baro-tts	serve/src/audio.rs:100	match
+BARO_TTS_TIMEOUT_SECS	120	120	serve/src/audio.rs:101	match
+BARO_ROUTER_MDNS_HOST	unset	baro-NODE_ID.local.	serve/src/bin/router.rs:295	match: computed from the node id; the table shows unset
+BARO_ROUTER_ENGINES	unset	empty list	serve/src/bin/router.rs:376	match
+BARO_ROUTER_ADMIN_TOKEN	unset	unset (registration open)	serve/src/bin/router.rs:987	match
+BARO_ROUTER_NODE_ID	local	local	serve/src/bin/router.rs:1143	match
+BARO_ROUTER_ADVERTISE_IP	127.0.0.1	127.0.0.1	serve/src/bin/router.rs:1225	match
+BARO_MTMD_EMBED	unset	unset (image input off)	serve/src/vision.rs:29	match
+BARO_MMPROJ	unset	unset (image input off)	serve/src/vision.rs:30	match
+BARO_TEXT_GGUF	unset	unset (image input off)	serve/src/vision.rs:31	match
+BARO_IMAGE_MAX_TOKENS	576	576	serve/src/vision.rs:32	match
+BARO_VISION_DIR	.work/vision/cache	.work/vision/cache	serve/src/vision.rs:33	match
+BARO_THREADS	unset	max(1, online CPUs / 2)	cpu/engine_cpu.mojo:324	match: computed, the table shows unset
+BARO_TOOL_ARGS	unset	unset (set by baro chat per call)	tools/baro-chat.mojo:346	match: written by the program, not read with a default
+BARO_ANTHROPIC_PILOT_ADMITTED	false	0	serve/pilot_anthropic.sh:12	match
+BARO_ANTHROPIC_SERVE_ADMITTED	false	0	serve/serve_anthropic.sh:9	match
+BARO_BUILD_FLAGS		empty	tools/bake.sh:68	match
+BARO_CHAT_TEMPLATE_FILE	unset	unset	tools/test_server.sh:37	match
+BARO_DEVICES	0,1	0,1	tools/baro-multi-serve:17	match
+BARO_EMBED_DIR	~/.cache/baro/embed	$HOME/.cache/baro/embed	embed/build.sh:6	match
+BARO_KVG	256	256 (state_diff --kvg default); no engine read	tools/state_diff.mojo:108	explained: only the state_diff tool uses 256 as its --kvg default; the engine has no BARO_KVG flag, stated in the help
+BARO_MTP_STATS	unset	unset	tools/bake.sh:66	match
+BARO_MULTI_WORK	unset	.work/multi-serve-MODEL in the checkout	tools/baro-multi-serve:29	match: computed, the table shows unset
+BARO_PACK_TOOL	tools/engine-pack.mojo	tools/engine-pack.mojo	tools/bake.sh:74	match
+BARO_REBAKE_REF	unset	unset	tools/baro-rebake.sh:61	match
+BARO_RUN_ENV	BARO_MEGA=0 BARO_SPEC=0	BARO_MEGA=0 BARO_SPEC=0 (bake.sh); rebake keeps the old file value	tools/bake.sh:75; tools/baro-rebake.sh:71	match: the table shows the bake.sh default
+BARO_TUNE_TABLE	unset	unset	tools/bake.sh:58	match
+BARO_SETTINGS_FILE	unset	XDG_CONFIG_HOME/baro/settings.json, else ~/.config/baro/settings.json	serve/src/settings.rs:108; tools/baro-settings.sh:15	match: the table shows unset, the help names the computed default
+BARO_SETTINGS_WRITE	unset	unset (writes on for a loopback bind, off otherwise)	serve/src/settings.rs:123	match
+BARO_RELAUNCH	unset	unset	serve/src/settings.rs:117	match: set by tools/baro
+BARO_WEB_DIR	unset	unset (built-in files)	serve/src/web.rs:65	match
+BARO_EXTRA_DFLAGS		empty	tools/baro:179	match
+BARO_SERVE_ARGS_JSON		empty	tools/baro:53	match
+BARO_APPLY_TIMEOUT_S	900	900	tools/baro-settings.sh:116	match
+BARO_EMBED_MAX_TOKENS	512	512	serve/src/embed.rs:109	match
+BARO_EMBED_BIN	~/.cache/baro/embed/serve_embed	$HOME/.cache/baro/embed/serve_embed	serve/src/embed.rs:106	match
+BARO_EMBED_MODEL	~/Models/bge-small-en-v1.5	$HOME/Models/bge-small-en-v1.5	serve/src/embed.rs:107	match
+BARO_EMBED_NORM	~/.cache/baro/embed/norm.tsv	$HOME/.cache/baro/embed/norm.tsv	serve/src/embed.rs:108	match
+BARO_SUMPROBE	0	0	serve/window.mojo:443	match
+BARO_POISON		(empty)	serve/harness.mojo:498	match
+BARO_PG_FROM	0	0	serve/window.mojo:1861	match
+BARO_PG_TO	1000000	1000000	serve/window.mojo:1861	match
+BARO_MEGA_PROF	0	0	serve/engine.mojo:1309	match
+BARO_PACK_Q4_AUTO	true	1	tools/baro:421	match
+BARO_KV_ROUTE	unset	(empty)	serve/gemma4.mojo:361	match
+BARO_CTX_MAX	0	0 (no cap)	serve/engine.mojo:1734	fixed: table default added as 0
+BARO_TMAX_HEADROOM_GB	1.5	1.5	serve/engine.mojo:1732	fixed: table default added as 1.5 (the template already said 1.5)
+BARO_DFLASH_PACK	.work/dflash2/draft-pack	.work/dflash2/draft-pack	serve/engine.mojo:1971	match
+BARO_DF_DOT	true	1	serve/dflash.mojo:274	match
+BARO_DF_PROF	false	0	serve/dflash.mojo:273	match
+BARO_DF_SHIFT	0	0	serve/engine.mojo:1898	match
+BARO_FEWROW	0	0	serve/window.mojo:64	match
+BARO_FW_PLANES	3	3	serve/window.mojo:71	match
+BARO_LOG_PROMPTS	0	unset (only the exact text 1 turns it on)	serve/front/http.mojo:275	match: table 0 is the same as unset
+BARO_CUDART_LIB	libcudart.so	libcudart.so	serve/gpu_rt.mojo:18	match
+BARO_SP_MEGA	false	0	serve/spark.mojo:1165	match
+BARO_SP_MEGA_N	0	0	serve/spark.mojo:1154	match
+BARO_SP_BYTES	unset	(empty)	serve/spark.mojo:1873	match
+BARO_TRACE_FGB	false	empty (only the exact text 1 turns it on)	serve/spark.mojo:1650	match: off
+BARO_SM_MUTANT	0	0	kernels/spark_mega.mojo:28	match
+BARO_BRAIN_DIR	~/Brain/baro-agent	$HOME/Brain/baro-agent	serve/src/brain.rs:17	match
+BARO_CRAWL4AI	http://127.0.0.1:11235	http://127.0.0.1:11235	serve/src/tool.rs:12	match
+BARO_CRAWL4AI_TOKEN	unset	unset (also CRAWL4AI_API_TOKEN)	serve/src/tool.rs:37	match
+BARO_TWINS	1	1	serve/spark.mojo:1009	match
+BARO_PACK_B		the pack folder of engine 0 (BARO_PACK)	serve/spark.mojo:1010	match: empty in the table means same as BARO_PACK

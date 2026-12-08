@@ -1,0 +1,21 @@
+  lines  cndmask scratch flat vmcnt0 dual wmma dsld gload  bar vgpr   lds vspill  flags              kernel
+   1642      112       0    0      2    7    0   40     8    2   78 12288      0                      turbo_rows_amar_turbo_rows_q8
+   1531      109       0    0      2    2    0   30     8    2   77  9216      0                      turbo_rows_amar_turbo_rows_q8
+   1446      106       0    0      2    3    0   20     8    2   76  6144      0                      turbo_rows_amar_turbo_rows_q8
+   1332      101       0    0      5    2    0   10     8    2   75  3072      0                      turbo_rows_amar_turbo_rows_q8
+   2126       93       0    0      2  165    0   64    10    2  155 40960      0                      turbo_rows_amar_turbo_rows_SI
+   2120       91       0    0      2  148    0   64    10    2  152 40960      0                      turbo_rows_amar_turbo_rows_SI
+   1815       89       0    0      2  113    0   48    10    2  139 30720      0                      turbo_rows_amar_turbo_rows_SI
+   1770       89       0    0      2  125    0   48    10    2  139 30720      0                      turbo_rows_amar_turbo_rows_SI
+   1489       86       0    0      2   77    0   32    10    2  123 20480      0                      turbo_rows_amar_turbo_rows_SI
+   1112       73       0    0      6   39    0   16    10    2  104 10240      0                      turbo_rows_amar_turbo_rows_SI
+   1105       72       0    0      6   37    0   16    10    2  104 10240      0                      turbo_rows_amar_turbo_rows_SI
+   1124       58       0    0      8   42    0    0    28    0  111     0      0                      bench_turbo_rows_q4rowb_abl_S
+   1124       58       0    0      8   42    0    0    28    0  111     0      0                      bench_turbo_rows_q4rowb_abl_S
+   1305       56       0    0      2   98    0   32     6    2  147 20480      0                      turbo_rows_amar_turbo_rows_SI
+   1084       53       0    0      2   75    0   24     6    2  131 15360      0                      turbo_rows_amar_turbo_rows_SI
+    872       46       0    0      2   49    0   16     6    2  110 10240      0                      turbo_rows_amar_turbo_rows_SI
+   1112       43       0    0      7   99    0    0    28    0  123     0      0                      bench_turbo_rows_q4rowb_abl_S
+    658       40       0    0      4   26    0    8     6    2   94  5120      0                      turbo_rows_amar_turbo_rows_SI
+    706       31       0    0      2   52    0   12     4    2  119  7680      0                      turbo_rows_amar_turbo_rows_SI
+    672       29       0    0      2    9    0   40     7    2   73 12288      0                      turbo_rows_amar_turbo_rows_q8

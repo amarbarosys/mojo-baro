@@ -13,7 +13,7 @@ set -euo pipefail
 OUT=${1:?usage: q4x-serve-check.sh OUT_DIR}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 . "$REPO/bench/min16k.sh"
-GGUF=${Q4X_GGUF:-$HOME/Models/qwen3.8-flash-next-gsq/Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf}
+GGUF=${Q4X_GGUF:-$HOME/Models/qwen3.8-flash-next/UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-BARO-d37ec15-00001-of-00003.gguf}
 OLD=${OLD:-$REPO/.work/flash-slim/q4x}; NEW=${NEW:-$REPO/.work/q4x-serve/q4x}
 LONG=${LONG:-$REPO/.work/flash-slim/prompts/trace.ids}
 NG=64
@@ -161,7 +161,7 @@ resident() { # name env...
   local name=$1; shift
   local log=$OUT/$name.log
   env Q4X_STDIN=1 "$@" /usr/bin/time -f 'wall %e s rss %M KB' "$NEW" "$GGUF" < "$OUT/requests.txt" > "$log" 2>&1 || fail "$name" "resident run failed: $(grep -m1 -E 'Error|error' "$log" | cut -c1-160)"
-  local n; n=$(grep -c '^out ' "$log"); [ "$n" = 21 ] || fail "$name" "$n of 21 requests answered"
+  local n; n=$(grep -c '^out ' "$log" || true); [ "$n" = 21 ] || fail "$name" "$n of 21 requests answered"
   echo "$name $* | $(grep -m1 '^q4x: expert cache' "$log" | sed 's/^q4x: //') | warm: $(grep -m1 '^q4x: warmed' "$log" | cut -c5-80 || echo none) | $(grep '^wall ' "$log") | vram_free_gb_after $(vram)" | tee -a "$R"
   awk -v arm=$name '/^gen ms\/token/ { g = $3 } /^out / { t = $2 } /^expert misses/ { printf "req %s %s gen_ms %.3f misses_per_token %.2f\n", arm, t, g, $3 / ($5 / 480) }' "$log" | tee -a "$R"
 }

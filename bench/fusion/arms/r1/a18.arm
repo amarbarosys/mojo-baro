@@ -1,0 +1,4 @@
+name=a18-duo-plain-checker-maxconf
+mode=2
+member=1|
+member=1|You are a checker. Solve the problem, then verify the result by a second independent method.

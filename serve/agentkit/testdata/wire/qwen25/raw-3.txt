@@ -1,0 +1,6 @@
+<tool_call>
+{"name": "get_weather", "arguments": {"location": "Paris", "unit": "celsius"}}
+</tool_call>
+<tool_call>
+{"name": "get_time", "arguments": {"timezone": "Europe/Paris"}}
+</tool_call><|im_end|>

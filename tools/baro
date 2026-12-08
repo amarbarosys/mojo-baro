@@ -8,6 +8,7 @@
 #   tools/baro eval    MODEL-KEY [--quick N] [--dry-run]
 #   tools/baro eval-all [MODEL-KEY ...]
 #   tools/baro multi-serve MODEL.gguf [--devices 0,1] [--port N]
+#   tools/baro gui     [--model MODEL.gguf] [--port N] [--fps N] [--shots DIR]   the face (face/app.mojo): one window, chat left, engine panel right
 #
 # THREE MODES.
 #
@@ -49,12 +50,35 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/tools/baro-lib.sh"
 
 die() { echo "baro: $*" >&2; exit 1; }
+add_serve_args() { [ -z "${BARO_SERVE_ARGS_JSON:-}" ] || while IFS= read -r _sa; do server_args+=("$_sa"); done < <(jq -r '.[]' <<<"$BARO_SERVE_ARGS_JSON"); }
 kvget() { jq -r --arg k "$1" '.[$k] // empty' "$meta"; }
 
+usage() {
+  cat <<EOF
+usage: baro COMMAND [args]
+  doctor                         check this machine (GPU, ROCm, toolchain, disk); start here
+  serve MODEL.gguf [options]     build once, then serve on http://127.0.0.1:8080 (OpenAI, Anthropic, Ollama APIs)
+      --port N  --host H  --mode fast|long|low-vram  --profile NAME  --rebuild  --no-serve
+  chat                           terminal chat client against a running server
+  gui [--model MODEL.gguf]       desktop window: chat + engine panel
+  pull NAME | REPO FILE [--yes]  get a GGUF from Hugging Face (baro pull --list)
+  enable MODEL.gguf [--port N]   keep a server running (systemd user unit); disable [--port N] stops it
+  run | verify | receipts MODEL  baked BARO files: self-run, verify, list receipts
+  eval | eval-all | multi-serve | swarm   benchmarks and multi-GPU
+EOF
+  local d=${BARO_MODELS:-$HOME/Models} f
+  if [ -d "$d" ]; then
+    mapfile -t f < <(find "$d" -maxdepth 3 -name '*.gguf' ! -iname '*mmproj*' -size +100M 2>/dev/null | sort | head -12)
+    [ ${#f[@]} = 0 ] || { echo; echo "GGUF files in $d:"; printf '  %s\n' "${f[@]}"; echo "serve one: tools/baro serve PATH  (supported architectures: README.md#what-runs)"; }
+  fi
+}
 cmd=${1:-}; shift || true
-[ -n "$cmd" ] || die "usage: baro {serve|run|verify|receipts|eval|multi-serve|chat|swarm} [MODEL.gguf] [options]"
+case $cmd in ''|help|-h|--help) usage; exit 0;; esac
 
 case $cmd in
+doctor) exec "$here/tools/baro-doctor.sh" "$@";;
+enable|disable) exec "$here/tools/baro-enable.sh" "$cmd" "$@";;
+pull) exec "$here/tools/baro-pull.sh" "$@";;
 eval)
   key=${1:-}; shift || true
   [ -n "$key" ] || die "usage: baro eval MODEL-KEY [--quick N] [--dry-run]"
@@ -88,6 +112,37 @@ chat)
 swarm)
   exec "$here/.venv/bin/mojo" "$here/tools/gpu_512_persona_swarm.mojo" "$@"
   ;;
+gui)
+  # Needs system libSDL3.so.0 and libfreetype.so.6 (the face checks them at start and names the missing one).
+  # A front already answering /health on the port is used as is; otherwise --model starts `baro serve` and waits for 200.
+  gport=8080; gmodel=""; gargs=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --port) gport=$2; shift 2;;
+      --model) gmodel=$2; shift 2;;
+      --fps|--shots) gargs+=("$1" "$2"); shift 2;;
+      *) die "unknown gui option $1";;
+    esac
+  done
+  hc() { curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$gport/health" 2>/dev/null || true; }
+  mkdir -p "$here/.work"
+  echo "$here/.venv/bin/mojo build --target-accelerator amdgpu:gfx1100 -I $here -I $here/face $here/face/app.mojo -o $here/.work/face" | "$here/tools/build-many.sh" face > "$here/.work/face.build.log" 2>&1 \
+    || die "face build FAILED, see $here/.work/face.build.log"
+  if [ -z "$(hc | tr -d 0)" ]; then
+    [ -n "$gmodel" ] || die "no front on port $gport; start one (baro serve MODEL.gguf --port $gport) or pass --model MODEL.gguf"
+    echo "gui: no front on port $gport, starting baro serve for $gmodel (log .work/gui-front.log)"
+    setsid nohup "$0" serve "$gmodel" --port "$gport" > "$here/.work/gui-front.log" 2>&1 &
+    fpid=$!
+    echo "$fpid" > "$here/.work/gui-front.pid"
+    for _ in $(seq 900); do
+      [ "$(hc)" = 200 ] && break
+      kill -0 "$fpid" 2>/dev/null || die "front exited before /health answered, see $here/.work/gui-front.log"
+      sleep 1
+    done
+    [ "$(hc)" = 200 ] || die "front gave no 200 on /health after 900 s, see $here/.work/gui-front.log"
+  fi
+  exec "$here/.work/face" --front "127.0.0.1:$gport" "${gargs[@]}"
+  ;;
 esac
 
 model=${1:-}; shift || true
@@ -95,10 +150,13 @@ model=${1:-}; shift || true
 model=$(readlink -f "$model")
 
 port=8080; pack=""; work=""; append=0; serve=1; rebuild=0; chat_template_file=""; profile=""; port_set=0
+host=${BARO_HOST:-127.0.0.1}; mode=fast; host_arg=""; pack_arg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --port) port=$2; port_set=1; shift 2;;
-    --pack) pack=$(readlink -f "$2"); shift 2;;
+    --host) host=$2; host_arg=$2; shift 2;;
+    --mode) mode=$2; shift 2;;
+    --pack) pack=$(readlink -f "$2"); pack_arg=$pack; shift 2;;
     --work) work=$2; shift 2;;
     --append) append=1; shift;;
     --no-serve) serve=0; shift;;
@@ -142,12 +200,56 @@ if [ -n "$profile" ]; then
   [ "$port_set" = 1 ] || [ -z "$pport" ] || port=$pport
   echo "profile: $profile (engine source: $psource${pflags:+, $pflags}${penv:+, env: $penv})"
 fi
+# Saved build settings (tools/baro-settings.sh) go where profile -D flags go and replace a profile flag of the same name (a duplicate -D is a mojo error).
+if [ -n "${BARO_EXTRA_DFLAGS:-}" ]; then
+  for k in $(grep -oE '[A-Za-z0-9_]+=' <<<"$BARO_EXTRA_DFLAGS"); do pflags=$(sed -E "s/-D ${k}[^ ]*//" <<<"$pflags"); done
+  pflags="$pflags $BARO_EXTRA_DFLAGS"
+fi
+# A plain GGUF (no baro.* keys, e.g. straight from Hugging Face) serves from this checkout: harness and pack
+# recipe come from tools/model-id.py, written into meta.json as if the file carried them.
+plain=0
+if [ -z "$(kvget baro.kernel.commit)" ]; then
+  case $cmd in serve|pack-path) ;; *) die "$(basename "$model") is a plain GGUF (no baro.* keys): use 'baro serve $model'; '$cmd' needs a baked file (tools/bake.sh)";; esac
+  idj=$("$py" "$here/tools/model-id.py" "$model" --json 2>"$work/model-id.err") \
+    || die "unsupported model: $(head -2 "$work/model-id.err"). Supported architectures: README.md#what-runs"
+  arch=$(jq -r .arch <<<"$idj")
+  case $(jq -r .engine <<<"$idj") in
+    spark) ph=serve/spark.mojo; pflag=--dense; pkm="";;
+    engine) ph=serve/engine.mojo; pkm=$arch; pflag=--q8; [ "$arch" = qwen35moe ] && pflag="--arch qwen35moe";;
+    *) die "architecture $arch has no engine family in tools/model-id.py";;
+  esac
+  jq --arg h "$ph" --arg pf "$pflag" --arg km "$pkm" '. + {"baro.kernel.commit": "checkout", "baro.run.harness.path": $h,
+    "baro.run.pack.tool": "engine-pack.mojo", "baro.run.pack.deps": "shard_index.mojo,ggml_quant.mojo,gguf_reader.mojo",
+    "baro.run.pack.flags": $pf, "baro.run.env": "BARO_MEGA=0 BARO_SPEC=0"} + (if $km == "" then {} else {"baro.kernel.model": $km} end)' \
+    "$meta" > "$meta.new" && mv "$meta.new" "$meta"
+  psource=checkout; plain=1
+  # dense TMAX is comptime: min(trained context, 32768) so a long prompt still fits next to max_tokens 16000
+  ctxl=$(jq -r '[to_entries[] | select(.key | endswith(".context_length")) | .value][0] // 0' "$meta")
+  ptmax=${BARO_TMAX:-$(( ctxl > 0 && ctxl < 32768 ? ctxl : 32768 ))}
+  echo "plain GGUF ($arch): engine and pack come from this checkout ($ph, pack $pflag); checkout build, unverified"
+fi
 commit=$(kvget baro.kernel.commit)
 kmodel=$(kvget baro.kernel.model)
 # MoE shape -D flags from the GGUF's own metadata (tools/model-id.py fields), so a
 # qwen35moe-family checkpoint of another size compiles its own engine.
 shape_dflags() { "$py" "$here/tools/model-id.py" "$model" --json | jq -r '.fields | to_entries[] | select(.key != "BARO_MODEL" and (.key | startswith("BARO_"))) | "-D \(.key)=\(.value)"' | tr '\n' ' '; kvget baro.run.build.flags; }
 [ -n "$commit" ] || die "not a BARO file: no baro.kernel.commit"
+# --mode: presets over the knobs (docs/settings-template.toml). fast = the defaults.
+mharn=$(basename "$(kvget baro.run.harness.path)")
+case $mode in
+  fast) ;;
+  long)
+    if [ "$mharn" = spark.mojo ]; then
+      [ "$plain" = 1 ] && [ -z "${BARO_TMAX:-}" ] && [ "$ctxl" -gt 0 ] && ptmax=$ctxl
+      [ "$plain" = 1 ] || die "--mode long on a baked dense file: set BARO_TMAX=N instead"
+    else pflags="$pflags -D BARO_KVQ=int8 -D BARO_SEQ_CAP=1"; fi;;
+  low-vram)
+    [ "$mharn" = spark.mojo ] && die "--mode low-vram: dense models have no int8 KV; use a smaller window: BARO_TMAX=16384"
+    pflags="$pflags -D BARO_KVQ=int8"
+    [ "$kmodel" = qwen35moe ] && penv="$penv BARO_TIER=64 BARO_TIER_PINNED=1 BARO_TIER_ZC=1";;
+  *) die "unknown --mode $mode (fast, long, low-vram)";;
+esac
+[ "$mode" = fast ] || echo "mode: $mode${pflags:+ (build:$pflags)}${penv:+ (env:$penv)}"
 tok_state=none
 ensure_tokenizer() {
   local packdir=$1
@@ -196,6 +298,19 @@ fetch_pack_tool() {
 }
 
 case $cmd in
+
+pack-path)
+  idjson=$("$py" "$here/tools/model-id.py" "$model" --json 2>"$work/model-id.err") || die "$(cat "$work/model-id.err")"
+  id=$(jq -r .id <<<"$idjson")
+  gsha=$(model_sha "$model")
+  packdir=${BARO_CACHE:-$HOME/.cache/baro}/$id/packs/$gsha
+  if [ -s "$packdir/index.txt" ]; then
+    echo "PACK FOUND: $packdir"
+  else
+    echo "PACK MISS: $packdir"
+    exit 1
+  fi
+  ;;
 
 receipts)
   exec "$py" "$here/tools/gguf-receipt.py" "$model" --list
@@ -251,7 +366,14 @@ verify)
   ;;
 
 serve)
-  export BARO_NEURONS=${BARO_NEURONS:-1}
+  # The command the settings page restarts this server with (tools/baro-settings.sh): this start with the caller's own options.
+  rl=("$here/tools/baro-settings.sh" serve-supervised "$here/tools/baro" serve "$model" --port "$port")
+  [ -z "$host_arg" ] || rl+=(--host "$host_arg"); [ "$mode" = fast ] || rl+=(--mode "$mode"); [ -z "$profile" ] || rl+=(--profile "$profile")
+  [ -z "$chat_template_file" ] || rl+=(--chat-template-file "$chat_template_file"); [ -z "$pack_arg" ] || rl+=(--pack "$pack_arg")
+  export BARO_RELAUNCH=${BARO_RELAUNCH:-$(jq -cn '$ARGS.positional' --args -- "${rl[@]}")}
+  # brain_ask tool loop: only on a box that has the brain-ask binary; elsewhere every chat got a tool it cannot run
+  [ -x "${BARO_BRAIN_ASK:-$HOME/iTools/bin/brain-ask}" ] && export BARO_NEURONS=${BARO_NEURONS:-1}
+  export HSA_ENABLE_MWAITX=${HSA_ENABLE_MWAITX:-1}
   t0=$(date +%s)
   idjson=$("$py" "$here/tools/model-id.py" "$model" --json 2>"$work/model-id.err") || die "$(cat "$work/model-id.err")"
   echo "$idjson" > "$work/model-id.json"
@@ -271,7 +393,25 @@ serve)
   if [ "$psource" = checkout ] || [ -n "$pflags" ]; then
     ckey="$psource $pflags"
     [ "$psource" = checkout ] && ckey="$ckey $(git -C "$here" rev-parse HEAD)$(git -C "$here" diff --quiet HEAD -- serve kernels latentos uregex minja || echo -dirty)"
+    [ "$plain" = 1 ] && [ "$hname" = spark.mojo ] && ckey="$ckey $id tmax=$ptmax"
     ename=engine-$(printf '%s' "$ckey" | sha256sum | cut -c1-12)
+  fi
+  # Dense harness (spark.mojo: llama, qwen2, granite): TMAX is a comptime constant of the baked profile.mojo and the
+  # engine never reads BARO_TMAX at run time (only engine.mojo does). A BARO_TMAX that differs from the baked one
+  # rebuilds the engine with that TMAX in its own slot (-t<N>); unset keeps the baked engine.
+  tmax_ov=""
+  # engine.mojo sizes TMAX itself when BARO_TMAX is unset (auto_tmax): free VRAM, capped by the trained context.
+  ctxmax=$(jq -r '[to_entries[] | select(.key | endswith(".context_length")) | .value][0] // empty' "$meta")
+  [ -z "$ctxmax" ] || export BARO_CTX_MAX=${BARO_CTX_MAX:-$ctxmax}
+  if [ "$hname" = spark.mojo ] && [ -n "${BARO_TMAX:-}" ]; then
+    case $BARO_TMAX in ''|*[!0-9]*) die "BARO_TMAX=$BARO_TMAX is not an integer" ;; esac
+    baked=$(jq -r '.["baro.kernel.src.profile.mojo"] // empty' "$meta" | sed -n 's/^comptime TMAX = \([0-9]*\).*/\1/p')
+    if [ -n "$baked" ] && [ "$BARO_TMAX" != "$baked" ]; then
+      tmax_ov=$BARO_TMAX; ename=$ename-t$tmax_ov
+      ctxlen=$(jq -r '[to_entries[] | select(.key | endswith(".context_length")) | .value][0] // empty' "$meta")
+      [ -z "$ctxlen" ] || [ "$tmax_ov" -le "$ctxlen" ] || echo "warning: BARO_TMAX=$tmax_ov is above the model's trained context ($ctxlen); the engine has no rope scaling, quality beyond it is unmeasured" >&2
+      echo "dense engine: TMAX $baked (baked) -> $tmax_ov"
+    fi
   fi
   built=0
   if [ "$rebuild" = 1 ] || [ ! -x "$cache/$ename" ]; then
@@ -279,6 +419,7 @@ serve)
     ebuild0=$(date +%s)
     src=$cache/src
     rm -rf "$src"; mkdir -p "$src"
+    if [ "$plain" = 0 ]; then
     jq -r '.["baro.kernel.files"]' "$meta" | tr ',' '\n' > "$src/FILES"
     while read -r fname; do
       [ -n "$fname" ] || continue
@@ -299,6 +440,8 @@ serve)
       [ "$n" = "$hname" ] && continue
       jq -r --arg k "$k" '.[$k]' "$meta" > "$src/$n"
     done
+    [ -z "$tmax_ov" ] || sed -i "s/^comptime TMAX = .*/comptime TMAX = $tmax_ov/" "$src/profile.mojo"
+    fi
 
     mojo=$here/.venv/bin/mojo
     [ -x "$mojo" ] || die "no $mojo; run 'uv sync' in the checkout first (the pinned toolchain is max[all]==26.5.0)"
@@ -307,15 +450,29 @@ serve)
     [ "$hname" = "engine.mojo" ] && dflag="${kmodel:+-D BARO_MODEL=$kmodel }$(shape_dflags)"
     # spark.mojo batched prefill: WMMA GEMM with B as stored [N, K] and f32 C
     [ "$hname" = "spark.mojo" ] && dflag="-D WMMA_TB=1 -D WMMA_C_F16=0"
-    echo "building engine ($hpath${dflag:+, $dflag}) ..."
+    echo "[1/3] building the engine for this model shape, once (1 to 5 min; log $cache/build.log) ..."
+    echo "      $hpath${dflag:+, $dflag}"
     # shellcheck disable=SC2086
-    if [ "$psource" = checkout ]; then
+    if [ "$psource" = checkout ] && [ "$hname" = spark.mojo ] && [ "$plain" = 1 ]; then
+      # dense family from the checkout: the comptime profile is generated from the GGUF (tools/gen-profile.mojo)
+      gp=$here/.work/gen-profile
+      { [ -x "$gp" ] && [ "$gp" -nt "$here/tools/gen-profile.mojo" ]; } \
+        || "$mojo" build "$here/tools/gen-profile.mojo" -I "$here" -I "$here/tools" -o "$gp" > "$cache/gen-profile-build.log" 2>&1 \
+        || die "gen-profile build FAILED, see $cache/gen-profile-build.log"
+      "$gp" "$model" "$src/profile.mojo" --tmax "$ptmax" > "$cache/gen-profile.log" 2>&1 \
+        || die "gen-profile FAILED on $model, see $cache/gen-profile.log"
+      # shellcheck disable=SC2086
+      "$mojo" build "${accel[@]}" "$here/serve/spark.mojo" -I "$src" -I "$here" -I "$here/kernels" -I "$here/serve" -I "$here/tools" $dflag $pflags -o "$cache/$ename.new" > "$cache/build.log" 2>&1
+    elif [ "$psource" = checkout ]; then
       [ "$hname" = engine.mojo ] || die "profile source=checkout supports engine.mojo models only"
       # shellcheck disable=SC2086
       "$mojo" build "${accel[@]}" "$here/serve/engine.mojo" -I "$here" -I "$here/kernels" -I "$here/serve" $dflag $pflags -o "$cache/$ename.new" > "$cache/build.log" 2>&1
     else
       # shellcheck disable=SC2086
-      "$mojo" build "${accel[@]}" "$src/$hname" -I "$src" $dflag $pflags -o "$cache/$ename.new" > "$cache/build.log" 2>&1
+      # spark imports gguf_reader bare from the embedded tools/ (dense-run builds with -I tools); without it serve failed
+      # "unable to locate module gguf_reader" on the first baked Metis file (2026-11-20)
+      tinc=(); [ -d "$src/tools" ] && tinc=(-I "$src/tools")
+      "$mojo" build "${accel[@]}" "$src/$hname" -I "$src" "${tinc[@]}" $dflag $pflags -o "$cache/$ename.new" > "$cache/build.log" 2>&1
     fi
     [ -x "$cache/$ename.new" ] || { grep -m3 error "$cache/build.log"; die "engine build FAILED, see $cache/build.log"; }
     mv -f "$cache/$ename.new" "$cache/$ename"
@@ -340,6 +497,14 @@ PYEOF
   # just id), cached by (path, size, mtime) so a warm `baro serve` never
   # re-hashes a multi-GB file it already hashed this box.
   gsha=$(model_sha "$model")
+  # A bake whose 2D weights are all Q4_0 packs --q4: ggml's Q4_0 re-encode is lossless on such files (287M blocks of
+  # Qwythos-9B, 0 changed), so the q4 pack is byte-exact to the weights while q8 only adds bytes (1.53x slower decode).
+  # Its own dir (<sha>-q4) so a cached q8 pack is never served under the new flags. BARO_PACK_Q4_AUTO=0 keeps the bake's flags.
+  q4auto=0
+  if [ -z "$pack" ] && [ "${BARO_PACK_Q4_AUTO:-1}" = 1 ] && ! grep -qE -- '--(q4|kq|q2b3|tq1|tq2)' <<< "$(kvget baro.run.pack.flags)" \
+     && "$py" -c 'import sys; from gguf import GGUFReader as R; t={x.tensor_type.name for x in R(sys.argv[1]).tensors if len(x.shape) == 2} - {"F32"}; sys.exit(0 if t == {"Q4_0"} else 1)' "$model" 2>/dev/null; then
+    q4auto=1; gsha=$gsha-q4
+  fi
   packdir=${pack:-$cache/packs/$gsha}
   pbuilt=0
   # A bake whose run env sets BARO_TIER serves the expert tier: the pack is split into trunk pack.bin + experts.bin
@@ -354,9 +519,11 @@ PYEOF
     pbuild0=$(date +%s)
     if [ "$rebuild" = 1 ] || [ ! -s "$packdir/index.txt" ]; then
       packflags=$(kvget baro.run.pack.flags)
+      [ "$q4auto" = 1 ] && packflags="$(sed -E 's/(^| )--q8( |$)/ /g' <<< "$packflags") --q4"
       packer=$(fetch_pack_tool "$cache/pack-src")
       rm -rf "$packdir.new"; mkdir -p "$packdir.new"
-      echo "building pack ($(basename "$packer") ${packflags:-<no flags>}) ..."
+      echo "[2/3] converting the weights into a pack, once per file (log $cache/pack.log) ..."
+      echo "      $(basename "$packer") ${packflags:-<no flags>}"
       # shellcheck disable=SC2086
       "$here/tools/pack-run.sh" "$packer" "$model" "$packdir.new" $packflags > "$cache/pack.log" 2>&1 \
         || { tail -5 "$cache/pack.log"; die "pack build FAILED, see $cache/pack.log"; }
@@ -374,7 +541,22 @@ PYEOF
     pbuild_s=$(( $(date +%s) - pbuild0 ))
     echo "pack: built in ${pbuild_s}s -> $packdir ($(wc -l < "$packdir/index.txt") tensors)"
   fi
+  # FR-Spec (BARO_FR, on by default): a qwen35 pack gets a 62080-row draft head once (tools/fr-draft.mojo: reflink copy of
+  # pack.bin + two tensors; a q8 head's rows are requantized to q4). Output is unchanged, the verify step decides every token.
+  # Only cache packs: a --pack DIR belongs to the caller (a test fixture grew 143 MB here on 2026-12-02), and it stays as given.
+  frids=$here/bench/fr/qwen35-ids-62080.txt
+  if [ -n "$pack" ] && [ "$pbuilt" = 0 ]; then :
+  elif [ -z "$tierdir" ] && [ "$(jq -r .arch "$work/model-id.json" 2>/dev/null)" = qwen35 ] && [ -s "$frids" ] && grep -qE '^output\.weight q[48] ' "$packdir/index.txt" \
+     && ! grep -q '^frdraft.ids ' "$packdir/index.txt"; then
+    echo "adding the FR-Spec draft head ..."
+    rm -rf "$packdir.fr"
+    (cd "$here" && "$here/.venv/bin/mojo" run -I . -I serve tools/fr-draft.mojo "$packdir" "$packdir.fr" "$frids") > "$cache/fr.log" 2>&1 \
+      || { tail -5 "$cache/fr.log"; die "FR draft head FAILED, see $cache/fr.log"; }
+    rm -rf "$packdir.old"; mv "$packdir" "$packdir.old"; mv "$packdir.fr" "$packdir"; rm -rf "$packdir.old"
+  fi
   echo "pack: $([ $pbuilt = 1 ] && echo miss || echo hit) $packdir ($(wc -l < "$packdir/index.txt") tensors)"
+  # A pack with the FR table serves FR-Spec: bake-built engines predate the BARO_FR=1 default (their sources are the bake's).
+  grep -q '^frdraft.ids ' "$packdir/index.txt" && export BARO_FR=${BARO_FR:-1}
 
   # Prefill tile table (bench/tile-tune-protocol.md): the file's baro.tune.pf KV
   # becomes the pack's tune.txt, read by serve/tune.mojo at boot. No KV, no table.
@@ -403,15 +585,19 @@ PYEOF
   [ -z "$renv" ] || echo "env from the file: $renv"
   echo "self-reported: every tok/s this server prints came from the harness the"
   echo "self-reported: model file carries, not from a harness a verifier chose."
+  echo "[3/3] serving http://$host:$port  (OpenAI /v1, Anthropic /v1/messages, Ollama /api; browser page at /; Ctrl-C stops)"
   server_args=(--engine "$cache/$ename" --pack "$packdir" --port "$port")
   [ "${pwarm:-}" != 1 ] || server_args+=(--warm)
+  [ "$host" = 127.0.0.1 ] || server_args+=(--host "$host")
   [ -z "$chat_template_file" ] || server_args+=(--chat-template-file "$chat_template_file")
+  add_serve_args
   # shellcheck disable=SC2086
   exec env $renv $penv "$bs" "${server_args[@]}"
   ;;
 
 run)
-  export BARO_NEURONS=${BARO_NEURONS:-1}
+  # brain_ask tool loop: only on a box that has the brain-ask binary; elsewhere every chat got a tool it cannot run
+  [ -x "${BARO_BRAIN_ASK:-$HOME/iTools/bin/brain-ask}" ] && export BARO_NEURONS=${BARO_NEURONS:-1}
   # Run mode needs the harness FROM THE FILE. Without it there is nothing to
   # build a runnable engine from, and taking it from git would make this mode
   # need the checkout, which is exactly what it exists to avoid.
@@ -462,23 +648,23 @@ run)
   else
     echo "building engine (model ${kmodel:-qwen35}) ..."
     # shellcheck disable=SC2086
-    "$mojo" build "${accel[@]}" "$src/$hname" -I "$src" $dflag -o "$work/engine" > "$work/build.log" 2>&1
+    tinc=(); [ -d "$src/tools" ] && tinc=(-I "$src/tools")  # spark: bare gguf_reader import (see serve mode)
+    "$mojo" build "${accel[@]}" "$src/$hname" -I "$src" "${tinc[@]}" $dflag -o "$work/engine" > "$work/build.log" 2>&1
     [ -x "$work/engine" ] || { grep -m3 error "$work/build.log"; die "engine build FAILED, see $work/build.log"; }
     printf '%s' "$esha" > "$work/engine.harness.sha"
   fi
   echo "engine: $work/engine  sha256 $(sha256sum "$work/engine" | cut -c1-16)"
 
-  if [ -z "$pack" ]; then
-    pack=$work/pack
-    if [ ! -s "$pack/index.txt" ]; then
-      flags=$(kvget baro.run.pack.flags)
-      packer=$(fetch_pack_tool "$work/pack-src")
-      echo "building pack from $model with $(basename "$packer") and flags '${flags:-none}' (CPU) ..."
-      # shellcheck disable=SC2086
-      "$here/tools/pack-run.sh" "$packer" "$model" "$pack" $flags > "$work/pack.log" 2>&1 \
-        || { tail -5 "$work/pack.log"; die "pack build FAILED, see $work/pack.log"; }
-    fi
+  [ -n "$pack" ] || pack=$work/pack
+  if [ ! -s "$pack/index.txt" ]; then
+    flags=$(kvget baro.run.pack.flags)
+    packer=$(fetch_pack_tool "$work/pack-src")
+    echo "building pack from $model with $(basename "$packer") and flags '${flags:-none}' (CPU) ..."
+    # shellcheck disable=SC2086
+    "$here/tools/pack-run.sh" "$packer" "$model" "$pack" $flags > "$work/pack.log" 2>&1 \
+      || { tail -5 "$work/pack.log"; die "pack build FAILED, see $work/pack.log"; }
   fi
+  [ -s "$pack/index.txt" ] || die "no pack at $pack (index.txt missing)"
   ensure_tokenizer "$pack"
   echo "pack: $pack ($(wc -l < "$pack/index.txt") tensors)"
 
@@ -498,7 +684,9 @@ run)
   echo "self-reported: to produce a citable number run: tools/baro verify $model --append"
   server_args=(--engine "$work/engine" --pack "$pack" --port "$port")
   [ "${pwarm:-}" != 1 ] || server_args+=(--warm)
+  [ "$host" = 127.0.0.1 ] || server_args+=(--host "$host")
   [ -z "$chat_template_file" ] || server_args+=(--chat-template-file "$chat_template_file")
+  add_serve_args
   # shellcheck disable=SC2086
   exec env $renv $penv "$bs" "${server_args[@]}"
   ;;

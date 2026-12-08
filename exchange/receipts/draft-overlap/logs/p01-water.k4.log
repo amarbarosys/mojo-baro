@@ -1,0 +1,62 @@
+q4x: dense on device 3727656960 bytes, 806 tensors; f32 10408960 bytes, 302 tensors
+q4x: expert source registered mmap 35129 MB
+q4x: MTP experts Q8_0 -> Q4_0 1350 MB resident, s 1.011959529
+q4x: MTP head output type 13 embd 11
+q4x: attsplit 512
+q4x: expert cache 10756 slots of 1382400 bytes ( 14180 MB ); kv 16384 ; batch cap 5
+q4x: warmed 8604 experts from /home/mario/Projects/mojo/mojo-baro-lanes/draft-overlap/exchange/receipts/q4x-strata/r3a-warm-l01.txt ( 2152 slots left free )
+spec rounds 25 drafted 56 accepted 38 tokens/round 2.52 draft ms/round 3.2324402400000003 verify ms/round 98.97706784 verify misses/round 93.6 gen ms/token 40.566158650793646
+draftov windows 25 dsum 1072 dsum_prev 1108 v 26224 vhit 2100 vhit_c1 2197 miss 2340 misshit 169 misshit_c1 168 missB 3234816000 savedB 233625600 savedB_c1 232243200
+draftov-layer 0 v 758 vhit 57 vhit_c1 66 miss 103 misshit 5 misshit_c1 5
+draftov-layer 1 v 636 vhit 44 vhit_c1 46 miss 66 misshit 4 misshit_c1 4
+draftov-layer 2 v 581 vhit 58 vhit_c1 69 miss 68 misshit 6 misshit_c1 9
+draftov-layer 3 v 474 vhit 26 vhit_c1 35 miss 31 misshit 0 misshit_c1 0
+draftov-layer 4 v 532 vhit 45 vhit_c1 42 miss 39 misshit 3 misshit_c1 2
+draftov-layer 5 v 582 vhit 45 vhit_c1 55 miss 47 misshit 5 misshit_c1 9
+draftov-layer 6 v 581 vhit 44 vhit_c1 42 miss 59 misshit 8 misshit_c1 5
+draftov-layer 7 v 581 vhit 38 vhit_c1 35 miss 51 misshit 3 misshit_c1 5
+draftov-layer 8 v 503 vhit 31 vhit_c1 38 miss 46 misshit 4 misshit_c1 3
+draftov-layer 9 v 470 vhit 50 vhit_c1 49 miss 40 misshit 2 misshit_c1 1
+draftov-layer 10 v 502 vhit 41 vhit_c1 40 miss 45 misshit 3 misshit_c1 1
+draftov-layer 11 v 494 vhit 49 vhit_c1 48 miss 30 misshit 2 misshit_c1 1
+draftov-layer 12 v 571 vhit 32 vhit_c1 42 miss 58 misshit 4 misshit_c1 8
+draftov-layer 13 v 539 vhit 41 vhit_c1 44 miss 48 misshit 2 misshit_c1 2
+draftov-layer 14 v 562 vhit 37 vhit_c1 38 miss 56 misshit 5 misshit_c1 2
+draftov-layer 15 v 459 vhit 37 vhit_c1 41 miss 28 misshit 2 misshit_c1 4
+draftov-layer 16 v 498 vhit 49 vhit_c1 52 miss 29 misshit 1 misshit_c1 5
+draftov-layer 17 v 513 vhit 43 vhit_c1 45 miss 43 misshit 2 misshit_c1 3
+draftov-layer 18 v 603 vhit 53 vhit_c1 52 miss 62 misshit 3 misshit_c1 2
+draftov-layer 19 v 525 vhit 58 vhit_c1 55 miss 43 misshit 5 misshit_c1 4
+draftov-layer 20 v 532 vhit 54 vhit_c1 54 miss 44 misshit 3 misshit_c1 3
+draftov-layer 21 v 589 vhit 57 vhit_c1 51 miss 47 misshit 5 misshit_c1 3
+draftov-layer 22 v 677 vhit 48 vhit_c1 48 miss 71 misshit 2 misshit_c1 3
+draftov-layer 23 v 554 vhit 44 vhit_c1 46 miss 59 misshit 2 misshit_c1 4
+draftov-layer 24 v 531 vhit 29 vhit_c1 39 miss 55 misshit 7 misshit_c1 5
+draftov-layer 25 v 510 vhit 47 vhit_c1 47 miss 42 misshit 3 misshit_c1 3
+draftov-layer 26 v 532 vhit 45 vhit_c1 43 miss 35 misshit 5 misshit_c1 2
+draftov-layer 27 v 504 vhit 40 vhit_c1 43 miss 27 misshit 1 misshit_c1 2
+draftov-layer 28 v 547 vhit 33 vhit_c1 35 miss 53 misshit 2 misshit_c1 2
+draftov-layer 29 v 521 vhit 47 vhit_c1 47 miss 51 misshit 5 misshit_c1 5
+draftov-layer 30 v 544 vhit 38 vhit_c1 37 miss 63 misshit 7 misshit_c1 4
+draftov-layer 31 v 483 vhit 35 vhit_c1 39 miss 31 misshit 1 misshit_c1 3
+draftov-layer 32 v 489 vhit 43 vhit_c1 47 miss 31 misshit 1 misshit_c1 3
+draftov-layer 33 v 501 vhit 41 vhit_c1 47 miss 39 misshit 3 misshit_c1 5
+draftov-layer 34 v 562 vhit 48 vhit_c1 51 miss 58 misshit 4 misshit_c1 4
+draftov-layer 35 v 477 vhit 45 vhit_c1 50 miss 56 misshit 3 misshit_c1 5
+draftov-layer 36 v 505 vhit 43 vhit_c1 49 miss 43 misshit 4 misshit_c1 3
+draftov-layer 37 v 555 vhit 44 vhit_c1 49 miss 48 misshit 4 misshit_c1 6
+draftov-layer 38 v 661 vhit 56 vhit_c1 55 miss 69 misshit 6 misshit_c1 6
+draftov-layer 39 v 482 vhit 38 vhit_c1 30 miss 36 misshit 1 misshit_c1 1
+draftov-layer 40 v 474 vhit 46 vhit_c1 48 miss 45 misshit 7 misshit_c1 5
+draftov-layer 41 v 496 vhit 53 vhit_c1 54 miss 38 misshit 4 misshit_c1 3
+draftov-layer 42 v 585 vhit 48 vhit_c1 45 miss 49 misshit 5 misshit_c1 4
+draftov-layer 43 v 535 vhit 21 vhit_c1 30 miss 49 misshit 1 misshit_c1 2
+draftov-layer 44 v 565 vhit 48 vhit_c1 45 miss 50 misshit 5 misshit_c1 3
+draftov-layer 45 v 592 vhit 31 vhit_c1 37 miss 60 misshit 3 misshit_c1 2
+draftov-layer 46 v 582 vhit 52 vhit_c1 44 miss 57 misshit 6 misshit_c1 1
+draftov-layer 47 v 675 vhit 48 vhit_c1 53 miss 42 misshit 0 misshit_c1 1
+ids 279 42900 7035 369 12805 220 16 15 16 13 18 580 19675 13 2332 4918 4644 19965 11 42900 7035 40664 13 15767 411 11 1503 2919 42244 506 264 4570 9039 506 1496 4644 19965 30 79091 279 6745 16456 13 271 248068 271 248069 271 332 9175 11 2919 85895 506 264 4570 9039 506 1496 4644 19965 159029 271 8160
+prompt decode tokens 13 sequences 1 R 1 ms/token 63.236812846153846 ms 822.078567
+expert misses 3682 of 36480 MB/token 63.871042351973685 cpu expert-rows 0
+prof ms/token hc 0.34423553947368424 ssm 0.22503 attn 0.08536973684210526 ffn 34.16529803947369 tokens 76 total ms 2646.314932
+prof ffn ms/token router+group 33.433258539473684 fetch+upload 0.34186147368421055 gemms 0.3114643552631579

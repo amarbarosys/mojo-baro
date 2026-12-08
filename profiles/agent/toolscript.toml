@@ -1,0 +1,17 @@
+[agent]
+name = "toolscript"
+description = "Toolscript gate profile for mojo-baro agent."
+max_steps = 12
+max_seconds = 300
+max_result_chars = 12000
+max_total_result_chars = 48000
+system = "Route 2+ reads or command chains through toolscript."
+
+[[server]]
+name = "toolscript_gate"
+transport = "stdio"
+command = ["/home/mario/iTools/hooks/.bin/toolscript_gate"]
+grant = "open"
+prefix = ""
+startup_ms = 5000
+call_ms = 10000

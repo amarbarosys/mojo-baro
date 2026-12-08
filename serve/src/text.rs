@@ -3,6 +3,7 @@
 //! `tokenizer-meta.json` (bos/eos ids, chat template). Absent tokenizer =>
 //! the server still runs, token-id endpoints only.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use minijinja::Environment;
@@ -12,14 +13,71 @@ use tokenizers::Tokenizer;
 
 /// Python `json.dumps` layout (`", "` and `": "`, insertion order, raw UTF-8): what HF and llama.cpp
 /// templates get from `tojson`. minijinja's own filter is compact and HTML-escapes `<`, `>`, `&`, `'`.
-struct PyJson;
+/// `indent: Some(n)` is `json.dumps(indent=n)`: one item per line, `","` at line end, empty containers stay `[]`/`{}`.
+struct PyJson {
+    indent: Option<usize>,
+    level: usize,
+    has_value: bool,
+}
+
+impl PyJson {
+    fn newline<W: ?Sized + std::io::Write>(&self, w: &mut W) -> std::io::Result<()> {
+        w.write_all(b"\n")?;
+        w.write_all(" ".repeat(self.indent.unwrap_or(0) * self.level).as_bytes())
+    }
+    fn open<W: ?Sized + std::io::Write>(&mut self, w: &mut W, c: &[u8]) -> std::io::Result<()> {
+        self.level += 1;
+        self.has_value = false;
+        w.write_all(c)
+    }
+    fn close<W: ?Sized + std::io::Write>(&mut self, w: &mut W, c: &[u8]) -> std::io::Result<()> {
+        self.level -= 1;
+        if self.indent.is_some() && self.has_value {
+            self.newline(w)?;
+        }
+        self.has_value = true;
+        w.write_all(c)
+    }
+    fn item<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        match (self.indent, first) {
+            (None, true) => Ok(()),
+            (None, false) => w.write_all(b", "),
+            (Some(_), f) => {
+                if !f {
+                    w.write_all(b",")?;
+                }
+                self.newline(w)
+            }
+        }
+    }
+}
 
 impl serde_json::ser::Formatter for PyJson {
+    fn begin_array<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.open(w, b"[")
+    }
+    fn end_array<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.close(w, b"]")
+    }
+    fn begin_object<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.open(w, b"{")
+    }
+    fn end_object<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.close(w, b"}")
+    }
     fn begin_array_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
-        if first { Ok(()) } else { w.write_all(b", ") }
+        self.item(w, first)
+    }
+    fn end_array_value<W: ?Sized + std::io::Write>(&mut self, _w: &mut W) -> std::io::Result<()> {
+        self.has_value = true;
+        Ok(())
     }
     fn begin_object_key<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
-        if first { Ok(()) } else { w.write_all(b", ") }
+        self.item(w, first)
+    }
+    fn end_object_value<W: ?Sized + std::io::Write>(&mut self, _w: &mut W) -> std::io::Result<()> {
+        self.has_value = true;
+        Ok(())
     }
     fn begin_object_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
         w.write_all(b": ")
@@ -37,12 +95,32 @@ impl serde_json::ser::Formatter for PyJson {
     }
 }
 
-fn py_tojson(v: minijinja::Value) -> Result<minijinja::Value, minijinja::Error> {
+/// HF's `tojson(x, ensure_ascii=False, indent=None, ...)`: Llama 3.x passes `indent=4`, Granite `ensure_ascii=False`.
+/// `ensure_ascii=True` escapes every non-ASCII char as `\uXXXX` (surrogate pairs above U+FFFF), like Python;
+/// JSON punctuation is ASCII, so escaping the whole text only touches string contents.
+fn py_tojson(v: minijinja::Value, kw: minijinja::value::Kwargs) -> Result<minijinja::Value, minijinja::Error> {
+    let indent: Option<usize> = kw.get("indent")?;
+    let ensure_ascii = kw.get::<Option<minijinja::Value>>("ensure_ascii")?.map(|x| x.is_true());
+    kw.assert_all_used()?;
+    let bad = |e: String| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e);
     let mut buf = Vec::new();
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, PyJson);
-    v.serialize(&mut ser)
-        .map_err(|e| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e.to_string()))?;
-    let s = String::from_utf8(buf).map_err(|e| minijinja::Error::new(minijinja::ErrorKind::BadSerialization, e.to_string()))?;
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, PyJson { indent, level: 0, has_value: false });
+    v.serialize(&mut ser).map_err(|e| bad(e.to_string()))?;
+    let mut s = String::from_utf8(buf).map_err(|e| bad(e.to_string()))?;
+    if ensure_ascii == Some(true) {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            if c.is_ascii() {
+                out.push(c);
+            } else {
+                let mut u = [0u16; 2];
+                for unit in c.encode_utf16(&mut u) {
+                    out.push_str(&format!("\\u{:04x}", unit));
+                }
+            }
+        }
+        s = out;
+    }
     Ok(minijinja::Value::from_safe_string(s))
 }
 
@@ -101,7 +179,9 @@ impl Text {
         if let Some(e) = meta.eos_token_id {
             stop_ids.push(e);
         }
-        for s in ["<|im_end|>", "<|endoftext|>"] {
+        // Llama 3 ends a turn with <|eot_id|> and a tool-call message with <|eom_id|>; without them a plain Llama 3.2
+        // GGUF whose eos_token_id is <|end_of_text|> ran to max_tokens (2026-12-02, 16000 tokens of repeated turns).
+        for s in ["<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<|eom_id|>"] {
             if let Some(id) = tok.token_to_id(s) {
                 if !stop_ids.contains(&id) {
                     stop_ids.push(id);
@@ -122,7 +202,10 @@ impl Text {
 
     pub fn encode(&self, text: &str, add_special: bool) -> Result<Vec<u32>, String> {
         let enc = self.tok.encode(text, add_special).map_err(|e| e.to_string())?;
-        let mut ids = enc.get_ids().to_vec();
+        Ok(self.with_bos(enc.get_ids().to_vec(), add_special))
+    }
+
+    fn with_bos(&self, mut ids: Vec<u32>, add_special: bool) -> Vec<u32> {
         if add_special && self.meta.add_bos == Some(true) {
             if let Some(bos) = self.meta.bos_token_id {
                 if ids.first() != Some(&bos) {
@@ -130,11 +213,39 @@ impl Text {
                 }
             }
         }
-        Ok(ids)
+        ids
+    }
+
+    /// `encode(text, true)` plus, for every byte position at an edge of a special token (and the end of the text),
+    /// how many ids come before it. The tokenizer cuts the text at its non-normalized added tokens before anything
+    /// else, so the text on one side of such an edge never changes the ids on the other: `encode(&text[..p])` has
+    /// exactly `cuts[p]` ids. None when a post-processor adds ids of its own (their positions are not in the text).
+    fn encode_with_cuts(&self, text: &str) -> Option<(Vec<u32>, HashMap<usize, u32>)> {
+        let enc = self.tok.encode(text, true).ok()?;
+        if enc.get_special_tokens_mask().iter().any(|&m| m != 0) {
+            return None;
+        }
+        let ids = self.with_bos(enc.get_ids().to_vec(), true);
+        let shift = ids.len() - enc.get_ids().len();
+        let added = self.tok.get_added_tokens_decoder();
+        let mut cuts = HashMap::new();
+        for (j, (id, &(start, end))) in enc.get_ids().iter().zip(enc.get_offsets()).enumerate() {
+            if start < end && added.get(id).is_some_and(|t| !t.normalized) {
+                cuts.insert(start, (j + shift) as u32);
+                cuts.insert(end, (j + 1 + shift) as u32);
+            }
+        }
+        cuts.insert(text.len(), ids.len() as u32);
+        Some((ids, cuts))
     }
 
     pub fn decode(&self, ids: &[u32]) -> Result<String, String> {
         self.tok.decode(ids, false).map_err(|e| e.to_string())
+    }
+
+    /// The model's chat template text, if the pack has one.
+    pub fn chat_template(&self) -> Option<&str> {
+        self.meta.chat_template.as_deref()
     }
 
     /// Render the chat template (the pack's, else ChatML which is what Qwen
@@ -156,6 +267,24 @@ impl Text {
     /// `<tool_call>NAME<arg_key>`): forcing one of ours onto it would corrupt the call (2026-11-07 cast survey).
     pub fn tool_wire_known(&self) -> bool {
         self.meta.chat_template.as_deref().is_some_and(|t| t.contains("<function=") || (t.contains("<tool_call>") && t.contains("\"name")))
+    }
+
+    /// Tool calls the front's own parser does not know: the family wire `agentkit::toolwire` detects from the template
+    /// (Spark `<tool_call>NAME<arg_key>`, Llama JSON, ...). None when the front's wire is known, the request has no
+    /// tools or the template teaches no known wire: the caller then keeps `parse_tool_calls`, byte for byte.
+    pub fn parse_other_wires(&self, text: &str, tools: Option<&Value>) -> Option<(String, Vec<(String, serde_json::Map<String, Value>)>)> {
+        if self.tool_wire_known() {
+            return None;
+        }
+        let names: Vec<String> = tools
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|t| t.pointer("/function/name").and_then(Value::as_str).map(String::from)).collect())
+            .unwrap_or_default();
+        let wire = agentkit::toolwire::detect(self.meta.chat_template.as_deref());
+        if names.is_empty() || wire == agentkit::toolwire::Wire::Unknown {
+            return None;
+        }
+        Some(agentkit::toolwire::parse(wire, text, &names))
     }
 
     pub fn apply_chat_template(
@@ -242,20 +371,50 @@ impl Text {
     /// then share a checkpoint right before the text that differs, instead of
     /// the last 1024-grid point below it (regescore Blender A/B: 4096 and 5120
     /// restored of a ~5100 / ~5500-token shared prefix).
+    ///
+    /// Cost: the full conversation is encoded once; a prefix whose render is a byte prefix of the full render and
+    /// ends at a special-token edge takes its length from that one encoding (`encode_with_cuts`). Any other prefix
+    /// is encoded on its own, as every prefix was before (one encode per message: 40 messages of a 16K-token
+    /// chat cost 20 full-length encodes).
     pub fn role_boundaries(&self, messages: &[ChatMessage], tools: Option<&Value>, kwargs: Option<&Value>) -> Vec<u32> {
-        let render_ids = |msgs: &[ChatMessage], gen: bool| -> Option<Vec<u32>> {
+        self.role_boundaries_impl(messages, tools, kwargs, true)
+    }
+
+    pub(crate) fn role_boundaries_impl(&self, messages: &[ChatMessage], tools: Option<&Value>, kwargs: Option<&Value>, fast: bool) -> Vec<u32> {
+        let render_text = |msgs: &[ChatMessage], gen: bool| -> Option<String> {
             let render = std::panic::AssertUnwindSafe(|| self.render(msgs, gen, tools, kwargs));
             let Ok(Ok(rendered)) = std::panic::catch_unwind(render) else { return None };
-            self.encode(&rendered, true).ok()
+            Some(rendered)
         };
+        let render_ids = |msgs: &[ChatMessage], gen: bool| -> Option<Vec<u32>> { self.encode(&render_text(msgs, gen)?, true).ok() };
         let ids_of = |msgs: &[ChatMessage]| render_ids(msgs, false);
         let mut out = Vec::with_capacity(messages.len() + 1);
+        let full_text = render_text(messages, false);
         let mut full = None;
+        let mut cuts = None;
+        if let Some(s) = full_text.as_deref() {
+            match if fast { self.encode_with_cuts(s) } else { None } {
+                Some((ids, c)) => {
+                    full = Some(ids);
+                    cuts = Some(c);
+                }
+                None => full = self.encode(s, true).ok(),
+            }
+        }
         for k in 1..=messages.len() {
-            let Some(ids) = ids_of(&messages[..k]) else { continue };
-            out.push(ids.len() as u32);
             if k == messages.len() {
-                full = Some(ids);
+                if let Some(ids) = &full {
+                    out.push(ids.len() as u32);
+                }
+                continue;
+            }
+            let Some(r) = render_text(&messages[..k], false) else { continue };
+            let known = match (&cuts, full_text.as_deref()) {
+                (Some(c), Some(s)) if s.starts_with(r.as_str()) => c.get(&r.len()).copied(),
+                _ => None,
+            };
+            if let Some(n) = known.or_else(|| self.encode(&r, true).ok().map(|ids| ids.len() as u32)) {
+                out.push(n);
             }
         }
         if let Some(full) = full {
@@ -354,6 +513,43 @@ impl Default for Detok {
 mod tests {
     use super::*;
 
+    /// `cargo test --release role_boundaries_long_chat -- --ignored --nocapture`: a 16K-token chat cut into 40 and
+    /// 200 messages, one encode per prefix against the one-encode path. Needs BARO_WIRE_PACK or .work/ailab/pack-kq.
+    #[test]
+    #[ignore]
+    fn role_boundaries_long_chat() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let pack = std::env::var("BARO_WIRE_PACK").map(std::path::PathBuf::from).unwrap_or(root.join(".work/ailab/pack-kq"));
+        let t = Text::load(&pack.join("tokenizer.json"), None).unwrap();
+        let doc = std::fs::read_to_string(root.join("bench/tok-corpus/whole/long-16k.txt")).unwrap();
+        for n in [40usize, 200] {
+            let mut msgs = Vec::new();
+            let mut at = 0;
+            for k in 0..n {
+                let mut end = if k == n - 1 { doc.len() } else { (k + 1) * doc.len() / n };
+                while !doc.is_char_boundary(end) {
+                    end += 1;
+                }
+                msgs.push(ChatMessage { role: if k % 2 == 0 { "user" } else { "assistant" }.into(), content: doc[at..end].into(), tool_calls: None });
+                at = end;
+            }
+            let ms = |fast: bool| {
+                let mut best = f64::MAX;
+                let mut out = Vec::new();
+                for _ in 0..3 {
+                    let t0 = std::time::Instant::now();
+                    out = t.role_boundaries_impl(&msgs, None, None, fast);
+                    best = best.min(t0.elapsed().as_secs_f64() * 1e3);
+                }
+                (best, out)
+            };
+            let (slow_ms, slow) = ms(false);
+            let (fast_ms, fast) = ms(true);
+            assert_eq!(fast, slow);
+            println!("role_boundaries messages {n} ids {} hints {}: per-prefix encode {slow_ms:.1} ms, one encode {fast_ms:.1} ms", slow.last().copied().unwrap_or(0), slow.len());
+        }
+    }
+
     #[test]
     fn chatml_fallback_shape() {
         let t = Text {
@@ -450,6 +646,27 @@ mod tests {
         assert!(t.render(&msgs, false, None, None).is_ok());
     }
 
+    fn text_with_template(t: &str) -> Text {
+        Text { tok: Tokenizer::new(tokenizers::models::bpe::BPE::default()), meta: Meta { chat_template: Some(t.into()), ..Meta::default() }, stop_ids: vec![] }
+    }
+
+    #[test]
+    fn other_wires_parse_only_for_a_template_the_front_does_not_know() {
+        let tools = serde_json::json!([{"type": "function", "function": {"name": "get_weather", "parameters": {}}}]);
+        let raw = "<tool_call>get_weather<arg_key>location</arg_key><arg_value>Paris</arg_value></tool_call>";
+        let spark = text_with_template("{% if tools %}{{ tools|length }}{% endif %}<tool_call>{{ n }}<arg_key>{{ k }}</arg_key>");
+        assert!(!spark.tool_wire_known(), "the fixture must be a wire the front does not parse");
+        let (content, calls) = spark.parse_other_wires(raw, Some(&tools)).expect("a known family wire");
+        assert_eq!(content, "");
+        assert_eq!(calls, vec![("get_weather".to_string(), serde_json::json!({"location": "Paris"}).as_object().unwrap().clone())]);
+        assert!(spark.parse_other_wires(raw, None).is_none(), "no tools in the request: old path");
+        assert!(spark.parse_other_wires(raw, Some(&serde_json::json!([]))).is_none());
+        let qwen = text_with_template("<function={{ n }}><parameter={{ k }}>");
+        assert!(qwen.tool_wire_known() && qwen.parse_other_wires(raw, Some(&tools)).is_none(), "the front's own wire keeps parse_tool_calls");
+        let plain = text_with_template("{{ messages }}");
+        assert!(plain.parse_other_wires(raw, Some(&tools)).is_none(), "no wire, no delegation");
+    }
+
     #[test]
     fn jinja_template_renders_with_pycompat() {
         let t = Text {
@@ -538,21 +755,46 @@ mod tests {
 
     /// Expected strings are Python `json.dumps(x, ensure_ascii=False)` output (HF's `tojson`), not llama.cpp's,
     /// which prints floats with 6 digits (`123456789.0` -> `1.23457e+08`, `1.0` -> `1`).
+    fn tj(v: &Value, args: &str) -> Result<String, minijinja::Error> {
+        let mut env = Environment::new();
+        env.add_filter("tojson", py_tojson);
+        env.render_str(&format!("{{{{ v | tojson{args} }}}}"), minijinja::context! { v => v })
+    }
+
     #[test]
     fn tojson_is_python_json_dumps() {
         let v = serde_json::json!({"z": "é→😀", "a": ["<b>&'\"\\/\t\n\u{1}\u{7f}", 1, 2.5, null, true, {}, []], "é": {"k": -3}});
-        let got = py_tojson(minijinja::Value::from_serialize(&v)).unwrap().to_string();
+        let got = tj(&v, "").unwrap();
         let want = format!(
             "{}{}{}",
             r#"{"z": "é→😀", "a": ["<b>&'\"\\/\t\n\u0001"#, "\u{7f}", r#"", 1, 2.5, null, true, {}, []], "é": {"k": -3}}"#
         );
         assert_eq!(got, want);
         let f: Value = serde_json::from_str("[1.0, 0.1, -0.0, 100.0, 123456789.0, 3.14159265358979, 1e22, 1e-07, 1e16, 1e15, 0.0001, 0.00001, 1.5e300, -2.5e-10]").unwrap();
-        let got = py_tojson(minijinja::Value::from_serialize(&f)).unwrap().to_string();
+        let got = tj(&f, "").unwrap();
         assert_eq!(
             got,
             "[1.0, 0.1, -0.0, 100.0, 123456789.0, 3.14159265358979, 1e+22, 1e-07, 1e+16, 1000000000000000.0, 0.0001, 1e-05, 1.5e+300, -2.5e-10]"
         );
+    }
+
+    /// Expected strings are Python 3 `json.dumps` output for the same value (Llama 3.x `indent=4`, Granite
+    /// `ensure_ascii=False`); an unknown keyword stays an error instead of being ignored.
+    #[test]
+    fn tojson_keywords_match_python() {
+        let v = serde_json::json!({"z": "é→😀", "a": [1, {"k": []}, {}], "n": null});
+        assert_eq!(
+            tj(&v, "(indent=4)").unwrap(),
+            "{\n    \"z\": \"é→😀\",\n    \"a\": [\n        1,\n        {\n            \"k\": []\n        },\n        {}\n    ],\n    \"n\": null\n}"
+        );
+        assert_eq!(tj(&v, "(ensure_ascii=False)").unwrap(), tj(&v, "").unwrap());
+        assert_eq!(
+            tj(&v, "(ensure_ascii=True)").unwrap(),
+            "{\"z\": \"\\u00e9\\u2192\\ud83d\\ude00\", \"a\": [1, {\"k\": []}, {}], \"n\": null}"
+        );
+        assert_eq!(tj(&serde_json::json!([]), "(indent=2)").unwrap(), "[]");
+        assert_eq!(tj(&serde_json::json!({"a": {}}), "(indent=2)").unwrap(), "{\n  \"a\": {}\n}");
+        assert!(tj(&v, "(sort_keys=true)").is_err());
     }
 
     /// Pack tokenizer for the streaming-detokenizer tests. Panics when the pack is absent, like

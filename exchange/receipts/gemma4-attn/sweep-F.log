@@ -1,0 +1,34 @@
+cfg gb 2 nld 4 bt 256 hd 512 win 0 T 16384 :: vgpr 101 spill 0; vgpr 223 spill 0; vgpr 104 spill 0; vgpr 224 spill 0; 
+  512 0 16384 best ns 12 cold 92.1 hot 56.8 | ns1 cold 585.5
+cfg gb 2 nld 4 bt 256 hd 512 win 0 T 4096 :: vgpr 101 spill 0; vgpr 223 spill 0; vgpr 104 spill 0; vgpr 224 spill 0; 
+  512 0 4096 best ns 8 cold 31.1 hot 26.9 | ns1 cold 152.0
+cfg gb 2 nld 8 bt 256 hd 512 win 0 T 16384 :: vgpr 133 spill 0; vgpr 136 spill 0; vgpr 246 spill 0; vgpr 244 spill 0; 
+  512 0 16384 best ns 12 cold 92.3 hot 54.5 | ns1 cold 500.3
+cfg gb 2 nld 8 bt 256 hd 512 win 0 T 4096 :: vgpr 133 spill 0; vgpr 136 spill 0; vgpr 246 spill 0; vgpr 244 spill 0; 
+  512 0 4096 best ns 8 cold 31.4 hot 27.0 | ns1 cold 134.3
+cfg gb 2 nld 2 bt 256 hd 512 win 0 T 16384 :: vgpr 95 spill 0; vgpr 160 spill 0; vgpr 159 spill 0; 
+  512 0 16384 best ns 12 cold 95.8 hot 75.2 | ns1 cold 925.2
+cfg gb 2 nld 2 bt 256 hd 512 win 0 T 4096 :: vgpr 95 spill 0; vgpr 160 spill 0; vgpr 159 spill 0; 
+  512 0 4096 best ns 12 cold 33.3 hot 26.9 | ns1 cold 236.1
+cfg gb 4 nld 4 bt 256 hd 512 win 0 T 16384 :: vgpr 172 spill 0; vgpr 236 spill 0; vgpr 171 spill 0; vgpr 233 spill 0; 
+  512 0 16384 best ns 24 cold 97.7 hot 52.9 | ns1 cold 1331.9
+cfg gb 4 nld 4 bt 256 hd 512 win 0 T 4096 :: vgpr 172 spill 0; vgpr 236 spill 0; vgpr 171 spill 0; vgpr 233 spill 0; 
+  512 0 4096 best ns 16 cold 35.7 hot 28.1 | ns1 cold 288.0
+cfg gb 4 nld 2 bt 256 hd 512 win 0 T 16384 :: vgpr 208 spill 0; vgpr 144 spill 0; vgpr 141 spill 0; vgpr 205 spill 0; 
+  512 0 16384 best ns 24 cold 99.7 hot 76.0 | ns1 cold 1757.5
+cfg gb 4 nld 2 bt 256 hd 512 win 0 T 4096 :: vgpr 208 spill 0; vgpr 144 spill 0; vgpr 141 spill 0; vgpr 205 spill 0; 
+  512 0 4096 best ns 24 cold 38.5 hot 30.5 | ns1 cold 400.3
+cfg gb 1 nld 4 bt 256 hd 512 win 0 T 16384 :: vgpr 102 spill 0; vgpr 95 spill 0; vgpr 103 spill 0; vgpr 98 spill 0; 
+  512 0 16384 best ns 12 cold 146.0 hot 150.2 | ns1 cold 913.3
+cfg gb 1 nld 4 bt 256 hd 512 win 0 T 4096 :: vgpr 102 spill 0; vgpr 95 spill 0; vgpr 103 spill 0; vgpr 98 spill 0; 
+  512 0 4096 best ns 12 cold 46.0 hot 44.5 | ns1 cold 235.5
+cfg gb 1 nld 8 bt 256 hd 512 win 0 T 16384 :: vgpr 135 spill 0; vgpr 106 spill 0; 
+  512 0 16384 best ns 12 cold 173.6 hot 179.0 | ns1 cold 847.4
+cfg gb 1 nld 8 bt 256 hd 512 win 0 T 4096 :: vgpr 135 spill 0; vgpr 106 spill 0; 
+  512 0 4096 best ns 12 cold 50.9 hot 50.5 | ns1 cold 218.0
+cfg gb 2 nld 4 bt 512 hd 512 win 0 T 16384 :: vgpr 152 spill 0; vgpr 153 spill 0; vgpr 122 spill 0; vgpr 124 spill 0; 
+  512 0 16384 best ns 12 cold 94.7 hot 67.8 | ns1 cold 535.7
+cfg gb 2 nld 4 bt 512 hd 512 win 0 T 4096 :: vgpr 152 spill 0; vgpr 153 spill 0; vgpr 122 spill 0; vgpr 124 spill 0; 
+  512 0 4096 best ns 8 cold 33.7 hot 33.3 | ns1 cold 145.0
+cfg gb 4 nld 4 bt 512 hd 512 win 0 T 16384 :: vgpr 256 spill 19; vgpr 203 spill 0; vgpr 203 spill 0; vgpr 203 spill 0; vgpr 203 spill 0; vgpr 247 spill 0; isa: a  ; 
+cfg gb 4 nld 4 bt 512 hd 512 win 0 T 4096 :: vgpr 256 spill 19; vgpr 203 spill 0; vgpr 203 spill 0; vgpr 203 spill 0; vgpr 203 spill 0; vgpr 247 spill 0; isa: a  ; 

@@ -27,22 +27,22 @@ from max.gpu.host import DeviceContext, DeviceBuffer
 
 from registry import *
 from window import *
-from harness import load_pack, alloc_bufs, Pack
+from harness import load_pack, alloc_bufs
 from realign import realign_expected_embedding, final_norm_hidden
 from tokenizer import Tokenizer
 from prefix import Chain, prefix_hash
 from latent import mint_kv_latent, ingest_kv_latent, mint_chain_slot, ingest_into_chain
 from e13_projector import load_projector, apply_projector_k
 from serve_proto import default_sample_params
-from identity import EngineIdentity, compute_engine_identity
+from identity import compute_engine_identity
 import latentos.proto as proto
 import latentos.sys as latentos_sys
 
 from grammar.automaton import Automaton
-from grammar.json_value import parse_json_file, parse_json_bytes, JSONDoc, JSONValue, JKindNull, JKindBool, JKindString, JKindNumber, JKindArray, JKindObject
+from grammar.json_value import parse_json_file, parse_json_bytes, JSONDoc, JKindNull, JKindBool, JKindString, JKindNumber, JKindArray, JKindObject
 from grammar.json_schema import compile_root_schema, str_bytes
 from grammar.vocab import Vocab, load_vocab
-from grammar.trie import TokenTrie, TrieNode, build_trie
+from grammar.trie import TokenTrie, build_trie, greedy_tokenize
 from grammar.matcher import Matcher
 
 comptime COT_MAX = 300
@@ -460,37 +460,6 @@ def append_known_tokens(
         step_window(ctx, b, cfg, wst)
 
 
-def greedy_tokenize(trie: TokenTrie, text_bytes: List[UInt8]) raises -> List[Int]:
-    var out: List[Int] = []
-    var pos = 0
-    var n = len(text_bytes)
-    while pos < n:
-        var node_idx = trie.root_child(text_bytes[pos])
-        if node_idx < 0:
-            raise Error("no vocab token starts with byte at pos " + String(pos))
-        var best_end = -1
-        var best_token = -1
-        if trie.nodes[Int(node_idx)].token_id >= 0:
-            best_end = pos + 1
-            best_token = Int(trie.nodes[Int(node_idx)].token_id)
-        var cur = Int(node_idx)
-        var i = pos + 1
-        while i < n:
-            var nxt = trie.nodes[cur].find_child(text_bytes[i])
-            if nxt < 0:
-                break
-            cur = Int(nxt)
-            i += 1
-            if trie.nodes[cur].token_id >= 0:
-                best_end = i
-                best_token = Int(trie.nodes[cur].token_id)
-        if best_token < 0:
-            raise Error("cannot tokenize at pos " + String(pos))
-        out.append(best_token)
-        pos = best_end
-    return out^
-
-
 def check_schema_valid(schema_path: String, sample: String, vp: ArcPointer[Vocab], tp: ArcPointer[TokenTrie]) -> Bool:
     try:
         var doc = parse_json_file(schema_path)
@@ -685,8 +654,8 @@ def main() raises:
     if recv_max > 0:
         print("recv-capped: budget", recv_max, " math_ids", len(recv_math_ids), " json_ids", len(recv_json_ids), " ruler_ids", len(recv_ruler_ids))
 
-    var wstA = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
-    var wstB = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
+    var wstA = WindowState.fresh()
+    var wstB = WindowState.fresh()
 
     # KV arm (E12): one pinned 50.25 MiB SSM slot per side, allocated once.
     var kv_cap = 0

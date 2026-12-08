@@ -1,7 +1,7 @@
 # Milestone 5 — make the self-contained engine fast
 
 Handoff plan, written 2026-09-01 at the close of the M1–M4 session.
-Read `docs/BASELINE.md`, `docs/ENGINE-ROADMAP.md`, `docs/qwen35-ssm-notes.md`
+Read `docs/BASELINE.md`, `docs/archive/ENGINE-ROADMAP.md`, `docs/qwen35-ssm-notes.md`
 (incl. §7b/7c) and `~/Brain/mojo-baro/2026-09-01-decode-shape-sweep.md`
 before touching anything. Board: `~/Brain/mojo-baro/whiteboard.md`.
 

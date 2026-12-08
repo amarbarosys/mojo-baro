@@ -1,0 +1,12 @@
+cfg gb 1 nld 8 bt 1024 hd 256 win 512 T 512 :: vgpr 136 spill 0; vgpr 107 spill 0; vgpr 114 spill 0; vgpr 135 spill 0; 
+  256 512 512 best ns 4 cold 13.6 hot 11.8 | ns1 cold 13.7
+cfg gb 1 nld 8 bt 512 hd 256 win 512 T 512 :: vgpr 134 spill 0; vgpr 106 spill 0; vgpr 109 spill 0; vgpr 144 spill 0; 
+  256 512 512 best ns 4 cold 12.1 hot 10.5 | ns1 cold 21.2
+cfg gb 1 nld 4 bt 1024 hd 256 win 512 T 512 :: vgpr 95 spill 0; vgpr 128 spill 0; vgpr 99 spill 0; 
+  256 512 512 best ns 1 cold 12.0 hot 10.2 | ns1 cold 12.0
+cfg gb 1 nld 4 bt 512 hd 256 win 512 T 512 :: vgpr 127 spill 0; vgpr 126 spill 0; vgpr 98 spill 0; vgpr 95 spill 0; 
+  256 512 512 best ns 4 cold 11.4 hot 10.2 | ns1 cold 13.0
+cfg gb 2 nld 8 bt 512 hd 256 win 512 T 512 :: vgpr 177 spill 0; vgpr 136 spill 0; vgpr 176 spill 0; vgpr 133 spill 0; 
+  256 512 512 best ns 4 cold 11.8 hot 10.6 | ns1 cold 14.4
+cfg gb 2 nld 4 bt 512 hd 256 win 512 T 512 :: vgpr 152 spill 0; vgpr 153 spill 0; vgpr 122 spill 0; vgpr 124 spill 0; 
+  256 512 512 best ns 4 cold 11.8 hot 10.6 | ns1 cold 14.7

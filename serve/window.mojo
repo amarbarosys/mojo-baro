@@ -45,14 +45,56 @@ from grammar_rt import reasoning_boundary_observe
 
 comptime rmsc2_k = amar_rmsnorm_cast2[type_of(xm_layout), type_of(h_layout), type_of(xm_layout), type_of(h2_layout)]
 from dattn import dattn_nsplit
-from mega import DATT_NLD
+from mega import DATT_NLD, MEGA_G
+from mega_rows import amar_mega_rows
+
+comptime mega_dense2_k = amar_mega_rows[type_of(csall_layout), type_of(ssall_layout), N_LAYERS, N_ATT, 2]
 from cert_hook import CertHook
 from slens_kernels import amar_rows_add_vec
 from gemv_kq import amar_gemv_kq, GT_Q4K, GT_Q6K
-from turbo_rows import amar_turbo_rows
+from turbo_rows import amar_turbo_rows, amar_turbo_rows_q8, amar_turbo_rows_dot2
+from fewrow import amar_fewrow_wmma, amar_fewrow_iu4, amar_fw_prep4, amar_fewrow_iu4r, amar_fw_prep4r, FW_THREADS, FW_WAVES
 from std.sys import get_defined_int
 
-comptime TURBO = get_defined_int["BARO_TURBO", 0]() == 1
+comptime TURBO = get_defined_int["BARO_TURBO", 1]() == 1
+comptime TURBO_Q8 = get_defined_int["BARO_TURBO_Q8", 0]() == 1  # round A: int8 A rows + sudot4 (not bit-exact, gated)
+# m = 2..4 windows on amar_turbo_rows_dot2 (v_dot2_f32_bf16; m=3 -25% on 27B FFN shapes, not bit-exact); m = 1 stays exact
+comptime TURBO_DOT2 = get_defined_int["BARO_TURBO_DOT2", 1]() == 1
+# dflash2 D1: Q4 windows of m > 4 rows on amar_fewrow_wmma D=4 instead of q4rowb[SM] (WMMA order, not bit-exact)
+comptime FEWROW = get_defined_int["BARO_FEWROW", 0]() == 1
+comptime FEWROW_D = 4
+# verify8-r2: BARO_FEWROW=2 sends Q4 windows of m > 4 rows to amar_fewrow_iu4 (4-bit integer WMMA on the Q4_0 bytes;
+# activations as BARO_FW_PLANES signed nibble planes per 32-block, not bit-exact: 3 planes = 3.7e-4 of max on the FFN shapes)
+comptime FEWROW4 = get_defined_int["BARO_FEWROW", 0]() == 2
+# BARO_FEWROW=3: amar_fewrow_iu4r (two planes per WMMA, signed weight nibbles, D = 10), same plane count knob
+comptime FEWROW4R = get_defined_int["BARO_FEWROW", 0]() == 3
+comptime FW_PLANES = get_defined_int["BARO_FW_PLANES", 3]()
+comptime FW_KMAX = max(max(FFN, INNER), max(EH, ATT))
+comptime FW_QBYTES = (FW_KMAX // 32) * max(((FW_PLANES + 2) // 2) * 256, 128 * FW_PLANES) if FEWROW4 or FEWROW4R else 16
+
+
+@always_inline
+def fewrow_ok[N: Int, K: Int]() -> Bool:
+    return N % 16 == 0 and (K // 32) % (FW_WAVES * FEWROW_D) == 0
+
+
+# dflash2 taps: the draft reads the residual OUTPUT of these target layers (GGUF dflash.target_layers = ids + 1).
+comptime DF_NTAP = 5
+
+
+@always_inline
+def df_tap_slot(layer: Int) -> Int:
+    if layer == 5:
+        return 0
+    if layer == 19:
+        return 1
+    if layer == 33:
+        return 2
+    if layer == 47:
+        return 3
+    if layer == 61:
+        return 4
+    return -1
 
 
 @always_inline
@@ -79,6 +121,21 @@ def gemm_turbo[
     comptime U = turbo_unroll[K]()
     var Wq = tens_q4q(ctx, wbuf, o, N * K, q_l)
     var Ws = tens_q4s(ctx, wbuf, o, N * K, s_l)
+    comptime if TURBO_Q8:
+        # PRE=False never reads Aq/As: non-owning views over the weights stand in for them
+        var Aq = TileTensor(DeviceBuffer[DType.int8](ctx, wbuf.unsafe_ptr().unsafe_offset(o).unsafe_bitcast[Scalar[DType.int8]](), N * K // 2, owning=False), q_l)
+        comptime for mr in range(1, 5):
+            if m == mr or (mr == 4 and m > 4):
+                ctx.enqueue_function[amar_turbo_rows_q8[N, K, mr, U, False, AL, type_of(q_l), type_of(s_l), type_of(q_l), type_of(s_l), PL]](
+                    A, Aq, Ws, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+        return
+    comptime if TURBO_DOT2:
+        if m > 1:
+            comptime for mr in range(2, 5):
+                if m == mr or (mr == 4 and m > 4):
+                    ctx.enqueue_function[amar_turbo_rows_dot2[N, K, mr, U, AL, type_of(q_l), type_of(s_l), PL]](
+                        A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
+            return
     if m == 1:
         ctx.enqueue_function[amar_turbo_rows[N, K, 1, U, AL, type_of(q_l), type_of(s_l), PL]](A, Wq, Ws, P, Int32(m), grid_dim=N // ROW_WAVES, block_dim=ROW_THREADS)
     elif m == 2:
@@ -383,15 +440,21 @@ def trace_rows[dt: DType](ctx: DeviceContext, on: Bool, stage: StaticString, lay
     [m, stride] buffer (first n columns) at this stage; tools/nan-first.sh reads it."""
     if not on:
         return
+    var hs = getenv("BARO_SUMPROBE", "0") == "1"
     var cnt_d = ctx.enqueue_create_buffer[DType.int32](m)
     var cnt_h = ctx.enqueue_create_host_buffer[DType.int32](m)
-    ctx.enqueue_function[amar_nonfinite_rows[dt]](
-        UnsafePointer[Scalar[dt], MutAnyOrigin](unsafe_from_address=addr), cnt_d.unsafe_ptr(), Int32(stride), Int32(n),
-        grid_dim=m, block_dim=NP_THREADS)
+    if hs:
+        ctx.enqueue_function[amar_nonfinite_rows[dt, True]](
+            UnsafePointer[Scalar[dt], MutAnyOrigin](unsafe_from_address=addr), cnt_d.unsafe_ptr(), Int32(stride), Int32(n),
+            grid_dim=m, block_dim=NP_THREADS)
+    else:
+        ctx.enqueue_function[amar_nonfinite_rows[dt]](
+            UnsafePointer[Scalar[dt], MutAnyOrigin](unsafe_from_address=addr), cnt_d.unsafe_ptr(), Int32(stride), Int32(n),
+            grid_dim=m, block_dim=NP_THREADS)
     ctx.enqueue_copy(dst_buf=cnt_h, src_buf=cnt_d)
     ctx.synchronize()
     for r in range(m):
-        print("NANTRACE", layer, stage, m, r, cnt_h[r])
+        print("SUMTRACE" if hs else "NANTRACE", layer, stage, m, r, cnt_h[r])
 
 
 # BARO_PROFILE=2 attention split: sync and charge the time since st.tq to ac[i].
@@ -419,10 +482,61 @@ def gemm_w[
             if m <= 4:
                 gemm_turbo[N, K](ctx, A, wbuf, o, P, m)
                 return
+        comptime if FEWROW and fewrow_ok[N, K]():
+            if m > 4:
+                comptime q_l = row_major[N, K // 2]()
+                comptime s_l = row_major[N, K // 32]()
+                ctx.enqueue_function[amar_fewrow_wmma[N, K, FEWROW_D, AL, type_of(q_l), type_of(s_l), PL]](
+                    A, tens_q4q(ctx, wbuf, o, N * K, q_l), tens_q4s(ctx, wbuf, o, N * K, s_l), P, Int32(m),
+                    grid_dim=N // 16, block_dim=FW_THREADS)
+                return
         gemm_q4(ctx, A, tens_q4q(ctx, wbuf, o, N * K, row_major[N, K // 2]()), tens_q4s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
     else:
         gemm_q8(ctx, A, tens_q8q(ctx, wbuf, o, N * K, row_major[N, K]()), tens_q8s(ctx, wbuf, o, N * K, row_major[N, K // 32]()), P, m, N, K)
 
+
+
+def gemm_w8[
+    N: Int, K: Int, AL: TensorLayout, PL: TensorLayout
+](
+    ctx: DeviceContext,
+    A: TileTensor[bf16, AL, MutAnyOrigin],
+    wbuf: DeviceBuffer[DType.uint8], o: Int, kind: Int,
+    P: TileTensor[f32, PL, MutAnyOrigin],
+    m: Int,
+    fwq: DeviceBuffer[DType.uint8], fws: DeviceBuffer[f32],
+) raises:
+    comptime if FEWROW4R and N % 16 == 0 and (K // 32) % FW_WAVES == 0 and (K // 32) // FW_WAVES >= 4 and K <= FW_KMAX:
+        if kind == 1 and m > 4:
+            comptime NSR = (FW_PLANES + 2) // 2
+            comptime DR = 10 if (K // 32) // FW_WAVES >= 10 else 4
+            comptime q_l = row_major[N, K // 2]()
+            comptime s_l = row_major[N, K // 32]()
+            comptime aq_l = row_major[(K // 32) * NSR, 256]()
+            comptime as_l = row_major[K // 32, 8]()
+            var Aq = TileTensor(DeviceBuffer[DType.uint8](ctx, fwq.unsafe_ptr(), (K // 32) * NSR * 256, owning=False), aq_l)
+            var As = TileTensor(DeviceBuffer[f32](ctx, fws.unsafe_ptr(), (K // 32) * 8, owning=False), as_l)
+            ctx.enqueue_function[amar_fw_prep4r[FW_PLANES, AL, type_of(aq_l), type_of(as_l)]](
+                A, Aq, As, Int32(m), grid_dim=(8, K // 32), block_dim=WARP_SIZE)
+            ctx.enqueue_function[amar_fewrow_iu4r[N, K, DR, FW_PLANES, type_of(aq_l), type_of(as_l), type_of(q_l), type_of(s_l), PL]](
+                Aq, As, tens_q4q(ctx, wbuf, o, N * K, q_l), tens_q4s(ctx, wbuf, o, N * K, s_l), P, Int32(m),
+                grid_dim=N // 16, block_dim=FW_THREADS)
+            return
+    comptime if FEWROW4 and fewrow_ok[N, K]() and K <= FW_KMAX:
+        if kind == 1 and m > 4:
+            comptime q_l = row_major[N, K // 2]()
+            comptime s_l = row_major[N, K // 32]()
+            comptime aq_l = row_major[8, (K // 32) * FW_PLANES * 16]()
+            comptime as_l = row_major[K // 32, 16]()
+            var Aq = TileTensor(DeviceBuffer[DType.uint8](ctx, fwq.unsafe_ptr(), 8 * (K // 32) * FW_PLANES * 16, owning=False), aq_l)
+            var As = TileTensor(DeviceBuffer[f32](ctx, fws.unsafe_ptr(), (K // 32) * 16, owning=False), as_l)
+            ctx.enqueue_function[amar_fw_prep4[FW_PLANES, AL, type_of(aq_l), type_of(as_l)]](
+                A, Aq, As, Int32(m), grid_dim=(8, K // 32), block_dim=WARP_SIZE)
+            ctx.enqueue_function[amar_fewrow_iu4[N, K, FEWROW_D, FW_PLANES, type_of(aq_l), type_of(as_l), type_of(q_l), type_of(s_l), PL]](
+                Aq, As, tens_q4q(ctx, wbuf, o, N * K, q_l), tens_q4s(ctx, wbuf, o, N * K, s_l), P, Int32(m),
+                grid_dim=N // 16, block_dim=FW_THREADS)
+            return
+    gemm_w[N, K](ctx, A, wbuf, o, kind, P, m)
 
 
 def gemm_kq[
@@ -648,6 +762,10 @@ def prefill_forward(
 struct WindowBufs(Copyable, Movable):
     var sv_d: DeviceBuffer[f32]  # BARO_STEER: f32[N_LAYERS * H], row L is added to X after layer L (steer_on)
     var steer_on: Bool
+    var tap_d: DeviceBuffer[f32]  # dflash2: f32[DF_NTAP, MROWS, H], post-layer residual of DF_TAPS per window row (tap_on)
+    var tap_on: Bool
+    var fwq_d: DeviceBuffer[DType.uint8]  # BARO_FEWROW=2: nibble planes u8[8, FW_KMAX / 32, FW_PLANES, 16] (else 16 bytes)
+    var fws_d: DeviceBuffer[f32]  # BARO_FEWROW=2: per block scale and -8 * scale * sum, f32[FW_KMAX / 32, 16]
     var cert: CertHook
     var wbuf: DeviceBuffer[DType.uint8]
     var off: List[Int]
@@ -937,6 +1055,11 @@ struct WindowState(Copyable, Movable):
     var tool_re: String
     var tool_buf: List[UInt8]
     var grammar_tool: Bool
+
+    @staticmethod
+    def fresh() -> WindowState:
+        """The state a new request starts from; every caller builds it here, never field by field."""
+        return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False,)
 
     def reset(mut self, t0: Int):
         # per request; n_dumped spans requests (BARO_DUMP)
@@ -1586,7 +1709,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         var window_pos = st.pos
         var window_ring = st.ring
         var lp_trace = getenv("BARO_PAIR_TRACE", "0") == "1"
-        var np_on = getenv("BARO_NANPROBE", "0") == "1"
+        var np_on = getenv("BARO_NANPROBE", "0") == "1" or getenv("BARO_SUMPROBE", "0") == "1"
         for layer in range(0 if (use_mega or use_mega_win) else N_LAYERS):
             if lp_trace:
                 ctx.synchronize()
@@ -1667,7 +1790,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var AoBm = TileTensor(b.resb_d, attm_layout)
 
                     comptime if MEGA_ALLOWED:
-                        gemm_w[QF, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pqf, m)
+                        gemm_w8[QF, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pqf, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 0, b.curb_d, b.p_qf_d)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1x[type_of(xm_layout)]](
@@ -1683,13 +1806,13 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         # slots 8-11: llama Qcur_full-N, the fused q+gate projection
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.dbg_d.unsafe_ptr().unsafe_offset(8 * H), QF, owning=False), src_buf=DeviceBuffer[f32](ctx, b.qf_d.unsafe_ptr(), QF, owning=False))
                     comptime if MEGA_ALLOWED:
-                        gemm_w[KV, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], Pkv, m)
+                        gemm_w8[KV, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], Pkv, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 1, b.curb_d, b.p_kv_d)
 
                     comptime if MEGA_ALLOWED:
                         ctx.enqueue_function[r_kv](Pkv, Kflat, Int32(m), Int32(KV), grid_dim=ceildiv(m * KV, 256), block_dim=256)
                     comptime if MEGA_ALLOWED:
-                        gemm_w[KV, H](ctx, CurBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Pkv, m)
+                        gemm_w8[KV, H](ctx, CurBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Pkv, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 2, b.curb_d, b.p_kv_d)
 
                     comptime if MEGA_ALLOWED:
@@ -1732,9 +1855,13 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         ctx.enqueue_function[append2_k](Kc, Vc, Khd, Vhd, b.kvtab_d.unsafe_ptr(), Int32(st.pos), Int32(att_i), grid_dim=(NKVH, m, 2), block_dim=HD)
                     att_tick(ctx, st, 2, cfg.pf2)
                     if st.pos + 1 > cfg.att_split:
-                        var dns = dattn_nsplit[HD, DATT_NLD, NKVH](st.pos + 1, m, MEGA_G)
+                        var dns = dattn_nsplit[HD, DATT_NLD, NKVH](st.pos + 1, max(m, cfg.kcfg + 1), MEGA_G)
                         var Pa = TileTensor(b.p_ffn_d, p_att_layout)
                         ctx.enqueue_function[datt_k](Q, Kc, Vc, Ao, Pa, b.kvtab_d.unsafe_ptr(), Int32(st.pos + 1), Int32(dns), Float32(0.0625), Int32(att_i), grid_dim=(NKVH, dns, m), block_dim=ROW_THREADS)
+                        var pg_on = np_on and st.pos >= atol(getenv("BARO_PG_FROM", "0")) and st.pos <= atol(getenv("BARO_PG_TO", "1000000"))
+                        if pg_on:
+                            print("PGNS", layer, st.pos, m, dns)
+                        trace_rows[f32](ctx, pg_on, "pg", layer, Int(b.p_ffn_d.unsafe_ptr()), m * NQH * dns, HD + 2, HD + 2)
                         if dns > 1:
                             ctx.enqueue_function[dcomb_k](Pa, Ao, Int32(dns), grid_dim=m * NQH, block_dim=ROW_THREADS)
                     else:
@@ -1747,7 +1874,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     ctx.enqueue_function[gmul_k](Aoflat, Gate, AoB, Int32(m * ATT), grid_dim=ceildiv(m * ATT, 256), block_dim=256)
                     trace_rows[bf16](ctx, np_on, "aob", layer, Int(b.resb_d.unsafe_ptr()), m, ATT, ATT)
                     comptime if MEGA_ALLOWED:
-                        gemm_w[H, ATT](ctx, AoBm, b.wbuf, b.off[w + 6], b.kind[w + 6], Ph, m)
+                        gemm_w8[H, ATT](ctx, AoBm, b.wbuf, b.off[w + 6], b.kind[w + 6], Ph, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 3, b.resb_d, b.p_h_d)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1_add[type_of(h_layout), type_of(attm_layout), type_of(h_layout)]](
@@ -1795,10 +1922,10 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     var ResBmOld = TileTensor(b.resb_d, xmi_layout)
 
                     comptime if MEGA_ALLOWED:
-                        gemm_w[CONV, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pq, m)
-                        gemm_w[INNER, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], TileTensor(b.p_h_d, p_hi), m)
-                        gemm_w[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Pab, m)
-                        gemm_w[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 4], b.kind[w + 4], Pab2, m)
+                        gemm_w8[CONV, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pq, m, b.fwq_d, b.fws_d)
+                        gemm_w8[INNER, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], TileTensor(b.p_h_d, p_hi), m, b.fwq_d, b.fws_d)
+                        gemm_w8[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Pab, m, b.fwq_d, b.fws_d)
+                        gemm_w8[NH_V, H](ctx, CurBm, b.wbuf, b.off[w + 4], b.kind[w + 4], Pab2, m, b.fwq_d, b.fws_d)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1x[type_of(xm_layout)]](
                             CurBm, b.wbuf.unsafe_ptr(), Int64(b.off[moe_base + 1]), b.qkv_d.unsafe_ptr(), Int32(CONV),
@@ -1901,7 +2028,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         if lp_trace:
                             print("lp trace: pc", 5, " done, layer", layer)
                     comptime if MEGA_ALLOWED:
-                        gemm_w[H, INNER](ctx, ResBmOld, b.wbuf, b.off[w + 9], b.kind[w + 9], Ph, m)
+                        gemm_w8[H, INNER](ctx, ResBmOld, b.wbuf, b.off[w + 9], b.kind[w + 9], Ph, m, b.fwq_d, b.fws_d)
                     else:
                         ctx.enqueue_function[moe_matmul_q8d_m1_add[type_of(h_layout), type_of(moe_inner_m_layout), type_of(h_layout)]](
                             ResBm, b.wbuf.unsafe_ptr().unsafe_offset(b.off[decode_base + 9]), row_f32(ctx, b.p_h_d, 0, H, h_layout), row_f32(ctx, b.x_d, token_row * H, H, h_layout), Int32(H), Int32(NH_V * SSTATE), Int32(H * NH_V * SSTATE),
@@ -1995,7 +2122,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     gemm_q8dot(ctx, AqH, AsH, Wfgq, Wfgs, Pg, m, FFN, H)
                 else:
                     comptime if MEGA_ALLOWED:
-                        gemm_w[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pg, m)
+                        gemm_w8[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pg, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 4, b.curb_d, b.p_ffn_d)
                 if cfg.pf4:
                     ctx.synchronize()
@@ -2006,7 +2133,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     gemm_q8dot(ctx, AqH, AsH, Wfuq, Wfus, Pu, m, FFN, H)
                 else:
                     comptime if MEGA_ALLOWED:
-                        gemm_w[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], Pu, m)
+                        gemm_w8[FFN, H](ctx, CurBm, b.wbuf, b.off[w + 2], b.kind[w + 2], Pu, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 5, b.curb_d, b.p_ffn2_d)
                 if cfg.pf4:
                     ctx.synchronize()
@@ -2038,7 +2165,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                     gemm_q8dot(ctx, AqF, AsF, Wfdq, Wfds, Ph2, m, H, FFN)
                 else:
                     comptime if MEGA_ALLOWED:
-                        gemm_w[H, FFN](ctx, FgBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Ph2, m)
+                        gemm_w8[H, FFN](ctx, FgBm, b.wbuf, b.off[w + 3], b.kind[w + 3], Ph2, m, b.fwq_d, b.fws_d)
                         b.cert.tap(ctx, layer, m, 6, b.fgb_d, b.p_h_d)
                 if cfg.pf4:
                     ctx.synchronize()
@@ -2117,6 +2244,9 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         ctx.enqueue_function[graft_mean_k](row_f32(ctx, b.x_d, 0, H, h_layout), row_f32(ctx, graft_d.value(), 0, H, h_layout), Int32(H), grid_dim=ceildiv(H, 256), block_dim=256)
                     else:
                         ctx.enqueue_copy(dst_buf=x_row, src_buf=graft_d.value())
+                if b.tap_on and df_tap_slot(layer) >= 0:
+                    ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.tap_d.unsafe_ptr().unsafe_offset(df_tap_slot(layer) * MROWS * H), m * H, owning=False),
+                        src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), m * H, owning=False))
                 if cap >= 0:
                     ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + 2 * H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))
                 if cfg.dump and m == 1 and st.pos + 1 >= cfg.n_prompt:
@@ -2170,7 +2300,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                 )
                 var Wheadq = tens_q8q(ctx, b.wbuf, b.off[w + 1], H * VOCAB, q_h_v)
                 var Wheads = tens_q8s(ctx, b.wbuf, b.off[w + 1], H * VOCAB, s_h_v)
-                gemm_w[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pv, m)
+                gemm_w8[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pv, m, b.fwq_d, b.fws_d)
                 ctx.enqueue_function[r_head](Pv, Logitsm, Int32(m), Int32(VOCAB), grid_dim=ceildiv(m * VOCAB, 256), block_dim=256)
             if head_folded:
                 pass
@@ -2440,22 +2570,19 @@ def step_pair(
     ctx: DeviceContext, mut b0: WindowBufs, toks1_d: DeviceBuffer[DType.int32], cfg0: WindowCfg, cfg1: WindowCfg,
     mut st0: WindowState, pos1: Int, ring1: Int, zbuf: DeviceBuffer[f32], rbuf: DeviceBuffer[bf16],
 ) raises:
-    # Two decoding sequences, one megakernel launch (kernels/mega_moe.mojo R = 2): row r is
-    # sequence r (slot r state, slot r KV table, its own pos/ring/sampled id); the q8
-    # projections and the shared expert read each weight once for both rows. Both views
+    # Two decoding sequences, one R = 2 megakernel launch: row r is sequence r
+    # (slot r state, slot r KV table, its own pos/ring/sampled id). Both views
     # share b0's scratch; slot 1's conv/SSM state and KV table sit at +1 slot from slot 0's.
-    comptime if not IS_MOE:
-        raise Error("step_pair: MoE profile only")
-    else:
-        var xm0 = row_f32(ctx, b0.x_d, 0, MROWS * H, xm_layout)
-        var CurBm = TileTensor(b0.curb_d, xm_layout)
-        var ConvStateAll = TileTensor(b0.convstate_d, csall_layout)
-        var SStateAll = TileTensor(b0.sstate_d, ssall_layout)
-        var Pv = TileTensor(b0.p_v_d, p_v)
-        var Logitsm = TileTensor(b0.logits_d, vm_layout)
-        var Toks0 = TileTensor(b0.toks_d, toks_layout)
-        var Toks1 = TileTensor(toks1_d, toks_layout)
-        var xm1 = row_f32(ctx, b0.x_d, H, H, xm_layout)
+    var xm0 = row_f32(ctx, b0.x_d, 0, MROWS * H, xm_layout)
+    var CurBm = TileTensor(b0.curb_d, xm_layout)
+    var ConvStateAll = TileTensor(b0.convstate_d, csall_layout)
+    var SStateAll = TileTensor(b0.sstate_d, ssall_layout)
+    var Pv = TileTensor(b0.p_v_d, p_v)
+    var Logitsm = TileTensor(b0.logits_d, vm_layout)
+    var Toks0 = TileTensor(b0.toks_d, toks_layout)
+    var Toks1 = TileTensor(toks1_d, toks_layout)
+    var xm1 = row_f32(ctx, b0.x_d, H, H, xm_layout)
+    comptime if IS_MOE:
         ctx.enqueue_function[moe_embed_q8_0_pos[type_of(xm_layout), type_of(toks_layout)]](
             b0.wbuf.unsafe_ptr().unsafe_offset(b0.off[0]), xm0, Toks0, Int32(st0.pos), Int32(H),
             Int32((H // 32) * 34), grid_dim=(ceildiv(H, 256), 1), block_dim=256,
@@ -2464,6 +2591,11 @@ def step_pair(
             b0.wbuf.unsafe_ptr().unsafe_offset(b0.off[0]), xm1, Toks1, Int32(pos1), Int32(H),
             Int32((H // 32) * 34), grid_dim=(ceildiv(H, 256), 1), block_dim=256,
         )
+    else:
+        var Emb = tens_bf16(ctx, b0.wbuf, b0.off[0], VOCAB * H, emb_layout)
+        ctx.enqueue_function[embed_k](Emb, xm0, Toks0, Int32(st0.pos), Int32(H), grid_dim=(ceildiv(H, 256), 1), block_dim=256)
+        ctx.enqueue_function[embed_k](Emb, xm1, Toks1, Int32(pos1), Int32(H), grid_dim=(ceildiv(H, 256), 1), block_dim=256)
+    comptime if IS_MOE:
         ctx.enqueue_function[mega_moe2_k](
             b0.wbuf.unsafe_ptr(), b0.off_d.unsafe_ptr(), b0.x_d.unsafe_ptr(), b0.curb_d.unsafe_ptr(),
             b0.logits_d.unsafe_ptr(), b0.p_h_d.unsafe_ptr(), b0.qkv_d.unsafe_ptr(), zbuf.unsafe_ptr(),
@@ -2478,41 +2610,60 @@ def step_pair(
             Int32(pos1), Int32(ring1), Int32(b0.tpages),
             grid_dim=MOE_G, block_dim=ROW_THREADS,
         )
-        var w = 1 + N_SSM * MOE_W_SSM + N_ATT * MOE_W_ATT
-        ctx.enqueue_function[rmsc_k](
-            xm0, tens_f32(ctx, b0.wbuf, b0.off[w], H, h_layout), CurBm,
-            Int32(H), Float32(1e-6), grid_dim=2, block_dim=256,
+    else:
+        ctx.enqueue_function[mega_dense2_k](
+            b0.wbuf.unsafe_ptr(), b0.off_d.unsafe_ptr(), b0.x_d.unsafe_ptr(), b0.curb_d.unsafe_ptr(),
+            b0.logits_d.unsafe_ptr(), b0.p_h_d.unsafe_ptr(), b0.qkv_d.unsafe_ptr(), zbuf.unsafe_ptr(),
+            b0.araw_d.unsafe_ptr(), b0.braw_d.unsafe_ptr(), b0.eg_d.unsafe_ptr(), b0.beta_d.unsafe_ptr(),
+            b0.conv_d.unsafe_ptr(), b0.so_d.unsafe_ptr(), rbuf.unsafe_ptr(), ConvStateAll, SStateAll,
+            b0.qf_d.unsafe_ptr(), b0.k_d.unsafe_ptr(), b0.v_d.unsafe_ptr(), b0.q_d.unsafe_ptr(), b0.gate_d.unsafe_ptr(),
+            b0.ao_d.unsafe_ptr(), b0.resb_d.unsafe_ptr(), b0.kc_d.unsafe_ptr(), b0.vc_d.unsafe_ptr(), b0.kvtab_d.unsafe_ptr(), b0.p_ffn_d.unsafe_ptr(),
+            b0.hidx_d.unsafe_ptr(), b0.hmax_d.unsafe_ptr(), b0.p_v_d.unsafe_ptr(), b0.fgb_d.unsafe_ptr(), b0.fgbp_d.unsafe_ptr(),
+            b0.xq_d.unsafe_ptr(), b0.xs_d.unsafe_ptr(), b0.hq_d.unsafe_ptr(), b0.hs_d.unsafe_ptr(),
+            b0.ctr_d.unsafe_ptr(), b0.prof_d.unsafe_ptr(), b0.dbg_d.unsafe_ptr(),
+            Int32(st0.ring), Int32(SLOTS), Int32(st0.pos), Int32(0), Int32(cfg0.att_split), Int32(0),
+            Int32(pos1), Int32(ring1), Int32(b0.tpages),
+            grid_dim=MEGA_G, block_dim=ROW_THREADS,
         )
-        gemm_w[VOCAB, H](ctx, CurBm, b0.wbuf, b0.off[w + 1], b0.kind[w + 1], Pv, 2)
-        ctx.enqueue_function[r_head](Pv, Logitsm, Int32(2), Int32(VOCAB), grid_dim=ceildiv(2 * VOCAB, 256), block_dim=256)
-        var SampTok = TileTensor(b0.dtok_d, dtok_layout)
-        var SampProb = TileTensor(b0.hmax_d, dtok_layout)
-        for r in range(2):
-            var Lr = row_f32(ctx, b0.logits_d, r * VOCAB, VOCAB, vm_layout)
-            var pos_r = st0.pos if r == 0 else pos1
-            var cfg_r = cfg0.copy() if r == 0 else cfg1.copy()
-            if cfg_r.sample.temperature <= 0:
-                if r == 0:
-                    ctx.enqueue_function[argmax_k](Lr, Toks0, Int32(VOCAB), Int32(pos_r + 1), grid_dim=1, block_dim=256)
-                else:
-                    ctx.enqueue_function[argmax_k](Lr, Toks1, Int32(VOCAB), Int32(pos_r + 1), grid_dim=1, block_dim=256)
+    var w = 1
+    comptime if IS_MOE:
+        w += N_SSM * MOE_W_SSM + N_ATT * MOE_W_ATT
+    else:
+        w += N_SSM * DENSE_W_SSM + N_ATT * DENSE_W_ATT + N_LAYERS * DENSE_W_LAYER
+    ctx.enqueue_function[rmsc_k](
+        xm0, tens_f32(ctx, b0.wbuf, b0.off[w], H, h_layout), CurBm,
+        Int32(H), Float32(1e-6), grid_dim=2, block_dim=256,
+    )
+    gemm_w[VOCAB, H](ctx, CurBm, b0.wbuf, b0.off[w + 1], b0.kind[w + 1], Pv, 2)
+    ctx.enqueue_function[r_head](Pv, Logitsm, Int32(2), Int32(VOCAB), grid_dim=ceildiv(2 * VOCAB, 256), block_dim=256)
+    var SampTok = TileTensor(b0.dtok_d, dtok_layout)
+    var SampProb = TileTensor(b0.hmax_d, dtok_layout)
+    for r in range(2):
+        var Lr = row_f32(ctx, b0.logits_d, r * VOCAB, VOCAB, vm_layout)
+        var pos_r = st0.pos if r == 0 else pos1
+        var cfg_r = cfg0.copy() if r == 0 else cfg1.copy()
+        if cfg_r.sample.temperature <= 0:
+            if r == 0:
+                ctx.enqueue_function[argmax_k](Lr, Toks0, Int32(VOCAB), Int32(pos_r + 1), grid_dim=1, block_dim=256)
             else:
-                ctx.enqueue_function[sample_row_k](
-                    Lr, SampTok, SampProb, Int32(VOCAB),
-                    Float32(cfg_r.sample.temperature), Int32(cfg_r.sample.top_k),
-                    Float32(cfg_r.sample.top_p), Float32(cfg_r.sample.min_p),
-                    cfg_r.sample.seed, UInt64(pos_r), grid_dim=1, block_dim=SAMP_THREADS,
-                )
-                if r == 0:
-                    ctx.enqueue_function[tokcp_k](SampTok, Toks0, Int32(0), Int32(pos_r + 1), Int32(1), grid_dim=1, block_dim=32)
-                else:
-                    ctx.enqueue_function[tokcp_k](SampTok, Toks1, Int32(0), Int32(pos_r + 1), Int32(1), grid_dim=1, block_dim=32)
-        ctx.enqueue_copy(dst_buf=b0.stream_h.create_sub_buffer[DType.int32](0, 1), src_buf=DeviceBuffer[DType.int32](ctx, b0.toks_d.unsafe_ptr().unsafe_offset(st0.pos + 1), 1, owning=False))
-        ctx.enqueue_copy(dst_buf=b0.stream_h.create_sub_buffer[DType.int32](1, 1), src_buf=DeviceBuffer[DType.int32](ctx, toks1_d.unsafe_ptr().unsafe_offset(pos1 + 1), 1, owning=False))
-        ctx.synchronize()
-        if cfg0.serve:
-            print(tok_line(cfg0.req_id, Int(b0.stream_h[0])))
-            print(tok_line(cfg1.req_id, Int(b0.stream_h[1])))
-        st0.ring = (st0.ring + 1) % SLOTS
-        st0.pos_prev = st0.pos
-        st0.pos += 1
+                ctx.enqueue_function[argmax_k](Lr, Toks1, Int32(VOCAB), Int32(pos_r + 1), grid_dim=1, block_dim=256)
+        else:
+            ctx.enqueue_function[sample_row_k](
+                Lr, SampTok, SampProb, Int32(VOCAB),
+                Float32(cfg_r.sample.temperature), Int32(cfg_r.sample.top_k),
+                Float32(cfg_r.sample.top_p), Float32(cfg_r.sample.min_p),
+                cfg_r.sample.seed, UInt64(pos_r), grid_dim=1, block_dim=SAMP_THREADS,
+            )
+            if r == 0:
+                ctx.enqueue_function[tokcp_k](SampTok, Toks0, Int32(0), Int32(pos_r + 1), Int32(1), grid_dim=1, block_dim=32)
+            else:
+                ctx.enqueue_function[tokcp_k](SampTok, Toks1, Int32(0), Int32(pos_r + 1), Int32(1), grid_dim=1, block_dim=32)
+    ctx.enqueue_copy(dst_buf=b0.stream_h.create_sub_buffer[DType.int32](0, 1), src_buf=DeviceBuffer[DType.int32](ctx, b0.toks_d.unsafe_ptr().unsafe_offset(st0.pos + 1), 1, owning=False))
+    ctx.enqueue_copy(dst_buf=b0.stream_h.create_sub_buffer[DType.int32](1, 1), src_buf=DeviceBuffer[DType.int32](ctx, toks1_d.unsafe_ptr().unsafe_offset(pos1 + 1), 1, owning=False))
+    ctx.synchronize()
+    if cfg0.serve:
+        print(tok_line(cfg0.req_id, Int(b0.stream_h[0])))
+        print(tok_line(cfg1.req_id, Int(b0.stream_h[1])))
+    st0.ring = (st0.ring + 1) % SLOTS
+    st0.pos_prev = st0.pos
+    st0.pos += 1

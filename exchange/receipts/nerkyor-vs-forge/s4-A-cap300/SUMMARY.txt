@@ -1,0 +1,6 @@
+OK A prep: prep: thinking off, 120 prompts, first prompt 75 ids, eog [248044, 248046]
+OK A ours: ours: spec=True 120 items, errors 0
+OK A vram: base 1391 MiB (read before the job), peak 19432 MiB, delta 18041 MiB (ours arm, TMAX 16384)
+OK A llama: llama: 120 items, first tokens_evaluated 75 vs prompt 75
+OK A task: ours 13/120 {'math': 11, 'json': 2}  llama 11/120 {'math': 9, 'json': 2}  delta_pp 1.7  identical outputs 1/120
+OK A ppl: 0.08.391.717 I Final estimate: PPL = 6.4619 +/- 0.34425

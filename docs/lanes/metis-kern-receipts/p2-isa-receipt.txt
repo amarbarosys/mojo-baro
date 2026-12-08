@@ -1,0 +1,20 @@
+== b0
+Pointer_Tru6A6AoA6A6AcB_7fa3ae4ab48112b7 vgpr 202 sgpr  72 spill   0 lds  36K wg 256
+ointer_True6A6AoA6A6AcB_fe826682cb284686 vgpr 213 sgpr  52 spill   0 lds  33K wg 256
+Pointer_Tru6A6AoA6A6AcB_a41ff8552949768a vgpr 229 sgpr  54 spill   0 lds  48K wg 256
+3 instances match 'flash', 0 with spills
+== q2048k1
+_Pointer_Tr6A6AoA6A6AcB_97f6caff560fed4d vgpr 191 sgpr  42 spill   0 lds  18K wg 256
+Pointer_Tru6A6AoA6A6AcB_ce89ac5431b6f0ce vgpr 176 sgpr  53 spill   0 lds  27K wg 256
+Pointer_Tru6A6AoA6A6AcB_a41ff8552949768a vgpr 229 sgpr  54 spill   0 lds  48K wg 256
+3 instances match 'flash', 0 with spills
+== q4096k1
+_Pointer_Tr6A6AoA6A6AcB_97f6caff560fed4d vgpr 191 sgpr  42 spill   0 lds  18K wg 256
+Pointer_Tru6A6AoA6A6AcB_ce89ac5431b6f0ce vgpr 176 sgpr  53 spill   0 lds  27K wg 256
+Pointer_Tru6A6AoA6A6AcB_a41ff8552949768a vgpr 229 sgpr  54 spill   0 lds  48K wg 256
+3 instances match 'flash', 0 with spills
+== z15
+_Pointer_Tr6A6AoA6A6AcB_97f6caff560fed4d vgpr 191 sgpr  42 spill   0 lds  18K wg 256
+Pointer_Tru6A6AoA6A6AcB_ce89ac5431b6f0ce vgpr 176 sgpr  53 spill   0 lds  27K wg 256
+_Pointer_Tr6A6AoA6A6AcB_243cf0182f4b0e2b vgpr 252 sgpr  56 spill   0 lds  36K wg 256
+3 instances match 'flash', 0 with spills

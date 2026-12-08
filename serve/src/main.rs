@@ -10,8 +10,12 @@
 //! The device runs one request at a time; the wire worker may admit later
 //! request lines before the current request completes.
 
+mod agent;
 mod audio;
+mod tool;
+mod brain;
 mod checkpoints;
+mod embed;
 mod embeddings;
 mod early;
 mod engine;
@@ -21,6 +25,7 @@ mod ipc_fork;
 mod turn;
 mod ollama;
 mod protocol;
+mod settings;
 mod state;
 mod text;
 mod vision;
@@ -60,6 +65,8 @@ struct App {
     identity: checkpoints::Identity,
     /// P3a speech-in sidecar (`serve/src/audio.rs`).
     audio: audio::AudioSidecar,
+    /// Standard embedder child (`serve/src/embed.rs`, `embed/serve_embed.mojo`).
+    embed: embed::EmbedSidecar,
     /// The last submitted prompt: its common prefix with the next one is
     /// sent as a checkpoint hint (`check_and_submit`).
     last_prompt: std::sync::Mutex<Vec<u32>>,
@@ -92,6 +99,9 @@ struct Opts {
     /// no VRAM held for it; `EnginePool::empty()` backs every route that
     /// would otherwise need one with its existing 503 error path.
     audio_only: bool,
+    /// `--embed-only`: like `--audio-only` (no engine, no pack, no tokenizer) and the embedder child starts at boot;
+    /// `/v1/embeddings` serves bge-small and nothing else.
+    embed_only: bool,
     /// P4: per-process (pool-wide) environment seam so a device pin
     /// (`ROCR_VISIBLE_DEVICES`, `HSA_OVERRIDE_GFX_VERSION`) is an explicit,
     /// logged baro-serve argument rather than only whatever launched it.
@@ -130,6 +140,7 @@ fn parse_opts() -> Result<Opts, String> {
         host: "127.0.0.1".into(),
         port: 8080,
         audio_only: false,
+        embed_only: false,
         engine_env: Vec::new(),
         parallel: 1,
         kv_pool: None,
@@ -149,6 +160,7 @@ fn parse_opts() -> Result<Opts, String> {
             "--host" => o.host = val("--host")?,
             "--port" => o.port = val("--port")?.parse().map_err(|e| format!("--port: {e}"))?,
             "--audio-only" => o.audio_only = true,
+            "--embed-only" => o.embed_only = true,
             "--parallel" => o.parallel = val("--parallel")?.parse().map_err(|e| format!("--parallel: {e}"))?,
             "--max-inflight" => o.max_inflight = val("--max-inflight")?.parse().map_err(|e| format!("--max-inflight: {e}"))?,
             "--kv-pool" => o.kv_pool = Some(val("--kv-pool")?.parse().map_err(|e| format!("--kv-pool: {e}"))?),
@@ -170,7 +182,7 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -215,9 +227,10 @@ async fn main() {
     let early = early::Early::start(std_listener.try_clone().expect("clone the listener"));
     let listener = tokio::net::TcpListener::from_std(std_listener).expect("listener back into tokio");
     eprintln!("baro-serve: port bound ({}:{}); /health answers \"starting\" until the engine is ready", opts.host, opts.port);
-    let tok_path = if opts.audio_only { PathBuf::new() } else { opts.tokenizer.clone().unwrap_or_else(|| opts.pack.join("tokenizer.json")) };
-    let text = if opts.audio_only {
-        eprintln!("audio-only: tokenizer not loaded, text endpoints disabled");
+    let no_engine = opts.audio_only || opts.embed_only;
+    let tok_path = if no_engine { PathBuf::new() } else { opts.tokenizer.clone().unwrap_or_else(|| opts.pack.join("tokenizer.json")) };
+    let text = if no_engine {
+        eprintln!("{}: tokenizer not loaded, text endpoints disabled", if opts.embed_only { "embed-only" } else { "audio-only" });
         None
     } else if tok_path.exists() {
         match Text::load(&tok_path, opts.chat_template_file.as_deref()) {
@@ -245,9 +258,10 @@ async fn main() {
         }
         opts.engine_env.extend(add);
     }
+    settings::init(&opts);
     let pool_size = std::env::var("BARO_POOL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);
-    let engine = if opts.audio_only {
-        eprintln!("audio-only: no LLM engine spawned, no pack loaded");
+    let engine = if no_engine {
+        eprintln!("{}: no LLM engine spawned, no pack loaded", if opts.embed_only { "embed-only" } else { "audio-only" });
         EnginePool::empty()
     } else {
         match EnginePool::spawn(&opts.engine, &opts.pack, pool_size, &opts.engine_env).await {
@@ -267,8 +281,9 @@ async fn main() {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "mojo-baro".into());
-    let identity = if opts.audio_only {
-        checkpoints::Identity { pack: "audio-only".into(), runtime: "audio-only".into(), tokenizer_sha: None, weights_uuid: None, portable: false }
+    let identity = if no_engine {
+        let w = if opts.embed_only { "embed-only" } else { "audio-only" };
+        checkpoints::Identity { pack: w.into(), runtime: w.into(), tokenizer_sha: None, weights_uuid: None, portable: false }
     } else {
         checkpoints::Identity::compute(&opts.pack, &tok_path)
     };
@@ -277,7 +292,18 @@ async fn main() {
     let dflt = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
     eprintln!("sampling defaults: top_k {} top_p {} min_p {}", dflt("BARO_DEFAULT_TOP_K"), dflt("BARO_DEFAULT_TOP_P"), dflt("BARO_DEFAULT_MIN_P"));
     let audio = audio::AudioSidecar::from_env();
-    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
+    let embed = embed::EmbedSidecar::from_env();
+    if opts.embed_only {
+        if let Err(e) = embed.start().await {
+            eprintln!("FAIL embed-only: {e}");
+            std::process::exit(1);
+        }
+        eprintln!("embed-only: {} ready", embed::MODEL);
+    }
+    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
+    let agent = Arc::new(agent::Agent::new(agent_cfg(), listener.local_addr().map(|a| a.port()).unwrap_or(opts.port), &listener.local_addr().map(|a| a.to_string()).unwrap_or_default()));
+    agent::install(agent.clone());
+    agent.spawn_reaper();
     if opts.warm {
         early.set("warming");
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
@@ -295,6 +321,7 @@ async fn main() {
         .route("/", get(web::index))
         .route("/web/{*path}", get(web::asset))
         .route("/health", get(health))
+        .route("/v1/settings", get(settings::get).post(settings::post))
         .route("/props", get(props))
         .route("/models", get(models))
         .route("/v1/models", get(models))
@@ -310,6 +337,9 @@ async fn main() {
         .route("/v1/latent/resume", post(latent_resume))
         .route("/v1/audio/transcriptions", post(audio::transcriptions))
         .route("/v1/audio/speech", post(audio::speech))
+        .route("/tool/crawl", post(tool::crawl))
+        .route("/brain/pull", get(brain::pull))
+        .route("/brain/push", post(brain::push))
         .route("/v1/checkpoints", post(checkpoints::create).get(checkpoints::list))
         .route("/v1/checkpoints/{id}/meta", get(turn::meta))
         .route("/v1/checkpoints/{id}", get(checkpoints::get_one).delete(checkpoints::delete))
@@ -324,6 +354,7 @@ async fn main() {
         .route("/metrics", get(turn::metrics))
         .route("/v1/cancel", post(cancel))
         .route("/tokenize", post(tokenize))
+        .route("/apply-template", post(apply_template))
         .route("/detokenize", post(detokenize))
         // P0a: Ollama-compatible API (docs/PLATFORM-PLAN.md).
         .route("/api/tags", get(ollama::tags))
@@ -339,6 +370,7 @@ async fn main() {
         .route("/v1/state", get(state::list))
         .route("/v1/state/export", post(state::export))
         .route("/v1/state/import", post(state::import))
+        .merge(agent::http::routes(agent.clone()))
         .with_state(app.clone())
         // axum's 2 MB default refuses a 110k-token prompt; a full 262,144-token
         // context as text or token ids fits well under 64 MiB.
@@ -350,7 +382,7 @@ async fn main() {
     // The one line on stdout: scripts read the bound port from it. It still comes only when the server can serve.
     println!("listening on http://{addr}");
     println!("ready");
-    let serve = axum::serve(listener, router).with_graceful_shutdown(async {
+    let serve = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async {
         // A gate script's cleanup trap sends SIGTERM, not Ctrl+C's SIGINT;
         // without a handler for it the kernel's default disposition kills
         // this process immediately, skipping graceful shutdown entirely and
@@ -366,12 +398,14 @@ async fn main() {
     if let Err(e) = serve.await {
         eprintln!("baro-serve: {e}");
     }
+    agent.shutdown().await;
     app.engine.shutdown().await;
     app.audio.shutdown().await;
 }
 
 // ---- errors -----------------------------------------------------------------
 
+#[derive(Debug)]
 enum ApiError {
     Plain(StatusCode, String),
     Exceed { n_prompt_tokens: u64, n_ctx: u64 },
@@ -449,6 +483,24 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Agent mode settings (docs/design/agent-lane.md 7.1), read once at start. They are read here, in `main.rs`, because
+/// `tools/settings-check` scans `serve/src/*.rs` for `env::var("BARO_*")`.
+fn agent_cfg() -> agent::Cfg {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let count = |v: Result<String, std::env::VarError>, d: u32| v.ok().and_then(|s| s.trim().parse::<u32>().ok()).filter(|n| *n > 0).unwrap_or(d);
+    agent::Cfg {
+        default: std::env::var("BARO_AGENT").ok().map(|s| s.trim().to_string()).filter(|s| !matches!(s.as_str(), "" | "0" | "off" | "false")),
+        profiles_dir: PathBuf::from(std::env::var("BARO_AGENT_PROFILES").unwrap_or_else(|_| "./profiles/agent".into())),
+        host: std::env::var("BARO_AGENT_HOST").as_deref() == Ok("1"),
+        dir: PathBuf::from(std::env::var("BARO_AGENT_DIR").unwrap_or_else(|_| format!("{home}/.cache/baro/agent"))),
+        max_steps: count(std::env::var("BARO_AGENT_MAX_STEPS"), 24),
+        max_seconds: count(std::env::var("BARO_AGENT_MAX_SECONDS"), 900),
+        approval_wait: std::time::Duration::from_secs(120),
+        idle: std::time::Duration::from_secs(30 * 60),
+        session_ttl: std::time::Duration::from_secs(12 * 3600),
+    }
+}
+
 /// One stderr line per request: method, path, status, elapsed ms. Never the
 /// body or headers (coordinator, gate-3 gap b: proves a request reached
 /// `baro-serve` at all, e.g. one routed by PAIR's proxy).
@@ -482,6 +534,7 @@ async fn health(State(app): State<Shared>) -> (StatusCode, Json<Value>) {
         // Requests that decode at once across the pool: engines x the sequences each reports (1 on an older engine).
         "capacity": app.engine.pool_size() as u32 * app.engine.limits.seqs.unwrap_or(1),
         "pack": app.engine.limits.pack,
+        "agent": agent::global().map(|a| a.health()).unwrap_or(Value::Null),
     })))
 }
 
@@ -504,7 +557,8 @@ async fn models(State(app): State<Shared>) -> Json<Value> {
     Json(json!({
         "object": "list",
         "data": [
-            {"id": app.model.clone(), "object": "model", "created": 0, "owned_by": "mojo-baro"}
+            {"id": app.model.clone(), "object": "model", "created": 0, "owned_by": "mojo-baro"},
+            {"id": embed::MODEL, "object": "model", "created": 0, "owned_by": "mojo-baro"}
         ]
     }))
 }
@@ -1076,6 +1130,18 @@ struct SamplerFields {
     presence_penalty: Option<f32>,
     #[serde(default)]
     frequency_penalty: Option<f32>,
+    /// Baro extension, fusion (docs/plans/2026-11-30-fusion-program.md): requests sharing fuse_group decode
+    /// in lockstep on a --parallel engine, one fused draw per step; forwarded verbatim to the engine.
+    #[serde(default)]
+    fuse_group: Option<u32>,
+    #[serde(default)]
+    fuse_k: Option<u32>,
+    #[serde(default)]
+    fuse_w: Option<f64>,
+    #[serde(default)]
+    fuse_mode: Option<u32>,
+    #[serde(default)]
+    fuse_alpha: Option<f64>,
 }
 
 impl SamplerFields {
@@ -1096,6 +1162,11 @@ impl SamplerFields {
             presence_penalty: self.presence_penalty,
             frequency_penalty: self.frequency_penalty,
             top_logprobs: top_logprobs.filter(|&n| n > 0),
+            fuse_group: self.fuse_group,
+            fuse_k: self.fuse_k,
+            fuse_w: self.fuse_w,
+            fuse_mode: self.fuse_mode,
+            fuse_alpha: self.fuse_alpha,
             ..Default::default()
         }
     }
@@ -1612,23 +1683,22 @@ fn tool_name_regexes(tools: Option<&Value>, force: &str, xml: bool) -> (Option<S
 fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
     let mut calls = Vec::new();
     let mut rest = text;
-    let mut first_start: Option<usize> = None;
+    let mut pieces: Vec<&str> = Vec::new();
     while let Some(start) = rest.find("<tool_call>") {
-        if first_start.is_none() {
-            first_start = Some(text.len() - rest.len() + start);
-        }
+        pieces.push(&rest[..start]);
         let after_open = &rest[start + "<tool_call>".len()..];
-        let Some(end) = after_open.find("</tool_call>") else { break };
+        let Some(end) = after_open.find("</tool_call>") else {
+            rest = "";
+            break;
+        };
         let body = &after_open[..end];
         if let Some(call) = parse_one_tool_call(body) {
             calls.push(call);
         }
         rest = &after_open[end + "</tool_call>".len()..];
     }
-    let content = match first_start {
-        Some(i) => text[..i].trim().to_string(),
-        None => text.trim().to_string(),
-    };
+    pieces.push(rest);
+    let content = pieces.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
     (content, calls)
 }
 
@@ -1669,6 +1739,80 @@ struct ToolDelta {
 }
 
 /// Where the streaming parser is in one tool call; written only by `ToolStream::next_tool_delta` and `push`.
+/// Splits `<think>...</think>` reasoning off generated text (llama.cpp `reasoning_format: deepseek`).
+/// `open` starts true when the rendered prompt ends inside `<think>` (Qwen3 templates open it there), so the
+/// output carries only the closing tag. Text before `</think>` is reasoning; a partial tag at a chunk edge is held.
+#[derive(Default)]
+struct ThinkSplit {
+    open: bool,
+    started: bool,
+    held: String,
+    /// Set at `</think>`: whitespace before the first content byte is dropped, across chunks.
+    trim: bool,
+}
+
+impl ThinkSplit {
+    fn new(open: bool) -> Self {
+        ThinkSplit { open, started: open, held: String::new(), trim: false }
+    }
+
+    /// (reasoning, content) of this chunk.
+    fn push(&mut self, text: &str) -> (String, String) {
+        let mut buf = std::mem::take(&mut self.held);
+        buf.push_str(text);
+        if !self.started {
+            let lead = buf.trim_start();
+            if lead.is_empty() || "<think>".starts_with(lead) {
+                self.held = buf;
+                return (String::new(), String::new());
+            }
+            self.started = true;
+            if let Some(rest) = lead.strip_prefix("<think>") {
+                self.open = true;
+                buf = rest.to_string();
+            }
+        }
+        if !self.open {
+            return (String::new(), self.lead(buf));
+        }
+        if let Some(i) = buf.find("</think>") {
+            self.open = false;
+            self.trim = true;
+            let content = self.lead(buf[i + "</think>".len()..].to_string());
+            return (buf[..i].to_string(), content);
+        }
+        let keep = (1..="</think>".len()).rev().find(|&k| buf.len() >= k && buf.is_char_boundary(buf.len() - k) && "</think>".starts_with(&buf[buf.len() - k..])).unwrap_or(0);
+        self.held = buf[buf.len() - keep..].to_string();
+        buf.truncate(buf.len() - keep);
+        (buf, String::new())
+    }
+
+    fn lead(&mut self, text: String) -> String {
+        if !self.trim {
+            return text;
+        }
+        let t = text.trim_start();
+        self.trim = t.is_empty();
+        t.to_string()
+    }
+
+    /// The generation ended: whatever is held goes out (reasoning if still open).
+    fn finish(&mut self) -> (String, String) {
+        let rest = std::mem::take(&mut self.held);
+        if self.open { (rest, String::new()) } else { (String::new(), rest) }
+    }
+
+    /// Whole-text form for the non-streaming response.
+    fn split(open: bool, text: &str) -> (String, String) {
+        let mut t = ThinkSplit::new(open);
+        let (mut r, mut c) = t.push(text);
+        let (r2, c2) = t.finish();
+        r.push_str(&r2);
+        c.push_str(&c2);
+        (r.trim().to_string(), c)
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 enum ToolPhase {
     /// No `<tool_call>` seen: text passes through (holding back a possible marker prefix).
@@ -1694,6 +1838,8 @@ struct ToolStream {
     /// Calls finished so far: the index of the call being parsed.
     call: usize,
     phase: ToolPhase,
+    /// Text found between two calls (A-M13); `take_gap` hands it to the chunk being built.
+    gap: String,
 }
 
 impl ToolStream {
@@ -1701,9 +1847,21 @@ impl ToolStream {
         self.phase != ToolPhase::Text
     }
 
+    fn take_gap(&mut self) -> String {
+        std::mem::take(&mut self.gap)
+    }
+
     fn finish_content(&mut self) -> String {
+        if self.phase == ToolPhase::Closed {
+            // Text after the last `</tool_call>` is message content too (A-M13).
+            let after = self.raw[self.scan..].find("</function>").map_or(self.scan, |i| self.scan + i + "</function>".len());
+            let tail = self.raw[after..].split_once("</tool_call>").map_or("", |(_, t)| t.trim()).to_string();
+            let mut out = self.take_gap();
+            out.push_str(&tail);
+            return out;
+        }
         if self.has_tool() {
-            return String::new();
+            return self.take_gap();
         }
         let content = self.raw[self.content_sent..].to_string();
         self.content_sent = self.raw.len();
@@ -1754,6 +1912,11 @@ impl ToolStream {
                 // Another `<tool_call>` after the closed one is the next call of the same message (as parse_tool_calls does).
                 let after = self.raw[self.scan..].find("</function>").map_or(self.scan, |i| self.scan + i + "</function>".len());
                 let i = self.raw[after..].find("<tool_call>")? + after;
+                let between = self.raw[after..i].replacen("</tool_call>", "", 1);
+                if !between.trim().is_empty() {
+                    self.gap.push_str(between.trim());
+                    self.gap.push('\n');
+                }
                 self.marker = i;
                 self.call += 1;
                 self.params = 0;
@@ -1853,6 +2016,11 @@ async fn neuron_hits(query: &str) -> String {
 const NEURON_ROUNDS: usize = 3;
 
 async fn chat_completions(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
+    if let Some(a) = agent::global() {
+        if let Some(sel) = agent::select(&mut body, &a.cfg)? {
+            return agent::chat(a.clone(), agent::RealBackend::new(app), sel, body).await;
+        }
+    }
     let parse = |b: Value| serde_json::from_value::<ChatReq>(b).map_err(|e| bad(e.to_string()));
     let on = std::env::var("BARO_NEURONS").as_deref() == Ok("1");
     let looped = on
@@ -1938,26 +2106,9 @@ async fn neurons_write(Json(b): Json<Value>) -> Result<Response, ApiError> {
     Ok(Json(json!({"stored": path})).into_response())
 }
 
-async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
-    let t = need_text(&app)?;
-    if r.messages.is_empty() {
-        return Err(bad("messages is empty"));
-    }
-    let schema = match &r.response_format {
-        Some(rf) => Some(check_response_format(rf)?),
-        None => None,
-    };
-    // Item 2: reasoning is on unless the caller explicitly turned it off
-    // the same way Qwythos's own chat template does
-    // (`{%- if enable_thinking is defined and enable_thinking is false %}`).
-    // Only meaningful when a schema is set; None otherwise so the wire
-    // line omits it, matching every request before this lane.
-    let reasoning = schema.as_ref().map(|_| {
-        !matches!(
-            r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")),
-            Some(Value::Bool(false))
-        )
-    });
+/// The prompt text a chat request prefills: messages (images to embeds), BARO_NEURONS notes on the last user
+/// turn, the template, then the forced tool_choice prefix. chat_once and /apply-template share it.
+async fn render_chat(t: &Text, r: &ChatReq) -> Result<(String, Vec<ChatMessage>, Option<Value>, String, Vec<String>), ApiError> {
     let mut embeds = Vec::new();
     let mut msgs = Vec::with_capacity(r.messages.len());
     for m in &r.messages {
@@ -1984,6 +2135,41 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         .apply_chat_template(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref())
         .map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     rendered.push_str(&force);
+    Ok((rendered, msgs, tools, force, embeds))
+}
+
+/// llama-server's POST /apply-template, plus `tokens`: the exact text and ids a chat request with this body
+/// prefills (no generation). Parity scripts diff both against llama-server /apply-template + /tokenize.
+async fn apply_template(State(app): State<Shared>, Json(b): Json<Value>) -> Result<Json<Value>, ApiError> {
+    let t = need_text(&app)?;
+    let r = serde_json::from_value::<ChatReq>(b).map_err(|e| bad(e.to_string()))?;
+    let (rendered, ..) = render_chat(t, &r).await?;
+    let tokens = t.encode(&rendered, true).map_err(bad)?;
+    Ok(Json(json!({"prompt": rendered, "tokens": tokens})))
+}
+
+async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
+    let t = need_text(&app)?;
+    if r.messages.is_empty() {
+        return Err(bad("messages is empty"));
+    }
+    let schema = match &r.response_format {
+        Some(rf) => Some(check_response_format(rf)?),
+        None => None,
+    };
+    // Item 2: reasoning is on unless the caller explicitly turned it off
+    // the same way Qwythos's own chat template does
+    // (`{%- if enable_thinking is defined and enable_thinking is false %}`).
+    // Only meaningful when a schema is set; None otherwise so the wire
+    // line omits it, matching every request before this lane.
+    let reasoning = schema.as_ref().map(|_| {
+        !matches!(
+            r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")),
+            Some(Value::Bool(false))
+        )
+    });
+    let (rendered, msgs, tools, force, embeds) = render_chat(t, &r).await?;
+    let think_open = rendered.trim_end().ends_with("<think>");
     let tool_re = if schema.is_some() || !t.tool_wire_known() { (None, None) } else { tool_name_regexes(tools.as_ref(), &force, t.tool_wire_xml()) };
     // A5: the rendered prompt is otherwise invisible to a caller (no
     // endpoint returns it directly); a debug print is the brief's own
@@ -2076,17 +2262,23 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         let created = now();
         let mut first = true;
         let mut tool_stream = ToolStream::default();
+        let mut think = ThinkSplit::new(think_open);
         let sse = sse_stream(app.clone(), rx, move |_, kind| match kind {
             ChunkKind::Delta { text, token, logprob } => {
                 let text = if first { format!("{force}{text}") } else { text };
-                let (content, tool) = tool_stream.push(&text);
+                let (reasoning, text) = think.push(&text);
+                let (mut content, tool) = tool_stream.push(&text);
+                // One chunk can finish several fragments, and a message can hold several calls.
+                let tools: Vec<Value> = tool.into_iter().chain(tool_stream.drain()).map(tool_delta_entry).collect();
+                content.push_str(&tool_stream.take_gap());
                 let mut delta = json!({"content": content});
+                if !reasoning.is_empty() {
+                    delta["reasoning_content"] = json!(reasoning);
+                }
                 if first {
                     first = false;
                     delta["role"] = json!("assistant");
                 }
-                // One chunk can finish several fragments, and a message can hold several calls.
-                let tools: Vec<Value> = tool.into_iter().chain(tool_stream.drain()).map(tool_delta_entry).collect();
                 if !tools.is_empty() {
                     delta["tool_calls"] = Value::Array(tools);
                     if delta["content"] == "" {
@@ -2104,8 +2296,13 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
                 "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
                 "logits_topk": logits_topk_json(&values), "choices": []}),
             ChunkKind::Finish { reason, stats, tokens } => {
-                let tail = tool_stream.finish_content();
+                let (reasoning, held) = think.finish();
+                let (mut tail, _) = tool_stream.push(&held);
+                tail.push_str(&tool_stream.finish_content());
                 let mut delta = json!({"content": tail});
+                if !reasoning.is_empty() {
+                    delta["reasoning_content"] = json!(reasoning);
+                }
                 if let Some(close) = tool_stream.finish_tool() {
                     delta["tool_calls"] = tool_delta_json(close);
                 }
@@ -2126,8 +2323,12 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     let reason = acc.finish_reason(stats.get("finish").and_then(Value::as_str));
     // A5: tool_calls parsed out of the generated text for the non-streaming
     // response. The streaming path emits the same calls incrementally.
-    let (content, calls) = parse_tool_calls(&format!("{force}{text_out}"));
+    let (reasoning, text_out) = ThinkSplit::split(think_open, &format!("{force}{text_out}"));
+    let (content, calls) = t.parse_other_wires(&text_out, tools.as_ref()).unwrap_or_else(|| parse_tool_calls(&text_out));
     let mut message = json!({"role": "assistant", "content": content});
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = json!(reasoning);
+    }
     let reason = if calls.is_empty() { reason } else { "tool_calls".to_string() };
     if !calls.is_empty() {
         message["tool_calls"] = tool_calls_response_json(&calls);
@@ -2155,6 +2356,30 @@ async fn latent_resume(State(_app): State<Shared>, Json(_body): Json<serde_json:
 #[cfg(test)]
 mod a5_tests {
     use super::*;
+
+    #[test]
+    fn think_split_open_prompt_and_tagged_output() {
+        assert_eq!(ThinkSplit::split(true, "plan it\n</think>\n\nAGENT_42"), ("plan it".into(), "AGENT_42".into()));
+        assert_eq!(ThinkSplit::split(false, "<think>x</think>answer"), ("x".into(), "answer".into()));
+        assert_eq!(ThinkSplit::split(false, "plain answer"), ("".into(), "plain answer".into()));
+        assert_eq!(ThinkSplit::split(true, "cut off mid thought"), ("cut off mid thought".into(), "".into()));
+    }
+
+    #[test]
+    fn think_split_streams_a_tag_split_across_chunks() {
+        let mut t = ThinkSplit::new(true);
+        let mut r = String::new();
+        let mut c = String::new();
+        for piece in ["reason", "ing</th", "ink>", "\n\n", "AGENT", "_42"] {
+            let (a, b) = t.push(piece);
+            r.push_str(&a);
+            c.push_str(&b);
+        }
+        let (a, b) = t.finish();
+        r.push_str(&a);
+        c.push_str(&b);
+        assert_eq!((r.as_str(), c.as_str()), ("reasoning", "AGENT_42"));
+    }
 
     #[test]
     fn tool_names_become_the_engine_regexes() {
@@ -2290,6 +2515,30 @@ mod a5_tests {
         assert_eq!(tool_delta_entry(ToolDelta { index: 1, name: Some("b".into()), arguments: String::new() })["id"], "call_1");
     }
 
+    /// A-M13: text between two calls and after the last one is message content in both paths (it was dropped).
+    #[test]
+    fn text_between_and_after_calls_is_kept() {
+        let raw = "before\n<tool_call><function=a></function></tool_call>\nmiddle\n<tool_call><function=b></function></tool_call>\nafter";
+        let (content, calls) = parse_tool_calls(raw);
+        assert_eq!((content.as_str(), calls.len()), ("before\nmiddle\nafter", 2));
+        let (content, calls) = parse_tool_calls("x <tool_call><function=a></function></tool_call> y <tool_call><function=b>");
+        assert_eq!((content.as_str(), calls.len()), ("x\ny", 1));
+        let mut stream = ToolStream::default();
+        let mut streamed = String::new();
+        let mut names = Vec::new();
+        for chunk in raw.as_bytes().chunks(7) {
+            let (c, first) = stream.push(std::str::from_utf8(chunk).unwrap());
+            streamed.push_str(&c);
+            for d in first.into_iter().chain(stream.drain()) {
+                names.extend(d.name);
+            }
+            streamed.push_str(&stream.take_gap());
+        }
+        streamed.push_str(&stream.finish_content());
+        assert_eq!(names, vec!["a", "b"]);
+        assert_eq!(streamed.split_whitespace().collect::<Vec<_>>(), vec!["before", "middle", "after"]);
+    }
+
     #[test]
     fn streams_tool_name_after_newline() {
         let mut stream = ToolStream::default();
@@ -2376,6 +2625,7 @@ mod sse_tests {
             ckpts: checkpoints::Registry::new(std::env::temp_dir(), 1),
             identity: checkpoints::Identity { pack: "t".into(), runtime: "t".into(), tokenizer_sha: None, weights_uuid: None, portable: false },
             audio: audio::AudioSidecar::from_env(),
+            embed: embed::EmbedSidecar::from_env(),
             last_prompt: Default::default(),
             metrics: turn::Metrics::default(),
             max_inflight: 1,

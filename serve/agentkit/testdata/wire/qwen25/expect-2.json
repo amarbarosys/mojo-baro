@@ -1,0 +1,1 @@
+{"content":"Let me look that up.","calls":[{"name":"get_weather","arguments":{"location":"Paris","unit":"celsius"}}]}

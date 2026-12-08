@@ -1,0 +1,1 @@
+B plain median 116.11 tok/s_gen min 110.95 max 116.85 over 20 prompts (ready tmax 16384)

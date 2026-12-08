@@ -1,4 +1,4 @@
-# VENDORED COPY. Upstream is ~/Projects/mojo/mojo-posix/src/posix/sock.mojo;
+# VENDORED COPY. Upstream is ~/Projects/mojo/mojo-libs/libs/posix/src/posix/sock.mojo;
 # this repo keeps a real file rather than a symlink or an -I path outside the
 # tree, because a clone must build without anything outside it. Sync by hand
 # if the upstream changes; tools/ci-checks.sh compares the two when the
@@ -9,7 +9,7 @@ from posix._sys import CLOEXEC, NONBLOCK, EINTR, EAGAIN, errno, error, cstr
 from posix.poll import PollSet, POLLOUT
 
 comptime _ADDR = 110  # sizeof(struct sockaddr_un)
-comptime _MAX_PATH = 107
+comptime _MAX_PATH = 108  # sun_path size; Linux and Python accept a full, unterminated path
 comptime _DONTWAIT = 0x40
 comptime _NOSIGNAL = 0x4000
 comptime _STALLS = 50  # send_all waits 100 ms for room, 5 s in all

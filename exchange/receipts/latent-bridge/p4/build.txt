@@ -1,0 +1,6 @@
+# build · 2026-11-11T16:30:58+01:00 · HEAD efbe40d · bin sha 
+$ ./.venv/bin/mojo build miniagi/bridge/bridge.mojo -I miniagi/bridge -I miniagi/latent -I miniagi/train -o .work/bridge/bridge
+/home/mario/Projects/mojo/mojo-baro/miniagi/bridge/bridge.mojo:102:22: warning: assignment to 'text' was never used; assign to '_' instead?
+    var text = String("")
+                     ^
+built .work/bridge/bridge sha 60efc5ab749c

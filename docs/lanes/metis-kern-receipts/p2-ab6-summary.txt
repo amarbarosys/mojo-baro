@@ -1,0 +1,7 @@
+PASS identity z15 == b0 (6 updates, 290529280 bytes)
+PASS identity z11 == b0 (6 updates, 290529280 bytes)
+PASS mutant differs from the base
+mean us per launch (and total kernel ms per update, all kernels; STEADY ms under the profiler), 4 rounds x 40 updates:
+b0     flash_fwd8_k 1848.1 flash_dq8_k 2073.3 flash_dkv8_k 3096.9 STEADY 173.6 | kernel ms/update 170.73
+z11    flash_fwd8_k 1441.1 flash_dq8_k 1715.6 flash_dkv8_k 2879.7 STEADY 164.0 | kernel ms/update 161.05
+z15    flash_fwd8_k 1398.4 flash_dq8_k 1881.8 flash_dkv8_k 3043.4 STEADY 161.2 | kernel ms/update 158.32

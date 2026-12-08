@@ -5,6 +5,7 @@
 # pass-cache, markers under .work/test-pass/). RUN_ALL=1 reruns every test: before a merge, and for environmentally flaky probes.
 set -euo pipefail
 cd "$(dirname "$0")"
+tools/fixture-check.sh || { echo "FAIL run-tests: fixtures (above), before any build or GPU work"; exit 1; }
 S="$PWD/.work/shim-build"; export S
 cmake -S shim -B "$S" -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$S" -j"$(nproc)" >/dev/null
@@ -18,11 +19,14 @@ t() {
   pc "${ins[@]}" -- bash -c "$*"
 }
 t .work/test_gemm "kernels/test_gemm.mojo -I kernels -Xlinker -L$S -Xlinker -lamarbaro_shim -Xlinker -rpath -Xlinker $S" -- ./.work/test_gemm
+# WMMA pipe GEMM with bias + GELU + fp16 epilogue byte-equal to the f32 GEMM + separate GELU (newera bge_gpu)
+t .work/test_wmma_pipe_gelu "kernels/test_wmma_pipe_gelu.mojo -I kernels" -- ./.work/test_wmma_pipe_gelu
 
 # MOEPF: row-batched MoE kernels bit-exact against their m=1 siblings
 t .work/test_moe_rows "kernels/test_moe_rows.mojo -I kernels" -- ./.work/test_moe_rows
 t .work/test_moe_wmma "kernels/test_moe_wmma.mojo -I kernels" -- ./.work/test_moe_wmma
 t .work/test_ssm_rows "kernels/test_ssm_rows.mojo -I kernels" -- ./.work/test_ssm_rows
+t .work/test_warp_sum_order "kernels/test_warp_sum_order.mojo -I kernels" -- ./.work/test_warp_sum_order
 # GQA-batched prefill attention byte-equal to the per-head decode kernel (MoE int8 KV, dense f32 KV)
 t .work/test_attn_gqa_moe "kernels/test_attn_gqa.mojo -I kernels -I serve -D BARO_MODEL=qwen35moe" -- ./.work/test_attn_gqa_moe
 t .work/test_attn_gqa "kernels/test_attn_gqa.mojo -I kernels -I serve" -- ./.work/test_attn_gqa
@@ -32,6 +36,7 @@ t .work/test_q4x_hostops "kernels/test_q4x_hostops.mojo -I kernels" -- ./.work/t
 t .work/test_gemv_kq "kernels/test_gemv_kq.mojo -I kernels -I tools" -- ./.work/test_gemv_kq
 t .work/test_gemv_kq_rows "kernels/test_gemv_kq_rows.mojo -I kernels -I tools" -- ./.work/test_gemv_kq_rows
 t .work/test_turbo_rows "kernels/test_turbo_rows.mojo -I kernels -I serve -I tools" -- ./.work/test_turbo_rows
+t .work/test_turbo_rows_q8 "kernels/test_turbo_rows_q8.mojo -I kernels -I serve -I tools" -- ./.work/test_turbo_rows_q8
 t .work/test_doorbell "kernels/test_doorbell.mojo -I kernels" -- ./.work/test_doorbell
 # kq batched prefill GEMM (dequant + WMMA) on real Ornith Q4_K / Q6_K rows vs the per-row GEMV, fp64 numpy oracle
 # (bench/llama-stint-protocol.md run 9). Needs a --kq pack; skipped loudly like test_prefix.
@@ -48,6 +53,7 @@ t .work/test_q4x_cpu "serve/test_q4x_cpu.mojo -I serve" -- ./.work/test_q4x_cpu
 # Mojo HTTP front (serve/front/, CPU only): HTTP layer on a fake engine, engine client on a stub child,
 # text parity with the Rust front on its oracle (local receipt + pack; skipped loudly without them).
 t .work/test_http "serve/front/test_http.mojo -I . -I serve/front" -- ./.work/test_http
+t .work/test_anthropic "serve/front/test_anthropic.mojo -I . -I serve/front" serve/front/testdata/anthropic-oracle.jsonl -- ./.work/test_anthropic
 t .work/stub_engine "serve/front/stub_engine.mojo -I ." -- :
 t .work/test_engine_client "serve/front/test_engine_client.mojo -I ." .work/stub_engine -- ./.work/test_engine_client .work/stub_engine
 t .work/baro-front "serve/front/main.mojo -I . -I serve -I serve/front" -- :
@@ -94,6 +100,9 @@ mkdir -p .work/katt
 # fused decode rope (q + k/v append, one launch) byte-equal to the two-launch path
 t .work/test_rope_qkv "kernels/test_rope_qkv.mojo -I kernels -I serve" -- ./.work/test_rope_qkv
 t .work/test_spark_attn "kernels/test_spark_attn.mojo -I kernels -I serve" tools/spark-attn-ref.py -- "./.work/test_spark_attn && ./.venv/bin/python tools/spark-attn-ref.py .work/katt"
+# gemma4 decode attention (8 query heads on 1 KV head; HD 256 / 512, window 512 / full, T up to 16384) vs the in-binary
+# f64 oracle at bar 1e-4: split counts 1..64, reversed page table, NaN outside the attended rows, three mutants that must miss
+t .work/test_gemma4_attn "kernels/test_gemma4_attn.mojo -I kernels -I serve" -- ./.work/test_gemma4_attn
 
 # serve/latent.mojo sat broken from 506e91d to 2e7b5d3 because nothing here
 # built it. This test names both mint and ingest, so the whole sidecar is

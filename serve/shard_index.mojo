@@ -6,7 +6,6 @@ headers are the index. The ggml type id is the per-tensor tag that picks
 the row dot.
 """
 from std.ffi import external_call
-from std.os import listdir
 from gguf_reader import GGUFModel
 
 comptime PROT_READ = 1
@@ -57,6 +56,14 @@ def ggml_row_bytes(gtype: Int, n: Int) raises -> Int:
     raise Error("shard_index: ggml type " + String(gtype) + " unsupported")
 
 
+def _pos(r: Int) -> Int:
+    return r
+
+
+def _pos(r: Optional[Int]) -> Int:
+    return r.or_else(-1)
+
+
 struct ShardIndex(Movable):
     var gguf: GGUFModel
     var t: Dict[String, TensorRef]
@@ -75,7 +82,7 @@ struct ShardIndex(Movable):
             var path = first_shard
             if n > 1:
                 var tag = "-00001-of-"
-                var cut = first_shard.find(tag)
+                var cut = _pos(first_shard.find(tag))
                 if cut < 0:
                     raise Error("shard_index: cannot derive shard names from " + first_shard)
                 var num = String(i + 1)
@@ -91,10 +98,13 @@ struct ShardIndex(Movable):
         var size: Int
         var addr: Int
         with open(path, "r") as f:
+            size = Int(f.seek(0, 2)) # stdlib seek, not a raw lseek: a second lseek declaration conflicts with the stdlib one
             var cpath = path
             var fd = external_call["open64", Int32](cpath.as_c_string_slice().unsafe_ptr(), Int32(0))
-            size = Int(f.seek(0, 2)) # stdlib seek, not a raw lseek: a second lseek declaration conflicts with the stdlib one
+            if fd < 0:
+                raise Error("shard_index: open failed " + path)
             addr = external_call["mmap", Int](Int(0), size, Int32(PROT_READ), Int32(MAP_SHARED), fd, Int64(0))
+            _ = external_call["close", Int32](fd)
         if addr == -1:
             raise Error("shard_index: mmap failed " + path)
         self.maps.append(addr)

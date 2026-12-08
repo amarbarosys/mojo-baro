@@ -1,0 +1,82 @@
+<!doctype html><html><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=block" rel="stylesheet">
+<style>
+/* amarbaro basic card style (from amarbaroHQ domain card, 2026-11-22): copy this block for any card */
+:root{--font-mono:"JetBrains Mono",ui-monospace,monospace;--font-sans:"Inter",system-ui,sans-serif;
+--bg:#080B10;--surface:#0F141D;--surface-2:#121926;--border:#1E2736;--accent:#9DAE51;--accent-light:#B5C862;--accent-soft:rgba(157,174,81,.12);
+--text-1:#F3F6FA;--text-2:#94A3B8;--text-3:#77879E;--alert:#EF4444;--warn:#E0A44A;--muted:#4b566b;--grid-dot:rgba(157,174,81,.16)}
+*{box-sizing:border-box;margin:0}
+body{width:2000px;background:var(--bg);color:var(--text-1);font-family:var(--font-sans)}
+.page{padding:56px 64px 44px;background:radial-gradient(1100px 480px at 92% -8%,rgba(157,174,81,.14),transparent 62%),radial-gradient(var(--grid-dot) 1px,transparent 1.4px) 0 0/22px 22px,var(--bg)}
+header{display:flex;align-items:center;gap:36px;padding-bottom:30px;border-bottom:1px solid var(--border)}
+header img{width:150px;height:150px;mix-blend-mode:screen;flex:none}
+.kicker{font-family:var(--font-mono);font-size:15px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:50px;font-weight:800;letter-spacing:-.02em;line-height:1.08;margin-top:10px}h1 em{font-style:normal;color:var(--accent-light)}
+.meta{font-family:var(--font-mono);font-size:14px;color:var(--text-3);margin-top:12px}
+.group{margin-left:auto;text-align:right;flex:none}.group .n{font-family:var(--font-mono);font-size:56px;font-weight:800;color:var(--accent);line-height:1}
+.group .n small{font-size:24px;color:var(--text-3)}.group .t{font-family:var(--font-mono);font-size:14px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;margin-top:28px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:20px 22px}.w2{grid-column:span 2}.w3{grid-column:1/-1}
+.step{font-family:var(--font-mono);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h2{font-size:22px;font-weight:700;margin:6px 0 12px}
+p,li{font-size:14.5px;color:var(--text-2);line-height:1.5}b{color:var(--text-1);font-weight:600}ul{padding-left:18px}li{margin:3px 0}
+code,.m{font-family:var(--font-mono);font-size:12.5px;color:var(--accent-light)}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid #141B24;color:var(--text-2)}td.n{font-family:var(--font-mono);color:var(--text-1);white-space:nowrap}
+.pass{color:var(--accent-light);font-weight:700}.miss{color:var(--alert);font-weight:700}.wait{color:var(--warn);font-weight:700}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:10px}.node{flex:1;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:12px}
+.node.hot{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-soft) inset}.node.dash{border-style:dashed}
+.node h3{font-family:var(--font-mono);font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.node p{font-size:13px}.arrow{align-self:center;color:var(--accent);font-family:var(--font-mono);font-size:22px}
+.bar{height:10px;border-radius:3px;background:var(--accent)}.barw{background:#141B24;border-radius:3px;width:100%}
+footer{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;font-family:var(--font-mono);font-size:13px;color:var(--text-3)}
+.legend span{margin-right:22px}.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:7px;vertical-align:-1px}
+.foot-r{text-align:right;line-height:1.6}.foot-r b{color:var(--accent)}
+</style></head><body><div class="page">
+<header><img src="logo.png" alt=""><div><div class="kicker">amarbaro · model card · 2026-11-24</div><h1>Metis 2 <em>W3 · tok4 · S2 checkpoint</em></h1><div class="meta">qwen3 dense · 179.3M params · tokenizer tok4 c4-a8 superbpe V12288 · params becfd49b · GGUF 7c0dbca9 · private · not the champion</div></div><div class="group"><div class="n">1.335<small> bpb</small></div><div class="t">held-out, champion 1.174</div></div></header>
+<div class="grid">
+<div class="card"><div class="step">1 · identity</div><h2>Architecture</h2><table>
+<tr><th>field</th><th>value</th><th>src</th></tr>
+<tr><td>family / arch</td><td class="n">qwen3, QK-norm</td><td class="pass">measured</td></tr>
+<tr><td>parameters</td><td class="n">179,335,168 (2.5x champion)</td><td class="pass">measured</td></tr>
+<tr><td>layers · d_model · ffn</td><td class="n">3 · 2048 · 5632</td><td class="pass">measured</td></tr>
+<tr><td>heads</td><td class="n">32 (hd 64)</td><td class="pass">measured</td></tr>
+<tr><td>context</td><td class="n">2048 trained</td><td class="pass">measured</td></tr>
+<tr><td>tokenizer · vocab</td><td class="n">tok4 c4-a8 superbpe · 12288 · sha c1066e20</td><td class="pass">measured</td></tr>
+<tr><td>chat template</td><td class="n">ChatML + &lt;think&gt; + &lt;tool_call&gt;</td><td class="pass">measured</td></tr></table></div>
+<div class="card"><div class="step">2 · training</div><h2>How it was made</h2><table>
+<tr><th>field</th><th>value</th><th>src</th></tr>
+<tr><td>pretrain</td><td class="n">from scratch, 45,000 updates, WSD</td><td class="pass">measured</td></tr>
+<tr><td>tokens seen</td><td class="n">737M (corpus 498M ids)</td><td class="pass">measured</td></tr>
+<tr><td>shape pick</td><td class="n">W3 beat L10 at 2,200 updates (2.725 vs 2.778)</td><td class="pass">measured</td></tr>
+<tr><td>stage S2</td><td class="n">frozen base, rank-64 expert, KL 1/3, 600 updates</td><td class="pass">measured</td></tr>
+<tr><td>train wall</td><td class="n">3.5 h · 276 ms/update · ~51% MFU</td><td class="pass">measured</td></tr>
+<tr><td>clocks</td><td class="n">LACT AI-2700 (-3.3% ms/update)</td><td class="pass">measured</td></tr>
+<tr><td>data caveat</td><td class="n">434 MB new data + S2 data garbled (tr bug)</td><td class="miss">defect</td></tr></table></div>
+<div class="card"><div class="step">3 · files</div><h2>Size on disk</h2><table>
+<tr><th>format</th><th>size</th><th>src</th></tr>
+<tr><td>F32 GGUF</td><td class="n">717.7 MB</td><td class="pass">measured</td></tr>
+<tr><td>Q8_0</td><td class="n">not built</td><td class="miss">missing</td></tr>
+<tr><td>Q4_0</td><td class="n">not built</td><td class="miss">missing</td></tr>
+<tr><td>RAM at max ctx</td><td class="n">not measured</td><td class="miss">missing</td></tr></table></div>
+<div class="card w2"><div class="step">4 · speed</div><h2>Decode tok/s</h2><table>
+<tr><th>runtime</th><th>device</th><th>quant</th><th>decode t/s</th><th>src</th></tr>
+<tr><td>trainer (training step)</td><td>7900 XTX</td><td class="n">bf16 WMMA</td><td class="n">59k tok/s train · ~51% MFU</td><td class="pass">measured</td></tr>
+<tr><td>mojo-baro spark</td><td>7900 XTX</td><td class="n">F32</td><td class="n">not measured</td><td class="miss">missing</td></tr>
+<tr><td>llama.cpp</td><td>7900 XTX / CPU</td><td class="n">F32</td><td class="n">not measured</td><td class="miss">missing</td></tr>
+<tr><td>baro.apk</td><td>Flip4 · OnePlus · Xiaomi</td><td class="n">Q8_0</td><td class="n">not run (apk tokenizer parity on host only)</td><td class="miss">missing</td></tr></table></div>
+<div class="card"><div class="step">5 · quality</div><h2>Gates (frozen before training)</h2><table>
+<tr><th>gate</th><th>score</th><th>src</th></tr>
+<tr><td>held-out bpb (4 MB)</td><td class="n">1.3348 · champion 1.1735</td><td class="miss">fail</td></tr>
+<tr><td>toolgate (56)</td><td class="n">47 · max 1 call/msg</td><td class="pass">measured</td></tr>
+<tr><td>phonegate (64)</td><td class="n">5 · champion 57</td><td class="miss">fail</td></tr>
+<tr><td>asks when unclear</td><td class="n">0/20 (garbled data)</td><td class="miss">fail</td></tr>
+<tr><td>S2b arm (fixed data)</td><td class="n">asks 18/20 · over-asks with app turn</td><td class="wait">arm</td></tr></table></div>
+<div class="card w3"><div class="step">6 · lineage and failures</div><h2>Where it came from, what broke</h2><ul>
+<li><b>tok4</b> (codex + agy lanes): held-out bpb at equal bytes 1.560 vs x4096 1.612, seed spread 0.004 vs 0.170; 6/6 phone tool names single ids; parity 7/7.</li>
+<li><b>Data defect:</b> the shuffle used <code>tr</code> with <code>\x</code> escapes; every <code>e</code> became a newline. The 434 MB new skill data (code, CoT, dialogue, asks) was unreadable. Held-out bpb stands; skill gates do not judge W3 or tok4 yet.</li>
+<li><b>S1</b> (mixed renders, full fine-tune): harmed, discarded. <b>S2</b>: fixed the tool runaway (136 to 1 call per message) at no cost. <b>S2b</b> on fixed data: asking appears, mix too ask-heavy.</li>
+<li><b>Next:</b> S2c (ask rows ~20% + clear-answer rows), then continued pretraining on the rebuilt corpus.</li></ul></div>
+</div>
+<footer><div class="legend"><span><i class="sw" style="background:var(--accent-light)"></i>measured</span><span><i class="sw" style="background:var(--warn)"></i>arm / claimed</span><span><i class="sw" style="background:var(--alert)"></i>fail / missing</span></div><div class="foot-r">facts: <b>docs/cards/metis2-w3-s2/facts.tsv</b><br>report: docs/lanes/2026-11-24-metis2-report.md</div></footer>
+</div></body></html>

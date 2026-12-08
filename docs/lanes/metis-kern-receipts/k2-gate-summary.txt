@@ -1,0 +1,8 @@
+engine=/home/mario/Projects/mojo/mojo-baro/.work/lanes/metis-kern/.work/k2/spark-mega sha=831082ac42465ae2 pack=/home/mario/Projects/mojo/mojo-baro/.work/spark-m400/pack pack_sha=f572b26658f6b41e mutant=/home/mario/Projects/mojo/mojo-baro/.work/lanes/metis-kern/.work/k2/spark-mut
+quick=0 mega_n=0 gen=64 ref=/home/mario/Projects/mojo/mojo-baro/.work/spark-m400/arm
+power_cap_uW=290000000
+bytes: 20 of 20 prompts byte-equal (K and V rows of all layers, last logits, last x; predicted ids)
+agreement vs the oracle tokens, megakernel == launch on 20 of 20 prompts
+tok/s_gen megakernel: median 2633 min 2539 max 2776 | launch path: median 1766 min 1699 max 2041 | 20 prompts, 64 tokens, mega_n=0
+mutant: PASS mutant differs from the launch path
+PASS spark-mega-gate

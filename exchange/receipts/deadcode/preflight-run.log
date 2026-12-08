@@ -1,0 +1,8 @@
+== ci-checks
+== rdna4-probe
+== builds
+OK build-many preflight: 39 builds, 24 cached, jobs 4 x 4 threads
+== baro-serve
+PASS preflight 9e4d60e5575a
+TIME 203.11 s RSS 1521208 KB
+pf=0

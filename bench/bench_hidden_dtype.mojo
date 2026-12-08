@@ -2,15 +2,14 @@
 # Tests whether rounding the 8 HIDDEN vectors to bf16 before ingest leaves
 # the receiver's 64 generated tokens identical on 20/20 prompts.
 
-from std.math import ceildiv
 from std.time import perf_counter_ns
 from std.sys import has_accelerator
 
-from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
-from layout import TileTensor, row_major
+from max.gpu.host import DeviceContext, DeviceBuffer
+from layout import TileTensor
 from registry import *
 from window import *
-from harness import load_pack, alloc_bufs, Pack
+from harness import load_pack, alloc_bufs
 from realign import final_norm_hidden
 from serve_proto import default_sample_params
 
@@ -99,12 +98,7 @@ def main() raises:
     var pack = load_pack(ctx, packdir)
     comptime tmax = 1088
     var bufs = alloc_bufs(ctx, pack, tmax)
-    var wst = WindowState(
-        pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0,
-        tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0,
-        fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0],
-        grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False,
-    )
+    var wst = WindowState.fresh()
 
     comptime K_LATENT = 8
     comptime GEN_STEPS = 64

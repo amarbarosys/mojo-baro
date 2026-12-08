@@ -6,7 +6,7 @@
 set -euo pipefail
 OUT=${1:?out dir}; NP=${2:-20}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-GGUF=${Q4X_GGUF:-$HOME/Models/qwen3.8-flash-next-gsq/Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf}
+GGUF=${Q4X_GGUF:-$HOME/Models/qwen3.8-flash-next/UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M-BARO-d37ec15-00001-of-00003.gguf}
 BIN=${Q4X_BIN:-.work/p8/q4x}
 if [ -z "${Q4X_GATE_INNER:-}" ]; then
   mkdir -p "$OUT"
@@ -41,4 +41,4 @@ for p in $PROMPTS; do
   if [ $ok = 1 ]; then echo "PASS $b T=$T bytes=$((T * 2560 * 4)) identical; next id equal; ms/token step $ms_s prefill $ms_p" | tee -a "$OUT/receipt.txt"
   else fail=$((fail + 1)); names="$names $b"; echo "FAIL $b T=$T (see $OUT/$b.*.log)" | tee -a "$OUT/receipt.txt"; fi
 done
-if [ $fail = 0 ]; then echo "PASS $n/$n" | tee -a "$OUT/receipt.txt"; else echo "FAIL $fail/$n$names" | tee -a "$OUT/receipt.txt"; exit 1; fi
+if [ $fail = 0 ] && [ $n -gt 0 ]; then echo "PASS $n/$n" | tee -a "$OUT/receipt.txt"; else echo "FAIL $fail/$n$names" | tee -a "$OUT/receipt.txt"; exit 1; fi

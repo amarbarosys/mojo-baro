@@ -1,0 +1,78 @@
+diff --git a/kernels/mega.mojo b/kernels/mega.mojo
+index bc901eb..b4d13f5 100644
+--- a/kernels/mega.mojo
++++ b/kernels/mega.mojo
+@@ -270,6 +270,57 @@ def q4_dot_lds[
+     return warp.sum(acc.reduce_add())
+ 
+ 
++@always_inline
++def q4_blk_fma[BF: Bool, AfL: TensorLayout](
++    Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
++    bytes: SIMD[u8, 16], ds: Scalar[f16], blk: Int, nb: Int, acc: SIMD[f32, 16],
++) -> SIMD[f32, 16]:
++    var Afv = Af.vectorize[4]()
++    var d = ds.cast[f32]()
++    var w32 = bitcast[u32, 4](bytes)
++    var lo = bitcast[u8, 16](w32 & 0x0F0F0F0F).cast[f32]()
++    var hi = bitcast[u8, 16]((w32 >> 4) & 0x0F0F0F0F).cast[f32]()
++    var dv = SIMD[f32, 16](d)
++    var m8d = SIMD[f32, 16](d * -8)
++    var wlo = fma(lo, dv, m8d)
++    var whi = fma(hi, dv, m8d)
++    var a_lo: SIMD[f32, 16]
++    var a_hi: SIMD[f32, 16]
++    comptime if BF:
++        a_lo = bf16x16_to_f32(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[0 * nb + blk])).join(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[1 * nb + blk]))))
++        a_hi = bf16x16_to_f32(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[2 * nb + blk])).join(bitcast[bf16, 8](rebind[SIMD[f32, 4]](Afv[3 * nb + blk]))))
++    else:
++        a_lo = rebind[SIMD[f32, 4]](Afv[0 * nb + blk]).join(rebind[SIMD[f32, 4]](Afv[1 * nb + blk])).join(rebind[SIMD[f32, 4]](Afv[2 * nb + blk]).join(rebind[SIMD[f32, 4]](Afv[3 * nb + blk])))
++        a_hi = rebind[SIMD[f32, 4]](Afv[4 * nb + blk]).join(rebind[SIMD[f32, 4]](Afv[5 * nb + blk])).join(rebind[SIMD[f32, 4]](Afv[6 * nb + blk]).join(rebind[SIMD[f32, 4]](Afv[7 * nb + blk])))
++    return fma(wlo, a_lo, fma(whi, a_hi, acc))
++
++
++@always_inline
++def q4_dot_lds2[
++    BF: Bool, QT0: DType, QT1: DType, AfL: TensorLayout, QL0: TensorLayout, SL0: TensorLayout, QL1: TensorLayout, SL1: TensorLayout
++](
++    Af: TileTensor[f32, AfL, MutUntrackedOrigin, address_space = AddressSpace.SHARED],
++    Q0: TileTensor[QT0, QL0, MutAnyOrigin], S0: TileTensor[f16, SL0, MutAnyOrigin], row0: Int,
++    Q1: TileTensor[QT1, QL1, MutAnyOrigin], S1: TileTensor[f16, SL1, MutAnyOrigin], row1: Int,
++    lane: Int, nb: Int,
++) -> SIMD[f32, 2]:
++    var Qb0 = Q0.vectorize[1, 16]()
++    var Qb1 = Q1.vectorize[1, 16]()
++    var acc0 = SIMD[f32, 16](0)
++    var acc1 = SIMD[f32, 16](0)
++    var kk = 0
++    while kk < nb:
++        var blk = kk + lane
++        var b0 = bitcast[u8, 16](rebind[SIMD[QT0, 16]](Qb0[row0, blk]))
++        var d0 = rebind[Scalar[f16]](S0[row0, blk])
++        var b1 = bitcast[u8, 16](rebind[SIMD[QT1, 16]](Qb1[row1, blk]))
++        var d1 = rebind[Scalar[f16]](S1[row1, blk])
++        acc0 = q4_blk_fma[BF](Af, b0, d0, blk, nb, acc0)
++        acc1 = q4_blk_fma[BF](Af, b1, d1, blk, nb, acc1)
++        kk += WARP_SIZE
++    return SIMD[f32, 2](warp.sum(acc0.reduce_add()), warp.sum(acc1.reduce_add()))
++
++
+ @always_inline
+ def row_dot_a[
+     MR: Int, Q4: Bool, LDSA: Bool, BF: Bool,
+@@ -844,12 +895,11 @@ def ffn_phases[
+     comptime if LDSA:
+         while g < G_F:
+             var row = g * ROW_WAVES + wave
+-            var tg = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wgq, Wgs, row, lane, H, M, Int(kk[0]))
+-            var tu = row_dot_a[MR, Q4, LDSA, False, KQ=KQ, XLDS=True](CurB, Af, Wuq, Wus, row, lane, H, M, Int(kk[1]))
++            var gu = q4_dot_lds2[False](Af, Wgq, Wgs, row, Wuq, Wus, row, lane, H // 32)
+             if lane == 0:
+-                var gg = tg[0]
++                var gg = gu[0]
+                 var silu = gg / (1 + exp(-gg))
+-                FgB[0, row] = rebind[FgB.ElementType]((silu * tu[0]).cast[bf16]())
++                FgB[0, row] = rebind[FgB.ElementType]((silu * gu[1]).cast[bf16]())
+             g += nblk
+     elif KQ:
+         while g < G_F:

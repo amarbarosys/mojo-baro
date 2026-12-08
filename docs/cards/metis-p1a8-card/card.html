@@ -1,0 +1,88 @@
+<!doctype html><html><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=block" rel="stylesheet">
+<style>
+/* amarbaro basic card style (from amarbaroHQ domain card, 2026-11-22): copy this block for any card */
+:root{--font-mono:"JetBrains Mono",ui-monospace,monospace;--font-sans:"Inter",system-ui,sans-serif;
+--bg:#080B10;--surface:#0F141D;--surface-2:#121926;--border:#1E2736;--accent:#9DAE51;--accent-light:#B5C862;--accent-soft:rgba(157,174,81,.12);
+--text-1:#F3F6FA;--text-2:#94A3B8;--text-3:#77879E;--alert:#EF4444;--warn:#E0A44A;--muted:#4b566b;--grid-dot:rgba(157,174,81,.16)}
+*{box-sizing:border-box;margin:0}
+body{width:2000px;background:var(--bg);color:var(--text-1);font-family:var(--font-sans)}
+.page{padding:56px 64px 44px;background:radial-gradient(1100px 480px at 92% -8%,rgba(157,174,81,.14),transparent 62%),radial-gradient(var(--grid-dot) 1px,transparent 1.4px) 0 0/22px 22px,var(--bg)}
+header{display:flex;align-items:center;gap:36px;padding-bottom:30px;border-bottom:1px solid var(--border)}
+header img{width:150px;height:150px;mix-blend-mode:screen;flex:none}
+.kicker{font-family:var(--font-mono);font-size:15px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:50px;font-weight:800;letter-spacing:-.02em;line-height:1.08;margin-top:10px}h1 em{font-style:normal;color:var(--accent-light)}
+.meta{font-family:var(--font-mono);font-size:14px;color:var(--text-3);margin-top:12px}
+.group{margin-left:auto;text-align:right;flex:none}.group .n{font-family:var(--font-mono);font-size:56px;font-weight:800;color:var(--accent);line-height:1}
+.group .n small{font-size:24px;color:var(--text-3)}.group .t{font-family:var(--font-mono);font-size:14px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;margin-top:28px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:20px 22px}.w2{grid-column:span 2}.w3{grid-column:1/-1}
+.step{font-family:var(--font-mono);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h2{font-size:22px;font-weight:700;margin:6px 0 12px}
+p,li{font-size:14.5px;color:var(--text-2);line-height:1.5}b{color:var(--text-1);font-weight:600}ul{padding-left:18px}li{margin:3px 0}
+code,.m{font-family:var(--font-mono);font-size:12.5px;color:var(--accent-light)}
+table{width:100%;border-collapse:collapse;font-size:14px}th{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid #141B24;color:var(--text-2)}td.n{font-family:var(--font-mono);color:var(--text-1);white-space:nowrap}
+.pass{color:var(--accent-light);font-weight:700}.miss{color:var(--alert);font-weight:700}.wait{color:var(--warn);font-weight:700}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:10px}.node{flex:1;background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:12px}
+.node.hot{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-soft) inset}.node.dash{border-style:dashed}
+.node h3{font-family:var(--font-mono);font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.node p{font-size:13px}.arrow{align-self:center;color:var(--accent);font-family:var(--font-mono);font-size:22px}
+.bar{height:10px;border-radius:3px;background:var(--accent)}.barw{background:#141B24;border-radius:3px;width:100%}
+footer{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px;font-family:var(--font-mono);font-size:13px;color:var(--text-3)}
+.legend span{margin-right:22px}.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:7px;vertical-align:-1px}
+.foot-r{text-align:right;line-height:1.6}.foot-r b{color:var(--accent)}
+</style></head><body><div class="page">
+<header><img src="logo.png" alt=""><div><div class="kicker">amarbaro · model card · 2026-11-22</div><h1>Metis <em>x4096-p1-a8 · 2026-11-22</em></h1><div class="meta">qwen3 dense · 72.6M params · tokenizer x4096 superbpe · ckpt params c4f37558 · private</div></div><div class="group"><div class="n">56/56<small> tools</small></div><div class="t">toolgate, bpb 1.2335</div></div></header>
+<!-- status classes on the last cell: pass = measured, wait = claimed/unverified, miss = missing or failed. Every row names its receipt. -->
+<div class="grid">
+<div class="card"><div class="step">1 · identity</div><h2>Architecture</h2><table>
+<tr><th>field</th><th>value</th><th>src</th></tr>
+<tr><td>family / arch</td><td class="n">qwen3, QK-norm, rope 10000</td><td class="pass">measured</td></tr>
+<tr><td>parameters</td><td class="n">72,632,320</td><td class="pass">measured</td></tr>
+<tr><td>layers · d_model · ffn</td><td class="n">5 · 1024 · 2816</td><td class="pass">measured</td></tr>
+<tr><td>heads · kv heads</td><td class="n">16 · 16 (hd 64)</td><td class="pass">measured</td></tr>
+<tr><td>context</td><td class="n">4096 (trained 2048→4096)</td><td class="pass">measured</td></tr>
+<tr><td>tokenizer · vocab</td><td class="n">x4096 superbpe · 8192 · sha 36fbde8c</td><td class="pass">measured</td></tr>
+<tr><td>chat template</td><td class="n">ChatML + &lt;think&gt; + &lt;tool_call&gt;</td><td class="pass">measured</td></tr></table></div>
+<div class="card"><div class="step">2 · training</div><h2>How it was made</h2><table>
+<tr><th>field</th><th>value</th><th>src</th></tr>
+<tr><td>method</td><td class="n">x4096 + P1 pretrain + A8 expert sleep</td><td class="pass">measured</td></tr>
+<tr><td>tokens seen</td><td class="n">337M + 1.1B = 1.44B</td><td class="pass">measured</td></tr>
+<tr><td>tokens / param</td><td class="n">19.8</td><td class="pass">measured</td></tr>
+<tr><td>data mix</td><td class="n">fresh wiki + gold (papers, code, Brain, transcripts)</td><td class="pass">measured</td></tr>
+<tr><td>optimizer · lr · sched</td><td class="n">AdamW · 1e-4 · WSD cool 0.2</td><td class="pass">measured</td></tr>
+<tr><td>batch · seq · steps</td><td class="n">16,384 ids · S2048 · 67,140</td><td class="pass">measured</td></tr>
+<tr><td>hardware · wall</td><td class="n">7900 XTX · 157 GPU-min</td><td class="pass">measured</td></tr></table></div>
+<div class="card"><div class="step">3 · files</div><h2>Size on disk</h2><table>
+<tr><th>format</th><th>size</th><th>src</th></tr>
+<tr><td>F32</td><td class="n">277.1 MiB</td><td class="pass">measured</td></tr>
+<tr><td>Q8_0</td><td class="n">73.9 MiB</td><td class="pass">measured</td></tr>
+<tr><td>Q4_0</td><td class="n">not built</td><td class="miss">missing</td></tr>
+<tr><td>RAM at max ctx</td><td class="n">not measured</td><td class="miss">missing</td></tr></table></div>
+<div class="card w2"><div class="step">4 · speed</div><h2>Decode tok/s (20-prompt median, P4)</h2><table>
+<tr><th>runtime</th><th>device</th><th>quant</th><th>prefill t/s</th><th>decode t/s</th><th>src</th></tr>
+<tr><td>mojo-baro spark</td><td>7900 XTX</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">1762 (mega 2618)</td><td class="pass">measured</td></tr>
+<tr><td>mojo-baro spark</td><td>7800X3D CPU</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">not measured</td><td class="miss">missing</td></tr>
+<tr><td>llama.cpp</td><td>7900 XTX</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">x4096 not run (proto2: 1403)</td><td class="miss">missing</td></tr>
+<tr><td>llama.cpp</td><td>7800X3D CPU</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">x4096 not run (proto2: 1909)</td><td class="miss">missing</td></tr>
+<tr><td>baro.apk</td><td>OnePlus</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">not measured</td><td class="miss">missing</td></tr>
+<tr><td>baro.apk</td><td>Galaxy Flip4</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">not measured</td><td class="miss">missing</td></tr>
+<tr><td>baro.apk</td><td>Xiaomi</td><td class="n">Q8_0</td><td class="n">—</td><td class="n">332→518 (adapter)</td><td class="wait">claimed</td></tr></table></div>
+<div class="card"><div class="step">5 · quality</div><h2>Gates</h2><table>
+<tr><th>gate</th><th>score</th><th>src</th></tr>
+<tr><td>test bpb</td><td class="n">1.2335 (x4096 1.2951)</td><td class="pass">measured</td></tr>
+<tr><td>toolgate (calls used)</td><td class="n">56 / 56</td><td class="pass">measured</td></tr>
+<tr><td>dev gate</td><td class="n">16 / 16</td><td class="pass">measured</td></tr>
+<tr><td>app gate valid · right</td><td class="n">app names 8/8 · final 7/8</td><td class="pass">measured</td></tr>
+<tr><td>runaway max calls/msg</td><td class="n">1</td><td class="pass">measured</td></tr></table></div>
+<div class="card"><div class="step">6 · parity</div><h2>Tool-call parity</h2><table>
+<tr><th>pair</th><th>result</th><th>src</th></tr>
+<tr><td>spark vs llama.cpp</td><td class="n">FAIL 52/56 (bar 54)</td><td class="miss">missing</td></tr>
+<tr><td>baro.apk vs spark</td><td class="n">prompt ids 119/119 equal; calls not compared</td><td class="wait">claimed</td></tr>
+<tr><td>unclosed &lt;tool_call&gt;</td><td class="n">spark none · llama {}</td><td class="wait">claimed</td></tr></table></div>
+<div class="card"><div class="step">7 · lineage</div><h2>Versions</h2><p>x4096 (11-21, 337M tokens) → <b>P1</b>: +1.1B fresh tokens (wiki 615M never seen + gold 625M: papers, arXiv, code, Brain, scrubbed transcripts), tool + app rows 10% of every update, lr 1e-4, 141 ms/update. → <b>A8</b>: frozen base + rank-64 expert on episodes + app rows, KL 1/3, 600 updates, folded. 3 seeds all PASS (bpb +0.03%, toolgate 54-56, dev 16/16, app 6-7/8). Block-NCM F0 parked.</p></div>
+<div class="card"><div class="step">8 · limits</div><h2>Known failures</h2><ul><li>PIQA 0.535 (x4096 0.542)</li><li>speed rows not re-measured for P1 (same shape: x4096 numbers apply until measured)</li><li>license not set</li></ul></div>
+</div>
+<footer><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>measured</span><span><i class="sw" style="background:var(--warn)"></i>claimed / unverified</span><span><i class="sw" style="background:var(--alert)"></i>missing / failed</span></div><div class="foot-r">receipts: <b>mojo-baro</b> · docs/plans/2026-11-22-metis-p1-prereg.md · sleep prereg amendment 5 · .work/sleep/a8-p1.s1/gate/<br>rendered 2026-11-22</div></footer>
+</div></body></html>

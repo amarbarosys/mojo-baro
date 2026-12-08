@@ -1,0 +1,1 @@
+median 0.9375 min 0.7812 over 20 prompts

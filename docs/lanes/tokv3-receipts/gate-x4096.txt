@@ -1,0 +1,7 @@
+PASS nfc table == unicodedata oracle
+PASS hf parity + byte-exact round trip on 11 files
+PASS nfc-rev: HF with an NFC normalizer differs on the probe, the shipped file (normalizer null) does not
+PASS llama.cpp parity on 11 files (llama-tokenize whole file == bpeq line by line, vocab 8192, pre-type superbpe)
+PASS spark parity on 11 files (serve/tokenizer.mojo on the GGUF == bpeq)
+PASS template parity 2/2 rows (cotfmt toolj == llama-server metis.jinja)
+PASS mutant: swapped merges 0 and 300 fail hf parity on 9 and llama parity on 9 of 11 files

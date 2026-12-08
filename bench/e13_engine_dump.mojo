@@ -15,14 +15,12 @@
 from std.memory import bitcast
 from std.os import getenv
 from std.sys import argv, has_accelerator
-from std.time import perf_counter_ns
 
 from max.gpu.host import DeviceContext, HostBuffer
 
 from registry import H, f32
 from window import WindowBufs, WindowState
-from grammar.automaton import Bitset
-from harness import load_pack, alloc_bufs, Pack
+from harness import load_pack, alloc_bufs
 from bench_latent_handoff import (
     collect_latent_raw,
     run_to_prompt_end,
@@ -31,7 +29,7 @@ from bench_latent_handoff import (
     ids_to_json,
 )
 from tokenizer import Tokenizer
-from grammar.json_value import parse_json_file, parse_json_bytes, JSONDoc
+from grammar.json_value import parse_json_file, parse_json_bytes
 
 comptime K8 = 8
 comptime K32 = 32
@@ -245,7 +243,7 @@ def main() raises:
     var pack_q4 = pack.pack_q4
     var q4_off = pack.q4_off
     var e = pack.e
-    var wst = WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
+    var wst = WindowState.fresh()
 
     if mode == "dump":
         var gsm_path = getenv("E8_GSM8K_TRAIN", getenv("HOME", "") + "/Models/datasets/gsm8k/main/train.jsonl")

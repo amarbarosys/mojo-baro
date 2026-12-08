@@ -1,0 +1,37 @@
+prompt	mega_tok_s	launch_tok_s	ratio	identity
+p01-water	39.43	38.62	0.979	PASS
+p02-python-fib	42.11	38.59	0.916	PASS
+p03-story	41.97	38.61	0.920	PASS
+p04-list-planets	42.20	38.58	0.914	PASS
+p05-math	41.95	38.64	0.921	PASS
+p06-translate	41.85	38.73	0.925	PASS
+p07-json	42.02	37.89	0.902	PASS
+p08-sql	42.19	39.19	0.929	PASS
+p09-explain-gpu	42.29	39.23	0.928	FAIL
+p10-recipe	42.15	39.43	0.936	PASS
+p11-email	42.20	39.25	0.930	PASS
+p12-rust	42.12	39.33	0.934	PASS
+p13-haiku	42.35	38.50	0.909	PASS
+p14-history	42.33	31.55	0.745	PASS
+p15-bash	42.08	39.09	0.929	PASS
+p16-chat	42.15	39.34	0.933	PASS
+p17-summarize	42.28	39.15	0.926	PASS
+p18-regex	42.23	38.46	0.911	PASS
+p19-numbers	42.18	39.45	0.935	PASS
+p20-dialog	41.71	39.31	0.942	PASS
+mega median 42.15 tok/s_gen spread 6.9%  |  launch median 38.91 spread 20.3%  |  ratio 0.923  |  identity fails: ['p09-explain-gpu']
+engA=.work/nerkyor/engine-k4 sha256 6d4479ea17e5daed
+engB=.work/nerkyor/engine-k4 sha256 6d4479ea17e5daed
+pack .work/nerkyor/pack-q4
+armA='BARO_EMBD_HOST=1 BARO_MEGA=1 BARO_SPEC=0' armB='BARO_EMBD_HOST=1 BARO_MEGA=0 BARO_SPEC=0' gen 64 prompts 20 seq 0 block 5
+power_cap_uW=290000000 load_start 4.13
+mega BARO_MEGA: True
+mega BARO_MOE_DOT: False
+mega BARO_SPEC: False
+mega mega fail word: 0 
+mega vram_max 18869 gtt_max 364 load_max 4.49
+launch BARO_MEGA: False
+launch BARO_MOE_DOT: False
+launch BARO_SPEC: False
+launch mega fail word: 0 
+launch vram_max 18850 gtt_max 366 load_max 4.82

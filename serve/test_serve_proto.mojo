@@ -6,7 +6,7 @@ Build: ./.venv/bin/mojo build serve/test_serve_proto.mojo -I serve -o .work/test
 """
 from std.testing import assert_equal
 from grammar.json_value import parse_json_bytes
-from serve_proto import parse_schema_field, parse_reasoning_field, parse_request, default_sample_params, SampleParams
+from serve_proto import json_int, parse_schema_field, parse_reasoning_field, parse_request, default_sample_params, SampleParams
 from grammar_rt import reasoning_boundary_observe
 
 
@@ -55,6 +55,24 @@ def main() raises:
     assert_equal(err, String(""))
     assert_equal(id, 1)
     assert_equal(n, 8)
+
+    for bad_int in ["1.5}", "1e3}", "01}", "18446744073709551617}", "-9223372036854775809}"]:
+        var pos = 0
+        var value = 0
+        assert_equal(json_int(String(bad_int), pos, value), False)
+    var pos = 0
+    var value = 0
+    assert_equal(json_int(String("-9223372036854775808]"), pos, value), True)
+    assert_equal(value, Int.MIN)
+    pos = 0
+    assert_equal(json_int(String("9223372036854775807}"), pos, value), True)
+    assert_equal(value, Int.MAX)
+
+    for bad_prompt in ["[1 2]", "[,1]", "[1,,2]", "[1,]"]:
+        prompt = List[Int]()
+        var malformed = String('{"id":2,"n":1,"prompt":') + String(bad_prompt) + "}"
+        err = parse_request(malformed, id, prompt, n, spec, has_spec, stop, ckpt, sample, state_save, state_load, state_prefix, sm_path, sv_path, s_positions, s_now_s)
+        assert_equal(err != "", True)
 
     # reasoning field: default true (matches Qwythos's own template default),
     # explicit false, explicit true.

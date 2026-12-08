@@ -1,0 +1,16 @@
+[profile]
+name = "ornith9b-batch-json"
+model = "qwen35"
+description = "Ornith 1.5 9B kq pack for batch judging and extraction (one short JSON answer per document, hundreds of documents): the multi-session engine at 32 sessions with shared-prefix KV, served by babel-net scripts/with_baro.sh --parallel 32, client --jobs 32, prompt-only JSON checked by the client (response_format costs ~26 s of grammar compile per request on the single-session engine and the multi-session engine refuses it), max_tokens 400, longest documents first. Nothing else tried was faster: a 160-token cap, int8 KV and 64 sessions all landed within 2% of this, and 64 sessions with f32 KV does not fit."
+source = "checkout"
+pack = "/home/mario/.cache/baro/ornith-1.5-9b/packs/kq"
+speed = "2026-12-01: 308 blog posts (verdict-draft.sh, 1.5-4k prompt tokens, ~80-400 out) in 223 s pass 1 (1.38 posts/s) vs 30 s/post (2.5 h) with json_schema on engine-9b; arms on the same 308: 160-token cap 226 s, int8 KV 224 s, 64 sessions int8 227 s, 64 sessions f32 OOM at load"
+receipt = "amarbaroHQ webstack/amarbaro.com/.work/verdicts/bench/ (summary-fair.tsv, A-seqs32-400.log); commits b539305f95, 53d455b7b4"
+
+[env]
+BARO_TMAX = "20480"
+BARO_SPEC = "0"
+
+[build]
+BARO_SEQ_CAP = "32"
+BARO_SLOTS = "2"

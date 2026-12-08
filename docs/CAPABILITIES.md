@@ -121,6 +121,7 @@ Engine and kernels
 Serving (all from the 2026-09-18 board entries; receipts lost unless a test suite is named)
 - **`POST /v1/audio/speech` (TTS): WORKS**, WAV through a configurable runner, Piper verified.
 - **PWA browser voice into `/v1/audio/transcriptions`: WORKS** against the whisper sidecar.
+- **Claude Code as the agent harness: WORKS** (2026-11-16) through the HQ gateway (`amarbaro-proxy.service` :9015, Anthropic `/v1/messages`, route `baro`): `claude -p --model baro` made a Bash tool call and answered in 2 turns. Needs `-D BARO_KVQ=int8` + `BARO_TMAX=131072` (Claude Code sends ~33.8k prompt tokens + max_tokens 32000; f32 KV OOMs at 65536) and `tokenizer.json` in the pack. Receipt `~/Brain/OS/2026-11-14-proxy-standard-service.md`. Reasoning is split into `reasoning_content` (`ThinkSplit`), so no `</think>` reaches content.
 - **Streaming tool-call deltas: WORKS**, OpenAI-shaped name and argument fragments from the
   `<tool_call>` grammar; newline-after-tag fix `6b21092`.
 - **`hidden: true` and `logits_topk: K` on completions: WORKS**, JSON and SSE.
@@ -363,10 +364,10 @@ native K-quant weights, f32 activations"; protocol `bench/sparkq4k-protocol.md`.
     an unimplemented case, not a policy off-switch.
 - **Ternary (Q2_B3, TQ1_0, TQ2_0): PRESENT BUT UNUSED.**
   `kernels/matmul_ternary.mojo` implements all three formats.
-  `serve/registry.mojo` defines wrapper functions `gemm_q2b3`, `gemm_tq1`,
-  `gemm_tq2` for them. Neither `serve/engine.mojo` nor `serve/spark.mojo`
-  calls any of the three wrappers; a search for those names in both files
-  returns nothing. `docs/ternary-quant-notes.md` states this directly:
+  No engine launches them: the unwired `serve/registry.mojo` wrappers
+  (`gemm_q2b3`, `gemm_tq1`, `gemm_tq2`) were removed on 2026-11-25, and neither
+  `serve/engine.mojo` nor `serve/spark.mojo` calls the kernels.
+  `docs/ternary-quant-notes.md` states this directly:
   "Correctness only; no throughput has been measured for any of these
   kernels and none may be claimed without the `bench/coldcache-protocol.md`
   preregistration flow." The kernels are registered and parity-tested

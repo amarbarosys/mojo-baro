@@ -44,7 +44,7 @@ from std.os import getenv
 from std.sys import argv, has_accelerator
 from std.time import perf_counter_ns
 
-from max.gpu.host import DeviceContext, DeviceBuffer
+from max.gpu.host import DeviceContext
 
 from registry import *
 from window import *
@@ -54,12 +54,12 @@ from latent import mint_kv_latent, ingest_kv_latent, mint_chain_slot, ingest_int
 from serve_proto import default_sample_params
 from tokenizer import Tokenizer
 
-from grammar.json_value import parse_json_file, JSONDoc
+from grammar.json_value import parse_json_file
 from bench_latent_handoff import reset_and_load, get_int_list, read_toks, contains, json_escape, get_str, trim_at_stop, extend_ids, ids_to_json
 
 
 def fresh_state() -> WindowState:
-    return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False)
+    return WindowState.fresh()
 
 
 def make_cfg(pack_q4: Bool, q4_off: Int, e: Int, pf_rows: Int, pf_tail: Int, n_prompt: Int, n_total: Int) -> WindowCfg:

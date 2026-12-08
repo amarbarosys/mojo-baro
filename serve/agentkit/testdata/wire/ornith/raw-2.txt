@@ -1,0 +1,12 @@
+The user is asking about the weather in Paris right now. I have a get_weather function available. Let me call it with Paris as the location.
+
+I should just get the weather. I could add a unit, but it's not required, so I'll let it default. Let me call the function.
+</think>
+
+<tool_call>
+<function=get_weather>
+<parameter=location>
+Paris
+</parameter>
+</function>
+</tool_call>

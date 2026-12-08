@@ -1,0 +1,42 @@
+{
+  "model": "Qwen4-35B-A3B-q4x",
+  "score": 4,
+  "total": 5,
+  "cases": [
+    {
+      "prompt": "List browser tabs",
+      "expect": "tabs",
+      "valid": true,
+      "hit": true,
+      "out": "<think>The user says \"List browser tabs\". I have no tools defined in the system prompt other than the instruction about "
+    },
+    {
+      "prompt": "Open https://example.com",
+      "expect": "open",
+      "valid": true,
+      "hit": true,
+      "out": "<think>The user says \"Open https://example.com\". I have a tool available? Let me check \u2014 the system prompt says \"When as"
+    },
+    {
+      "prompt": "Search for mojo max",
+      "expect": "search",
+      "valid": true,
+      "hit": true,
+      "out": "<think>The user says \"Search for mojo max\". I have a tool available? Let me check \u2014 the system prompt says \"When asked t"
+    },
+    {
+      "prompt": "Read current page title",
+      "expect": "read",
+      "valid": true,
+      "hit": true,
+      "out": "<think>The user says \"Read current page title\". This seems like a browser automation task. I have tools available? Let m"
+    },
+    {
+      "prompt": "Click login button",
+      "expect": "click",
+      "valid": false,
+      "hit": true,
+      "out": "<think>The user says \"Click login button\". This is a browser/computer-use style task. I need to figure out what tools ar"
+    }
+  ]
+}

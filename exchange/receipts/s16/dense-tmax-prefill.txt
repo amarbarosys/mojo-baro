@@ -1,0 +1,15 @@
+# S16 dense TMAX receipt (Qwen2.5-7B q4_K_M BARO file, tools/baro serve, BARO_TMAX=98304, 7900 XTX, desktop 1.4 GB, VRAM used 19.9 GB idle)
+engine: prompt tokens: 45 ( sem: 0 text: 45 ) gen: 30
+engine: prefill_s: 0.086704269  prefill rows: 44  chunk: 0
+engine: tok/s_gen: 141.47900453593815 ( 7 steps, 0.049477306 s )
+engine: prompt tokens: 77507 ( sem: 0 text: 77507 ) gen: 16000
+engine: prefill_s: 1022.866573322  prefill rows: 77506  chunk: 0
+engine: prompt tokens: 60953 ( sem: 0 text: 60953 ) gen: 16000
+engine: prompt tokens: 60953 ( sem: 0 text: 60953 ) gen: 1000
+engine: prefill_s: 616.525560744  prefill rows: 60952  chunk: 0
+engine: tok/s_gen: 38.99136352842347 ( 612 steps, 15.695783492 s )
+engine: prompt tokens: 14843 ( sem: 0 text: 14843 ) gen: 1000
+engine: prefill_s: 39.368654501  prefill rows: 14842  chunk: 0
+engine: tok/s_gen: 77.43610521356581 ( 306 steps, 3.951645026 s )
+stream 61k prompt, max_tokens 1000: TTFT 616.8 s, total 632.5 s, 612 completion tokens, finish stop
+non-stream 14.8k prompt, max_tokens 1000: total 43.4 s, 306 completion tokens, finish stop

@@ -1,0 +1,2 @@
+spark_mega_DT6A6AcB6A6A_b1321cac90b65696 vgpr 216 sgpr 107 spill   8 lds   2K wg 256
+1 instances match 'spark_mega', 1 with spills

@@ -1,0 +1,47 @@
+# model A tensor types (gguf-sweep, 866 tensors), file sha256 below
+5e2a1784298f696cb38f063962da0ad4acd1fd020c6e7c6e520df54acf8f57eb  /home/mario/Models/qwen38-27b-nerkyor-coder-q4lynn/Qwen3.8-27B-Coder390-EfficientThink-Q4LynnStyle-Q8MTP.gguf
+
+36 attn_gate Q5_K
+6 attn_gate Q6_K
+6 attn_gate Q8_0
+14 attn_k Q6_K
+3 attn_k Q8_0
+17 attn_k_norm F32
+65 attn_norm F32
+14 attn_output Q6_K
+3 attn_output Q8_0
+14 attn_q Q6_K
+3 attn_q Q8_0
+36 attn_qkv Q5_K
+6 attn_qkv Q6_K
+6 attn_qkv Q8_0
+17 attn_q_norm F32
+14 attn_v Q6_K
+3 attn_v Q8_0
+26 ffn_down Q6_K
+23 ffn_down Q4_K
+9 ffn_down Q8_0
+7 ffn_down Q5_K
+42 ffn_gate Q4_K
+9 ffn_gate Q8_0
+7 ffn_gate Q5_K
+7 ffn_gate Q6_K
+42 ffn_up Q4_K
+9 ffn_up Q8_0
+7 ffn_up Q5_K
+7 ffn_up Q6_K
+3 nextn F32
+1 nextn Q8_0
+1 output_norm.weight F32
+1 output.weight Q6_K
+65 post_attention_norm F32
+48 ssm_a F32
+48 ssm_alpha BF16
+48 ssm_beta BF16
+48 ssm_conv1d F32
+48 ssm_dt F32
+48 ssm_norm F32
+35 ssm_out Q6_K
+7 ssm_out Q5_K
+6 ssm_out Q8_0
+1 token_embd.weight Q4_K

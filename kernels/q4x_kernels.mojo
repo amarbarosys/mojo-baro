@@ -27,16 +27,22 @@ comptime BP = MutPointer[Scalar[bf16], MutAnyOrigin]
 comptime UP = MutPointer[Scalar[u8], MutAnyOrigin]
 comptime IP = MutPointer[Scalar[i32], MutAnyOrigin]
 comptime LP = MutPointer[Scalar[DType.int64], MutAnyOrigin]
-comptime Q4X_H = 2560
+from std.sys import get_defined_int
+
+comptime Q4X_IS_35B = get_defined_int["Q4X_35B", 0]() != 0
+comptime Q4X_GEMM_SPLIT_LOADS = get_defined_int["Q4X_GEMM_SPLIT_LOADS", 0]() != 0
+comptime Q4X_H = 2048 if Q4X_IS_35B else 2560
 comptime Q4X_HC = 4
 comptime Q4X_HCD = Q4X_HC * Q4X_H
 comptime Q4X_HD = 256
 comptime Q4X_SD = 128
 comptime Q4X_EPS = Float32(1e-6)
-comptime Q4X_CONV = 10240
-comptime Q4X_IO_DEC = 10240
-comptime Q4X_IO_BETA = 10288
-comptime Q4X_IO_O = 10336
+comptime Q4X_SV = 32 if Q4X_IS_35B else 48
+comptime Q4X_CONV = 8192 if Q4X_IS_35B else 10240
+comptime Q4X_CONV_H = Q4X_CONV // Q4X_SD
+comptime Q4X_IO_DEC = 8192 if Q4X_IS_35B else 10240
+comptime Q4X_IO_BETA = 8224 if Q4X_IS_35B else 10288
+comptime Q4X_IO_O = 8256 if Q4X_IS_35B else 10336
 comptime Q4X_SEL = 16
 
 
@@ -46,8 +52,8 @@ def xf[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], rows: SI
 
 
 @always_inline
-def wsum[R: Int](acc: Array[SIMD[f32, 16], R]) -> SIMD[f32, R]:
-    var out = SIMD[f32, R](0)
+def wsum[R: Int](acc: Array[SIMD[f32, 16], R]) -> SIMD[f32, 4 if R == 3 else R]:
+    var out = SIMD[f32, 4 if R == 3 else R](0)
     comptime for r in range(R):
         out[r] = warp.sum(acc[r].reduce_add())
     return out
@@ -74,28 +80,49 @@ def q5_0_half(w: UP, base: Int, h: Int) -> SIMD[f32, 16]:
 @always_inline
 def q8_0_half(w: UP, base: Int, h: Int) -> SIMD[f32, 16]:
     var q = w.unsafe_offset(base + 2 + h * 16).unsafe_bitcast[Scalar[i8]]().load[width=16]()
-    return (SIMD[f32, 16](f16_at(w, base)) * q.cast[f32]()).cast[bf16]().cast[f32]()
+    return SIMD[f32, 16](f16_at(w, base)) * q.cast[f32]()
 
 
 @always_inline
 def b32_rows_dot[half_fn: def(UP, Int, Int) thin -> SIMD[f32, 16], BYTES: Int, R: Int, XL: TensorLayout](
-    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb: Int, k: Int
-) -> SIMD[f32, R]:
+    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int
+) -> SIMD[f32, 4 if R == 3 else R]:
     var lane = Int(lane_id())
     var nb = k // 32
-    var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
-    var b = lane // 2
-    var h = lane % 2
-    while b < nb:
-        var v = half_fn(W, rb + b * BYTES, h)
+    comptime if Q4X_GEMM_SPLIT_LOADS:
+        var acc0 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+        var acc1 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+        var b = lane // 2
+        var h = lane % 2
+        while b + 16 < nb:
+            var v0 = half_fn(W, rb + b * BYTES, h)
+            var v1 = half_fn(W, rb + (b + 16) * BYTES, h)
+            comptime for r in range(R):
+                acc0[r] = fma(v0, xf(X, rows, 2 * b + h, r), acc0[r])
+                acc1[r] = fma(v1, xf(X, rows, 2 * (b + 16) + h, r), acc1[r])
+            b += 32
+        while b < nb:
+            var v = half_fn(W, rb + b * BYTES, h)
+            comptime for r in range(R):
+                acc0[r] = fma(v, xf(X, rows, 2 * b + h, r), acc0[r])
+            b += 16
         comptime for r in range(R):
-            acc[r] = fma(v, xf(X, rows, 2 * b + h, r), acc[r])
-        b += 16
-    return wsum(acc)
+            acc0[r] = acc0[r] + acc1[r]
+        return wsum(acc0)
+    else:
+        var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+        var b = lane // 2
+        var h = lane % 2
+        while b < nb:
+            var v = half_fn(W, rb + b * BYTES, h)
+            comptime for r in range(R):
+                acc[r] = fma(v, xf(X, rows, 2 * b + h, r), acc[r])
+            b += 16
+        return wsum(acc)
 
 
 @always_inline
-def bf16_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb: Int, k: Int) -> SIMD[f32, R]:
+def bf16_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int) -> SIMD[f32, 4 if R == 3 else R]:
     var wp = W.unsafe_offset(rb).unsafe_bitcast[Scalar[bf16]]()
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
     var c = Int(lane_id())
@@ -109,8 +136,8 @@ def bf16_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin
 
 @always_inline
 def kq_rows_dot[lane_fn: def(UP, Int, Int) thin -> KLane, BYTES: Int, R: Int, XL: TensorLayout](
-    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb: Int, k: Int
-) -> SIMD[f32, R]:
+    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int
+) -> SIMD[f32, 4 if R == 3 else R]:
     var lane = Int(lane_id())
     var nb = k // 256
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
@@ -129,7 +156,7 @@ def kq_rows_dot[lane_fn: def(UP, Int, Int) thin -> KLane, BYTES: Int, R: Int, XL
 
 
 @always_inline
-def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, R], rb: Int, k: Int, L: Int) -> SIMD[f32, R]:
+def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int, L: Int) -> SIMD[f32, 4 if R == 3 else R]:
     var X64 = X.vectorize[1, 64]()
     var nb = k // 64
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
@@ -149,7 +176,7 @@ def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin
             var x1_x3 = xe_xo[1].deinterleave()
             acc[r] = acc[r] + fma(v0, x0_x2[0], fma(v1, x1_x3[0], fma(v2, x0_x2[1], v3 * x1_x3[1]))) * d
         b += L
-    var out = SIMD[f32, R](0)
+    var out = SIMD[f32, 4 if R == 3 else R](0)
     comptime for r in range(R):
         var v = acc[r].reduce_add()
         var off = 1
@@ -161,7 +188,7 @@ def q2_0_rows_dot[R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin
 
 
 @always_inline
-def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, R], rb: Int, k: Int, L: Int) -> SIMD[f32, R]:
+def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rows: SIMD[i32, 4 if R == 3 else R], rb: Int, k: Int, L: Int) -> SIMD[f32, 4 if R == 3 else R]:
     comptime if GT == 42:
         return q2_0_rows_dot[R](X, w, rows, rb, k, L)
     elif GT == 30:
@@ -186,10 +213,10 @@ def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOr
         return b32_rows_dot[q5_0_half, 22, R](X, w, rows, rb, k)
     elif GT == 12:
         comptime assert R == 1
-        return SIMD[f32, R](q4k_dot_blocks(X, w, Int(rows[0]), rb, k))
+        return SIMD[f32, 4 if R == 3 else R](q4k_dot_blocks(X, w, Int(rows[0]), rb, k))
     else:
         comptime assert R == 1 and GT == 14
-        return SIMD[f32, R](q6k_row_dot(X, w, Int(rows[0]), rb, k))
+        return SIMD[f32, 4 if R == 3 else R](q6k_row_dot(X, w, Int(rows[0]), rb, k))
 
 
 comptime KS16 = Tuple[SIMD[i8, 16], Scalar[f32], Scalar[f32], Int]
@@ -263,13 +290,13 @@ def iq4xs_s16(w: UP, base: Int, s: Int) -> KS16:
 
 @always_inline
 def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL: TensorLayout](
-    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb0: Int, rb1: Int, k: Int
-) -> Tuple[SIMD[f32, R], SIMD[f32, R]]:
+    X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb0: Int, rb1: Int, k: Int
+) -> Tuple[SIMD[f32, 4 if R == 3 else R], SIMD[f32, 4 if R == 3 else R]]:
     var lane = Int(lane_id())
     var s = lane % 16
     var nb = k // 256
-    var acc0 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
-    var acc1 = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+    var acc0 = SIMD[f32, 4 if R == 3 else R](0)
+    var acc1 = SIMD[f32, 4 if R == 3 else R](0)
     var b = lane // 16
     while b < nb:
         var r0 = lane16(W, rb0 + b * BYTES, s)
@@ -279,14 +306,19 @@ def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL:
         var v1 = r1[0].cast[f32]() * r1[1] - r1[2]
         comptime for t in range(R):
             var xk = xf(X, rows, c, t)
-            acc0[t] = fma(v0, xk, acc0[t])
-            acc1[t] = fma(v1, xk, acc1[t])
+            acc0[t] += (v0 * xk).reduce_add()
+            acc1[t] += (v1 * xk).reduce_add()
         b += 2
-    return (wsum(acc0), wsum(acc1))
+    var o0 = SIMD[f32, 4 if R == 3 else R](0)
+    var o1 = SIMD[f32, 4 if R == 3 else R](0)
+    comptime for t in range(R):
+        o0[t] = warp.sum(acc0[t])
+        o1[t] = warp.sum(acc1[t])
+    return (o0, o1)
 
 
 @always_inline
-def kq2_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, R], rb0: Int, rb1: Int, k: Int) -> Tuple[SIMD[f32, R], SIMD[f32, R]]:
+def kq2_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], W: UP, rows: SIMD[i32, 4 if R == 3 else R], rb0: Int, rb1: Int, k: Int) -> Tuple[SIMD[f32, 4 if R == 3 else R], SIMD[f32, 4 if R == 3 else R]]:
     comptime if GT == 11:
         return kq2_rows_dot[q3k_s16, Q3K_BYTES, R](X, W, rows, rb0, rb1, k)
     elif GT == 14:
@@ -346,7 +378,7 @@ def amar_q4x_gemm[GT: Int, R: Int, KQ2: Bool, XL: TensorLayout](
     if row >= Int(n):
         return
     var tsub = Int(n) // Int(nsub)
-    var rows = SIMD[i32, R](0)
+    var rows = SIMD[i32, 4 if R == 3 else R](0)
     comptime for i in range(R):
         var g = r0 + min(i, cnt - 1)
         rows[i] = Int32(g) if (Int(flags) & 1) == 0 else xmap[unsafe_offset=g]
@@ -375,7 +407,7 @@ comptime WP16 = MutPointer[Scalar[DType.uint16], MutAnyOrigin]
 
 
 @always_inline
-def fmv_dot[R: Int](wr: WP16, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, R]:
+def fmv_dot[R: Int](wr: WP16, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, 4 if R == 3 else R]:
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
     for i in range(Int(lane_id()) * 16, k, WARP_SIZE * 16):
         var wv = bitcast[f32, 16](wr.unsafe_offset(i).load[width=16]().cast[DType.uint32]() << 16)
@@ -392,6 +424,31 @@ def amar_q4x_fmv[R: Int](w: WP16, w2: WP16, n1: Int32, x: FP, xst: Int32, y: FP,
     var cnt = min(R, Int(T) - r0)
     var wr = w.unsafe_offset(row * Int(k)) if row < Int(n1) else w2.unsafe_offset((row - Int(n1)) * Int(k))
     var s = fmv_dot[R](wr, x, Int(xst), r0, cnt, Int(k))
+    if lane_id() == 0:
+        comptime for r in range(R):
+            if r < cnt:
+                y[unsafe_offset=(r0 + r) * Int(yst) + row] = s[r]
+
+
+def fmv_dot32[R: Int](wr: FP, x: FP, xst: Int, r0: Int, cnt: Int, k: Int) -> SIMD[f32, 4 if R == 3 else R]:
+    """fmv_dot over F32 weight rows (a GGUF that stores the router, inject and SSM alpha/beta as F32): same lanes and
+    order, the weights are used as stored instead of rounded to BF16."""
+    var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
+    for i in range(Int(lane_id()) * 16, k, WARP_SIZE * 16):
+        var wv = wr.unsafe_offset(i).load[width=16]()
+        comptime for r in range(R):
+            acc[r] = wv.fma(x.unsafe_offset((r0 + min(r, cnt - 1)) * xst + i).load[width=16](), acc[r])
+    return wsum(acc)
+
+
+def amar_q4x_fmv32[R: Int](w: FP, w2: FP, n1: Int32, x: FP, xst: Int32, y: FP, yst: Int32, k: Int32, n: Int32, T: Int32):
+    var row = Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var r0 = Int(block_idx.y) * R
+    var cnt = min(R, Int(T) - r0)
+    var wr = w.unsafe_offset(row * Int(k)) if row < Int(n1) else w2.unsafe_offset((row - Int(n1)) * Int(k))
+    var s = fmv_dot32[R](wr, x, Int(xst), r0, cnt, Int(k))
     if lane_id() == 0:
         comptime for r in range(R):
             if r < cnt:
@@ -416,6 +473,17 @@ def amar_q4x_q4k_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
     var t = Int(block_idx.y)
     if i < Int(k):
         y[unsafe_offset=t * Int(yst) + i] = q4k_value(w, Int(toks[unsafe_offset=t]) * Int(rowb), i)
+
+
+def amar_q4x_q80_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
+    var tt = Int(block_idx.x) * 64 + Int(thread_idx.x)
+    var t = Int(block_idx.y)
+    if tt < Int(k) // 32 * 2:
+        var b = tt // 2
+        var h = tt % 2
+        y.unsafe_offset(t * Int(yst) + b * 32 + h * 16).store(
+            q8_0_half(w, Int(toks[unsafe_offset=t]) * Int(rowb) + b * 34, h)
+        )
 
 
 def amar_q4x_q3k_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
@@ -463,7 +531,7 @@ def gnorm_core(xp: FP, wp: FP, op: FP, xqp: BP, t: Int):
     for i in range(t, Q4X_H, 256):
         var v = xp[unsafe_offset=i]
         ss += v * v
-    var s = 1 / sqrt(q4x_bsum[256](ss) / Q4X_H + Q4X_EPS)
+    var s = 1 / sqrt(q4x_bsum[256](ss) / Float32(Q4X_H) + Q4X_EPS)
     for i in range(t, Q4X_H, 256):
         var v = xp[unsafe_offset=i] * s * wp[unsafe_offset=i]
         op[unsafe_offset=i] = v
@@ -540,6 +608,81 @@ def amar_q4x_hcup[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP
         xq[unsafe_offset=i] = v.cast[bf16]()
 
 
+def amar_q4x_hcdown_split(y: FP, yst: Int32, xlo: BP, inj: FP):
+    var t = Int(block_idx.x)
+    var i = Int(thread_idx.x)
+    var row = y.unsafe_offset(t * Int(yst))
+    xlo[unsafe_offset=t * Q4X_H + i] = q4x_silu(row[unsafe_offset=i] * Float32(1.0 / Q4X_HC)).cast[bf16]()
+    if i < Q4X_HC:
+        inj[unsafe_offset=t * Q4X_HC + i] = row[unsafe_offset=256 + i]
+
+
+def amar_q4x_hcdown_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rowb: Int32, xlo: BP, inj: FP):
+    """hc_down_inject (Q8_0, [HCD, 260]): 1 warp per output row, batch T on block_idx.y."""
+    var r = Int(block_idx.x) * 2 + Int(thread_idx.x) // WARP_SIZE
+    if r >= 260:
+        return
+    var t = Int32(block_idx.y)
+    var s = b32_rows_dot[q8_0_half, 34, 1](X, w, SIMD[i32, 1](t), r * Int(rowb), Q4X_HCD)[0]
+    if lane_id() == 0:
+        if r < 256:
+            xlo[unsafe_offset=Int(t) * Q4X_H + r] = q4x_silu(s * Float32(1.0 / Q4X_HC)).cast[bf16]()
+        else:
+            inj[unsafe_offset=Int(t) * Q4X_HC + r - 256] = s
+
+
+def amar_q4x_hcup_q80[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: UP, rowb: Int32, k: Int32, xn: FP, cur: FP, xq: BP):
+    """hc up GEMV (Q8_0) and amar_q4x_hcmix in one launch: 16 lanes per output element (2 rows/warp), batch T on block_idx.y."""
+    var i = Int(block_idx.x) * 16 + Int(thread_idx.x) // 16
+    if i >= Q4X_H:
+        return
+    var t = Int(block_idx.y)
+    var rows = SIMD[i32, 1](Int32(t))
+    var hlane = Int(lane_id()) % 16
+    var h = hlane % 2
+    var b = hlane // 2
+    var activation = xf[1](X, rows, 2 * b + h, 0)
+    var acc = Float32(0)
+    comptime for c in range(Q4X_HC):
+        var weight = q8_0_half(w, (c * Q4X_H + i) * Int(rowb) + b * 34, h)
+        var g = (weight * activation).reduce_add()
+        var off = 8
+        while off > 0:
+            g += warp.shuffle_xor(g, UInt32(off))
+            off //= 2
+        var x = xn[unsafe_offset=t * Q4X_HCD + c * Q4X_H + i]
+        acc = x * q4x_sigmoid(g) if c == 0 else fma(x, q4x_sigmoid(g), acc)
+    if hlane == 0:
+        var v = acc * (1.0 / Q4X_HC)
+        cur[unsafe_offset=t * Q4X_H + i] = v
+        xq[unsafe_offset=t * Q4X_H + i] = v.cast[bf16]()
+
+
+def amar_q4x_shexp_gu_q80[R: Int, XL: TensorLayout](
+    X: TileTensor[bf16, XL, MutAnyOrigin], wg: UP, wu: UP, rowb: Int32, k: Int32, n: Int32, y: FP, yst: Int32, ysg: Int32, ysu: Int32
+):
+    """Fused ffn_gate_shexp + ffn_up_shexp (Q8_0) for R in 1..4, sharing X loads and saturating 96 CUs."""
+    var row = Int(block_idx.x) * 4 + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var rows = SIMD[i32, 4 if R == 3 else R](0)
+    comptime for t in range(R):
+        rows[t] = Int32(t)
+    var rb = row * Int(rowb)
+    var sg = b32_rows_dot[q8_0_half, 34, R](X, wg, rows, rb, Int(k))
+    var su = b32_rows_dot[q8_0_half, 34, R](X, wu, rows, rb, Int(k))
+    if lane_id() == 0:
+        comptime for t in range(R):
+            y[unsafe_offset=t * Int(yst) + Int(ysg) + row] = sg[t]
+            y[unsafe_offset=t * Int(yst) + Int(ysu) + row] = su[t]
+
+
+def amar_q4x_loop_scale(res: FP, scale: FP, width: Int32):
+    var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
+    var offset = Int(block_idx.y) * Int(width) + i
+    res[unsafe_offset=offset] = res[unsafe_offset=offset] * scale[unsafe_offset=i]
+
+
 def amar_q4x_bcast(y: FP, yst: Int32, res: FP, rst: Int32):
     var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
     var t = Int(block_idx.y)
@@ -554,7 +697,7 @@ def amar_q4x_ssm_conv(y: FP, yst: Int32, st: FP, cw: FP, io: FP, iost: Int32, al
     var t1 = Int(seqs[unsafe_offset=2 * sq + 1])
     var stp = st.unsafe_offset(sq * Int(rw) * 3 * Q4X_CONV)
     var keep = max(Int(rw) - 1, 1)
-    if h < 80:
+    if h < Q4X_CONV_H:
         var c = h * Q4X_SD + j
         var sp0 = stp.unsafe_offset((Int(rc) % Int(rw)) * 3 * Q4X_CONV)
         var s0 = sp0[unsafe_offset=c * 3]
@@ -578,7 +721,7 @@ def amar_q4x_ssm_conv(y: FP, yst: Int32, st: FP, cw: FP, io: FP, iost: Int32, al
                 dp[unsafe_offset=c * 3] = s0
                 dp[unsafe_offset=c * 3 + 1] = s1
                 dp[unsafe_offset=c * 3 + 2] = s2
-    elif j < 48:
+    elif j < Q4X_SV:
         for t in range(t0, t1):
             var gl = alpha[unsafe_offset=t * Int(yst) + j] + dt[unsafe_offset=j]
             var sp = gl if gl > 20 else log1p(exp(gl))
@@ -595,11 +738,15 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
     var j = tt % 128
     var g = tt // 128
     var kh = h % 16
-    var sb = st.unsafe_offset(sq * Int(rw) * 48 * 16384 + h * 16384)
+    var sb = st.unsafe_offset(sq * Int(rw) * Q4X_SV * 16384 + h * 16384)
     var part = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4, 128]())
+    var part2 = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4, 128]())
+    var ns = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[4]())
+    var s0 = SIMD[f32, 16](0)
+    var s1 = SIMD[f32, 16](0)
     for t in range(t0, t1):
-        var stp = sb.unsafe_offset(((Int(rc) + t - t0) % Int(rw)) * 48 * 16384)
-        var dsp = sb.unsafe_offset(((Int(rc) + t - t0 + 1) % Int(rw)) * 48 * 16384)
+        var stp = sb.unsafe_offset(((Int(rc) + t - t0) % Int(rw)) * Q4X_SV * 16384)
+        var dsp = sb.unsafe_offset(((Int(rc) + t - t0 + 1) % Int(rw)) * Q4X_SV * 16384)
         var iop = io.unsafe_offset(t * Int(iost))
         var qn = iop
         var kn = iop.unsafe_offset(2048)
@@ -607,33 +754,54 @@ def amar_q4x_delta(st: FP, io: FP, iost: Int32, scale: Float32, z: FP, zst: Int3
         var dec = iop[unsafe_offset=Q4X_IO_DEC + h]
         var beta = iop[unsafe_offset=Q4X_IO_BETA + h]
         var o = iop.unsafe_offset(Q4X_IO_O)
+        if t == t0:
+            for k in range(16):
+                s0[k] = stp[unsafe_offset=(g * 32 + k) * 128 + j]
+                s1[k] = stp[unsafe_offset=(g * 32 + 16 + k) * 128 + j]
         var s = Float32(0)
-        for i in range(g * 32, g * 32 + 32):
-            s += stp[unsafe_offset=i * 128 + j] * dec * kn[unsafe_offset=kh * 128 + i]
+        for k in range(16):
+            s += s0[k] * dec * kn[unsafe_offset=kh * 128 + g * 32 + k]
+        for k in range(16):
+            s += s1[k] * dec * kn[unsafe_offset=kh * 128 + g * 32 + 16 + k]
         part[g, j] = rebind[part.ElementType](s)
         barrier()
         var ssum = Float32(0)
         comptime for gg in range(4):
             ssum += rebind[Scalar[f32]](part[gg, j])
         var dl = (v[unsafe_offset=h * 128 + j] - ssum) * beta
-        barrier()
         var acc = Float32(0)
-        for i in range(g * 32, g * 32 + 32):
-            var w = stp[unsafe_offset=i * 128 + j] * dec + kn[unsafe_offset=kh * 128 + i] * dl
+        for k in range(16):
+            var i = g * 32 + k
+            var w = s0[k] * dec + kn[unsafe_offset=kh * 128 + i] * dl
+            s0[k] = w
             dsp[unsafe_offset=i * 128 + j] = w
             acc += w * qn[unsafe_offset=kh * 128 + i]
-        part[g, j] = rebind[part.ElementType](acc)
+        for k in range(16):
+            var i = g * 32 + 16 + k
+            var w = s1[k] * dec + kn[unsafe_offset=kh * 128 + i] * dl
+            s1[k] = w
+            dsp[unsafe_offset=i * 128 + j] = w
+            acc += w * qn[unsafe_offset=kh * 128 + i]
+        part2[g, j] = rebind[part2.ElementType](acc)
         barrier()
-        var asum = Float32(0)
-        comptime for gg in range(4):
-            asum += rebind[Scalar[f32]](part[gg, j])
-        var ov = asum * scale
-        var ss = q4x_bsum[512]((ov * ov) if g == 0 else Float32(0))
-        var rs = 1 / sqrt(ss / Q4X_SD + Q4X_EPS)
         if g == 0:
+            var asum = Float32(0)
+            comptime for gg in range(4):
+                asum += rebind[Scalar[f32]](part2[gg, j])
+            var ov = asum * scale
+            var w = warp.sum(ov * ov)
+            if lane_id() == 0:
+                ns[tt // WARP_SIZE] = rebind[ns.ElementType](w)
+            barrier()
+            var ss = Float32(0)
+            comptime for ww in range(4):
+                ss += rebind[Scalar[f32]](ns[ww])
+            var rs = 1 / sqrt(ss / Q4X_SD + Q4X_EPS)
             var pv = ov * rs * nw[unsafe_offset=j] * q4x_sigmoid(z[unsafe_offset=t * Int(zst) + h * 128 + j])
             o[unsafe_offset=h * 128 + j] = pv
             xq[unsafe_offset=t * Int(xqst) + h * 128 + j] = pv.cast[bf16]()
+        else:
+            barrier()
 
 
 @always_inline
@@ -712,6 +880,8 @@ def amar_q4x_attn(q: FP, g: FP, qst: Int32, kc: FP, vc: FP, sc: FP, scst: Int32,
         srow[unsafe_offset=tt] = p
         den += p
     den = q4x_bsum[256](den)
+    if den == 0:
+        den = 1
     var o = Float32(0)
     for tt in range(T):
         o += (srow[unsafe_offset=tt] / den) * vc[unsafe_offset=((s0 + tt) * Int(nkv) + kh) * Q4X_HD + i]
@@ -862,31 +1032,33 @@ def q4x_bmin_idx[NT: Int](v: Int32) -> Int32:
     return t
 
 
-def amar_q4x_router(lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int32, kb: FP, hk: Int32):
+def amar_q4x_router[NE: Int = 512](lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int32, kb: FP, hk: Int32):
     var tk = Int(block_idx.x)
     var i = Int(thread_idx.x)
     var selp = sel.unsafe_offset(tk * Q4X_SEL)
-    var ps = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[512]())
+    var ps = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[NE]())
     var dens = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[1]())
     var sl = stack_allocation[i32, address_space = AddressSpace.SHARED](row_major[16]())
     var v = lg[unsafe_offset=tk * Int(lgst) + i]
     if hk != 0:
         v += kb[unsafe_offset=i]
-    var mx = q4x_bmax[512](v)
-    var e = exp(v - mx)
+    var mx = q4x_bmax[NE](v)
+    var e = exp(v - mx) if mx >= Float32(-3.0e38) else Float32(1)
     ps[i] = rebind[ps.ElementType](e)
     barrier()
     if i == 0:
         var den = Float32(0)
-        for j in range(512):
+        for j in range(NE):
             den += rebind[Scalar[f32]](ps[j])
         dens[0] = rebind[dens.ElementType](den)
     barrier()
     var pv = e / rebind[Scalar[f32]](dens[0])
     var taken = False
     for r in range(Int(topk)):
-        var best = q4x_bmax[512](pv if not taken else Float32(-1))
-        var idx = q4x_bmin_idx[512](Int32(i) if (not taken and pv == best) else Int32(512))
+        var best = q4x_bmax[NE](pv if not taken else Float32(-1))
+        var idx = q4x_bmin_idx[NE](Int32(i) if (not taken and pv == best) else Int32(NE))
+        if idx >= Int32(NE):
+            idx = Int32(0)
         if i == Int(idx):
             taken = True
         if i == 0:
@@ -908,6 +1080,48 @@ def amar_q4x_router(lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int
         Atomic[Int32].store[ordering=Ordering.RELEASE](selp, seq)
 
 
+def amar_q4x_router_lookup[NE: Int = 512](
+    lg: FP, lgst: Int32, sel: IP, wts: FP, seq: Int32, topk: Int32, kb: FP, hk: Int32,
+    slot_table: IP, il: Int32, sel_slots: IP, miss_flag: IP,
+):
+    amar_q4x_router[NE](lg, lgst, sel, wts, seq, topk, kb, hk)
+    if Int(thread_idx.x) == 0:
+        var tk = Int(block_idx.x)
+        var selp = sel.unsafe_offset(tk * Q4X_SEL)
+        var base = Int(il) * NE
+        for r in range(Int(topk)):
+            var e = Int(selp[unsafe_offset=1 + r])
+            var slot = slot_table[unsafe_offset=base + e]
+            sel_slots[unsafe_offset=tk * Int(topk) + r] = slot
+            if slot < Int32(0):
+                miss_flag[unsafe_offset=0] = Int32(1)
+                miss_flag[unsafe_offset=1] = Int32(1)
+
+
+def amar_q4x_build_tiles(
+    sel_slots: IP, tab: LP, tiles: IP, xmap: IP, ymap: IP,
+    T: Int32, topk: Int32, slot_bytes: Int64, base_off: Int64,
+    ne: Int32, miss_flag: IP,
+):
+    var n = Int(T) * Int(topk)
+    var ne2 = 2 * Int(ne)
+    for k in range(n):
+        var slot = Int64(sel_slots[unsafe_offset=k])
+        if slot < 0:
+            slot = 0
+        var off = slot * slot_bytes
+        tab[unsafe_offset=2 * k] = off
+        tab[unsafe_offset=2 * k + 1] = off + base_off
+        tab[unsafe_offset=ne2 + k] = off + 2 * base_off
+        xmap[unsafe_offset=k] = Int32(k // Int(topk))
+        ymap[unsafe_offset=k] = Int32(k)
+        var o = k * 4
+        tiles[unsafe_offset=o] = Int32(k)
+        tiles[unsafe_offset=o + 1] = Int32(k)
+        tiles[unsafe_offset=o + 2] = Int32(1)
+        tiles[unsafe_offset=o + 3] = Int32(0)
+
+
 def amar_q4x_mtp_in(e: FP, est: Int32, enw: FP, h: FP, hnw: FP, x: BP):
     var c = Int(block_idx.x)
     var t = Int(block_idx.y)
@@ -920,8 +1134,8 @@ def amar_q4x_mtp_in(e: FP, est: Int32, enw: FP, h: FP, hnw: FP, x: BP):
     for j in range(i, Q4X_H, 256):
         se += ep[unsafe_offset=j] * ep[unsafe_offset=j]
         sh += hp[unsafe_offset=j] * hp[unsafe_offset=j]
-    var re = 1 / sqrt(q4x_bsum[256](se) / Q4X_H + Q4X_EPS)
-    var rh = 1 / sqrt(q4x_bsum[256](sh) / Q4X_H + Q4X_EPS)
+    var re = 1 / sqrt(q4x_bsum[256](se) / Float32(Q4X_H) + Q4X_EPS)
+    var rh = 1 / sqrt(q4x_bsum[256](sh) / Float32(Q4X_H) + Q4X_EPS)
     for j in range(i, Q4X_H, 256):
         xp[unsafe_offset=j] = (ep[unsafe_offset=j] * re * enw[unsafe_offset=j]).cast[bf16]()
         xp[unsafe_offset=Q4X_H + j] = (hp[unsafe_offset=j] * rh * hnw[unsafe_offset=c * Q4X_H + j]).cast[bf16]()

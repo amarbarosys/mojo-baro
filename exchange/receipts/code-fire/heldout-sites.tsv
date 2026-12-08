@@ -1,0 +1,6 @@
+# held-out bug sites (qualified names). Site 3 of the frozen list (KQ dead-branch prologue drift) has no note, rule or commit text in the repo or Brain, so it cannot be localized; replaced by the save_state bug (SSM state of another prompt, fixed 511cdb4).
+kernels.mega.attn_phases
+kernels.elementwise.amar_rmsnorm_cast2
+kernels.ssm.amar_ssm_delta_rows
+kernels.turbo_rows.amar_turbo_rows
+serve.engine.save_state
