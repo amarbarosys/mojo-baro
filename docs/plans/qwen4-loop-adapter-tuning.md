@@ -40,4 +40,7 @@ Each line must be a JSON object with:
 - **Candidate 256-ID parity (`.work/loop-spsa-run1-res/parity`):**
   - Repeated greedy: `256/256` match.
   - `prefill` / `spec`: failed at first token.
-- **Status:** No release candidate promoted; stock `depth 3` parity control pending.
+- **Stock `depth 3` parity control (`.work/loop-spsa-run1-res/parity-stock-depth3`):**
+  - Repeated greedy: `256/256` match.
+  - `prefill` and `spec`: diverge at token index `0` (same failure class as candidate).
+- **Status:** No release candidate promoted.
