@@ -98,6 +98,9 @@ from q4x_kernels import (
     amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, amar_q4x_router_lookup, amar_q4x_build_tiles, Q4X_SEL,
     amar_q4x_argmax_p, amar_q4x_argmax_r, amar_q4x_mtp_in, amar_q4x_mtp_tab, amar_q4x_attn_g,
     amar_q4x_attn_sc, amar_q4x_attn_sm, amar_q4x_attn_out,
+    amar_q4x_qkprep_kvbf16, amar_q4x_attn_kvbf16, amar_q4x_attn_g_kvbf16, amar_q4x_attn_sc_kvbf16, amar_q4x_attn_out_kvbf16,
+    amar_q4x_qkprep_kbf16, amar_q4x_attn_kbf16, amar_q4x_attn_g_kbf16, amar_q4x_attn_sc_kbf16, amar_q4x_attn_out_kbf16,
+    amar_q4x_qkprep_vbf16, amar_q4x_attn_vbf16, amar_q4x_attn_g_vbf16, amar_q4x_attn_sc_vbf16, amar_q4x_attn_out_vbf16,
 )
 
 from std.sys import get_defined_int
@@ -299,6 +302,9 @@ struct Q4X:
     var sd: DeviceBuffer[f32]
     var kcd: DeviceBuffer[f32]
     var vcd: DeviceBuffer[f32]
+    var kcd16: DeviceBuffer[bf16]
+    var vcd16: DeviceBuffer[bf16]
+    var kvq: Int
     var ikrd: DeviceBuffer[f32]
     var ikh: HostBuffer[f32]
     var idxw: Int
@@ -310,6 +316,12 @@ struct Q4X:
     var ipool: List[Vec]
     var toks: List[Int]
     var vin: Vec
+    # P3 in-process prefix reuse (state_save/state_load="__mem__").
+    # Metadata-only: buffers stay in place (single-engine sequential reuse).
+    var mem_ok: Bool
+    var mem_toks: List[Int]
+    var mem_kv0: Int
+    var mem_rc: Int
     var dump: Bool
     var psync: Bool
     var pending: Bool
@@ -547,6 +559,28 @@ struct Q4X:
         self.ctx.enqueue_copy(dst_buf=self.fd, src_buf=fstage)
         self.ctx.synchronize()
         self.kvmax = Int(getenv("Q4X_TMAX", "8192"))
+        var kvq = getenv("Q4X_KV_QUANT", "0")
+        if kvq == "1":
+            kvq = "bf16"
+        if kvq == "int8":
+            kvq = "q8_0"
+        if kvq == "" or kvq == "0":
+            kvq = "f32"
+        if kvq != "f32" and kvq != "bf16" and kvq != "q8_0" and kvq != "kbf16" and kvq != "vbf16":
+            raise Error("q4x: unknown Q4X_KV_QUANT=" + kvq + " (use f32|bf16|q8_0|kbf16|vbf16)")
+        # P0/P1 gate: non-f32 requires explicit ack; q8_0 not implemented.
+        if kvq == "q8_0":
+            raise Error("q4x: Q4X_KV_QUANT=q8_0 not implemented yet (P2); use f32|bf16|kbf16|vbf16")
+        if (kvq == "bf16" or kvq == "kbf16" or kvq == "vbf16") and getenv("Q4X_KV_QUANT_ACK", "") != "PARITY_GATE_PENDING":
+            raise Error("q4x: Q4X_KV_QUANT=" + kvq + " gated; set Q4X_KV_QUANT_ACK=PARITY_GATE_PENDING only for bench/q4x-35b-check.sh gate runs")
+        # 0=f32, 1=bf16 both, 2=k bf16 only, 3=v bf16 only
+        self.kvq = 0
+        if kvq == "bf16":
+            self.kvq = 1
+        if kvq == "kbf16":
+            self.kvq = 2
+        if kvq == "vbf16":
+            self.kvq = 3
         self.pf = getenv("Q4X_PREFILL", "") != ""
         self.cap = min(self.kvmax, Int(getenv("Q4X_CHUNK", String(self.kvmax)))) if self.pf else self.spec + 1
         var cap = self.cap
@@ -745,8 +779,16 @@ struct Q4X:
         self.sd = self.ctx.enqueue_create_buffer[f32](NL * self.rw * SV * SD * SD)
         self.sd.enqueue_fill(0)
         var natt = NATT + (1 if self.mtp else 0)
-        self.kcd = self.ctx.enqueue_create_buffer[f32](natt * self.kvmax * NKV * HD)
-        self.vcd = self.ctx.enqueue_create_buffer[f32](natt * self.kvmax * NKV * HD)
+        # P1 KV-quant (gated): default f32. bf16 halves K+V (-5 GiB @256k).
+        # kvq: 0=f32, 1=bf16 both, 2=kbf16 only, 3=vbf16 only (bisect modes).
+        var k_f32 = natt * self.kvmax * NKV * HD if (self.kvq == 0 or self.kvq == 3) else 1
+        var v_f32 = natt * self.kvmax * NKV * HD if (self.kvq == 0 or self.kvq == 2) else 1
+        var k_bf16 = natt * self.kvmax * NKV * HD if (self.kvq == 1 or self.kvq == 2) else 1
+        var v_bf16 = natt * self.kvmax * NKV * HD if (self.kvq == 1 or self.kvq == 3) else 1
+        self.kcd = self.ctx.enqueue_create_buffer[f32](k_f32)
+        self.vcd = self.ctx.enqueue_create_buffer[f32](v_f32)
+        self.kcd16 = self.ctx.enqueue_create_buffer[bf16](k_bf16)
+        self.vcd16 = self.ctx.enqueue_create_buffer[bf16](v_bf16)
         self.ikrd = self.ctx.enqueue_create_buffer[f32](NATT * self.kvmax * IDX_D)
         self.mgs = FF * (H // 32) * Q4_BYTES
         self.mds = H * (FF // 32) * Q4_BYTES
@@ -858,6 +900,10 @@ struct Q4X:
             self.ipool.append(Vec())
         self.toks = List[Int]()
         self.vin = Vec()
+        self.mem_ok = False
+        self.mem_toks = List[Int]()
+        self.mem_kv0 = 0
+        self.mem_rc = 0
         self.dump = getenv("Q4X_DUMP", "") != ""
         self.psync = getenv("Q4X_PROF", "") != ""
         self.pending = False
@@ -1511,28 +1557,65 @@ struct Q4X:
         _ = self.gemv(p + "attn_q.weight", Xc, y, YW)
         _ = self.gemv(p + "attn_k.weight", Xc, Self.da(self.yb, Y_K), YW)
         _ = self.gemv(p + "attn_v.weight", Xc, Self.da(self.yb, Y_K + NKV * HD), YW)
-        var kc = Self.da(self.kcd, ai * self.kvmax * NKV * HD)
-        var vc = Self.da(self.vcd, ai * self.kvmax * NKV * HD)
         var ts = Float32(ROPE_BASE) ** (Float32(-2.0) / NROT)
         var masked = self.indexer_vis(il, ai, self.kv0) if self.T == 1 and il < NL else 0
+        var kc = Self.da(self.kcd, ai * self.kvmax * NKV * HD)
+        var vc = Self.da(self.vcd, ai * self.kvmax * NKV * HD)
+        var kc16 = HPtr(unsafe_from_address=Int(self.kcd16.unsafe_ptr()) + 2 * ai * self.kvmax * NKV * HD)
+        var vc16 = HPtr(unsafe_from_address=Int(self.vcd16.unsafe_ptr()) + 2 * ai * self.kvmax * NKV * HD)
         for q0 in range(0, self.T, QS):
             var Q = min(QS, self.T - q0)
             var sst = IPtr(unsafe_from_address=Int(self.sstd.unsafe_ptr()) + 4 * q0)
             self.cnt("qkprep")
-            self.ctx.enqueue_function[amar_q4x_qkprep](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+            if self.kvq == 1:
+                self.ctx.enqueue_function[amar_q4x_qkprep_kvbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc16, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+            elif self.kvq == 2:
+                self.ctx.enqueue_function[amar_q4x_qkprep_kbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+            elif self.kvq == 3:
+                self.ctx.enqueue_function[amar_q4x_qkprep_vbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc16, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+            else:
+                self.ctx.enqueue_function[amar_q4x_qkprep](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
             if self.T > ATT_G_MIN:
                 self.cnt("attn_g")
-                self.ctx.enqueue_function[amar_q4x_attn_g[NQ // NKV]](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Self.da(self.scd, 0), Int32(self.kvmax), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, Q), block_dim=HD)
+                if self.kvq == 1:
+                    self.ctx.enqueue_function[amar_q4x_attn_g_kvbf16[NQ // NKV]](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc16, Self.da(self.scd, 0), Int32(self.kvmax), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, Q), block_dim=HD)
+                elif self.kvq == 2:
+                    self.ctx.enqueue_function[amar_q4x_attn_g_kbf16[NQ // NKV]](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc, Self.da(self.scd, 0), Int32(self.kvmax), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, Q), block_dim=HD)
+                elif self.kvq == 3:
+                    self.ctx.enqueue_function[amar_q4x_attn_g_vbf16[NQ // NKV]](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc16, Self.da(self.scd, 0), Int32(self.kvmax), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, Q), block_dim=HD)
+                else:
+                    self.ctx.enqueue_function[amar_q4x_attn_g[NQ // NKV]](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Self.da(self.scd, 0), Int32(self.kvmax), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, Q), block_dim=HD)
             elif self.T == 1 and masked == 0 and self.attsplit > 0 and self.kv0 + 1 >= self.attsplit:
                 self.cnt("attn_sc")
-                self.ctx.enqueue_function[amar_q4x_attn_sc[NQ // NKV]](Self.da(self.qb, 0), Int32(NQ * HD), kc, Self.da(self.scd, 0), Int32(self.kvmax), Int32(self.kv0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, (self.kv0 + 256) // 256), block_dim=256)
+                if self.kvq == 1:
+                    self.ctx.enqueue_function[amar_q4x_attn_sc_kvbf16[NQ // NKV]](Self.da(self.qb, 0), Int32(NQ * HD), kc16, Self.da(self.scd, 0), Int32(self.kvmax), Int32(self.kv0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, (self.kv0 + 256) // 256), block_dim=256)
+                elif self.kvq == 2:
+                    self.ctx.enqueue_function[amar_q4x_attn_sc_kbf16[NQ // NKV]](Self.da(self.qb, 0), Int32(NQ * HD), kc16, Self.da(self.scd, 0), Int32(self.kvmax), Int32(self.kv0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, (self.kv0 + 256) // 256), block_dim=256)
+                elif self.kvq == 3:
+                    self.ctx.enqueue_function[amar_q4x_attn_sc_vbf16[NQ // NKV]](Self.da(self.qb, 0), Int32(NQ * HD), kc, Self.da(self.scd, 0), Int32(self.kvmax), Int32(self.kv0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, (self.kv0 + 256) // 256), block_dim=256)
+                else:
+                    self.ctx.enqueue_function[amar_q4x_attn_sc[NQ // NKV]](Self.da(self.qb, 0), Int32(NQ * HD), kc, Self.da(self.scd, 0), Int32(self.kvmax), Int32(self.kv0), sst, Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NKV, (self.kv0 + 256) // 256), block_dim=256)
                 self.cnt("attn_sm")
                 self.ctx.enqueue_function[amar_q4x_attn_sm](Self.da(self.scd, 0), Int32(self.kvmax), Int32(self.kv0), sst, grid_dim=NQ, block_dim=256)
                 self.cnt("attn_out")
-                self.ctx.enqueue_function[amar_q4x_attn_out](Self.da(self.scd, 0), Int32(self.kvmax), vc, Self.da(self.gb, 0), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr())), Int32(self.kv0), sst, Int32(NQ), Int32(NKV), grid_dim=(NQ, 4), block_dim=64)
+                if self.kvq == 1:
+                    self.ctx.enqueue_function[amar_q4x_attn_out_kvbf16](Self.da(self.scd, 0), Int32(self.kvmax), vc16, Self.da(self.gb, 0), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr())), Int32(self.kv0), sst, Int32(NQ), Int32(NKV), grid_dim=(NQ, 4), block_dim=64)
+                elif self.kvq == 2:
+                    self.ctx.enqueue_function[amar_q4x_attn_out_kbf16](Self.da(self.scd, 0), Int32(self.kvmax), vc, Self.da(self.gb, 0), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr())), Int32(self.kv0), sst, Int32(NQ), Int32(NKV), grid_dim=(NQ, 4), block_dim=64)
+                elif self.kvq == 3:
+                    self.ctx.enqueue_function[amar_q4x_attn_out_vbf16](Self.da(self.scd, 0), Int32(self.kvmax), vc16, Self.da(self.gb, 0), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr())), Int32(self.kv0), sst, Int32(NQ), Int32(NKV), grid_dim=(NQ, 4), block_dim=64)
+                else:
+                    self.ctx.enqueue_function[amar_q4x_attn_out](Self.da(self.scd, 0), Int32(self.kvmax), vc, Self.da(self.gb, 0), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr())), Int32(self.kv0), sst, Int32(NQ), Int32(NKV), grid_dim=(NQ, 4), block_dim=64)
             else:
                 self.cnt("attn")
-                self.ctx.enqueue_function[amar_q4x_attn](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Self.da(self.scd, 0), Int32(self.kvmax), self.visd.unsafe_ptr(), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(masked), Int32(NQ), Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NQ, Q), block_dim=HD)
+                if self.kvq == 1:
+                    self.ctx.enqueue_function[amar_q4x_attn_kvbf16](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc16, Self.da(self.scd, 0), Int32(self.kvmax), self.visd.unsafe_ptr(), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(masked), Int32(NQ), Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NQ, Q), block_dim=HD)
+                elif self.kvq == 2:
+                    self.ctx.enqueue_function[amar_q4x_attn_kbf16](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc, Self.da(self.scd, 0), Int32(self.kvmax), self.visd.unsafe_ptr(), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(masked), Int32(NQ), Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NQ, Q), block_dim=HD)
+                elif self.kvq == 3:
+                    self.ctx.enqueue_function[amar_q4x_attn_vbf16](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc16, Self.da(self.scd, 0), Int32(self.kvmax), self.visd.unsafe_ptr(), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(masked), Int32(NQ), Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NQ, Q), block_dim=HD)
+                else:
+                    self.ctx.enqueue_function[amar_q4x_attn](Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Self.da(self.scd, 0), Int32(self.kvmax), self.visd.unsafe_ptr(), HPtr(unsafe_from_address=Int(self.xo.unsafe_ptr()) + 2 * q0 * OD), Int32(OD), Int32(self.kv0 + q0), sst, Int32(masked), Int32(NQ), Int32(NKV), 1 / sqrt(Float32(HD)), grid_dim=(NQ, Q), block_dim=HD)
             var a0 = max(self.T - self.atttail, q0)
             if self.atton and il == NL - 1 and a0 < q0 + Q:
                 self.dump_rows(True, (a0 - q0) * NQ * HD, (q0 + Q - a0) * NQ * HD)
@@ -2412,7 +2495,41 @@ struct Q4X:
             c0 += n
         return self.logits()
 
-    def reset(mut self) raises:
+    def save_mem(mut self) raises:
+        # Save in-process KV/recurrent state for exact-prefix reuse.
+        # Metadata-only (single engine): KV/conv/ssm buffers already hold prefix.
+        self.mem_ok = True
+        self.mem_toks = self.toks.copy()
+        self.mem_kv0 = len(self.toks)
+        self.mem_rc = self.rc
+        print("q4x: mem state saved tokens", len(self.toks))
+
+    def try_restore_mem(mut self, prompt: List[Int]) raises -> Int:
+        # Returns number of prompt tokens already covered by saved state.
+        if not self.mem_ok:
+            return 0
+        var n = min(len(self.mem_toks), len(prompt))
+        var i = 0
+        while i < n:
+            if self.mem_toks[i] != prompt[i]:
+                break
+            i += 1
+        if i <= 0:
+            return 0
+        # Restore metadata only; buffers remain as saved.
+        self.toks = List[Int](capacity=i)
+        for j in range(i):
+            self.toks.append(self.mem_toks[j])
+        self.kv0 = i
+        self.rc = i % self.rw
+        self.T = 0
+        self.S = 1
+        return i
+
+    def reset(mut self, keep_mem: Bool = False) raises:
+        if not keep_mem:
+            self.mem_ok = False
+            self.mem_toks = List[Int]()
         self.toks = List[Int]()
         self.kv0 = 0
         self.rc = 0
@@ -2432,9 +2549,10 @@ struct Q4X:
         self.dn = 0
         for i in range(len(self.prof)):
             self.prof[i] = 0
-        self.histd.enqueue_fill(0)
-        self.convd.enqueue_fill(0)
-        self.sd.enqueue_fill(0)
+        if not keep_mem:
+            self.histd.enqueue_fill(0)
+            self.convd.enqueue_fill(0)
+            self.sd.enqueue_fill(0)
         for ai in range(NATT):
             self.ikr[ai] = Vec()
             self.ipool[ai] = Vec()
@@ -2678,13 +2796,15 @@ def main() raises:
                 err = "n must be >= 1"
             if err == "":
                 err = prompt_error(prompt, n, eng.kvmax)
-            if err == "" and (sample.temperature > 0 or sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.embed == 1 or sample.hidden == 1 or sample.logits_topk > 0 or save != "" or load != ""):
-                err = "q4x serves greedy tokens only: sampling, penalties, logprobs, hidden, embed and state_save/state_load are not wired"
+            if err == "" and (sample.temperature > 0 or sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.embed == 1 or sample.hidden == 1 or sample.logits_topk > 0):
+                err = "q4x serves greedy tokens only: sampling, penalties, logprobs, hidden, embed are not wired"
+            if err == "" and ((save != "" and save != "__mem__") or (load != "" and load != "__mem__")):
+                err = "q4x state_save/state_load supports only __mem__ (in-process prefix reuse) in this build"
             if err != "":
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + err + "\"}")
                 continue
-            eng.reset()
-            run(eng, prompt, n, force, "", rid, stop, pending)
+            eng.reset(keep_mem=load == "__mem__" or save == "__mem__")
+            run(eng, prompt, n, force, "", rid, stop, pending, save_mem=save == "__mem__", load_mem=load == "__mem__")
         return
     if getenv("Q4X_STDIN", "") == "":
         var prompt = List[Int]()
@@ -2735,24 +2855,61 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
     return False
 
 
-def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String]) raises:
+def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], save_mem: Bool = False, load_mem: Bool = False) raises:
     if rid < 0:
         var err = prompt_error(prompt, ngen, eng.kvmax)
         if err != "":
             raise Error("q4x: " + err)
+    var reused = 0
+    if load_mem:
+        reused = eng.try_restore_mem(prompt)
+        if reused > 0:
+            print("q4x: mem prefix reuse", reused, "of", len(prompt), "tokens")
     var lg = Vec()
     var t0 = perf_counter_ns()
     if eng.pf:
         if eng.spec > 0:
             raise Error("q4x: Q4X_SPEC runs the prompt with step(); unset Q4X_PREFILL")
-        lg = eng.prefill(prompt, Int(getenv("Q4X_SEQ", String(len(prompt)))))
+        if reused >= len(prompt):
+            # Full prompt already in KV; compute logits for last prompt position.
+            eng.kv0 = len(prompt) - 1
+            eng.T = 1
+            eng.S = 1
+            eng.set_rows(1, 1)
+            var last = List[Int](); last.append(prompt[len(prompt) - 1])
+            eng.forward(last, 1)
+            lg = eng.logits()
+        elif reused > 0:
+            var tail = List[Int](capacity=len(prompt) - reused)
+            for i in range(reused, len(prompt)):
+                tail.append(prompt[i])
+            # Continue prefill from restored prefix (prefill() requires fresh engine).
+            var c0 = 0
+            while c0 < len(tail):
+                var n = min(eng.cap, len(tail) - c0)
+                var part = List[Int](capacity=n)
+                for i in range(c0, c0 + n):
+                    part.append(tail[i])
+                eng.toks.extend(part.copy())
+                eng.kv0 = reused + c0
+                eng.forward(part, n)
+                eng.rc = (eng.rc + n) % eng.rw
+                c0 += n
+            lg = eng.logits()
+        else:
+            lg = eng.prefill(prompt, Int(getenv("Q4X_SEQ", String(len(prompt)))))
     else:
         for i in range(len(prompt)):
+            if i < reused:
+                continue
             if eng.spec > 0 and i > 0:
                 eng.idsh.unsafe_ptr()[0] = Int32(prompt[i])
                 eng.ctx.enqueue_copy(dst_buf=eng.idsd.create_sub_buffer[i32](0, 1), src_buf=eng.idsh.create_sub_buffer[i32](0, 1))
                 eng.mtp_pass(1, Q4X.ia(eng.idsd), i)
             lg = eng.step(prompt[i])
+    if save_mem:
+        # Save prompt-prefix state before generation mutates KV/toks.
+        eng.save_mem()
     var nsoft = Int(getenv("Q4X_SOFT", "0"))
     if nsoft > 0:
         if eng.spec > 0:

@@ -1,4 +1,6 @@
-# Qwen Harness Loop (standard)
+# Qwen Harness Loop (standard, Mojo-first)
+
+Default Mojo. Python files are reference/oracle only; see `STRATEGY.md`.
 
 Standard: **qwen4 does the work under clear instructions**. When wrong, fix is sent instantly and consolidation sleep runs until it gets it right.
 
@@ -9,10 +11,18 @@ Standard: **qwen4 does the work under clear instructions**. When wrong, fix is s
 4. **Consolidation sleep**: lesson appended to `lessons.md`; next round reloads lessons before prompting.
 5. **Repeat until right** (or max rounds).
 
-## Run
+## Run (required champion settings)
 ```bash
-python3 bench/qwen-harness-loop/runner.py
+# 1) start server (canonical settings, required)
+bench/qwen-harness-loop/serve_champion.sh
+
+# 2) run loop (refuses wrong pack/tmax/health)
+QWEN_URL=http://127.0.0.1:8092/v1/chat/completions \
+QWEN_HEALTH=http://127.0.0.1:8092/health \
+python3 bench/qwen-harness-loop/sleep_loop.py
 ```
+
+Required settings (enforced): `Q4X_TMAX=16384`, `Q4X_WARM=q4_40_bench.warm`, `Q4X_WARM_PCT=95`, `Q4X_DEVARG=1`, `Q4X_PLE_PREFETCH=1`, no `Q4X_NOSYNC=1`, no `Q4X_PREFILL=1`+`Q4X_SPEC>0`, one gpu-wait engine, pack=`Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf`.
 
 ## Files
 - `cases.jsonl` - eval/work cases (prompt + expected claim/evidence)
@@ -32,5 +42,11 @@ python3 bench/qwen-harness-loop/runner.py
 - Keep lessons short, concrete, evidence-backed.
 - GPU/parity claims still need real gates (`bench/q4x-35b-check.sh` 256/256).
 - Every wrong step updates sleep memory + Brain note + SINDEX lesson.
-- Qwen prompt includes resource map (codebase-memory MCP, coios-hub/brainnet, amarbaro-devtools, iTools/skills) and KV/latent awareness.
+- Qwen prompt includes resource map (codebase-memory MCP, coios-hub/brainnet, amarbaro-devtools, iTools/skills) and KV/latent awareness via `.work/qwen-context` (`qwen_context.mojo`, required).
 - **After every task: update relevant skills** (method + domain skill) with rule/receipt/lesson.
+
+## Status (2026-12-09)
+- Continuous mined-holdout sleep loop running via `sleep_loop.py` (4667 holdout, 20579 train mined). Score = `0.3*format + 0.7*recall`.
+- Recall-collapse fix: explicit `CHECK token/value (copy into CHECK line)` in prompt + recall-weighted score. Post-fix rounds: `0.675 (r0.75) -> 0.76 (r1.0 best) -> 0.56 (r0.8, 2x502 degenerate)`.
+- SPSA loop_adapter_mlx probes (steps 001-009, eps 0.001-0.05, batch 6-24, mix_a/mix_b/norm/all): delta 0.0 on format/recall reward. Needs token-level/logprob reward.
+- Stopped on request 2026-12-09; GPU freed. Evidence: `.work/qwen-sleep-loop.log`, `.work/loop-spsa/`.

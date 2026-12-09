@@ -1,0 +1,26 @@
+# Qwen-in-mojo-baro strategy (Mojo-first)
+
+Default: **Mojo**. Python only as oracle/reference, never the primary loop.
+
+## Canonical path
+1. **Resolve settings (required):** `mojo build bench/qwen-harness-loop/qwen_settings.mojo -o .work/qwen-settings && .work/qwen-settings --prompt-file PROMPT --format json|env` (auto mode from prompt).
+2. **Inject context (required):** `mojo build bench/qwen-harness-loop/qwen_context.mojo -o .work/qwen-context && .work/qwen-context --prompt-file PROMPT --format json|text` (auto-injects skills + iTools/MCP + rules).
+3. **Serve (required):** `QWEN_MODE=auto QWEN_PROMPT_FILE=... bench/qwen-harness-loop/serve_champion.sh` (uses resolver + context when present).
+3. **Work/plan loop:** `mojo run -I . tools/qwen_plan_loop.mojo --prompt-file ... --out-dir ... --passes N` (or build to `.work/`).
+4. **MCP/tool loop:** `mojo run -I . tools/q4x_mcp_loop.mojo ...`
+5. **Consolidation sleep (on mistake):** `mojo run -I . tools/q4x_sleep.mojo --self-test` / prune+snapshot flow; lesson -> neuron/SINDEX; retry until right.
+6. **Data prep:** `mojo run -I . bench/qwen-harness-loop/prepare_loop_native.mojo ...`
+7. **KV prefix reuse & chunk autotune:** `.work/kv-prefix-reuse --self-test` (stable system prefix for KV cache hits / `state_save`/`state_load`) and `.work/chunk-autotune --self-test` (A/B `Q4X_CHUNK` 4096/8192/16384).
+8. **Verify:** real `mojo build`/test/gate command; 256/256 parity before perf claims.
+
+## Rules
+- No new Python loop/tool in this area; port existing Python to Mojo when touched.
+- Python files kept only as reference until Mojo replacement passes verify.
+- One GPU engine at a time; `gpu-wait` for GPU jobs; no `Q4X_NOSYNC=1` for quality; no `Q4X_PREFILL=1` with `Q4X_SPEC>0`.
+- Settings preflight required (health idle, tmax 16384, champion pack).
+- `Q4X_KV_QUANT=bf16` is **parity-fail** (diverges at idx 5 vs `f32`; keep `f32` default gated). Prioritize P3 (`stream: true` SSE + `TIMEOUT=10800` + `chunk_autotune`).
+- Every mistake -> lesson + SINDEX + skill/rule update same turn.
+
+## Migration status
+- Mojo-native: `tools/q4x_sleep.mojo`, `tools/qwen_plan_loop.mojo`, `tools/q4x_mcp_loop.mojo`, `prepare_loop_native.mojo`, `prepare_starc_sft.mojo`, `train_qlora.mojo`, `merge_peft_adapter.mojo`.
+- Python reference (port/replace): `sleep_loop.py`, `runner.py`, `eval_mined.py`, `mine_transcripts.py`, `build_loop_dataset.py`, `train_loop_spsa.py`, `inspect_*.py`, `tools/qwen-ask.py`, `rewrite_to_mojo.py`.

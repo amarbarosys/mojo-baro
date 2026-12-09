@@ -5,6 +5,7 @@ Modes:
 """
 
 from std.collections import List
+from std.os import getenv
 from std.pathlib import Path
 from std.subprocess import run
 from std.sys.arg import argv
@@ -39,6 +40,121 @@ struct McpClient(Movable):
 
     def tool_call_json(mut self, tool: String, args_json: String) -> String:
         return self.request_json("tools/call", '{"name":"' + tool + '","arguments":' + args_json + '}')
+
+
+def is_allowed_tool(name: String) -> Bool:
+    if name == "codebase-memory" or name == "coios-hub" or name == "amarbaro-devtools":
+        return True
+    if name == "brain-ask" or name == "sindex" or name == "herd" or name == "shell_allow":
+        return True
+    if name == "rg" or name == "ls" or name == "sed" or name == "cat" or name == "git_diff_stat":
+        return True
+    return False
+
+
+def json_esc(s: String) -> String:
+    var out = String("")
+    var b = s.as_bytes()
+    for i in range(len(b)):
+        var c = b[i]
+        if c == UInt8(34):
+            out += "\\\""
+        elif c == UInt8(92):
+            out += "\\\\"
+        elif c == UInt8(10):
+            out += "\\n"
+        elif c == UInt8(13):
+            out += "\\r"
+        elif c == UInt8(9):
+            out += "\\t"
+        else:
+            out += chr(Int(c))
+    return out^
+
+
+def extract_arg(args_json: String, key: String, default: String) -> String:
+    var k = "\"" + key + "\""
+    var pos = args_json.find(k)
+    if pos == -1:
+        return default
+    var colon = args_json.find(":", pos + k.byte_length())
+    if colon == -1:
+        return default
+    var q1 = args_json.find("\"", colon + 1)
+    if q1 == -1:
+        return default
+    var q2 = args_json.find("\"", q1 + 1)
+    if q2 == -1:
+        return default
+    return String(args_json[byte=q1 + 1:q2])
+
+
+def exec_capture(cmd: String) -> String:
+    try:
+        var out = String(run(cmd))
+        return "{\"ok\":true,\"exit\":0,\"stdout\":\"" + json_esc(out) + "\"}"
+    except e:
+        return "{\"ok\":false,\"exit\":1,\"stderr\":\"" + json_esc(String(e)) + "\"}"
+
+
+def dispatch_tool_call(tc: ToolCall, dry_run: Bool) raises -> String:
+    if tc.name == "":
+        return "<tool_response>{\"ok\":false,\"error\":\"empty_tool_name\"}</tool_response>"
+    if not is_allowed_tool(tc.name):
+        return "<tool_response>{\"ok\":false,\"error\":\"blocked_tool\",\"tool\":\"" + tc.name + "\"}</tool_response>"
+    if dry_run:
+        return "<tool_response>{\"ok\":true,\"dry_run\":true,\"tool\":\"" + tc.name + "\",\"args\":" + tc.arguments_json + "}</tool_response>"
+    if tc.name == "coios-hub" or tc.name == "amarbaro-devtools":
+        return "<tool_response>{\"ok\":false,\"error\":\"blocked_not_callable_locally\",\"tool\":\"" + tc.name + "\",\"reason\":\"MCP server requires host bridge\"}</tool_response>"
+    if tc.name == "rg":
+        var q = extract_arg(tc.arguments_json, "q", "")
+        var path = extract_arg(tc.arguments_json, "path", ".")
+        if q == "":
+            return "<tool_response>{\"ok\":false,\"error\":\"missing_q\"}</tool_response>"
+        return "<tool_response>" + exec_capture("rg -n \"" + q + "\" " + path + " | head -n 40") + "</tool_response>"
+    if tc.name == "ls":
+        var path = extract_arg(tc.arguments_json, "path", ".")
+        return "<tool_response>" + exec_capture("ls -la " + path + " | head -n 40") + "</tool_response>"
+    if tc.name == "git_diff_stat":
+        return "<tool_response>" + exec_capture("git diff --stat") + "</tool_response>"
+    if tc.name == "cat":
+        var path = extract_arg(tc.arguments_json, "path", "")
+        if path == "":
+            return "<tool_response>{\"ok\":false,\"error\":\"missing_path\"}</tool_response>"
+        return "<tool_response>" + exec_capture("head -n 80 " + path) + "</tool_response>"
+    if tc.name == "sed":
+        var range_arg = extract_arg(tc.arguments_json, "range", "1,40p")
+        var path = extract_arg(tc.arguments_json, "path", "")
+        if path == "":
+            return "<tool_response>{\"ok\":false,\"error\":\"missing_path\"}</tool_response>"
+        return "<tool_response>" + exec_capture("sed -n '" + range_arg + "' " + path) + "</tool_response>"
+    if tc.name == "brain-ask":
+        var q = extract_arg(tc.arguments_json, "q", "")
+        return "<tool_response>" + exec_capture("brain-ask --brief \"" + q + "\"") + "</tool_response>"
+    if tc.name == "codebase-memory":
+        return "<tool_response>" + exec_capture("which codebase-memory-mcp >/dev/null 2>&1 && echo available || echo unavailable") + "</tool_response>"
+    return "<tool_response>{\"ok\":false,\"error\":\"unhandled_tool\",\"tool\":\"" + tc.name + "\"}</tool_response>"
+
+
+def self_test() raises:
+    var tc1 = parse_tool_call_json("<tool_call>{\"name\":\"ls\",\"arguments\":{\"path\":\".\"}}</tool_call>")
+    if tc1.name != "ls":
+        raise Error("FAIL: parse_tool_call_json ls")
+    var r_dry = dispatch_tool_call(tc1, True)
+    if "\"dry_run\":true" not in r_dry:
+        raise Error("FAIL: dry_run")
+    var r_live = dispatch_tool_call(tc1, False)
+    if "\"exit\":0" not in r_live:
+        raise Error("FAIL: live ls")
+    var tc_blk = ToolCall("rm_rf", "{}")
+    var r_blk = dispatch_tool_call(tc_blk, False)
+    if "blocked_tool" not in r_blk:
+        raise Error("FAIL: blocked_tool")
+    var tc_mcp = ToolCall("coios-hub", "{}")
+    var r_mcp = dispatch_tool_call(tc_mcp, False)
+    if "blocked_not_callable_locally" not in r_mcp:
+        raise Error("FAIL: blocked_not_callable_locally")
+    print("PASS q4x_mcp_loop self_test")
 
 
 def arg_val(args: List[String], flag: String, default: String) -> String:
@@ -214,6 +330,15 @@ def main() raises:
             return
 
     var servers = arg_val(a, "--servers", "none")
+    if has_flag(a, "--self-test"):
+        self_test()
+        return
+    var dispatch_raw = arg_val(a, "--dispatch", "")
+    var dry_run = has_flag(a, "--dry-run")
+    if dispatch_raw != "":
+        var tc = parse_tool_call_json(dispatch_raw)
+        print(dispatch_tool_call(tc, dry_run))
+        return
     var prompt = arg_val(a, "--prompt", "")
     var model = arg_val(a, "--model", "/home/mario/Downloads/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf")
     var engine = arg_val(a, "--engine", ".work/q4x-35b-dflash")
@@ -248,10 +373,19 @@ def main() raises:
         return
 
     # plan/generate mode
+    var ctx_path = getenv("QWEN_CONTEXT_FILE", ".work/qwen-context.txt")
+    var ctx_prefix = String("")
+    try:
+        ctx_prefix = read_text(ctx_path)
+    except:
+        raise Error("FAIL: missing required context file: " + ctx_path)
+    if ctx_prefix.byte_length() == 0:
+        raise Error("FAIL: empty context file: " + ctx_path)
+    print("context_file=" + ctx_path + " bytes=" + String(ctx_prefix.byte_length()))
     comptime NO_THINK = "<think>\n\n</think>\n\n"
     if prefill == String("") and servers == String("none"):
         prefill = "STEP: "
-    var full = "<|im_start|>system\n" + sys_text + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n" + NO_THINK + prefill
+    var full = "<|im_start|>system\n" + ctx_prefix + "\n" + sys_text + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n" + NO_THINK + prefill
     var tok = Tokenizer(model)
     var ids = tok.encode(full)
     var cmd = engine + " " + model + " " + String(n_tok) + " " + join_ids(ids)

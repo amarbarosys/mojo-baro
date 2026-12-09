@@ -1,6 +1,7 @@
 """Standard Qwen plan loop (Mojo). Runs q4x engine one-shot per pass, writes clean+log."""
 
 from std.collections import List
+from std.os import getenv
 from std.pathlib import Path
 from std.subprocess import run
 from std.sys.arg import argv
@@ -207,7 +208,16 @@ def main() raises:
         var out_path = out_dir + "/pass_" + String(i) + ".txt"
         var log_path = out_dir + "/pass_" + String(i) + ".log"
         var prompt = base + "\nPass " + String(i) + "/" + String(passes) + "."
-        var full = "<|im_start|>system\nNo MCP tools available. Do not emit tool calls. Answer directly.<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\nSTEP: "
+        var ctx_path = getenv("QWEN_CONTEXT_FILE", ".work/qwen-context.txt")
+        var ctx_prefix = String("")
+        try:
+            ctx_prefix = read_text(ctx_path)
+        except:
+            raise Error("FAIL: missing required context file: " + ctx_path)
+        if ctx_prefix.byte_length() == 0:
+            raise Error("FAIL: empty context file: " + ctx_path)
+        print("context_file=" + ctx_path + " bytes=" + String(ctx_prefix.byte_length()))
+        var full = "<|im_start|>system\n" + ctx_prefix + "\nNo MCP tools available. Do not emit tool calls. Answer directly.<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\nSTEP: "
         var ids = tok.encode(full)
         var cmd = "env Q4X_LOOP_MIX=0 Q4X_LOOP_DIR= " + engine + " " + model + " " + String(n_tok) + " " + join_ids(ids)
         var attempt = 0
