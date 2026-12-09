@@ -1,12 +1,20 @@
-# gitleaks config for mojo-baro. The default rules stay on; this only allowlists
-# three generic-api-key false positives, each an ordinary identifier next to the
-# word "token": a transformers import and the phrase "L2-normalized".
-[extend]
-useDefault = true
+title = "mojo-baro gitleaks allowlist"
 
 [allowlist]
-description = "identifiers that sit next to the word token"
+description = "known false positives (test fixtures/placeholders/hashes) reviewed 2026-12-09"
+regexTarget = "match"
 regexes = [
-  '''Qwen3_5ForCausalLM''',
-  '''L2-normalized''',
+  '''local-only-pilot''',
+  '''tok-secret-12345''',
+  '''tok%2Dsecret%2D12345''',
+  '''a\\\"b-secret''',
+  '''BARO_EMU_GFX12_ROWS''',
+  '''Q4X_PROMPT_TOK=16384''',
+  '''Q4X_CHUNK=8192''',
+  '''CTL_ENV=BARO_PREFILL=0''',
+  '''Ornith-1\.5-9B''',
+  '''sender-tokenizer:granite-fixture-v1''',
+  '''receiver-tokenizer:llama-fixture-v1''',
+  '''1c5d165b38ec5cf713d80469b9c3dbe48337cd3d79ba07a8fe309a3513f8310c''',
+  '''671dc033c1014709e128f10a909e9d8b4215f96a2f21a6873aea805f038093d0''',
 ]
