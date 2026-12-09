@@ -2961,6 +2961,25 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     var gen = List[Int]()
     var finish = "length"
     var dt = 0.0
+    if getenv("Q4X_FORCE_LOGP", "0") == "1" and len(force) > 0 and len(lg) > 0:
+        from std.math import exp, log
+        var sum_lp: Float64 = 0.0
+        for fi in range(len(force)):
+            if fi > 0:
+                lg = eng.step(force[fi - 1])
+            var tid = force[fi]
+            var mx = lg[0]
+            for j in range(1, len(lg)):
+                if lg[j] > mx:
+                    mx = lg[j]
+            var s: Float64 = 0.0
+            for j in range(len(lg)):
+                s += exp(Float64(lg[j] - mx))
+            var lp = Float64(lg[tid] - mx) - log(s)
+            sum_lp += lp
+            print("FORCE_LOGP step=" + String(fi) + " tok=" + String(tid) + " logp=" + String(lp))
+        print("FORCE_LOGP_SUM sum=" + String(sum_lp) + " mean=" + String(sum_lp / Float64(len(force))) + " n=" + String(len(force)))
+        return
     if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0:
         var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.7")))
         var got = 0
