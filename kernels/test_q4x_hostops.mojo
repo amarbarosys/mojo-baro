@@ -585,7 +585,7 @@ def main() raises:
     var belld = ctx.enqueue_create_buffer[DType.int32](16)
     belld.enqueue_fill(0)
     var wtd = ctx.enqueue_create_buffer[f32](TOPK)
-    ctx.enqueue_function[amar_q4x_router](fp(lgd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(7), Int32(TOPK), fp(lgd), Int32(0), grid_dim=1, block_dim=NE)
+    ctx.enqueue_function[amar_q4x_router[512]](fp(lgd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(7), Int32(TOPK), fp(lgd), Int32(0), grid_dim=1, block_dim=NE)
     ctx.synchronize()
     var pr = lg.copy()
     var mxl = pr[0]
@@ -627,7 +627,7 @@ def main() raises:
     check("router weights f32", down(wtd, TOPK), rwts, 0)
     var kz = up(ctx, Vec(length=NE, fill=0))
     belld.enqueue_fill(0)
-    ctx.enqueue_function[amar_q4x_router](fp(lgd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(8), Int32(TOPK), fp(kz), Int32(1), grid_dim=1, block_dim=NE)
+    ctx.enqueue_function[amar_q4x_router[512]](fp(lgd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(8), Int32(TOPK), fp(kz), Int32(1), grid_dim=1, block_dim=NE)
     ctx.synchronize()
     with belld.map_to_host() as hb:
         for j in range(TOPK):
@@ -641,7 +641,7 @@ def main() raises:
         mk[ids[j]] = True
     var kbd = up(ctx, kb)
     belld.enqueue_fill(0)
-    ctx.enqueue_function[amar_q4x_router](fp(lgd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(9), Int32(TOPK), fp(kbd), Int32(1), grid_dim=1, block_dim=NE)
+    ctx.enqueue_function[amar_q4x_router[512]](fp(lgd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(9), Int32(TOPK), fp(kbd), Int32(1), grid_dim=1, block_dim=NE)
     ctx.synchronize()
     var pm = lg.copy()
     var mxm = Float32.MIN_FINITE
@@ -682,7 +682,7 @@ def main() raises:
             lgm[i] = Float32.MIN_FINITE
     var lgmd = up(ctx, lgm)
     belld.enqueue_fill(0)
-    ctx.enqueue_function[amar_q4x_router](fp(lgmd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(10), Int32(TOPK), fp(kz), Int32(0), grid_dim=1, block_dim=NE)
+    ctx.enqueue_function[amar_q4x_router[512]](fp(lgmd), Int32(NE), belld.unsafe_ptr(), fp(wtd), Int32(10), Int32(TOPK), fp(kz), Int32(0), grid_dim=1, block_dim=NE)
     ctx.synchronize()
     with belld.map_to_host() as hb:
         for j in range(TOPK):

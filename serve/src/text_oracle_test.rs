@@ -185,12 +185,18 @@ fn text_oracle() {
         names.iter().map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(p).unwrap())).collect()
     };
     let mut split_seen = false;
+    let mut exercised = 0usize;
     for (pack, dir, shown) in pack_dirs(&kq) {
         let tj = dir.join("tokenizer.json");
         let meta = dir.join("tokenizer-meta.json");
         let t = Text::load(&tj, None).unwrap_or_else(|e| panic!("{}: {e}", tj.display()));
         let mv: Value = serde_json::from_str(&std::fs::read_to_string(&meta).unwrap()).unwrap();
         let gguf = PathBuf::from(mv["source_gguf"].as_str().unwrap());
+        if !gguf.exists() {
+            eprintln!("text_oracle: skip {pack}: source gguf missing {}", gguf.display());
+            continue;
+        }
+        exercised += 1;
         put(json!({"kind": "header", "pack": pack, "tokenizer_json": format!("{shown}/tokenizer.json"),
             "tokenizer_sha256": sha_file(&tj), "meta": format!("{shown}/tokenizer-meta.json"), "meta_sha256": sha_file(&meta),
             "gguf": gguf.display().to_string(), "gguf_size": std::fs::metadata(&gguf).unwrap().len(),
@@ -245,6 +251,10 @@ fn text_oracle() {
             let p = t.apply_chat_template(&msgs, tools, kwargs).unwrap_or_else(|e| panic!("{id}: {e}"));
             put(text_row(&t, pack, "p0", &id, &p, false, chat_extra(&t, &msgs, tools, kwargs)));
         }
+    }
+    if exercised == 0 {
+        eprintln!("text_oracle: skip: no source gguf fixtures present");
+        return;
     }
     assert!(split_seen, "corpus must exercise a 4-byte codepoint split across tokens");
     drop(put);
