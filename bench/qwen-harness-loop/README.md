@@ -50,3 +50,4 @@ Required settings (enforced): `Q4X_TMAX=16384`, `Q4X_WARM=q4_40_bench.warm`, `Q4
 - Recall-collapse fix: explicit `CHECK token/value (copy into CHECK line)` in prompt + recall-weighted score. Post-fix rounds: `0.675 (r0.75) -> 0.76 (r1.0 best) -> 0.56 (r0.8, 2x502 degenerate)`.
 - SPSA loop_adapter_mlx probes (steps 001-009, eps 0.001-0.05, batch 6-24, mix_a/mix_b/norm/all): delta 0.0 on format/recall reward. Needs token-level/logprob reward.
 - Stopped on request 2026-12-09; GPU freed. Evidence: `.work/qwen-sleep-loop.log`, `.work/loop-spsa/`.
+- **2026-12-09 (`313a501`):** Added `qwen_context.mojo`, mode-split (`longctx`/`shortctx`) in `qwen_settings.mojo` + `serve_champion.sh`, allowlisted MCP dispatch in `tools/q4x_mcp_loop.mojo`, `kv_prefix_reuse.mojo`, `chunk_autotune.mojo`, `qlora_pipeline.sh`. Verified `__mem__` 16k prefix reuse (`61.625s -> 1.402s -> 0.971s`); `Q4X_KV_QUANT=bf16` marked parity-fail (gated off, `f32` default).
