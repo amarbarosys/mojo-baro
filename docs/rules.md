@@ -1,5 +1,7 @@
 # Rules: what broke -> the rule
 
+- 2026-12-09 Qwen4 tuning: different whole-file adapter hashes hid identical loaded weights -> compare active payload slots before scoring, then verify the exact adapter path and loop depth in startup output. Check a multi-token prompt through the real CLI and verify nonempty token arrays before running the corpus.
+
 - Told a partner a file was committed while `briefs/` is gitignored and the commit had failed -> run `git check-ignore -v PATH` before promising a commit, and say "committed" only after `git log -1` shows the hash (2026-11-06, ailab split).
 - `gpu-wait` re-quotes an inline queued command (`echo $$ > pidfile` wrote `$`) and starts it in a clean env (the stub engine lost `FAKE_OUT`) -> queue a generated script file, bake every knob into it, and read the arm back from the running process (2026-11-06, serve.sh CPU-room dry run).
 - P0 bodies carry the runner's `max_tokens` 200 and the warm request failed the 16K floor -> any script that sends a P0 body floors `max_tokens` to 16000 in a copy first (serve.sh `warm-body.json`) (2026-11-06).
