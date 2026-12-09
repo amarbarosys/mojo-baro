@@ -2826,7 +2826,17 @@ def main() raises:
             raise Error("q4x: stdin request needs TAG N_GEN [@VEC] TOK..., got: " + line.value())
         var i0 = 2
         _ = setenv("Q4X_VEC", vdef)
-        if f[2].startswith("@"):
+        var line_force = force.copy()
+        if f[2].startswith("@FORCE="):
+            line_force = List[Int]()
+            var fs_line = String(f[2][byte=7:]).split(",")
+            for fi in range(len(fs_line)):
+                var tid = Int(fs_line[fi])
+                if tid < 0 or tid >= VOCAB:
+                    raise Error("q4x: @FORCE= token outside the vocabulary")
+                line_force.append(tid)
+            i0 = 3
+        elif f[2].startswith("@"):
             _ = setenv("Q4X_VEC", String(f[2][byte=1:]))
             i0 = 3
         var prompt = List[Int]()
@@ -2837,7 +2847,7 @@ def main() raises:
         eng.reset()
         var h0 = eng.hidn
         var a0 = eng.attn
-        run(eng, prompt, Int(f[1]), force, String(f[0]), -1, nostop, nostr)
+        run(eng, prompt, Int(f[1]), line_force, String(f[0]), -1, nostop, nostr)
         idx.write(String(f[0]), " ", eng.hidn - h0, " ", eng.attn - a0, "\n")
     idx.close()
 
@@ -2987,6 +2997,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             sum_lp += lp
             print("FORCE_LOGP step=" + String(fi) + " tok=" + String(tid) + " logp=" + String(lp))
         print("FORCE_LOGP_SUM sum=" + String(sum_lp) + " mean=" + String(sum_lp / Float64(len(force))) + " n=" + String(len(force)))
+        if tag != "":
+            print("FORCE_LOGP_TAG tag=" + tag + " sum=" + String(sum_lp) + " mean=" + String(sum_lp / Float64(len(force))) + " n=" + String(len(force)))
         return
     if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0:
         var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.7")))

@@ -192,6 +192,39 @@ def effective_payload_sha(safetensors_path: String) raises -> String:
     return String(String(run(cmd)).strip())
 
 
+def count_csv(s: String) -> Int:
+    if s == "":
+        return 0
+    return len(s.split(","))
+
+
+def parse_tagged_force_logp(output: String, tag: String, expected_n: Int = 0) raises -> Float64:
+    var key = "FORCE_LOGP_TAG tag=" + tag + " "
+    var idx = output.find(key)
+    if idx == -1:
+        raise Error("FAIL: missing FORCE_LOGP_TAG for tag=" + tag)
+    if output.find(key, idx + 1) != -1:
+        raise Error("FAIL: duplicate FORCE_LOGP_TAG for tag=" + tag)
+    if expected_n > 0:
+        var nkey = " n=" + String(expected_n)
+        var line_end = output.find("\n", idx)
+        if line_end == -1:
+            line_end = output.byte_length()
+        var line = String(output[byte=idx:line_end])
+        if nkey not in line:
+            raise Error("FAIL: expected" + nkey + " in " + line)
+    var midx = output.find("mean=", idx)
+    if midx == -1:
+        raise Error("FAIL: missing mean= in FORCE_LOGP_TAG")
+    var start = midx + 5
+    var end = output.find(" ", start)
+    if end == -1:
+        end = output.find("\n", start)
+    if end == -1:
+        end = output.byte_length()
+    return parse_finite_float(String(output[byte=start:end]))
+
+
 def self_test() raises:
     expect(not verify_candidate_shas("a", "a", "b"), "reject plus==base")
     expect(not verify_candidate_shas("a", "b", "b"), "reject plus==minus")
@@ -200,6 +233,8 @@ def self_test() raises:
     expect(has_signal(-2.4, -2.5), "accept real signal")
     var parsed = parse_force_logp_mean("q4x: loop adapter loaded /tmp/a/loop_adapter_mlx.safetensors depth 3\nFORCE_LOGP_SUM sum=-4.5 mean=-2.25 n=2\n", "/tmp/a", True)
     expect(parsed < -2.2 and parsed > -2.3, "parse mean=-2.25")
+    var tparsed = parse_tagged_force_logp("FORCE_LOGP_TAG tag=row0 sum=-4.5 mean=-2.25 n=2\n", "row0", 2)
+    expect(tparsed < -2.2 and tparsed > -2.3, "parse tagged mean=-2.25")
     var tr = List[TracePair]()
     tr.append(TracePair("1,2", "3,4"))
     var ho = List[TracePair]()
@@ -209,6 +244,33 @@ def self_test() raises:
     expect("Q4X_LOOP_MIX=1" in cmd and "Q4X_LOOP_DEPTH=3" in cmd and "Q4X_DEVARG=0" in cmd and "Q4X_SPEC=0" in cmd, "loop+full-logits env")
     expect(" 1 11751 13" in cmd and "Q4X_FORCE=13,561" in cmd, "space-separated prompt_ids and csv Q4X_FORCE")
     print("PASS loop_adapter_train self_test")
+
+
+def score_corpus_resident(engine: String, pack: String, adapter_dir: String, corpus: List[TracePair], stdin_file: String) raises -> Float64:
+    expect(is_safe_path(engine) and is_safe_path(pack) and is_safe_path(adapter_dir) and is_safe_path(stdin_file), "unsafe path")
+    var lines = String("")
+    for i in range(len(corpus)):
+        expect(is_safe_id_csv(corpus[i].prompt_ids) and is_safe_id_csv(corpus[i].target_ids), "unsafe id csv")
+        lines += "r" + String(i) + " 1 @FORCE=" + corpus[i].target_ids + " " + corpus[i].prompt_ids.replace(",", " ") + "\n"
+    Path(stdin_file).write_text(lines)
+    var cmd = (
+        "Q4X_STDIN=1 Q4X_LOOP_MIX=1 Q4X_LOOP_DEPTH=3 Q4X_DEVARG=0 Q4X_SPEC=0 Q4X_FORCE_LOGP=1 Q4X_LOOP_DIR="
+        + adapter_dir
+        + " "
+        + engine
+        + " "
+        + pack
+        + " < "
+        + stdin_file
+    )
+    var out = String(run(cmd))
+    var want = "q4x: loop adapter loaded " + adapter_dir + "/loop_adapter_mlx.safetensors depth 3"
+    if want not in out:
+        raise Error("FAIL: missing exact adapter attestation in resident mode: " + want)
+    var total: Float64 = 0.0
+    for i in range(len(corpus)):
+        total += parse_tagged_force_logp(out, "r" + String(i), count_csv(corpus[i].target_ids))
+    return total / Float64(len(corpus))
 
 
 def score_corpus(engine: String, pack: String, adapter_dir: String, corpus: List[TracePair]) raises -> Float64:
@@ -224,7 +286,7 @@ def main() raises:
     for i in range(len(argv())):
         args.append(String(argv()[i]))
     if has_flag(args, "--help"):
-        print("usage: loop-adapter-train --seed N --train PATH --holdout PATH [--eps 0.01] [--adapter-dir DIR] [--out-dir DIR] [--engine BIN] [--pack GGUF] [--self-test]")
+        print("usage: loop-adapter-train --seed N --train PATH --holdout PATH [--eps 0.01] [--resident] [--adapter-dir DIR] [--out-dir DIR] [--engine BIN] [--pack GGUF] [--self-test]")
         return
     if has_flag(args, "--self-test"):
         self_test()
@@ -282,9 +344,18 @@ def main() raises:
     var minus_sha = effective_payload_sha(out_dir + "/cand_minus/loop_adapter_mlx.safetensors")
     expect(verify_candidate_shas(base_sha, plus_sha, minus_sha), "effective 819200B payload sha256 check failed")
 
-    var s_base = score_corpus(engine, pack, adapter_dir, train_corpus)
-    var s_plus = score_corpus(engine, pack, out_dir + "/cand_plus", train_corpus)
-    var s_minus = score_corpus(engine, pack, out_dir + "/cand_minus", train_corpus)
+    var resident = has_flag(args, "--resident")
+    var s_base: Float64 = 0.0
+    var s_plus: Float64 = 0.0
+    var s_minus: Float64 = 0.0
+    if resident:
+        s_base = score_corpus_resident(engine, pack, adapter_dir, train_corpus, out_dir + "/train_base.stdin")
+        s_plus = score_corpus_resident(engine, pack, out_dir + "/cand_plus", train_corpus, out_dir + "/train_plus.stdin")
+        s_minus = score_corpus_resident(engine, pack, out_dir + "/cand_minus", train_corpus, out_dir + "/train_minus.stdin")
+    else:
+        s_base = score_corpus(engine, pack, adapter_dir, train_corpus)
+        s_plus = score_corpus(engine, pack, out_dir + "/cand_plus", train_corpus)
+        s_minus = score_corpus(engine, pack, out_dir + "/cand_minus", train_corpus)
     expect(has_signal(s_plus, s_minus), "no-signal between +eps and -eps")
 
     var best_dir = adapter_dir
@@ -297,10 +368,17 @@ def main() raises:
         best_dir = out_dir + "/cand_minus"
 
     var promoted = best_dir != adapter_dir
-    var holdout_base = score_corpus(engine, pack, adapter_dir, holdout_corpus)
+    var holdout_base: Float64 = 0.0
+    if resident:
+        holdout_base = score_corpus_resident(engine, pack, adapter_dir, holdout_corpus, out_dir + "/holdout_base.stdin")
+    else:
+        holdout_base = score_corpus(engine, pack, adapter_dir, holdout_corpus)
     var holdout_best = holdout_base
     if promoted:
-        holdout_best = score_corpus(engine, pack, best_dir, holdout_corpus)
+        if resident:
+            holdout_best = score_corpus_resident(engine, pack, best_dir, holdout_corpus, out_dir + "/holdout_best.stdin")
+        else:
+            holdout_best = score_corpus(engine, pack, best_dir, holdout_corpus)
         _ = run("mkdir -p " + out_dir + "/best && cp -f " + best_dir + "/loop_adapter_mlx.* " + out_dir + "/best/")
 
     var best_sha = String(base_sha)
@@ -309,6 +387,7 @@ def main() raises:
     elif best_dir == out_dir + "/cand_minus":
         best_sha = String(minus_sha)
 
+    var heldout_pass = holdout_best >= holdout_base
     var receipt = (
         "{\"seed\":" + String(seed)
         + ",\"train_n\":" + String(len(train_corpus))
@@ -320,6 +399,7 @@ def main() raises:
         + ",\"holdout_base_score\":" + String(holdout_base)
         + ",\"holdout_best_score\":" + String(holdout_best)
         + ",\"promoted\":" + ("true" if promoted else "false")
+        + ",\"heldout_pass\":" + ("true" if heldout_pass else "false")
         + ",\"base_sha\":\"" + String(base_sha) + "\""
         + ",\"plus_sha\":\"" + String(plus_sha) + "\""
         + ",\"minus_sha\":\"" + String(minus_sha) + "\""

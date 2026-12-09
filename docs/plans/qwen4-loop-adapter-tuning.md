@@ -26,4 +26,8 @@ Each line must be a JSON object with:
 2. Distinct `sha256` for `cand_plus`, `cand_minus`, and `base` (`plus_sha != minus_sha != base_sha`).
 3. Exact engine attestation: `q4x: loop adapter loaded <dir>/loop_adapter_mlx.safetensors depth 3`.
 4. Non-zero finite signal (`|plus_score - minus_score| >= 1e-6`).
-5. Candidate promoted to `<out_dir>/best` only if `best_score > base_score` on train **and** `holdout_best_score >= holdout_base_score`, followed by `bench/q4x-35b-check.sh` 256/256 parity gate.
+5. `promoted` = train winner copied to `<out_dir>/best` (`best_score > base_score`); `heldout_pass` = `holdout_best_score >= holdout_base_score`. Release eligibility requires `promoted && heldout_pass`, behavior check, and `bench/q4x-35b-check.sh` 256/256 parity gate.
+
+## Verified Receipts (2026-12-09)
+- Single-case: `.work/loop-spsa-run1/receipt.json`
+- Resident (`--resident`): `.work/loop-spsa-run1-res/receipt.json` (`heldout_pass=true`, candidate safetensors byte-identical to single-case)
