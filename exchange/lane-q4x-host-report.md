@@ -32,7 +32,7 @@ Host enqueue work is about 3.3 ms/token (existing `prof` counters); the host is 
 - `Q4X_DEVARG=1` (`4ad5a01`, prereg `bench/q4x-devarg-prereg.md`): plain decode takes the token from the device argmax (`step_id`), one 4-byte
   readback instead of 1 MB plus two host scans. LOC +26.
   - **Identity PASS: 20 of 20 prompts equal across A1 B1 B2 A2** (q4x-ab, NG 64, 16K window), and teacher-forced `bench/q4x-gate.sh 20 32`
-    with `Q4X_DEVARG=1`: **PASS, ours 99.38% vs ctrl 98.91%** (bar ctrl - 2 pp; REF and CTRL ids reused from `mojo-baro/.work/p8/gq2gate`).
+    with `Q4X_DEVARG=1`: **PASS, ours 99.38% vs ctrl 98.91%** (bar ctrl - 2 pp; REF and CTRL ids reused from prior gq2gate receipt, not retained in .work).
   - Speed: **VOID.** The arm moves host-device bytes and the link was 2.5 GT/s. The run printed A 49.0, B 46.0 ms/token, B/A 0.938, paired
     median 0.974, with per-run spreads of 64 to 2378% (outliers up to 599 ms/token). Recorded in `ab-devarg-VOID-link-2.5GT.txt`, not a claim, no verdict.
 
