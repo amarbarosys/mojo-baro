@@ -21,6 +21,13 @@ Default: **Mojo**. Python only as oracle/reference, never the primary loop.
 - `Q4X_KV_QUANT=bf16` is **parity-fail** (diverges at idx 5 vs `f32`; keep `f32` default gated). Prioritize P3 (`stream: true` SSE + `TIMEOUT=10800` + `chunk_autotune`).
 - Every mistake -> lesson + SINDEX + skill/rule update same turn.
 
+## Status (2026-12-09)
+- `serve_champion.sh` + `qwen_context.mojo` + `qwen_settings.mojo` are canonical (mode-split `longctx/shortctx`).
+- `q4x_mcp_loop.mojo` allowlisted (no shell passthrough).
+- `__mem__` 16k prefix reuse verified: `61.625s -> 1.402s -> 0.971s` and p3mem4 `41.172s -> 0.408s` (reuse 16006/16019, metadata-only).
+- `Q4X_KV_QUANT=bf16` parity-fail at idx5 vs f32 (k/v-only 16tok match) => gated off, f32 default.
+- 128k chunk A/B 4096 vs 8192 ~same (`1473.252s` vs `1473.023s`); 256k SSE completion proof pending.
+
 ## Migration status
-- Mojo-native: `tools/q4x_sleep.mojo`, `tools/qwen_plan_loop.mojo`, `tools/q4x_mcp_loop.mojo`, `prepare_loop_native.mojo`, `prepare_starc_sft.mojo`, `train_qlora.mojo`, `merge_peft_adapter.mojo`.
+- Mojo-native: `tools/q4x_sleep.mojo`, `tools/qwen_plan_loop.mojo`, `tools/q4x_mcp_loop.mojo`, `prepare_loop_native.mojo`, `prepare_starc_sft.mojo`, `train_qlora.mojo`, `merge_peft_adapter.mojo`, `qwen_settings.mojo`, `qwen_context.mojo`, `kv_prefix_reuse.mojo`, `chunk_autotune.mojo`, `kv_quant_check.mojo`.
 - Python reference (port/replace): `sleep_loop.py`, `runner.py`, `eval_mined.py`, `mine_transcripts.py`, `build_loop_dataset.py`, `train_loop_spsa.py`, `inspect_*.py`, `tools/qwen-ask.py`, `rewrite_to_mojo.py`.

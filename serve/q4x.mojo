@@ -343,6 +343,8 @@ struct Q4X:
     var loop_loaded: Bool
     var loop_mix_on: Bool
     var loop_mix_device: Bool
+    var loop_pass_banks: Bool
+    var cur_pass: Int
     var loop_buf: DeviceBuffer[f32]
     var mtp: Bool
     var dflash_pack: String
@@ -410,6 +412,8 @@ struct Q4X:
         self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "1" if (IS_35B and self.loop_loaded) else "1"))
         self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "1" if IS_35B else "0") == "1"
         self.loop_mix_device = self.loop_mix_on and getenv("Q4X_LOOP_MIX_DEVICE", "0") == "1"
+        self.loop_pass_banks = getenv("Q4X_LOOP_PASS_BANKS", "0") == "1"
+        self.cur_pass = 0
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
         self.dflash_pack = getenv("Q4X_DFLASH_PACK", "")
@@ -581,6 +585,13 @@ struct Q4X:
             self.kvq = 2
         if kvq == "vbf16":
             self.kvq = 3
+        if self.loop_pass_banks and self.loop_depth > 1:
+            if self.kvq != 0:
+                raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires f32 KV cache (Q4X_KV_QUANT=f32)")
+            if self.spec > 0 or self.dflash_on or self.mtp:
+                raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires Q4X_SPEC=0 (no spec/dflash/mtp)")
+            if getenv("Q4X_SPARSE", "") != "":
+                raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires dense f32 (unset Q4X_SPARSE)")
         self.pf = getenv("Q4X_PREFILL", "") != ""
         self.cap = min(self.kvmax, Int(getenv("Q4X_CHUNK", String(self.kvmax)))) if self.pf else self.spec + 1
         var cap = self.cap
@@ -774,11 +785,12 @@ struct Q4X:
             print("q4x: ablate", acnt, "of", NL * NE, "routed experts from", apath)
         self.histd = self.ctx.enqueue_create_buffer[f32](self.rw * PLE_HIST * HCD)
         self.histd.enqueue_fill(0)
-        self.convd = self.ctx.enqueue_create_buffer[f32](NL * self.rw * 3 * CONV_CH)
+        var ngdn = NL + ((self.loop_depth - 1) * 16 if (self.loop_pass_banks and self.loop_depth > 1) else 0)
+        self.convd = self.ctx.enqueue_create_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
         self.convd.enqueue_fill(0)
-        self.sd = self.ctx.enqueue_create_buffer[f32](NL * self.rw * SV * SD * SD)
+        self.sd = self.ctx.enqueue_create_buffer[f32](ngdn * self.rw * SV * SD * SD)
         self.sd.enqueue_fill(0)
-        var natt = NATT + (1 if self.mtp else 0)
+        var natt = NATT + (1 if self.mtp else 0) + ((self.loop_depth - 1) * 4 if (self.loop_pass_banks and self.loop_depth > 1) else 0)
         # P1 KV-quant (gated): default f32. bf16 halves K+V (-5 GiB @256k).
         # kvq: 0=f32, 1=bf16 both, 2=kbf16 only, 3=vbf16 only (bisect modes).
         var k_f32 = natt * self.kvmax * NKV * HD if (self.kvq == 0 or self.kvq == 3) else 1
@@ -1399,8 +1411,9 @@ struct Q4X:
             _ = self.gemv(p + "ssm_beta_alpha.weight", Xc, Self.da(self.yb, Y_BETA), YW)
         else:
             self.fmv(p + "ssm_beta.weight", cur, H, Self.da(self.yb, Y_BETA), YW, p + "ssm_alpha.weight")
-        var cst = Self.da(self.convd, il * self.rw * 3 * CONV_CH) if self.S == 1 else Self.da(self.convs, 0)
-        var sst = Self.da(self.sd, il * self.rw * SV * SD * SD) if self.S == 1 else Self.da(self.sds, 0)
+        var gi = il if (not self.loop_pass_banks or self.cur_pass == 0) else (NL + (self.cur_pass - 1) * 16 + (il - 12))
+        var cst = Self.da(self.convd, gi * self.rw * 3 * CONV_CH) if self.S == 1 else Self.da(self.convs, 0)
+        var sst = Self.da(self.sd, gi * self.rw * SV * SD * SD) if self.S == 1 else Self.da(self.sds, 0)
         var rc = Int32(self.rc) if self.S == 1 else Int32(0)
         var rw = Int32(self.rw) if self.S == 1 else Int32(1)
         if self.S > 1:
@@ -1550,7 +1563,7 @@ struct Q4X:
 
     def attn_layer(mut self, il: Int) raises:
         var p = "blk." + String(il) + "."
-        var ai = (il + 1) // 4 - 1 if il < NL else NATT
+        var ai = ((il + 1) // 4 - 1 if il < NL else NATT) if (not self.loop_pass_banks or self.cur_pass == 0) else (NATT + (1 if self.mtp else 0) + (self.cur_pass - 1) * 4 + ((il - 12) // 4))
         var y = Self.da(self.yb, 0)
         var cur = Self.da(self.curb, 0)
         var Xc = TileTensor(self.xcur, row_major(self.cap, Idx[H]))
@@ -2227,8 +2240,11 @@ struct Q4X:
         var T = len(ids)
         if T > self.cap:
             raise Error("q4x: batch of " + String(T) + " tokens exceeds the batch cap " + String(self.cap) + " (Q4X_PREFILL=1 sizes it to Q4X_TMAX)")
+        var s_check = (T + seqlen - 1) // seqlen
+        if self.loop_pass_banks and self.loop_depth > 1 and s_check > 1:
+            raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 does not support S>1 batched prefill yet")
         self.T = T
-        self.S = (T + seqlen - 1) // seqlen
+        self.S = s_check
         if self.S > SMAX:
             raise Error("q4x: " + String(self.S) + " sequences in one batch, cap " + String(SMAX))
         var ih = self.idsh.unsafe_ptr()
@@ -2262,6 +2278,8 @@ struct Q4X:
                 )
             if il == 27 and self.loop_depth > 1:
                 for p in range(1, self.loop_depth):
+                    if self.loop_pass_banks:
+                        self.cur_pass = p
                     if self.loop_mix_on:
                         self.loop_mix(p * 10)  # workspace_entry
                     for jl in range(12, 28):
@@ -2269,6 +2287,7 @@ struct Q4X:
                         if self.loop_mix_on and (jl == 15 or jl == 19 or jl == 23 or jl == 27):
                             var m_idx = 0 if jl == 15 else 1 if jl == 19 else 2 if jl == 23 else 3
                             self.loop_mix(p * 10 + 1 + m_idx)
+                self.cur_pass = 0
         self.hc_mix("output_hc_", -1)
         self.dd("result_norm", -1, self.curb, 0, H, H)
         if self.hidon:
@@ -2800,11 +2819,16 @@ def main() raises:
                 err = "q4x serves greedy tokens only: sampling, penalties, logprobs, hidden, embed are not wired"
             if err == "" and ((save != "" and save != "__mem__") or (load != "" and load != "__mem__")):
                 err = "q4x state_save/state_load supports only __mem__ (in-process prefix reuse) in this build"
+            if err == "" and eng.loop_pass_banks and eng.loop_depth > 1 and (save == "__mem__" or load == "__mem__"):
+                err = "q4x: Q4X_LOOP_PASS_BANKS=1 does not support __mem__ prefix reuse yet"
             if err != "":
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + err + "\"}")
                 continue
             eng.reset(keep_mem=load == "__mem__" or save == "__mem__")
-            run(eng, prompt, n, force, "", rid, stop, pending, save_mem=save == "__mem__", load_mem=load == "__mem__")
+            try:
+                run(eng, prompt, n, force, "", rid, stop, pending, save_mem=save == "__mem__", load_mem=load == "__mem__")
+            except e:
+                print("{\"id\":" + String(rid) + ",\"error\":\"" + String(e) + "\"}")
         return
     if getenv("Q4X_STDIN", "") == "":
         var prompt = List[Int]()
@@ -2866,6 +2890,8 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
 
 
 def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], save_mem: Bool = False, load_mem: Bool = False) raises:
+    if eng.loop_pass_banks and eng.loop_depth > 1 and (save_mem or load_mem):
+        raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 does not support __mem__ prefix reuse yet")
     if getenv("Q4X_FORCE_LOGP", "0") == "1":
         if getenv("BARO_SERVE", "") == "1":
             raise Error("q4x: Q4X_FORCE_LOGP is CLI-only (not supported under BARO_SERVE=1)")

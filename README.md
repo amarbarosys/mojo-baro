@@ -15,6 +15,8 @@ Anthropic- and Ollama-compatible HTTP APIs, from a GGUF file, with no Python at 
 | Qwen3.8-Flash-Next, 74.5 GB, 512 experts from host RAM | 50 to 59 tok/s |
 | Llama-3.2-1B (generic engine) | 562.8 tok/s, 1.36x llama.cpp |
 
+Qwen4 35B q4x (2026-12-09, 7900 XTX): f32 256/256 parity PASS (172.80 tok/s spec); `__mem__` 16k prefix reuse `41.172s -> 0.408s` (metadata-only); bf16 KV gated off (parity-fail idx5); 128k chunk 4096/8192 ~same; 256k SSE proof pending.
+
 Every number has a preregistered protocol in `bench/` and a check you can run. The
 toolchain moved to Mojo 1.2.0 on 2026-10-29; rows dated before that are older-toolchain
 numbers (see [Results](#results)).
