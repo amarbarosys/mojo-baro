@@ -75,7 +75,7 @@ from std.sys import argv, get_defined_int
 from std.builtin.sort import sort
 from std.os import getenv, setenv
 from std.os.path import exists
-from std.math import sqrt, exp, cos, sin
+from std.math import sqrt, exp, log, cos, sin
 from std.ffi import external_call
 from gpu_rt import rt_lib, rt_name, rt_flags
 from std.memory import bitcast, alloc
@@ -2856,6 +2856,15 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
 
 
 def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], save_mem: Bool = False, load_mem: Bool = False) raises:
+    if getenv("Q4X_FORCE_LOGP", "0") == "1":
+        if getenv("BARO_SERVE", "") == "1":
+            raise Error("q4x: Q4X_FORCE_LOGP is CLI-only (not supported under BARO_SERVE=1)")
+        if eng.spec > 0:
+            raise Error("q4x: Q4X_FORCE_LOGP requires Q4X_SPEC=0")
+        if len(force) == 0:
+            raise Error("q4x: Q4X_FORCE_LOGP=1 requires non-empty Q4X_FORCE")
+        if len(prompt) + len(force) > eng.kvmax:
+            raise Error("q4x: Q4X_FORCE_LOGP prompt+force exceeds Q4X_TMAX")
     if rid < 0:
         var err = prompt_error(prompt, ngen, eng.kvmax)
         if err != "":
@@ -2962,7 +2971,6 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     var finish = "length"
     var dt = 0.0
     if getenv("Q4X_FORCE_LOGP", "0") == "1" and len(force) > 0 and len(lg) > 0:
-        from std.math import exp, log
         var sum_lp: Float64 = 0.0
         for fi in range(len(force)):
             if fi > 0:

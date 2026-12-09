@@ -1,0 +1,29 @@
+# Qwen4 Loop Adapter Tuning (Experimental)
+
+Status: experimental, no quality claim until holdout + 256/256 parity gates pass.
+
+## Command
+```bash
+.work/loop-adapter-train \
+  --seed 42 --eps 0.01 \
+  --train <pretok_train.jsonl> \
+  --holdout <pretok_holdout.jsonl> \
+  --adapter-dir /home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter \
+  --out-dir .work/loop-spsa-run1 \
+  --engine .work/q4x-dev-logp \
+  --pack /home/mario/Models/Qwen4-35B-A3B-BARO/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf
+```
+Requires `Q4X_LOOP_MIX=1 Q4X_LOOP_DEPTH=3 Q4X_DEVARG=0 Q4X_SPEC=0 Q4X_FORCE_LOGP=1` (enforced by `loop-adapter-train` and `serve/q4x.mojo`).
+
+## Pretokenized JSONL Schema
+Each line must be a JSON object with:
+- `prompt_ids`: non-empty integer array (`int[]`), encoded with `Tokenizer(<gguf_pack>)` (`serve/tokenizer.mojo`).
+- `target_ids`: non-empty integer array (`int[]`), `len(prompt_ids) + len(target_ids) <= Q4X_TMAX`.
+- Extra fields (`source`, `id`) are ignored.
+
+## Release Criteria (Train vs Holdout)
+1. Exact-pair disjointness between `--train` and `--holdout`.
+2. Distinct `sha256` for `cand_plus`, `cand_minus`, and `base` (`plus_sha != minus_sha != base_sha`).
+3. Exact engine attestation: `q4x: loop adapter loaded <dir>/loop_adapter_mlx.safetensors depth 3`.
+4. Non-zero finite signal (`|plus_score - minus_score| >= 1e-6`).
+5. Candidate promoted to `<out_dir>/best` only if `best_score > base_score` on train **and** `holdout_best_score >= holdout_base_score`, followed by `bench/q4x-35b-check.sh` 256/256 parity gate.
