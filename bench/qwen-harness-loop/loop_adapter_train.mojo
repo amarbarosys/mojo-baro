@@ -42,7 +42,7 @@ def has_signal(score_plus: Float64, score_minus: Float64, min_delta: Float64 = 1
 
 def build_score_cmd(engine: String, pack: String, adapter_dir: String, prompt_ids: String, force_ids: String) -> String:
     return (
-        "Q4X_FORCE_LOGP=1 Q4X_FORCE="
+        "Q4X_LOOP_MIX=1 Q4X_LOOP_DEPTH=3 Q4X_DEVARG=0 Q4X_SPEC=0 Q4X_FORCE_LOGP=1 Q4X_FORCE="
         + force_ids
         + " Q4X_LOOP_DIR="
         + adapter_dir
@@ -61,6 +61,7 @@ def self_test() raises:
     expect(not has_signal(-2.5, -2.5), "reject no-signal")
     expect(has_signal(-2.4, -2.5), "accept real signal")
     var cmd = build_score_cmd(".work/q4x-dev-logp", "pack.gguf", ".work/cand_plus", "11751", "13,561")
+    expect("Q4X_LOOP_MIX=1" in cmd and "Q4X_LOOP_DEPTH=3" in cmd and "Q4X_DEVARG=0" in cmd and "Q4X_SPEC=0" in cmd, "loop+full-logits env")
     expect("Q4X_FORCE_LOGP=1" in cmd and "Q4X_LOOP_DIR=.work/cand_plus" in cmd, "score cmd")
     print("PASS loop_adapter_train self_test")
 
