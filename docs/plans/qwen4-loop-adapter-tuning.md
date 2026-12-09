@@ -31,3 +31,13 @@ Each line must be a JSON object with:
 ## Verified Receipts (2026-12-09)
 - Single-case: `.work/loop-spsa-run1/receipt.json`
 - Resident (`--resident`): `.work/loop-spsa-run1-res/receipt.json` (`heldout_pass=true`, candidate safetensors byte-identical to single-case)
+
+## Final Verified Pilot Gates (2026-12-09)
+- **Behavior gate (`.work/loop-spsa-run1/behavior-gate`):**
+  - Both `depth 3` chat arms: `0/4` (repetition-loop `502`s).
+  - Matched `depth 3`, `Q4X_LOOP_MIX=0`: repetition-loop `502`.
+  - `depth 1` and `depth 2` (1 case each): `HTTP 200` with empty answer.
+- **Candidate 256-ID parity (`.work/loop-spsa-run1-res/parity`):**
+  - Repeated greedy: `256/256` match.
+  - `prefill` / `spec`: failed at first token.
+- **Status:** No release candidate promoted; stock `depth 3` parity control pending.
