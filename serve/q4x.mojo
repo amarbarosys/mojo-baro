@@ -462,12 +462,39 @@ struct Q4X:
         self.rw = self.spec + 2 if self.spec > 0 else 1
         self.rc = 0
         var g = self.ix.gguf.ints.copy()
+        var ga = self.ix.gguf.int_arrays.copy()
         # The 35B GGUF counts its embedded prediction head in block_count.
         var stored_blocks = NL + 1 if IS_35B else NL
         if IS_35B and g.get("qwen4exp.nextn_predict_layers", 0) != 1:
             raise Error("q4x: expected one embedded prediction block")
         if g.get("qwen4exp.embedding_length", 0) != H or g.get("qwen4exp.block_count", 0) != stored_blocks or g.get("qwen4exp.expert_count", 0) != NE or g.get("qwen4exp.expert_used_count", 0) != TOPK or g.get("qwen4exp.hyper_connection.count", 0) != HC or g.get("qwen4exp.ssm.time_step_rank", 0) != SV or g.get("qwen4exp.ssm.group_count", 0) != SK:
             raise Error("q4x: GGUF shapes differ from the compiled qwen4exp shapes")
+        comptime assert HC > 1, "q4x: hyper_connection.count must be > 1"
+        if g.get("qwen4exp.hyper_connection.low_rank", 0) <= 0:
+            raise Error("q4x: invalid hyper_connection metadata")
+        if g.get("qwen4exp.ssm.conv_kernel", 0) <= 0 or g.get("qwen4exp.ssm.inner_size", 0) <= 0 or g.get("qwen4exp.ssm.state_size", 0) <= 0:
+            raise Error("q4x: invalid ssm metadata (conv_kernel, inner_size, state_size must be > 0)")
+        var idx_top_k = g.get("qwen4exp.attention.indexer.top_k", 0)
+        if g.get("qwen4exp.attention.indexer.head_count", 0) != IDX_H or g.get("qwen4exp.attention.indexer.key_length", 0) != IDX_D or idx_top_k <= 0:
+            raise Error("q4x: invalid indexer metadata")
+        comptime assert IDX_R > 1, "q4x: QSA compress_ratio must be > 1"
+        if idx_top_k % IDX_R != 0:
+            raise Error("q4x: QSA compress_ratio must divide indexer.top_k")
+        if "qwen4exp.attention.compress_ratios" in ga:
+            for r in ga["qwen4exp.attention.compress_ratios"]:
+                if r != 0 and r != IDX_R:
+                    raise Error("q4x: QSA layers must share compress_ratio=" + String(IDX_R))
+        if "qwen4exp.ple.layers" in ga and len(ga["qwen4exp.ple.layers"]) > 0:
+            var ple_layers = ga["qwen4exp.ple.layers"].copy()
+            if len(ple_layers) != 1 or ple_layers[0] < 0 or ple_layers[0] >= stored_blocks:
+                raise Error("q4x: invalid ple.layers (expected 1 in-range layer)")
+            var ple_ngram = g.get("qwen4exp.ple.ngram_size", 0)
+            var ple_hpn = g.get("qwen4exp.ple.heads_per_ngram", 0)
+            var ple_n_heads = (ple_ngram - 1) * ple_hpn
+            if g.get("qwen4exp.ple.conv_kernel", 0) <= 0 or g.get("qwen4exp.embedding_length_per_layer_input", 0) <= 0 or ple_ngram < 2 or ple_n_heads <= 0:
+                raise Error("q4x: invalid ple metadata")
+            if len(ga.get("qwen4exp.ple.layer_multipliers", List[Int]())) < ple_ngram or len(ga.get("qwen4exp.ple.head_offsets", List[Int]())) < ple_n_heads or len(ga.get("qwen4exp.ple.head_vocab_sizes", List[Int]())) < ple_n_heads:
+                raise Error("q4x: ple array lengths smaller than required")
         _ = setenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "2", False)
         self.ctx = DeviceContext()
         self.loop_buf = self.ctx.enqueue_create_buffer[f32](25 * 4 * 2048 if self.loop_loaded else 1)
