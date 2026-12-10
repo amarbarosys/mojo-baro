@@ -6,7 +6,8 @@ from max.gpu import block_idx, lane_id, thread_idx, WARP_SIZE
 from max.gpu.primitives import warp
 from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier
-from std.sys import get_defined_int
+from std.sys import get_defined_int, llvm_intrinsic
+from std.sys.info import is_amd_gpu
 
 comptime FUSE_MUTANT = get_defined_int["Q4X_FUSE_MUTANT", 0]()  # planted bugs for bench/check-fuse-mutants.sh: 1 hcdown inject, 2 hcup cur, 3 gnorm_ffn combine
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
@@ -27,7 +28,8 @@ comptime BP = MutPointer[Scalar[bf16], MutAnyOrigin]
 comptime UP = MutPointer[Scalar[u8], MutAnyOrigin]
 comptime IP = MutPointer[Scalar[i32], MutAnyOrigin]
 comptime LP = MutPointer[Scalar[DType.int64], MutAnyOrigin]
-from std.sys import get_defined_int
+from std.sys import get_defined_int, llvm_intrinsic
+from std.sys.info import is_amd_gpu
 
 comptime Q4X_IS_35B = get_defined_int["Q4X_35B", 0]() != 0
 comptime Q4X_GEMM_SPLIT_LOADS = get_defined_int["Q4X_GEMM_SPLIT_LOADS", 0]() != 0
@@ -113,11 +115,15 @@ def b32_rows_dot[half_fn: def(UP, Int, Int) thin -> SIMD[f32, 16], BYTES: Int, R
         var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
         var b = lane // 2
         var h = lane % 2
+        var base = rb + b * BYTES
+        var c2 = 2 * b + h
         while b < nb:
-            var v = half_fn(W, rb + b * BYTES, h)
+            var v = half_fn(W, base, h)
             comptime for r in range(R):
-                acc[r] = fma(v, xf(X, rows, 2 * b + h, r), acc[r])
+                acc[r] = fma(v, xf(X, rows, c2, r), acc[r])
             b += 16
+            base += 16 * BYTES
+            c2 += 32
         return wsum(acc)
 
 
@@ -143,15 +149,19 @@ def kq_rows_dot[lane_fn: def(UP, Int, Int) thin -> KLane, BYTES: Int, R: Int, XL
     var acc = Array[SIMD[f32, 16], R](fill=SIMD[f32, 16](0))
     var b = lane // 8
     var s = lane % 8
+    var base = rb + b * BYTES
+    var c_base = b * 16
     while b < nb:
-        var r = lane_fn(W, rb + b * BYTES, s)
+        var r = lane_fn(W, base, s)
         var v0 = SIMD[f32, 16](r[2]) * r[0].cast[f32]() - SIMD[f32, 16](r[4])
         var v1 = SIMD[f32, 16](r[3]) * r[1].cast[f32]() - SIMD[f32, 16](r[5])
-        var c0 = (b * 256 + r[6]) // 16
-        var c1 = (b * 256 + r[7]) // 16
+        var c0 = c_base + (r[6] >> 4)
+        var c1 = c_base + (r[7] >> 4)
         comptime for t in range(R):
             acc[t] = fma(v0, xf(X, rows, c0, t), fma(v1, xf(X, rows, c1, t), acc[t]))
         b += 4
+        base += 4 * BYTES
+        c_base += 64
     return wsum(acc)
 
 
@@ -298,17 +308,23 @@ def kq2_rows_dot[lane16: def(UP, Int, Int) thin -> KS16, BYTES: Int, R: Int, XL:
     var acc0 = SIMD[f32, 4 if R == 3 else R](0)
     var acc1 = SIMD[f32, 4 if R == 3 else R](0)
     var b = lane // 16
+    var base0 = rb0 + b * BYTES
+    var base1 = rb1 + b * BYTES
+    var c_base = b * 16
     while b < nb:
-        var r0 = lane16(W, rb0 + b * BYTES, s)
-        var r1 = lane16(W, rb1 + b * BYTES, s)
-        var c = (b * 256 + r0[3]) // 16
-        var v0 = r0[0].cast[f32]() * r0[1] - r0[2]
-        var v1 = r1[0].cast[f32]() * r1[1] - r1[2]
+        var r0 = lane16(W, base0, s)
+        var r1 = lane16(W, base1, s)
+        var c = c_base + (r0[3] >> 4)
+        var v0 = fma(r0[0].cast[f32](), SIMD[f32, 16](r0[1]), SIMD[f32, 16](-r0[2]))
+        var v1 = fma(r1[0].cast[f32](), SIMD[f32, 16](r1[1]), SIMD[f32, 16](-r1[2]))
         comptime for t in range(R):
             var xk = xf(X, rows, c, t)
             acc0[t] += (v0 * xk).reduce_add()
             acc1[t] += (v1 * xk).reduce_add()
         b += 2
+        base0 += 2 * BYTES
+        base1 += 2 * BYTES
+        c_base += 32
     var o0 = SIMD[f32, 4 if R == 3 else R](0)
     var o1 = SIMD[f32, 4 if R == 3 else R](0)
     comptime for t in range(R):
@@ -348,7 +364,7 @@ def q4x_emit(y: FP, xq: BP, o: Int, xo: Int, row: Int, s: Float32, act: Int32, s
         xq[unsafe_offset=xo + row] = q4x_silu(s * scale).cast[bf16]()
 
 
-def amar_q4x_gemm[GT: Int, R: Int, KQ2: Bool, XL: TensorLayout](
+def amar_q4x_gemm[GT: Int, R: Int, KQ2: Bool, XL: TensorLayout, DENSE: Bool = False, L32: Bool = False](
     X: TileTensor[bf16, XL, MutAnyOrigin],
     w: UP,
     tab: LP,
@@ -368,38 +384,62 @@ def amar_q4x_gemm[GT: Int, R: Int, KQ2: Bool, XL: TensorLayout](
     scale: Float32,
     flags: Int32,
 ):
-    var tl = Int(block_idx.y) * 4
-    var grp = Int(tiles[unsafe_offset=tl])
-    var r0 = Int(tiles[unsafe_offset=tl + 1])
-    var cnt = Int(tiles[unsafe_offset=tl + 2])
-    var lane = Int(lane_id())
-    var pw = 2 if KQ2 else WARP_SIZE // Int(L)
-    var row = (Int(block_idx.x) * 8 + Int(thread_idx.x) // WARP_SIZE) * pw + (0 if KQ2 else lane // Int(L))
-    if row >= Int(n):
+    var tl = Int32(block_idx.y) * 4
+    var grp = Int32(0) if DENSE else tiles[unsafe_offset=Int(tl)]
+    var r0 = tiles[unsafe_offset=Int(tl + 1)]
+    var cnt = tiles[unsafe_offset=Int(tl + 2)]
+    var lane = Int32(lane_id())
+    var pw = Int32(2) if KQ2 else (Int32(1) if L32 else Int32(WARP_SIZE) // L)
+    var wid_raw = Int32(thread_idx.x) // Int32(WARP_SIZE)
+    var wid = llvm_intrinsic["llvm.amdgcn.readfirstlane", Int32](wid_raw) if is_amd_gpu() else wid_raw
+    var row32 = (Int32(block_idx.x) * 8 + wid) * pw + (Int32(0) if (KQ2 or L32) else lane // L)
+    if row32 >= n:
         return
-    var tsub = Int(n) // Int(nsub)
+    var row = Int(row32)
     var rows = SIMD[i32, 4 if R == 3 else R](0)
     comptime for i in range(R):
-        var g = r0 + min(i, cnt - 1)
-        rows[i] = Int32(g) if (Int(flags) & 1) == 0 else xmap[unsafe_offset=g]
-    var wb = Int(tab[unsafe_offset=grp * tsub + row // Int(nsub)]) + (row % Int(nsub)) * Int(rowb)
+        var g = r0 + min(Int32(i), cnt - 1)
+        rows[i] = g if (DENSE or (flags & 1) == 0) else xmap[unsafe_offset=Int(g)]
+    var wb: Int
+    comptime if DENSE:
+        wb = row * Int(rowb)
+    else:
+        if n == nsub:
+            wb = Int(tab[unsafe_offset=Int(grp)]) + row * Int(rowb)
+        elif n == 2 * nsub:
+            var sub = Int32(1) if row32 >= nsub else Int32(0)
+            var r_in = Int(row32 - nsub) if sub != 0 else row
+            wb = Int(tab[unsafe_offset=Int(grp * 2 + sub)]) + r_in * Int(rowb)
+        else:
+            var tsub = n // nsub
+            wb = Int(tab[unsafe_offset=Int(grp * tsub + row32 // nsub)]) + Int(row32 % nsub) * Int(rowb)
     comptime if KQ2:
-        var row1 = row + 1 if row + 1 < Int(n) else row
-        var wb1 = Int(tab[unsafe_offset=grp * tsub + row1 // Int(nsub)]) + (row1 % Int(nsub)) * Int(rowb)
+        var row1_32 = row32 + 1 if row32 + 1 < n else row32
+        var row1 = Int(row1_32)
+        var wb1: Int
+        comptime if DENSE:
+            wb1 = wb + Int(rowb) if row1_32 != row32 else wb
+        else:
+            if n == nsub or (n == 2 * nsub and (nsub & 1) == 0):
+                wb1 = wb + Int(rowb) if row1_32 != row32 else wb
+            else:
+                var tsub1 = n // nsub
+                wb1 = Int(tab[unsafe_offset=Int(grp * tsub1 + row1_32 // nsub)]) + Int(row1_32 % nsub) * Int(rowb)
         var s = kq2_dots[GT, R](X, w, rows, wb, wb1, Int(k))
         if lane == 0:
             comptime for i in range(R):
-                if i < cnt:
-                    var orow = r0 + i if (Int(flags) & 2) == 0 else Int(ymap[unsafe_offset=r0 + i])
+                if Int32(i) < cnt:
+                    var orow = Int(r0 + Int32(i)) if (DENSE or (flags & 2) == 0) else Int(ymap[unsafe_offset=Int(r0 + Int32(i))])
                     q4x_emit(y, xq, orow * Int(yst), orow * Int(xqst), row, s[0][i], act, scale)
-                    if row1 != row:
+                    if row1_32 != row32:
                         q4x_emit(y, xq, orow * Int(yst), orow * Int(xqst), row1, s[1][i], act, scale)
     else:
-        var s = q4x_dots[GT, R](X, w, rows, wb, Int(k), Int(L))
-        if lane % Int(L) == 0:
+        var s = q4x_dots[GT, R](X, w, rows, wb, Int(k), 32 if L32 else Int(L))
+        var emit_lane = (lane == 0) if L32 else (lane % L == 0)
+        if emit_lane:
             comptime for i in range(R):
-                if i < cnt:
-                    var orow = r0 + i if (Int(flags) & 2) == 0 else Int(ymap[unsafe_offset=r0 + i])
+                if Int32(i) < cnt:
+                    var orow = Int(r0 + Int32(i)) if (DENSE or (flags & 2) == 0) else Int(ymap[unsafe_offset=Int(r0 + Int32(i))])
                     q4x_emit(y, xq, orow * Int(yst), orow * Int(xqst), row, s[i], act, scale)
 
 

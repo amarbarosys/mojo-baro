@@ -1193,9 +1193,9 @@ struct Q4X:
     def tc(self) -> Int:
         return (self.T + PF_R - 1) // PF_R if self.T > 1 else 1
 
-    def go[GT: Int, R: Int, KQ2: Bool, XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], wa: Int, tab: Int, tiles: Int, nt: Int, xmap: Int, ymap: Int, ya: Int, yst: Int, k: Int, n: Int, nsub: Int, rowb: Int, L: Int, act: Int, xq: Int, xqst: Int, scale: Float32) raises:
-        comptime K = amar_q4x_gemm[GT, R, KQ2, XL]
-        var pw = 2 if KQ2 else 32 // L
+    def go[GT: Int, R: Int, KQ2: Bool, DENSE: Bool, L32: Bool, XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], wa: Int, tab: Int, tiles: Int, nt: Int, xmap: Int, ymap: Int, ya: Int, yst: Int, k: Int, n: Int, nsub: Int, rowb: Int, L: Int, act: Int, xq: Int, xqst: Int, scale: Float32) raises:
+        comptime K = amar_q4x_gemm[GT, R, KQ2, XL, DENSE, L32]
+        var pw = 2 if KQ2 else (1 if L32 else 32 // L)
         var flags = (1 if xmap != 0 else 0) | (2 if ymap != 0 else 0)
         self.cnt("gemm " + self.role)
         self.ctx.enqueue_function[K](X, BPtr(unsafe_from_address=wa), LPtr(unsafe_from_address=tab), IPtr(unsafe_from_address=tiles), IPtr(unsafe_from_address=xmap if xmap != 0 else tiles), IPtr(unsafe_from_address=ymap if ymap != 0 else tiles), FPtr(unsafe_from_address=ya), HPtr(unsafe_from_address=xq if xq != 0 else ya), Int32(k), Int32(n), Int32(nsub), Int32(rowb), Int32(L), Int32(yst), Int32(xqst), Int32(act), scale, Int32(flags), grid_dim=((n + 8 * pw - 1) // (8 * pw), nt), block_dim=256)
@@ -1209,45 +1209,63 @@ struct Q4X:
         return L
 
     def launch[R: Int, XL: TensorLayout](mut self, X: TileTensor[bf16, XL, MutAnyOrigin], gt: Int, wa: Int, tab: Int, tiles: Int, nt: Int, xmap: Int, ymap: Int, ya: Int, yst: Int, k: Int, n: Int, nsub: Int, rowb: Int, act: Int = 0, xq: Int = 0, xqst: Int = 0, scale: Float32 = 0) raises:
-        var dense = tab == Int(self.ztab.unsafe_ptr())
+        var dense = tab == Int(self.ztab.unsafe_ptr()) and n == nsub and xmap == 0 and ymap == 0
         var L = Self.q2_lanes(k) if gt == 42 else 32
         if gt == 11 and dense:
-            self.go[11, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[11, R, True, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 11:
-            self.go[11, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[11, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 23 and dense:
-            self.go[23, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[23, R, True, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 23:
-            self.go[23, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
-        elif gt == 12 and (dense or IS_35B):
-            self.go[12, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
-        elif gt == 14 and (dense or IS_35B):
-            self.go[14, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[23, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 12 and dense:
+            self.go[12, R, True, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 12 and IS_35B:
+            self.go[12, R, True, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 14 and dense:
+            self.go[14, R, True, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 14 and IS_35B:
+            self.go[14, R, True, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 13 and dense:
+            self.go[13, R, True, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 13:
-            self.go[13, R, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[13, R, True, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 42 and dense and L == 32:
+            self.go[42, R, False, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 42:
-            self.go[42, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[42, R, False, False, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 30 and dense:
+            self.go[30, R, False, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 30:
-            self.go[30, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[30, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 20 and dense:
+            self.go[20, R, False, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 20:
-            self.go[20, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[20, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 8 and dense:
+            self.go[8, R, False, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 8:
-            self.go[8, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[8, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 2 and dense:
+            self.go[2, R, False, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 2:
-            self.go[2, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[2, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 6 and dense:
+            self.go[6, R, False, True, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 6:
-            self.go[6, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[6, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 16:
-            self.go[16, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[16, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 29:
-            self.go[29, R, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+            self.go[29, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         else:
             comptime if R == 1:
                 if gt == 12:
-                    self.go[12, 1, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+                    self.go[12, 1, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
                     return
                 elif gt == 14:
-                    self.go[14, 1, False](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+                    self.go[14, 1, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
                     return
             raise Error("q4x: no GEMM for ggml type " + String(gt) + " at R " + String(R))
 
