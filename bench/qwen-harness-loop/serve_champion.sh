@@ -45,7 +45,7 @@ else
   export Q4X_SPEC="${Q4X_SPEC:-0}"
 fi
 export Q4X_WARM="${Q4X_WARM:-/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm}"
-export Q4X_WARM_PCT="${Q4X_WARM_PCT:-95}"
+export Q4X_WARM_PCT="${Q4X_WARM_PCT:-100}"
 export Q4X_DEVARG="${Q4X_DEVARG:-1}"
 export Q4X_PLE_PREFETCH="${Q4X_PLE_PREFETCH:-1}"
 # Safety: no prefill+spec; no nosync for quality loops.
@@ -58,4 +58,4 @@ ENGINE="${ENGINE:-.work/q4x-dev}"
 LOG="${LOG:-.work/qwen-champion-serve.log}"
 mkdir -p .work
 echo "champion serve: pack=$BARO_PACK tmax=$Q4X_TMAX prefill=$Q4X_PREFILL chunk=$Q4X_CHUNK spec=$Q4X_SPEC warm=$Q4X_WARM warm_pct=$Q4X_WARM_PCT devarg=$Q4X_DEVARG ple_prefetch=$Q4X_PLE_PREFETCH port=$PORT engine=$ENGINE" | tee "$LOG"
-exec gpu-wait run --exclusive --mem 16 --priority 90 --timeout "${TIMEOUT:-86400}" -- bash -c "cd '$PWD' && export BARO_PACK='$BARO_PACK' Q4X_TMAX='$Q4X_TMAX' Q4X_WARM='$Q4X_WARM' Q4X_WARM_PCT='$Q4X_WARM_PCT' Q4X_DEVARG='$Q4X_DEVARG' Q4X_PLE_PREFETCH='$Q4X_PLE_PREFETCH' Q4X_CHUNK='$Q4X_CHUNK' Q4X_SPEC='$Q4X_SPEC' && if [ '${Q4X_PREFILL:-0}' = '1' ]; then export Q4X_PREFILL=1; else unset Q4X_PREFILL; fi && exec ./serve/target/release/baro-serve --engine '$ENGINE' --pack '$BARO_PACK' --port '$PORT' --host '$HOST' --tokenizer '$TOKENIZER'"
+exec gpu-wait run --exclusive --mem 16 --priority "${PRIORITY:-10}" --timeout "${TIMEOUT:-1800}" -- bash -c "cd '$PWD' && export BARO_PACK='$BARO_PACK' Q4X_TMAX='$Q4X_TMAX' Q4X_WARM='$Q4X_WARM' Q4X_WARM_PCT='$Q4X_WARM_PCT' Q4X_DEVARG='$Q4X_DEVARG' Q4X_PLE_PREFETCH='$Q4X_PLE_PREFETCH' Q4X_CHUNK='$Q4X_CHUNK' Q4X_SPEC='$Q4X_SPEC' && if [ '${Q4X_PREFILL:-0}' = '1' ]; then export Q4X_PREFILL=1; else unset Q4X_PREFILL; fi && exec ./serve/target/release/baro-serve --engine '$ENGINE' --pack '$BARO_PACK' --port '$PORT' --host '$HOST' --tokenizer '$TOKENIZER'"
