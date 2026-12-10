@@ -15,7 +15,7 @@ Anthropic- and Ollama-compatible HTTP APIs, from a GGUF file, with no Python at 
 | Qwen3.8-Flash-Next, 74.5 GB, 512 experts from host RAM | 50 to 59 tok/s |
 | Llama-3.2-1B (generic engine) | 562.8 tok/s, 1.36x llama.cpp |
 
-Qwen4 35B q4x (our Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO, looped transformer, 2026-12-10, 7900 XTX): f32 256/256 parity PASS (`bench/q4x-35b-check.sh`); champion decode **177.75 tok/s** (20-prompt median record), loop adapter always linked (`Q4X_LOOP_MIX=1`, `Q4X_LOOP_DEPTH>=1`, adapter in `docs/qwen4-resources.md`), megakernel v2 default on (`Q4X_MEGA=1`). `__mem__` 16k prefix reuse `41.172s -> 0.408s` (metadata-only). bf16 KV gated off (parity-fail idx5). 256k longctx: `Q4X_PREFILL=1 Q4X_CHUNK=8192 Q4X_SPEC=0`; no prefill+spec. See [docs/qwen4-35b-q4x.md](docs/qwen4-35b-q4x.md) and [docs/qwen4-resources.md](docs/qwen4-resources.md).
+Qwen4 35B q4x (our Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO, looped transformer, 2026-12-10, 7900 XTX): f32 256/256 parity PASS (`bench/q4x-35b-check.sh`); champion decode **177.75 tok/s** (20-prompt median record), loop adapter always linked (`Q4X_LOOP_MIX=1`, `Q4X_LOOP_DEPTH>=1`, adapter in `docs/qwen4-resources.md`), megakernel v2 default on (`Q4X_MEGA=1`). `__mem__` 16k prefix reuse `41.172s -> 0.408s` (metadata-only). bf16 KV gated off (parity-fail idx5). 256k longctx: `Q4X_PREFILL=1 Q4X_CHUNK=8192 Q4X_SPEC=0`; no prefill+spec. See [docs/qwen4-resources.md](docs/qwen4-resources.md).
 
 Every number has a preregistered protocol in `bench/` and a check you can run. The
 toolchain moved to Mojo 1.2.0 on 2026-10-29; rows dated before that are older-toolchain

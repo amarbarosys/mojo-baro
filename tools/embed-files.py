@@ -21,6 +21,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXT = {"uregex": ROOT / "uregex", "minja": ROOT / "minja", "latentos": ROOT / "latentos", "grammar": ROOT / "grammar"}
+ARCH_EXT = {
+    "qwythos": EXT,
+    "q4x": EXT,
+    "spark": EXT,
+    "qwen35moe-kernels": EXT,
+    "qwen35moe": EXT,
+    "qwen4exp": {"uregex": ROOT / "uregex", "minja": ROOT / "minja"},
+    "ncm": EXT,
+}
 ARCH = {"qwythos": (["serve/window.mojo", "serve/registry.mojo"], "serve/engine.mojo"),
         "q4x": (["serve/q4x.mojo", "tools/gguf_reader.mojo"], "serve/q4x.mojo"),
         # tools/gguf_reader.mojo: serve/spark.mojo imports it (07fb0dd) and the walk only follows kernels/ and serve/;
@@ -44,21 +53,25 @@ ARCH = {"qwythos": (["serve/window.mojo", "serve/registry.mojo"], "serve/engine.
 
 
 
-def closure(roots):
-    seen, todo = [], list(roots)
+def closure(roots, ext=None, ignore=None):
+    ext = EXT if ext is None else ext
+    ignore = set() if ignore is None else set(ignore)
+    seen, todo = [], [x for x in roots if x not in ignore]
     while todo:
         f = todo.pop(0)
-        if f in seen:
+        if f in seen or f in ignore:
             continue
         seen.append(f)
         text = (ROOT / f).read_text() if isinstance(f, str) else f.read_text()
         for m in re.finditer(r"^from (\w+)[.\w]* import|^import (\w+)", text, re.M):
             mod = m.group(1) or m.group(2)
             for cand in (f"kernels/{mod}.mojo", f"serve/{mod}.mojo"):
+                if cand in ignore:
+                    continue
                 if (ROOT / cand).exists() and cand not in seen:
                     todo.append(cand)
-            if mod in EXT:
-                for p in sorted(EXT[mod].glob("*.mojo")):
+            if mod in ext:
+                for p in sorted(ext[mod].glob("*.mojo")):
                     if p not in seen and p not in todo:
                         todo.append(p)
     return sorted(x for x in seen if isinstance(x, str)) + sorted(str(x) for x in seen if not isinstance(x, str))
@@ -87,7 +100,9 @@ def harness_ext_files(harness):
 if __name__ == "__main__":
     arch = sys.argv[sys.argv.index("--arch") + 1] if "--arch" in sys.argv else "qwythos"
     roots, harness = ARCH[arch]
-    files = [f for f in closure(roots) if f != harness]
+    ext = ARCH_EXT.get(arch, EXT)
+    ignore = {"serve/window.mojo", "serve/registry.mojo", "serve/engine.mojo", "serve/expert_tier.mojo", "serve/wire.mojo", "serve/grammar_rt.mojo"} if arch == "qwen4exp" else set()
+    files = [f for f in closure(roots, ext=ext, ignore=ignore) if f != harness]
     for f in harness_ext_files(harness):
         if f not in files:
             files.append(f)
