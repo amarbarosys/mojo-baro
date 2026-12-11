@@ -32,7 +32,7 @@ import latentos.proto as proto
 from registry import KVT, KVPAGE, KVHSTR, HD, N_ATT, NKVH, CONV_SLOT, SSM_SLOT
 from prefix import Chain, prefix_hash, f32, _hex_to_bytes
 from latent import PGSTR, hash64
-from gpu_rt import rt_lib, rt_name
+from gpu_rt import rt_host_alloc_flags, rt_lib, rt_name
 from sha256 import sha256
 
 comptime HANDLE_BYTES = 64
@@ -75,7 +75,7 @@ def host_mapped(nbytes: Int) raises -> Tuple[Int, Int]:
     var hip = rt_lib()
     var h = Int(0)
     var d = Int(0)
-    _hip(hip.get_function[Int32](rt_name("hipHostMalloc"))(MutPointer(to=h), UInt64(nbytes), UInt32(2)), "hipHostMalloc")
+    _hip(hip.get_function[Int32](rt_name("hipHostMalloc"))(MutPointer(to=h), UInt64(nbytes), rt_host_alloc_flags(UInt32(2))), "hipHostMalloc")
     _hip(hip.get_function[Int32](rt_name("hipHostGetDevicePointer"))(MutPointer(to=d), h, UInt32(0)), "hipHostGetDevicePointer")
     return (h, d)
 
