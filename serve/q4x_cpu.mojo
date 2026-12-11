@@ -11,6 +11,7 @@ from std.memory import bitcast
 from std.math import exp, round
 from std.sys import llvm_intrinsic
 from max.algorithm import parallelize
+from gpu_rt import RT_CUDA
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
@@ -40,6 +41,21 @@ def q2_quant(x: FPtr, n: Int, xq: QPtr, xd: FPtr, xs: FPtr):
 
 @always_inline
 def q2_row(w: BPtr, xq: QPtr, xd: FPtr, xs: FPtr, nb: Int) -> Float32:
+    comptime if RT_CUDA:
+        var scalar_acc = Float32(0)
+        for b in range(nb):
+            var bp = w.unsafe_offset(b * Q2B)
+            var d = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[0]) | (UInt16(bp[1]) << 8))).cast[f32]()[0]
+            var scale = d * xd[b]
+            var sum = Float32(0)
+            for j in range(16):
+                var q = Int(bp[2 + j])
+                for s in range(4):
+                    var xv = Float32(xq[unsafe_offset=b * 64 + 4 * j + s])
+                    scalar_acc += scale * Float32((q >> (2 * s)) & 3) * xv
+                    sum += xv
+            scalar_acc -= scale * sum
+        return scalar_acc
     var acc = SIMD[f32, 16](0)
     var corr = Float32(0)
     for b in range(nb):
@@ -89,7 +105,13 @@ def cpu_experts(n: Int, gw: List[Int], uw: List[Int], dw: List[Int], xs: List[In
             var g = q2_row(BPtr(unsafe_from_address=gp[i] + r * gb), xq, s.unsafe_offset(h // 4), s.unsafe_offset(h // 4 + nbh), nbh)
             var u = q2_row(BPtr(unsafe_from_address=upp[i] + r * gb), xq, s.unsafe_offset(h // 4), s.unsafe_offset(h // 4 + nbh), nbh)
             s[h + ff + r] = ((g / (1 + exp(-g))) * u).cast[bf16]().cast[f32]()
-    parallelize(up, WORKERS, WORKERS)
+    comptime if RT_CUDA:
+        # Mojo 1.2 LLVM codegen aborts while lowering parallelize's CPU range
+        # helper in an sm_86 build. Keep the NVIDIA compile path serial here.
+        for k in range(WORKERS):
+            up(k)
+    else:
+        parallelize(up, WORKERS, WORKERS)
     for i in range(n):
         var s = scratch.unsafe_offset(i * sw)
         var hq = s.unsafe_offset(h // 4 + 2 * nbh)
@@ -104,5 +126,9 @@ def cpu_experts(n: Int, gw: List[Int], uw: List[Int], dw: List[Int], xs: List[In
             var hq = scratch.unsafe_offset(i * sw + h // 4 + 2 * nbh)
             var y = FPtr(unsafe_from_address=yp[i])
             y[c] = q2_row(BPtr(unsafe_from_address=dp[i] + c * db), QPtr(unsafe_from_address=Int(hq)), hq.unsafe_offset(ff // 4), hq.unsafe_offset(ff // 4 + nbf), nbf)
-    parallelize(down, WORKERS, WORKERS)
+    comptime if RT_CUDA:
+        for k in range(WORKERS):
+            down(k)
+    else:
+        parallelize(down, WORKERS, WORKERS)
     _ = (gw.unsafe_ptr(), uw.unsafe_ptr(), dw.unsafe_ptr(), ys.unsafe_ptr())
