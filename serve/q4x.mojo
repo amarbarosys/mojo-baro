@@ -163,6 +163,7 @@ comptime SMAX = 8
 comptime MTP_L = NL
 comptime Q8_BYTES = 34
 comptime Q4_BYTES = 18
+comptime Q4K_BYTES = 144
 comptime STG_TAB = 3 * NE * 8
 comptime ATT_G_MIN = 8
 comptime AM_NB = 64
@@ -571,9 +572,15 @@ struct Q4X:
         var stage = self.ctx.enqueue_create_host_buffer[u8](WSTAGE)
         for e in self.woff.items():
             var r = self.ix[e.key]
-            _ = external_call["memcpy", Int](Int(stage.unsafe_ptr()), r.addr, r.nbytes)
-            self.ctx.enqueue_copy(dst_buf=self.wd.create_sub_buffer[u8](e.value, r.nbytes), src_buf=stage.create_sub_buffer[u8](0, r.nbytes))
-            self.ctx.synchronize()
+            var copied = 0
+            while copied < r.nbytes:
+                var chunk = r.nbytes - copied
+                if chunk > WSTAGE:
+                    chunk = WSTAGE
+                _ = external_call["memcpy", Int](Int(stage.unsafe_ptr()), r.addr + copied, chunk)
+                self.ctx.enqueue_copy(dst_buf=self.wd.create_sub_buffer[u8](e.value + copied, chunk), src_buf=stage.create_sub_buffer[u8](0, chunk))
+                self.ctx.synchronize()
+                copied += chunk
         var fstage = self.ctx.enqueue_create_host_buffer[f32](ftotal)
         var fs = fstage.unsafe_ptr()
         for e in self.foff.items():
@@ -902,16 +909,18 @@ struct Q4X:
         if self.mtp:
             var p = "blk." + String(MTP_L) + "."
             var addrs = List[Int]()
+            var gtypes = List[Int]()
             for nm in ["ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight"]:
                 var r = self.ix[p + nm]
-                if r.gtype != 8:
-                    print("q4x: MTP disabled: " + p + nm + " ggml type " + String(r.gtype) + " (expected Q8_0)")
+                if r.gtype != 8 and r.gtype != 12:
+                    print("q4x: MTP disabled: " + p + nm + " ggml type " + String(r.gtype) + " (expected Q8_0 or Q4_K)")
                     self.mtp = False
                     self.spec = 0
                     break
                 addrs.append(r.addr)
+                gtypes.append(r.gtype)
             if self.mtp:
-                Self.load_mtp(self.ctx, addrs, self.mexp, self.mgs, self.mcap, self.mtiles, self.mxmap, self.mymap)
+                Self.load_mtp(self.ctx, addrs, gtypes, self.mexp, self.mgs, self.mcap, self.mtiles, self.mxmap, self.mymap)
                 print("q4x: MTP head output type", self.ix["output.weight"].gtype, "embd", self.ix["token_embd.weight"].gtype)
         self.ikh = self.ctx.enqueue_create_host_buffer[f32](self.kvmax * IDX_D)
         self.idxw = Int(getenv("Q4X_IDXW", String(IDX_W)))
@@ -1054,16 +1063,70 @@ struct Q4X:
                 d[do + 2 + j] = UInt8(q0 | (q1 << 4))
 
     @staticmethod
-    def load_mtp(ctx: DeviceContext, addrs: List[Int], mexp: DeviceBuffer[u8], mgs: Int, mcap: Int, mtiles: DeviceBuffer[i32], mxmap: DeviceBuffer[i32], mymap: DeviceBuffer[i32]) raises:
+    def q4k_to_q4(src: Int, dst: Int, nsb: Int):
+        var s = BPtr(unsafe_from_address=src)
+        var d = BPtr(unsafe_from_address=dst)
+        for b in range(nsb):
+            var so = b * Q4K_BYTES
+            var dsc = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(s[so]) | (UInt16(s[so + 1]) << 8))).cast[f32]()[0]
+            var dmn = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(s[so + 2]) | (UInt16(s[so + 3]) << 8))).cast[f32]()[0]
+            for sub in range(8):
+                var sc: Int
+                var mn: Int
+                if sub < 4:
+                    sc = Int(s[so + 4 + sub]) & 63
+                    mn = Int(s[so + 8 + sub]) & 63
+                else:
+                    sc = (Int(s[so + 8 + sub]) & 15) | ((Int(s[so + sub]) >> 6) << 4)
+                    mn = (Int(s[so + 8 + sub]) >> 4) | ((Int(s[so + 4 + sub]) >> 6) << 4)
+                var fa = dsc * Float32(sc)
+                var fm = dmn * Float32(mn)
+                var qo = so + 16 + (sub // 2) * 32
+                var hi = sub % 2
+                var amax = Float32(0)
+                var mx = Float32(0)
+                for l in range(32):
+                    var qb = Int(s[qo + l])
+                    var nib = (qb >> 4) if hi == 1 else (qb & 15)
+                    var v = fa * Float32(nib) - fm
+                    if abs(v) > amax:
+                        amax = abs(v)
+                        mx = v
+                var dd = mx / -8
+                var idd = Float32(1) / dd if dd != 0 else Float32(0)
+                var h = bitcast[DType.uint16, 1](SIMD[DType.float16, 1](dd.cast[DType.float16]()))[0]
+                var do = (b * 8 + sub) * Q4_BYTES
+                d[do] = (h & 0xFF).cast[u8]()
+                d[do + 1] = (h >> 8).cast[u8]()
+                for l in range(16):
+                    var b0 = Int(s[qo + l])
+                    var b1 = Int(s[qo + l + 16])
+                    var n0 = (b0 >> 4) if hi == 1 else (b0 & 15)
+                    var n1 = (b1 >> 4) if hi == 1 else (b1 & 15)
+                    var x0 = (fa * Float32(n0) - fm) * idd
+                    var x1 = (fa * Float32(n1) - fm) * idd
+                    var q0 = min(15, Int(x0 + 8.5))
+                    var q1 = min(15, Int(x1 + 8.5))
+                    d[do + 2 + l] = UInt8(q0 | (q1 << 4))
+
+    @staticmethod
+    def load_mtp(ctx: DeviceContext, addrs: List[Int], gtypes: List[Int], mexp: DeviceBuffer[u8], mgs: Int, mcap: Int, mtiles: DeviceBuffer[i32], mxmap: DeviceBuffer[i32], mymap: DeviceBuffer[i32]) raises:
         var t0 = perf_counter_ns()
         var nb = mgs // Q4_BYTES
+        var nsb = nb // 8
         var hst = ctx.enqueue_create_host_buffer[u8](3 * NE * mgs)
         var hp = Int(hst.unsafe_ptr())
         for k in range(3):
             var src = addrs[k]
             var dst = hp + k * NE * mgs
-            def part(e: Int) {imm src, imm dst, imm nb}:
-                Q4X.q8_to_q4(src + e * nb * Q8_BYTES, dst + e * nb * Q4_BYTES, nb)
+            var gt = gtypes[k]
+            if gt == 12 and nb % 8 != 0:
+                raise Error("q4x: MTP Q4_K experts need a multiple of 8 Q4_0 blocks per expert")
+            def part(e: Int) {imm src, imm dst, imm nb, imm gt, imm nsb}:
+                if gt == 12:
+                    Q4X.q4k_to_q4(src + e * nsb * Q4K_BYTES, dst + e * nb * Q4_BYTES, nsb)
+                else:
+                    Q4X.q8_to_q4(src + e * nb * Q8_BYTES, dst + e * nb * Q4_BYTES, nb)
             parallelize(part, NE, 16)
         ctx.enqueue_copy(dst_buf=mexp, src_buf=hst)
         var th = ctx.enqueue_create_host_buffer[i32](4 * mcap * TOPK)
@@ -1080,7 +1143,7 @@ struct Q4X:
         ctx.enqueue_copy(dst_buf=mxmap, src_buf=xh)
         ctx.enqueue_copy(dst_buf=mymap, src_buf=yh)
         ctx.synchronize()
-        print("q4x: MTP experts Q8_0 -> Q4_0", 3 * NE * mgs >> 20, "MB resident, s", Float64(perf_counter_ns() - t0) / 1e9)
+        print("q4x: MTP experts Q8_0/Q4_K -> Q4_0", 3 * NE * mgs >> 20, "MB resident, s", Float64(perf_counter_ns() - t0) / 1e9)
 
     @staticmethod
     def hip_coherent(nbytes: Int) raises -> Int:
@@ -1263,6 +1326,14 @@ struct Q4X:
             self.go[16, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         elif gt == 29:
             self.go[29, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 17:
+            self.go[17, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 18:
+            self.go[18, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 21:
+            self.go[21, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
+        elif gt == 22:
+            self.go[22, R, False, False, True](X, wa, tab, tiles, nt, xmap, ymap, ya, yst, k, n, nsub, rowb, L, act, xq, xqst, scale)
         else:
             comptime if R == 1:
                 if gt == 12:
@@ -1345,6 +1416,21 @@ struct Q4X:
         elif r.gtype == 8:
             self.cnt("q80_row")
             self.ctx.enqueue_function[amar_q4x_q80_row](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H // 16 + 63) // 64, self.T), block_dim=64)
+        elif r.gtype == 30:
+            self.cnt("bf16_row")
+            self.ctx.enqueue_function[amar_q4x_bf16_row](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H + 255) // 256, self.T), block_dim=256)
+        elif r.gtype == 17:
+            self.cnt("iq2xs_row")
+            self.ctx.enqueue_function[amar_q4x_iq_row[17]](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H + 255) // 256, self.T), block_dim=256)
+        elif r.gtype == 18:
+            self.cnt("iq3xxs_row")
+            self.ctx.enqueue_function[amar_q4x_iq_row[18]](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H + 255) // 256, self.T), block_dim=256)
+        elif r.gtype == 21:
+            self.cnt("iq3s_row")
+            self.ctx.enqueue_function[amar_q4x_iq_row[21]](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H + 255) // 256, self.T), block_dim=256)
+        elif r.gtype == 22:
+            self.cnt("iq2s_row")
+            self.ctx.enqueue_function[amar_q4x_iq_row[22]](ew, ey, Int32(YW), idp, Int32(rb), Int32(H), grid_dim=((H + 255) // 256, self.T), block_dim=256)
         else:
             raise Error("q4x: token_embd type " + String(r.gtype))
 
@@ -2210,22 +2296,27 @@ struct Q4X:
                 var hi = (ng - 2) * 8 + gi
                 var row = Int(mixed % UInt64(voc[hi])) + offs[hi]
                 var bp = BPtr(unsafe_from_address=r.addr + row * rb)
-                for b in range(PLE_DIM // 32):
-                    if r.gtype == 6:
-                        var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 22]) | (UInt16(bp[b * 22 + 1]) << 8))).cast[f32]()[0]
-                        var qh = UInt32(bp[b * 22 + 2]) | (UInt32(bp[b * 22 + 3]) << 8) | (UInt32(bp[b * 22 + 4]) << 16) | (UInt32(bp[b * 22 + 5]) << 24)
-                        for j in range(16):
-                            var q = Int(bp[b * 22 + 6 + j])
-                            var x0 = (q & 0x0F) | (Int((qh >> UInt32(j)) & 1) << 4)
-                            var x1 = (q >> 4) | (Int((qh >> UInt32(j + 16)) & 1) << 4)
-                            emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(x0 - 16)
-                            emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(x1 - 16)
-                    else:
-                        var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 18]) | (UInt16(bp[b * 18 + 1]) << 8))).cast[f32]()[0]
-                        for j in range(16):
-                            var q = Int(bp[b * 18 + 2 + j])
-                            emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(kv[q & 15])
-                            emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(kv[q >> 4])
+                if r.gtype == 30:
+                    for j in range(PLE_DIM):
+                        var u = UInt16(bp[2 * j]) | (UInt16(bp[2 * j + 1]) << 8)
+                        emb[off + hi * PLE_DIM + j] = bitcast[DType.bfloat16, 1](SIMD[DType.uint16, 1](u)).cast[f32]()[0]
+                else:
+                    for b in range(PLE_DIM // 32):
+                        if r.gtype == 6:
+                            var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 22]) | (UInt16(bp[b * 22 + 1]) << 8))).cast[f32]()[0]
+                            var qh = UInt32(bp[b * 22 + 2]) | (UInt32(bp[b * 22 + 3]) << 8) | (UInt32(bp[b * 22 + 4]) << 16) | (UInt32(bp[b * 22 + 5]) << 24)
+                            for j in range(16):
+                                var q = Int(bp[b * 22 + 6 + j])
+                                var x0 = (q & 0x0F) | (Int((qh >> UInt32(j)) & 1) << 4)
+                                var x1 = (q >> 4) | (Int((qh >> UInt32(j + 16)) & 1) << 4)
+                                emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(x0 - 16)
+                                emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(x1 - 16)
+                        else:
+                            var dh = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[b * 18]) | (UInt16(bp[b * 18 + 1]) << 8))).cast[f32]()[0]
+                            for j in range(16):
+                                var q = Int(bp[b * 18 + 2 + j])
+                                emb[off + hi * PLE_DIM + b * 32 + j] = dh * Float32(kv[q & 15])
+                                emb[off + hi * PLE_DIM + b * 32 + j + 16] = dh * Float32(kv[q >> 4])
 
     def ple(mut self) raises:
         var p = "blk." + String(PLE_L) + "."
