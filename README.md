@@ -1,38 +1,90 @@
 # mojo-baro
 
-An LLM inference engine for AMD RDNA3 GPUs. Every GPU kernel is written in
-[Mojo](https://www.modular.com/mojo). One RX 7900 XTX serves chat over OpenAI-,
-Anthropic- and Ollama-compatible HTTP APIs, from a GGUF file, with no Python at run time.
+An LLM inference engine written in [Mojo](https://www.modular.com/mojo), end to end:
+every GPU kernel, the decode loop, prefill, speculative verify, and the Mojo front
+are Mojo code. There is no Python and no vendor kernel library at run time. The
+engine is tuned first for consumer AMD cards (RX 7900 XTX, gfx1100 / RDNA3, 24 GB),
+where the vendor libraries are not tuned, and it is extending slowly outward:
+an NVIDIA sm_86 (CUDA) build now compiles, and a Vulkan backend is next.
 
-| at a glance (7900 XTX, 20-prompt medians unless noted) | |
-|---|---|
-| Qwythos-9B Q4_0, plain decode | **148.89 tok/s, 1.34x llama.cpp** (111.34, same job) |
-| Qwythos-9B q4, MTP k=2 with turbo window GEMVs (default) | **168.88 tok/s**, ids identical to the base build 20/20 |
-| Qwythos-9B Q8_0 | 80.38 tok/s, 1.07x llama.cpp |
-| Ornith-1.5-9B Q4_K_M, native K-quant pack | 99.53 tok/s, 1.06x llama.cpp; prefill 0.80x of llama.cpp's time at 16k |
-| Qwen3.8-27B q4, DFlash2 on the 4-bit WMMA verify window (nerkyor profile) | **88.42 tok/s**, MTP k=2 86.28 in the same job |
-| RegesCore-35B MoE | 111.89 tok/s, level with llama.cpp |
-| Qwen3.8-Flash-Next, 74.5 GB, 512 experts from host RAM | 50 to 59 tok/s |
-| Llama-3.2-1B (generic engine) | 562.8 tok/s, 1.36x llama.cpp |
+One GGUF file in, chat out over OpenAI-, Anthropic- and Ollama-compatible HTTP
+APIs on one port. Every speed number in this README was measured on the author's
+7900 XTX with a preregistered protocol in `bench/` and a check you can re-run;
+the single source of truth is [docs/BASELINE.md](docs/BASELINE.md).
 
-Qwen4 35B q4x (our Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO, looped transformer, 2026-12-10, 7900 XTX): f32 256/256 parity PASS (`bench/q4x-35b-check.sh`); champion decode **177.75 tok/s** (20-prompt median record), loop adapter always linked (`Q4X_LOOP_MIX=1`, `Q4X_LOOP_DEPTH>=1`, adapter in `docs/qwen4-resources.md`), megakernel v2 default on (`Q4X_MEGA=1`). `__mem__` 16k prefix reuse `41.172s -> 0.408s` (metadata-only). bf16 KV gated off (parity-fail idx5). 256k longctx: `Q4X_PREFILL=1 Q4X_CHUNK=8192 Q4X_SPEC=0`; no prefill+spec. See [docs/qwen4-resources.md](docs/qwen4-resources.md).
+## The headline numbers
 
-Every number has a preregistered protocol in `bench/` and a check you can run. The
-toolchain moved to Mojo 1.2.0 on 2026-10-29; rows dated before that are older-toolchain
-numbers (see [Results](#results)).
+20-prompt medians on the 7900 XTX unless noted. Older rows predate the move to
+Mojo 1.2.0 (2026-10-29); [GUIDE.md](GUIDE.md#results) dates every row.
 
-The project is about the kernels. Consumer RDNA3 cards are where most people have
-24 GB of VRAM, and the vendor libraries are not tuned for them. This repo measures how
-much of that gap is real.
+| run | result | parity |
+|---|---|---|
+| Qwen4-35B-A3B q4x champion, speculative decode k=3 | **179.76 tok/s** | 256/256 greedy ids, `bench/q4x-35b-check.sh` |
+| GSQ-RCO IQ3_XXS (mixed IQ quants), speculative decode | **172.09 tok/s** (105.3 greedy) | 256/256 ids (2026-12-11) |
+| Qwythos-9B q4, MTP speculative decode k=2 (default) | **168.88 tok/s**, 1.09x its own plain build | ids identical 20/20 |
+| Qwythos-9B Q4_0, plain decode vs llama.cpp, same job | **148.89 vs 111.34 tok/s (1.34x)**, faster on 20/20 prompts | same GGUF, greedy, no speculation either side |
 
-**Have an AMD GPU that is not a 7900 XTX?** Your card is the most useful thing you can
-contribute. See [docs/amd-family.md](docs/amd-family.md): fifteen minutes, no model
-weights needed.
+Llama-3.2-1B plain decode reads 562.8 tok/s against llama.cpp's 412.9 in the
+same job (1.36x). Speculative numbers above use the model's own MTP draft head
+and produce output identical to plain greedy decode.
+
+## Why mojo-baro
+
+- **Mojo is the kernel language, not a wrapper.** Quantized GEMM/GEMV, attention,
+  SSM scan, MoE routing and the megakernel are hand-written Mojo kernels in
+  `kernels/`, profiled per instruction with wavewait stall traces. If a kernel
+  is slow, the trace says why, and the fix lands in the same repo.
+- **It beats llama.cpp where it counts, on hardware most people own.** Same-job
+  stints, same GGUF: 1.34x on Qwythos-9B Q4_0, 1.36x on Llama-3.2-1B, level on
+  35B MoE, and ahead on prompt prefill at 16k context. Ratios are only quoted
+  when both sides ran in the same stint.
+- **Speculative decoding is the default, not an experiment.** MTP draft heads
+  (k=2 and k=3 arms), DFlash and the FR-Spec draft head run in the champion
+  configuration, with teacher-forced agreement gates on every timed run.
+- **One server, three APIs.** OpenAI (`/v1/*`), Anthropic (`/v1/messages`, so
+  Claude Code and Anthropic SDK clients work) and Ollama (`/api/*`) on the same
+  port, plus a browser page at `http://localhost:8080/`. Any OpenAI client works
+  with `base_url="http://localhost:8080/v1"` and any API key.
+- **The widest quant range on a single engine.** Q4_0, Q8_0, K-quants
+  (Q3_K to Q6_K), mixed IQ2/IQ3 (IQ2_XS, IQ3_XXS, IQ3_S, IQ2_S), BF16 and F32,
+  dense and MoE. Models far larger than VRAM run with experts tiered in host
+  RAM (a 74.5 GB, 512-expert MoE serves at 50 to 59 tok/s on 24 GB).
+- **Numbers you can check.** Every claim in `docs/BASELINE.md` carries its
+  protocol and command. Kernel changes name a wavewait capture, timed runs read
+  their arm-defining parameters back from the running system, and a gate the
+  candidate can write is not accepted as a gate.
+- **Consumer AMD first, extending outward.** Tuned on gfx1100 today; an NVIDIA
+  sm_86 build compiles (see below), RDNA4 builds and is emulated bit-exactly,
+  and a CPU engine runs the same models slowly but correctly.
+
+## What runs
+
+Agreement is teacher-forced over 20 prompts against llama.cpp on the same GGUF
+unless noted; greedy equality is not used past about 256 tokens. Full table,
+feature statuses and failed features: [GUIDE.md](GUIDE.md#what-runs) and
+[docs/CAPABILITIES.md](docs/CAPABILITIES.md).
+
+| model | quant | engine | decode |
+|---|---|---|---|
+| Qwen4-35B-A3B (BARO build, looped) | Q4_K_M | `q4x` | 179.76 tok/s speculative, 256/256 parity |
+| GSQ-RCO Qwen4-35B-A3B | mixed IQ3_XXS | `q4x` | 105.3 greedy, 172.09 speculative tok/s |
+| Qwythos-9B (reference model) | Q4_0, BF16 | `qwen35` | 148.89 plain, 168.88 MTP k=2 tok/s |
+| Ornith-1.5-9B | Q4_K_M native K pack | `qwen35` | 99.53 tok/s, prefill ahead of llama.cpp at 16k |
+| Qwen3.8-27B (nerkyor) | q4 | `qwen35` | 86.0 tok/s MTP k=2 |
+| RegesCore-35B MoE | UD-Q4_K_S | `qwen35moe` | 111.89 tok/s, level with llama.cpp |
+| Qwen3.8-Flash-Next (74.5 GB, 512 experts) | UD-IQ1_M | `q4x` | 50 to 59 tok/s, experts from host RAM |
+| Qwen2.5-7B-Instruct | Q4_K_M | `qwen2` | 130.0 to 132.8 tok/s |
+| Llama-3.2-1B-Instruct | Q4_K_M | `llama` | 562.8 tok/s (1.36x llama.cpp, same job) |
+| granite-4.2-3b | BF16 | `granite` | 164.5 to 169.0 tok/s |
+| MiniCPM5-2B, vibethinker-1.5B, Spark-X2.5-4B, Mistral-7B family | Q4_K_M, Q6_K, Q8_0 | `spark` engines | 94 to 386 tok/s |
+
+Vision (MoE models) encodes images on the CPU via a libmtmd sidecar:
+[docs/vision.md](docs/vision.md). No model weights ship with this repo.
 
 ## Quick start
 
-You need Linux with ROCm 7.2 or newer, an RDNA3 card (tuned on the RX 7900 XTX, gfx1100),
-[`uv`](https://docs.astral.sh/uv/), `jq`, `curl`, and a GGUF file of a
+You need Linux with ROCm 7.2 or newer, an RDNA3 card (tuned on the RX 7900 XTX,
+gfx1100), [`uv`](https://docs.astral.sh/uv/), `jq`, `curl`, and a GGUF file of a
 [supported architecture](GUIDE.md#what-runs). No weights ship with this repo.
 
 ```sh
@@ -42,10 +94,11 @@ tools/baro doctor          # checks GPU, ROCm, /dev/kfd, toolchain, disk; every 
 tools/baro serve ~/Models/Llama-3.2-1B-Instruct-Q4_K_M.gguf
 ```
 
-`serve` takes a plain GGUF as downloaded. The first run for a model shape compiles an engine
-and converts the weights (`[1/3]`, `[2/3]`, one to five minutes); both are cached in
-`~/.cache/baro/`, so every later start takes seconds. `tools/baro` with no arguments lists
-every command and the GGUF files in `~/Models`.
+`serve` takes a plain GGUF as downloaded. The first run for a model shape
+compiles an engine and converts the weights (`[1/3]`, `[2/3]`, one to five
+minutes); both are cached in `~/.cache/baro/`, so every later start takes
+seconds. `tools/baro` with no arguments lists every command and the GGUF files
+in `~/Models`.
 
 | want | command |
 |---|---|
@@ -55,9 +108,9 @@ every command and the GGUF files in `~/Models`.
 | a terminal chat, a desktop window | `tools/baro chat`, `tools/baro gui --model MODEL.gguf` |
 | no toolchain on the host | `docker build -t mojo-baro -f Containerfile .` (run line in the file) |
 
-Rust is needed only if `serve/target/release/baro-serve` is missing (`serve` builds it with
-cargo). The long form, with results, the API, configuration and troubleshooting, is
-[GUIDE.md](GUIDE.md).
+Rust is needed only if `serve/target/release/baro-serve` is missing (`serve`
+builds it with cargo). The long form, with the API, configuration and
+troubleshooting, is [GUIDE.md](GUIDE.md).
 
 ### Talk to it
 
@@ -75,14 +128,25 @@ curl -sN localhost:8080/v1/chat/completions -H 'content-type: application/json' 
   -d '{"messages":[{"role":"user","content":"Write a haiku about GPUs."}],"stream":true}'
 ```
 
-Any OpenAI client works with `base_url="http://localhost:8080/v1"` and any API key.
-Anthropic SDK clients and Claude Code work against `/v1/messages` on the same port.
-Ollama clients work against `/api/*`. The browser page is at `http://localhost:8080/`.
+Any OpenAI client works with `base_url="http://localhost:8080/v1"` and any API
+key. Anthropic SDK clients and Claude Code work against `/v1/messages` on the
+same port. Ollama clients work against `/api/*`. The browser page is at
+`http://localhost:8080/`.
+
+## Speculative decoding
+
+The model's own MTP (multi-token prediction) head drafts k tokens, the target
+model verifies them in one pass, and only accepted tokens advance: output is
+identical to plain greedy decode, gated by teacher-forced agreement on every
+timed run. On Qwythos-9B that is 168.88 tok/s against 154.80 for the earlier
+launch window and 148.89 plain; on the Qwen4-35B q4x champion it is the
+179.76 tok/s configuration. Sampling runs on the device inside the decode loop
+and composes with speculation. Protocol: [bench/mtp-protocol.md](bench/mtp-protocol.md).
 
 ## Settings
 
-`--mode` covers the common cases. The settings you are most likely to set by hand (all of
-them, with types and ranges: [docs/settings.toml](docs/settings.toml)):
+`--mode` covers the common cases. The settings you are most likely to set by
+hand (all of them, with types and ranges: [docs/settings.toml](docs/settings.toml)):
 
 <!-- settings-table:begin (generated by tools/settings-check --readme; edit docs/settings.toml) -->
 
@@ -106,12 +170,59 @@ them, with types and ranges: [docs/settings.toml](docs/settings.toml)):
 
 <!-- settings-table:end -->
 
-The gear in the browser page shows every setting with a one-line explanation and applies a change with a restart
-([docs/settings-api.md](docs/settings-api.md)). All docs: [docs/README.md](docs/README.md).
+The gear in the browser page shows every setting with a one-line explanation
+and applies a change with a restart ([docs/settings-api.md](docs/settings-api.md)).
+All docs: [docs/README.md](docs/README.md).
 
-## GSQ-RCO IQ3_XXS (mixed-IQ, q4x engine)
+## Other backends: extending past RDNA3
 
-The mixed-IQ GSQ-RCO build runs on the q4x engine (`serve/q4x.mojo`), including MTP speculative decode: Q4_K MTP experts (ggml type 12) are converted on load to the resident Q4_0 layout. Measured on this machine (2026-12-11): 104 tok/s greedy, 172 tok/s speculative, 256/256 greedy parity; see the GSQ-RCO IQ3_XXS row in [docs/BASELINE.md](docs/BASELINE.md). Build with `mojo build serve/q4x.mojo -I . -I kernels -I tools -D Q4X_35B=1` and gate with `bench/q4x-35b-check.sh`.
+The kernels are tuned on gfx1100 first. The extension path, honestly labelled:
+
+| target | state |
+|---|---|
+| **NVIDIA (CUDA, sm_86)** | Port in progress. The sm_86 q4x build abort in LLVM codegen is fixed (PR #2, Dec 2026: the CPU miss path stays serial under CUDA targets) and an RTX A4000 smoke gate exists; `serve/gpu_rt` loads HIP or CUDA by target. Not yet a supported serving path. |
+| **Vulkan** | Planned next. There is no Vulkan backend yet; today's phone path drives OpenCL C kernels from Mojo (Adreno 840: Qwen3-8B Q4_0 at 13.88 tok/s vs llama.cpp OpenCL 11.56). |
+| **CPU** (`cpu/engine_cpu.mojo`) | Correct and slow: dense decode op for op the GPU launch path, 1280/1280 teacher-forced ids agree with the GPU build, about 7 tok/s at 8 threads. |
+| **RDNA4** (gfx1200/gfx1201) | Builds, never run on a card here. The gfx12 accumulator order is emulated on gfx1100 bit-exactly (`bench/rdna4-epi-gate.sh`, 20/20 prompts). |
+| **Other RDNA3 cards** | Same ISA, should build; tuning unmeasured. See [docs/amd-family.md](docs/amd-family.md). |
+
+**Have an AMD GPU that is not a 7900 XTX?** Your card is the most useful thing
+you can contribute. [docs/amd-family.md](docs/amd-family.md) walks through a
+fifteen-minute hardware report, no model weights needed. RDNA4 owners:
+`bench/report.sh --rdna4` writes one local text file to paste into an issue.
+
+## Measuring and testing
+
+Three instruments; every perf or energy claim names which one produced it:
+
+| instrument | measures | entry |
+|---|---|---|
+| wavewait | per-instruction GPU stall causes from SQTT traces | `bench/ww.sh`, `tools/wavewait` |
+| corewait | host CPU time and energy (RAPL) | `corewait record` |
+| heaptide | host and VRAM memory growth, leaks | `heaptide run --gpu` |
+
+| command | needs | what it checks |
+|---|---|---|
+| `bench/preflight.sh` | CPU | every test binary builds, both engines build |
+| `./run-tests.sh` | GPU | kernel parity (multi-row kernels byte-exact vs the m=1 decode kernel), kernel census, Anthropic adapter |
+| `cargo test` in `serve/` | CPU | the Rust front against a stub engine |
+| `bench/q4x-35b-check.sh` | GPU | the q4x champion gate: 256-token greedy parity plus spec/prefill arms |
+
+CI (`.github/workflows/checks.yml`) runs the CPU checks. Numbers enter
+[docs/BASELINE.md](docs/BASELINE.md) only through a frozen protocol in `bench/`;
+see [GUIDE.md](GUIDE.md#how-numbers-get-into-this-repo).
+
+## Layout
+
+| path | what |
+|---|---|
+| `serve/` | engines (`engine.mojo`, `q4x.mojo`, `spark.mojo`, …), the Rust HTTP front (`baro-serve`), CPU miss path |
+| `kernels/` | the GPU kernels: GEMM/GEMV, quant lanes (Q4/Q8/K/IQ), attention, MoE |
+| `tools/baro` | the launcher: `doctor`, `serve`, `pull`, `chat`, `gui`, systemd units |
+| `bench/` | protocols, gates and harnesses behind every published number |
+| `docs/BASELINE.md` | current truth: verified numbers, each with its command |
+| `GUIDE.md` | the long form: results, API, configuration, troubleshooting |
+| `cpu/`, `phone/` | CPU engine and the OpenCL phone engine |
 
 ## More
 
@@ -122,3 +233,7 @@ The mixed-IQ GSQ-RCO build runs on the q4x engine (`serve/q4x.mojo`), including 
 [How numbers get into this repo](GUIDE.md#how-numbers-get-into-this-repo) · [Layout](GUIDE.md#layout) ·
 [Contributing](GUIDE.md#contributing) · [License](GUIDE.md#license)
 
+## License
+
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party material
+is named in [GUIDE.md](GUIDE.md#license). No model weights ship with this repo.
