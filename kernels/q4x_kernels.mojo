@@ -1,4 +1,5 @@
 from std.memory import bitcast
+from std.bit import pop_count
 from std.math import fma, log1p, sqrt, cos, sin
 from bexp import exp
 from std.atomic import Atomic, Ordering, fence
@@ -13,18 +14,22 @@ comptime FUSE_MUTANT = get_defined_int["Q4X_FUSE_MUTANT", 0]()  # planted bugs f
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from moe import (
     KLane, q4k_dot_blocks, q4k_value, q6k_row_dot, iq4nl_half,
-    q5k_lane, iq2xxs_lane, iq1m_lane, q3k_lane, iq4xs_lane, Q5K_BYTES, IQ2XXS_BYTES, IQ1M_BYTES, Q3K_BYTES, IQ4XS_BYTES,
+    q5k_lane, iq2xxs_lane, iq2xs_lane, iq2s_lane, iq3xxs_lane, iq3s_lane, iq1m_lane, q3k_lane, iq4xs_lane, Q5K_BYTES, IQ2XXS_BYTES, IQ2XS_BYTES, IQ2S_BYTES, IQ3XXS_BYTES, IQ3S_BYTES, IQ1M_BYTES, Q3K_BYTES, IQ4XS_BYTES,
+    gridv, gridv_u32, IQ2XS_GRID, IQ2S_GRID, IQ3XXS_GRID, IQ3S_GRID,
     q3k_scale, q4k_sm_w, iq4nl_i8, f16_at, Q4K_BYTES, Q6K_BYTES,
 )
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
+comptime f16 = DType.float16
 comptime u8 = DType.uint8
 comptime i8 = DType.int8
 comptime i32 = DType.int32
 comptime Q2_0_BYTES = 18
 comptime FP = MutPointer[Scalar[f32], MutAnyOrigin]
 comptime BP = MutPointer[Scalar[bf16], MutAnyOrigin]
+comptime F16P = MutPointer[Scalar[f16], MutAnyOrigin]
+comptime I8P = MutPointer[Scalar[i8], MutAnyOrigin]
 comptime UP = MutPointer[Scalar[u8], MutAnyOrigin]
 comptime IP = MutPointer[Scalar[i32], MutAnyOrigin]
 comptime LP = MutPointer[Scalar[DType.int64], MutAnyOrigin]
@@ -207,6 +212,14 @@ def q4x_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOr
         return kq_rows_dot[q5k_lane, Q5K_BYTES, R](X, w, rows, rb, k)
     elif GT == 16:
         return kq_rows_dot[iq2xxs_lane, IQ2XXS_BYTES, R](X, w, rows, rb, k)
+    elif GT == 17:
+        return kq_rows_dot[iq2xs_lane, IQ2XS_BYTES, R](X, w, rows, rb, k)
+    elif GT == 18:
+        return kq_rows_dot[iq3xxs_lane, IQ3XXS_BYTES, R](X, w, rows, rb, k)
+    elif GT == 21:
+        return kq_rows_dot[iq3s_lane, IQ3S_BYTES, R](X, w, rows, rb, k)
+    elif GT == 22:
+        return kq_rows_dot[iq2s_lane, IQ2S_BYTES, R](X, w, rows, rb, k)
     elif GT == 29:
         return kq_rows_dot[iq1m_lane, IQ1M_BYTES, R](X, w, rows, rb, k)
     elif GT == 11:
@@ -287,6 +300,36 @@ def q5k_s16(w: UP, base: Int, s: Int) -> KS16:
 
 
 @always_inline
+def _lane_s16[
+    lane_fn: def(MutPointer[Scalar[u8], MutAnyOrigin], Int, Int) thin -> KLane,
+](w: UP, base: Int, s: Int) -> KS16:
+    var r = lane_fn(w, base, s // 2)
+    if s % 2 == 0:
+        return (r[0], r[2], r[4], r[6])
+    return (r[1], r[3], r[5], r[7])
+
+
+@always_inline
+def iq2xs_s16(w: UP, base: Int, s: Int) -> KS16:
+    return _lane_s16[iq2xs_lane](w, base, s)
+
+
+@always_inline
+def iq2s_s16(w: UP, base: Int, s: Int) -> KS16:
+    return _lane_s16[iq2s_lane](w, base, s)
+
+
+@always_inline
+def iq3xxs_s16(w: UP, base: Int, s: Int) -> KS16:
+    return _lane_s16[iq3xxs_lane](w, base, s)
+
+
+@always_inline
+def iq3s_s16(w: UP, base: Int, s: Int) -> KS16:
+    return _lane_s16[iq3s_lane](w, base, s)
+
+
+@always_inline
 def iq4xs_s16(w: UP, base: Int, s: Int) -> KS16:
     var s8 = s // 2
     var nib = s % 2
@@ -343,6 +386,14 @@ def kq2_dots[GT: Int, R: Int, XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOr
         return kq2_rows_dot[q4k_s16, Q4K_BYTES, R](X, W, rows, rb0, rb1, k)
     elif GT == 13:
         return kq2_rows_dot[q5k_s16, Q5K_BYTES, R](X, W, rows, rb0, rb1, k)
+    elif GT == 17:
+        return kq2_rows_dot[iq2xs_s16, IQ2XS_BYTES, R](X, W, rows, rb0, rb1, k)
+    elif GT == 18:
+        return kq2_rows_dot[iq3xxs_s16, IQ3XXS_BYTES, R](X, W, rows, rb0, rb1, k)
+    elif GT == 21:
+        return kq2_rows_dot[iq3s_s16, IQ3S_BYTES, R](X, W, rows, rb0, rb1, k)
+    elif GT == 22:
+        return kq2_rows_dot[iq2s_s16, IQ2S_BYTES, R](X, W, rows, rb0, rb1, k)
     else:
         return kq2_rows_dot[iq4xs_s16, IQ4XS_BYTES, R](X, W, rows, rb0, rb1, k)
 
@@ -508,6 +559,117 @@ def amar_q4x_hcdown[XL: TensorLayout](X: TileTensor[bf16, XL, MutAnyOrigin], w: 
             inj[unsafe_offset=row - Int(nd)] = s[0] if FUSE_MUTANT != 1 else s[0] * 1.0000005
 
 
+@always_inline
+def _iq_grid_u64(g: UInt64, j: Int) -> Int:
+    var b = Int((g >> UInt64(8 * j)) & 0xFF)
+    if b >= 128:
+        return b - 256
+    return b
+
+@always_inline
+def _iq_grid_u32(v: UInt32, j: Int) -> Int:
+    var b = Int((v >> UInt32(8 * j)) & 0xFF)
+    if b >= 128:
+        return b - 256
+    return b
+
+@always_inline
+def _iq_sign7(sg: Int, j: Int) -> Int:
+    var signs = sg | ((pop_count(sg) & 1) << 7)
+    if (signs & (1 << j)) != 0:
+        return -1
+    return 1
+
+@always_inline
+def _iq_sign8(sg: Int, j: Int) -> Int:
+    if (sg & (1 << j)) != 0:
+        return -1
+    return 1
+
+def amar_q4x_iq_row[GT: Int](w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
+    var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
+    var t = Int(block_idx.y)
+    if i >= Int(k):
+        return
+    var base = Int(toks[unsafe_offset=t]) * Int(rowb)
+    var out: Float32 = 0
+    comptime if GT == 17:
+        var b = i // 256
+        var ib = base + b * 74
+        var d = bitcast[f16, 1](SIMD[DType.uint16, 1](w.unsafe_offset(ib).unsafe_bitcast[Scalar[DType.uint16]]()[]))[0].cast[f32]()
+        var within = i % 256
+        var s = within // 32
+        var l = (within % 32) // 8
+        var j = within % 8
+        var sc = Int(w[unsafe_offset=ib + 2 + 64 + s])
+        var db = d * (Scalar[f32](0.5) + Scalar[f32]((sc >> (4 * (l // 2))) & 0xF)) * Scalar[f32](0.25)
+        var qs = Int(w.unsafe_offset(ib + 2 + s * 8 + l * 2).unsafe_bitcast[Scalar[DType.uint16]]()[])
+        var gv = gridv[IQ2XS_GRID](qs & 511)
+        out = db * Scalar[f32](_iq_grid_u64(gv, j) * _iq_sign7(qs >> 9, j))
+    elif GT == 22:
+        var b = i // 256
+        var ib = base + b * 82
+        var d = bitcast[f16, 1](SIMD[DType.uint16, 1](w.unsafe_offset(ib).unsafe_bitcast[Scalar[DType.uint16]]()[]))[0].cast[f32]()
+        var within = i % 256
+        var s = within // 32
+        var l = (within % 32) // 8
+        var j = within % 8
+        var sc = Int(w[unsafe_offset=ib + 2 + 64 + 8 + s])
+        var db = d * (Scalar[f32](0.5) + Scalar[f32]((sc >> (4 * (l // 2))) & 0xF)) * Scalar[f32](0.25)
+        var qh = Int(w[unsafe_offset=ib + 2 + 64 + s])
+        var qs = Int(w[unsafe_offset=ib + 2 + s * 4 + l])
+        var sg = Int(w[unsafe_offset=ib + 2 + 32 + s * 4 + l])
+        var gi = qs | ((qh << (8 - 2 * l)) & 0x300)
+        var gv = gridv[IQ2S_GRID](gi)
+        out = db * Scalar[f32](_iq_grid_u64(gv, j) * _iq_sign8(sg, j))
+    elif GT == 18:
+        var b = i // 256
+        var ib = base + b * 98
+        var d = bitcast[f16, 1](SIMD[DType.uint16, 1](w.unsafe_offset(ib).unsafe_bitcast[Scalar[DType.uint16]]()[]))[0].cast[f32]()
+        var within = i % 256
+        var s = within // 32
+        var in32 = within % 32
+        var l = in32 // 8
+        var jj = in32 % 8
+        var aux = Int(w.unsafe_offset(ib + 2 + 64 + s * 4).unsafe_bitcast[Scalar[DType.uint32]]()[])
+        var db = d * (Scalar[f32](0.5) + Scalar[f32](aux >> 28)) * Scalar[f32](0.5)
+        var signs = (aux >> (7 * l)) & 127
+        var qs = Int(w[unsafe_offset=ib + 2 + s * 8 + 2 * l + (jj // 4)])
+        var gv = gridv_u32[IQ3XXS_GRID](qs)
+        var j4 = jj % 4
+        out = db * Scalar[f32](_iq_grid_u32(gv, j4) * _iq_sign7(signs, j4 + 4 * (jj // 4)))
+    elif GT == 21:
+        var b = i // 256
+        var ib = base + b * 110
+        var d = bitcast[f16, 1](SIMD[DType.uint16, 1](w.unsafe_offset(ib).unsafe_bitcast[Scalar[DType.uint16]]()[]))[0].cast[f32]()
+        var within = i % 256
+        var s = within // 32
+        var in32 = within % 32
+        var l = in32 // 8
+        var jj = in32 % 8
+        var pair = s >> 1
+        var sub = s & 1
+        var sc = Int(w[unsafe_offset=ib + 2 + 64 + 8 + 32 + pair])
+        var dl = d * Scalar[f32](1 + 2 * ((sc >> (4 * sub)) & 0xF))
+        var qhbyte = Int(w[unsafe_offset=ib + 2 + 64 + pair * 2 + sub])
+        var qs = Int(w[unsafe_offset=ib + 2 + pair * 16 + sub * 8 + 2 * l + (jj // 4)])
+        var sg = Int(w[unsafe_offset=ib + 2 + 64 + 8 + pair * 8 + sub * 4 + l])
+        var gi = qs | ((qhbyte << (8 - 2 * l - (jj // 4))) & 256)
+        var gv = gridv_u32[IQ3S_GRID](gi)
+        var j4 = jj % 4
+        out = dl * Scalar[f32](_iq_grid_u32(gv, j4) * _iq_sign8(sg, j4 + 4 * (jj // 4)))
+    y[unsafe_offset=t * Int(yst) + i] = out
+
+
+def amar_q4x_bf16_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
+    var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
+    var t = Int(block_idx.y)
+    if i < Int(k):
+        var off = Int(toks[unsafe_offset=t]) * Int(rowb) + i * 2
+        var v = bitcast[bf16, 1](SIMD[DType.uint16, 1](w.unsafe_offset(off).unsafe_bitcast[Scalar[DType.uint16]]()[]))[0].cast[f32]()
+        y[unsafe_offset=t * Int(yst) + i] = v
+
+
 def amar_q4x_q4k_row(w: UP, y: FP, yst: Int32, toks: IP, rowb: Int32, k: Int32):
     var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
     var t = Int(block_idx.y)
@@ -592,7 +754,6 @@ def amar_q4x_gnorm(x: FP, xst: Int32, w: FP, o: FP, ost: Int32, xq: BP, xqst: In
 
 
 def amar_q4x_gnorm_ffn(x: FP, xst: Int32, w: FP, o: FP, ost: Int32, xq: BP, xqst: Int32, ye: FP, wts: FP, ysh: FP, yst: Int32, sg: FP, sgst: Int32, topk: Int32, inj: FP, injst: Int32):
-    """amar_q4x_ffn_out folded into the pending-combine add of amar_q4x_gnorm: the combined branch output never goes to memory."""
     var c = Int(block_idx.x)
     var tk = Int(block_idx.y)
     var t = Int(thread_idx.x)

@@ -45,8 +45,16 @@ def ggml_row_bytes(gtype: Int, n: Int) raises -> Int:
         return n // 256 * 210
     if gtype == 16:
         return n // 256 * 66
+    if gtype == 17:
+        return n // 256 * 74
+    if gtype == 18:
+        return n // 256 * 98
     if gtype == 20:
         return n // 32 * 18
+    if gtype == 21:
+        return n // 256 * 110
+    if gtype == 22:
+        return n // 256 * 82
     if gtype == 23:
         return n // 256 * 136
     if gtype == 29:
