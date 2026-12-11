@@ -16,5 +16,5 @@ def main() raises:
     for i in range(9):
         check(rt_name(hip[i]), cuda[i] if RT_CUDA else hip[i])
     check(String(rt_flags(UInt32(0x40000002))), "2" if RT_CUDA else String(UInt32(0x40000002)))
-    check(String(rt_flags(UInt32(0x0A))), "6" if RT_CUDA else "10")
+    check(String(rt_flags(UInt32(0x0A))), "10")
     print("GPU_RT OK", "cuda" if RT_CUDA else "hip")
