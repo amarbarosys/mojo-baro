@@ -51,7 +51,9 @@ def q2_row(w: BPtr, xq: QPtr, xd: FPtr, xs: FPtr, nb: Int) -> Float32:
             for j in range(16):
                 var q = Int(bp[2 + j])
                 for s in range(4):
-                    var xv = Float32(xq[unsafe_offset=b * 64 + 4 * j + s])
+                    # q2_quant stores the four deinterleaved lanes as 16-value
+                    # groups: [s*16 + j] for the original element [4*j + s].
+                    var xv = Float32(xq[unsafe_offset=b * 64 + s * 16 + j])
                     scalar_acc += scale * Float32((q >> (2 * s)) & 3) * xv
                     sum += xv
             scalar_acc -= scale * sum
