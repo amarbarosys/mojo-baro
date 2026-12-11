@@ -77,7 +77,7 @@ from std.os import getenv, setenv
 from std.os.path import exists
 from std.math import sqrt, exp, log, cos, sin
 from std.ffi import external_call
-from gpu_rt import rt_lib, rt_name, rt_flags
+from gpu_rt import RT_CUDA, rt_lib, rt_name, rt_flags
 from std.memory import bitcast, alloc
 from max.algorithm import parallelize
 from std.time import perf_counter_ns
@@ -2048,7 +2048,8 @@ struct Q4X:
         self.seq += 1
         var bell = IPtr(unsafe_from_address=self.bell)
         var cpu = self.cpumax > 0
-        var use_bell = T <= 64 and not cpu
+        # CUDA host-mapped atomics are slower than the explicit device path.
+        var use_bell = T <= 64 and not cpu and not RT_CUDA
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
         if not self.nosync:

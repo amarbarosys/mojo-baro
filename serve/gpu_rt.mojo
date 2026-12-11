@@ -33,6 +33,10 @@ def rt_name(hip: String) -> String:
 
 def rt_flags(hip_flags: UInt32) -> UInt32:
     comptime if RT_CUDA:
-        return hip_flags & ~HIP_COHERENT
+        var flags = hip_flags & ~HIP_COHERENT
+        # HIP ReadOnly is 0x08; CUDA cudaHostRegisterReadOnly is 0x04.
+        if (flags & UInt32(0x08)) != 0:
+            flags = (flags & ~UInt32(0x08)) | UInt32(0x04)
+        return flags
     else:
         return hip_flags
