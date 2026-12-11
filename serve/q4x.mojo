@@ -77,7 +77,7 @@ from std.os import getenv, setenv
 from std.os.path import exists
 from std.math import sqrt, exp, log, cos, sin
 from std.ffi import external_call
-from gpu_rt import RT_CUDA, rt_lib, rt_name, rt_flags
+from gpu_rt import RT_CUDA, rt_host_alloc_flags, rt_host_register_flags, rt_lib, rt_name
 from std.memory import bitcast, alloc
 from max.algorithm import parallelize
 from std.time import perf_counter_ns
@@ -707,7 +707,7 @@ struct Q4X:
             _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
         if not self.paged and getenv("Q4X_ZC", "1") != "0":
             var lib = rt_lib()
-            var rc = lib.get_function[Int32](rt_name("hipHostRegister"))(elo, ehi - elo, UInt32(0x0A))
+            var rc = lib.get_function[Int32](rt_name("hipHostRegister"))(elo, ehi - elo, rt_host_register_flags(UInt32(0x0A)))
             self.zc = rc == 0
             if rc != 0:
                 print("q4x: hipHostRegister of the expert region rc", rc, ": misses go through the staging memcpy")
@@ -992,7 +992,7 @@ struct Q4X:
             var excl = getenv("Q4X_RAM_EXCL", "0") == "1"
             self.rpa = xr_pages(nr * rslot)
             var tp = perf_counter_ns()
-            var rrc = rt_lib().get_function[Int32](rt_name("hipHostRegister"))(self.rpa, nr * rslot, UInt32(0x02))
+            var rrc = rt_lib().get_function[Int32](rt_name("hipHostRegister"))(self.rpa, nr * rslot, rt_host_register_flags(UInt32(0x02)))
             if rrc != 0:
                 raise Error("q4x: hipHostRegister of the " + String(nr * rslot >> 20) + " MB RAM tier rc " + String(rrc))
             self.rp = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=self.rpa), nr * rslot, owning=False)
@@ -1149,7 +1149,7 @@ struct Q4X:
     def hip_coherent(nbytes: Int) raises -> Int:
         var lib = rt_lib()
         var addr = Int(0)
-        var rc = lib.get_function[Int32](rt_name("hipHostMalloc"))(MutPointer(to=addr), nbytes, rt_flags(UInt32(0x40000002)))
+        var rc = lib.get_function[Int32](rt_name("hipHostMalloc"))(MutPointer(to=addr), nbytes, rt_host_alloc_flags(UInt32(0x40000002)))
         if rc != 0 or addr == 0:
             raise Error("q4x: hipHostMalloc(coherent) rc " + String(rc))
         var z = BPtr(unsafe_from_address=addr)
