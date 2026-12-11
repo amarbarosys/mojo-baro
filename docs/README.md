@@ -23,7 +23,6 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [operate-capabilities.toml](operate-capabilities.toml): hand-written capability, flag and best-standard rows behind the audit and the settings page.
 - [claims.json](claims.json): data, not prose: eleven numbered feature claims (Teleport KV, KV pruning, MLA decode, int8 KV, ...) with what each was then, its status now and notes.
 - [amd-family.md](amd-family.md): how to run the repo on another AMD card and what receipt to send back; nothing off the 7900 XTX is measured.
-- [compute-index.md](compute-index.md): free and paid compute for runs off this box (link into the Brain vault, merged 2026-11-16).
 - [phone-adreno.md](phone-adreno.md): the phone GPU designs and tooling (Adreno 840, `phone/ph.sh`), 2026-11-20.
 - [ENGINE-PACK.md](ENGINE-PACK.md): what `tools/engine-pack.mojo` writes (`pack.bin`, `index.txt`, `identity.json`) and the codec flags.
 
@@ -62,9 +61,6 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [mtp-notes.md](mtp-notes.md): how llama.cpp implements the MTP draft head for qwen35, read before changing our MTP.
 - [qwen35-ssm-notes.md](qwen35-ssm-notes.md): the exact per-token math of the qwen35 gated-delta-net block, read before touching the SSM kernels.
 - [qwen4-resources.md](qwen4-resources.md): Qwen4 35B q4x BARO paths, loop adapter, serve/parity commands, agent harness resources.
-- [qwen-code-agent-workflow.md](qwen-code-agent-workflow.md): Qwen4 code-agent workflow and verification loop.
-- [qwen-enforcement-checklist.md](qwen-enforcement-checklist.md): Qwen4 enforcement checklist (gates, evidence, no-false-fix rules).
-- [training-wiki.md](training-wiki.md): training wiki / notes index.
 - [gguf-format-notes.md](gguf-format-notes.md): a minimal GGUF v3 reader reference, checked against the Qwythos file.
 - [ternary-quant-notes.md](ternary-quant-notes.md): the Q2_B3, TQ1_0 and TQ2_0 pack codecs, their kernels and the two gates; correctness only, no throughput.
 - [orca27b-vram.md](orca27b-vram.md): why OrcaSAQ-27B took 25.65 GB at TMAX 1088 and how `BARO_SEQ_CAP=1` brought it to 20.93 GB.
@@ -109,6 +105,7 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 
 ## plans/: dated plans and preregistrations (2026-11 to 2026-12)
 
+- [metis-bringup-2026-12-10.md](metis-bringup-2026-12-10.md): Metis bringup worktree proof (2026-12-10): spark GGUF-metadata shape fix, partial proof, not merged.
 - [plans/2026-11-16-decode-speed-levers.md](plans/2026-11-16-decode-speed-levers.md): Plan: decode speed per token, levers 1-6 (2026-11-16, boss-run, minimum LOC)
 - [plans/2026-11-16-latent-handoff-product.md](plans/2026-11-16-latent-handoff-product.md): Plan: shared state store and agent features (#8 #9 #4 #5 #7 #11), 2026-11-16
 - [plans/2026-11-16-overnight-jobs.md](plans/2026-11-16-overnight-jobs.md): Overnight jobs (Mario's orders, 2026-11-16), run in this order

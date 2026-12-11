@@ -138,12 +138,13 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_attn_sm` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_attn_split.mojo |
 | `amar_q4x_attn_vbf16` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_bcast` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_bf16_row` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_iq_lanes.mojo |
 | `amar_q4x_build_tiles` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_delta` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_ffn_out` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_fmv` | `q4x_kernels.mojo` | `R: Int` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_fmv32` | `q4x_kernels.mojo` | `R: Int` |  | serve/q4x.mojo |
-| `amar_q4x_gemm` | `q4x_kernels.mojo` | `GT: Int, R: Int, KQ2: Bool, XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo, kernels/test_q4x_lanes.mojo |
+| `amar_q4x_gemm` | `q4x_kernels.mojo` | `GT: Int, R: Int, KQ2: Bool, XL: TensorLayout, DENSE: Bool = False, L32: Bool = False` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo, kernels/test_q4x_lanes.mojo |
 | `amar_q4x_gnorm` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_gnorm_ffn` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcdown` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
@@ -152,6 +153,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_hcmix` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcup` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcup_q80` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
+| `amar_q4x_iq_row` | `q4x_kernels.mojo` | `GT: Int` |  | serve/q4x.mojo, kernels/test_iq_lanes.mojo |
 | `amar_q4x_loop_scale` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_mtp_in` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_mtp_tab` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
@@ -256,6 +258,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_hostregister.mojo` | manual | P4 probe (Strata port): can a read-only MAP_SHARED file mapping be registered with hipHostRegister so a kernel reads the page-cache pages directly (one RAM copy of the experts instead of a pinned store plus the page cache)? |
 | `test_icflush.mojo` | run-tests.sh | Gate for kernels/icflush.mojo: the cold-cache helper every cold-timing test imports. |
 | `test_iq4nl.mojo` | manual | IQ4_NL decode + GEMV vs gguf-py on a real Flash-Next expert (tools/iq-oracle.py). |
+| `test_iq_lanes.mojo` | manual | IQ lane decoders + iq_row embed kernels vs gguf-py dequant on real GSQ blocks. |
 | `test_kq_prefill_gemm.mojo` | run-tests.sh | Kq batched prefill GEMM on real Ornith Q4_K / Q6_K rows at m = 1, 17, 128, 1024: run 9's dequant + WMMA (kernels/prefill_rows.mojo kq_dequant + kq_gemm), run 10's in-staging decode (kq_gemm_lds -> amar_matmul_prefill_kq, kernels/matmul_prefill_kq.mojo, the path serve/window.mojo gemm_pw_kq launches), next to the m=1 GEMV per row (amar_gemv_kq as window.gemm_kq launches it). The ACC=True instance of the lds kernel must double its own output bit for bit. Every arm is dumped for tools/kq-prefill-ref.py, the fp64 numpy oracle over the same dequantised bytes (bar |err| <= 2^-8 |ref| + 2^-19 sum|a w|, see the oracle); this binary fails only on a NaN or a missing tensor. |
 | `test_latent.mojo` | run-tests.sh | Mint/ingest round trip for the LatentOS sidecar (serve/latent.mojo). |
 | `test_mega_block.mojo` | tools/mega-gate.sh | Stage 1+2+3 (+ multi-row window) gate of bench/megakernel-protocol.md. |

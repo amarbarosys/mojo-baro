@@ -24,7 +24,7 @@ Resources used by the q4x engine/agent loop. Paths default to local cache/model 
 - False-fix guard: `bench/qwen-harness-loop/false_fix_guard.py`
 - Sleep/consolidation: `bench/qwen-harness-loop/sleep_loop.py`, `tools/q4x_sleep.mojo`
 - Coding-agent gate: `bench/qwen-harness-loop/coding_agent_gate.py`, `coding_agent_gate.jsonl`
-- Workflow: `docs/qwen-code-agent-workflow.md`, `docs/qwen-enforcement-checklist.md`
+- Workflow: the Qwen code-agent workflow doc and enforcement checklist (harness lane docs, not yet committed to this repo).
 
 ## Evidence (local)
 - 256/256 parity + 20/20 identity 1:1 mega gate: `~/Brain/mojo/mojo-baro/notes/2026-12-10-q4x-megakernel-v2-standard.md`
