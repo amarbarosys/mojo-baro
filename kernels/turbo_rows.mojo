@@ -11,6 +11,7 @@ from matmul import dtype
 from matmul_skinny import bf16x16_to_f32, ROW_WAVES, ROW_THREADS
 from arch import sdot4, sudot4
 from std.sys import llvm_intrinsic
+from std.sys.info import is_amd_gpu
 
 comptime QV = 16
 comptime STR = 20
@@ -96,7 +97,12 @@ def amar_turbo_rows[
 
 @always_inline
 def dot2(a: SIMD[bf16, 2], b: SIMD[bf16, 2], c: Float32) -> Float32:
-    return llvm_intrinsic["llvm.amdgcn.fdot2.f32.bf16", Float32](a, b, c, False)
+    comptime if is_amd_gpu():
+        return llvm_intrinsic["llvm.amdgcn.fdot2.f32.bf16", Float32](a, b, c, False)
+    else:
+        var af = a.cast[DType.float32]()
+        var bf = b.cast[DType.float32]()
+        return fma(af[1], bf[1], fma(af[0], bf[0], c))
 
 
 @always_inline

@@ -1801,11 +1801,17 @@ def main() raises:
     var cus = cu_count()
     var mega_grid = MEGA_G if MEGA_ALLOWED else MOE_G
     print("compute units:", cus, " megakernel grid:", mega_grid)
-    if mega and 0 < cus < mega_grid:
+    if mega and (cus == 0 or cus < mega_grid):
         if getenv("BARO_MEGA", "") == "1":
-            print("WARNING BARO_MEGA=1 with", cus, "CUs <", mega_grid, "blocks: the grid barrier may not be co-resident; read the fail word")
+            if cus == 0:
+                print("WARNING BARO_MEGA=1 with unknown CU count (non-KFD host): the grid barrier may not be co-resident; read the fail word")
+            else:
+                print("WARNING BARO_MEGA=1 with", cus, "CUs <", mega_grid, "blocks: the grid barrier may not be co-resident; read the fail word")
         else:
-            print("BARO_MEGA forced off: card has", cus, "CUs, megakernel grid needs", mega_grid)
+            if cus == 0:
+                print("BARO_MEGA forced off: CU count unknown (non-KFD host), megakernel grid needs", mega_grid)
+            else:
+                print("BARO_MEGA forced off: card has", cus, "CUs, megakernel grid needs", mega_grid)
             mega = False
     print("BARO_MEGA:", mega)
     print("BARO_TURBO:", TURBO)
