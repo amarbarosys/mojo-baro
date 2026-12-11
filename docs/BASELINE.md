@@ -866,6 +866,14 @@ Open: one-forward prefill at 16640 spills to GTT (12 to 16 GB) and the third run
 chunked runs: cause found in lane open3 (2026-10-18), the card is full (23.4 of 24 GiB, margin 512 MiB) and the kernel evicts the engine's buffers to GTT; they were not harmless (prefill up to 582 s, one spike decode at 285 ms/token); `Q4X_ECACHE_MARGIN_MB` now defaults to 2048, 0 of 6 spikes against 6 of 6 at the 2K tier, +7% decode, the 16K tier was not re-run; the 16K A/B uses 2 prompts, not 20 (2 min of prefill each); the 20-prompt medians are at short context.
 Next pool at short context (trace): launch-floor gaps 4.2 ms/token over 1244 dispatches, host waits after the router 2.4 ms/token, memcopies 3.0 ms/token.
 
+### GSQ-RCO IQ3_XXS on q4x (2026-12-11)
+
+| what | number | gate |
+|---|---|---|
+| greedy / prefill / spec, 256 ids | 104.2 / 104.9 / 172.0 tok/s, 256/256 greedy parity (ids sha `4fb84e2f...`) | `bench/q4x-35b-check.sh` with bench warm, TMAX=16384, `Q4X_SPEC=3 Q4X_SPEC_P=0.7`; receipt `.work/gsq-iq-xs-t2/receipt-fix.txt` |
+
+MTP experts in this GGUF are Q4_K (ggml type 12); `load_mtp` accepts type 8 or 12 and converts Q4_K host-side to the resident Q4_0 layout. Coherent output required three fixes on 2026-12-11: `iq3s_lane` second-half sign bit, `ple_rows` BF16 branch for the type-30 `per_layer_token_embd`, and a join-style `iq3s_lane` rewrite that removed register spill (wavewait before/after in `.work/gsq-iq-xs-t2/ww-iq2/SUMMARY.txt`: dispatch 23269 spill 284091 -> 0 cycles, total traced 20.1M -> 9.0M cycles). Oracle: `kernels/test_iq_lanes.mojo` vs gguf-py dequant on real blocks, PASS all types. Engine build: `mojo build serve/q4x.mojo -I . -I kernels -I tools -D Q4X_35B=1`.
+
 
 ## MoE prefill q6_k down kernel and the two prefill traces (2026-11-02, lane moeprefill, `bench/moeprefill-protocol.md`)
 

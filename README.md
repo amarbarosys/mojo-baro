@@ -109,6 +109,10 @@ them, with types and ranges: [docs/settings.toml](docs/settings.toml)):
 The gear in the browser page shows every setting with a one-line explanation and applies a change with a restart
 ([docs/settings-api.md](docs/settings-api.md)). All docs: [docs/README.md](docs/README.md).
 
+## GSQ-RCO IQ3_XXS (mixed-IQ, q4x engine)
+
+The mixed-IQ GSQ-RCO build runs on the q4x engine (`serve/q4x.mojo`), including MTP speculative decode: Q4_K MTP experts (ggml type 12) are converted on load to the resident Q4_0 layout. Measured on this machine (2026-12-11): 104 tok/s greedy, 172 tok/s speculative, 256/256 greedy parity; see the GSQ-RCO IQ3_XXS row in [docs/BASELINE.md](docs/BASELINE.md). Build with `mojo build serve/q4x.mojo -I . -I kernels -I tools -D Q4X_35B=1` and gate with `bench/q4x-35b-check.sh`.
+
 ## More
 
 [How it works](GUIDE.md#how-it-works) · [Results](GUIDE.md#results) · [What runs](GUIDE.md#what-runs) ·
