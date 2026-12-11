@@ -2,7 +2,7 @@
 
 Run the frozen round as specified. Before committing to a nightly loop, check that the development gate can see the skills the loop is meant to improve. The existing receipts already show missing coverage.
 
-The wake report records a 15/16 development baseline, 50/56 on the host toolgate with 223 calls in one message, and 0/8 correct final answers through the phone replica. It also records 65 checker passes in 5,696 calculator attempts. The preregistration records two earlier self-distillation results as inconclusive. Those results favor testing where the training signal comes from before adding specialists or a scheduler. [Wake report](/home/mario/Brain/mojo/mojo-baro/2026-11-21-metis-sleep-wake.md) · [Frozen preregistration](../../plans/2026-11-21-metis-sleep-prereg.md) · [Loop plan](../../plans/2026-11-21-metis-sleep-loop.md)
+The wake report records a 15/16 development baseline, 50/56 on the host toolgate with 223 calls in one message, and 0/8 correct final answers through the phone replica. It also records 65 checker passes in 5,696 calculator attempts. The preregistration records two earlier self-distillation results as inconclusive. Those results favor testing where the training signal comes from before adding specialists or a scheduler. `Wake report` (Brain note: mojo/mojo-baro/2026-11-21-metis-sleep-wake.md) · [Frozen preregistration](../../plans/2026-11-21-metis-sleep-prereg.md) · [Loop plan](../../plans/2026-11-21-metis-sleep-loop.md)
 
 ## Five risks
 
