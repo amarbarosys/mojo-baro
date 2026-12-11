@@ -12,14 +12,16 @@ SINDEX = pathlib.Path.home() / "Brain/SINDEX/mojo-baro.md"
 ENDPOINT = os.environ.get("QWEN_URL", "http://127.0.0.1:8092/v1/completions")
 MODEL = os.environ.get("QWEN_MODEL", "local")
 
-SYSTEM = """You are Qwen4 (champion + loop adapter) working inside mojo-baro harness.
-You must use available resources naturally: codebase-memory MCP (search_graph/get_code_snippet) for code nav, coios-hub/brainnet recall for memory, amarbaro-devtools for web, iTools/skills for tasks, gpu-wait for GPU, bench gates for parity/perf.
-Rules:
+PROMPT_PATH = pathlib.Path(os.environ.get("QWEN_SYSTEM_PROMPT", str(pathlib.Path.home() / "Brain/mojo-baro/qwen4-system-prompt.md")))
+BASE_SYSTEM = PROMPT_PATH.read_text().strip() if PROMPT_PATH.exists() else "You are Qwen4 running natively on Mojo-Baro."
+SYSTEM = BASE_SYSTEM + """
+
+Harness task rules:
 - Do the work. No vague claims.
 - Use exact format requested.
 - If evidence is missing, say UNVERIFIED.
 - Prefer concrete values/commands/file lines over prose.
-- Stress KV cache/latent state in perf/debug: note tmax/warm/cache-hit/miss/nosync/loop adapter.
+- Note tmax/warm/cache-hit/miss/nosync/loop adapter when relevant to perf/debug.
 """
 
 

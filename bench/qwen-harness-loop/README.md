@@ -42,7 +42,8 @@ Required settings (enforced): `Q4X_TMAX=16384`, `Q4X_WARM=q4_40_bench.warm`, `Q4
 - Keep lessons short, concrete, evidence-backed.
 - GPU/parity claims still need real gates (`bench/q4x-35b-check.sh` 256/256).
 - Every wrong step updates sleep memory + Brain note + SINDEX lesson.
-- Qwen prompt includes resource map (codebase-memory MCP, coios-hub/brainnet, amarbaro-devtools, iTools/skills) and KV/latent awareness via `.work/qwen-context` (`qwen_context.mojo`, required).
+- Base system prompt: `~/Brain/mojo-baro/qwen4-system-prompt.md` (loaded by `runner.py` and `sleep_loop.py`; override with `QWEN_SYSTEM_PROMPT`). Loop-specific format contract is appended by each runner.
+- Qwen prompt includes KV/latent awareness via `.work/qwen-context` (`qwen_context.mojo`, required).
 - **After every task: update relevant skills** (method + domain skill) with rule/receipt/lesson.
 
 ## Status (2026-12-09)
