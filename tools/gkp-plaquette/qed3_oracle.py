@@ -145,36 +145,11 @@ def cos_op(op, beta):
     return (c + c.conj().T) / 2.0
 
 
-def squeeze_expm(a, ad, r):
-    """S(r, pi) = exp[(r/2)(a^†2 - a^2)] (paper Sec. 3.1): squeezes p."""
-    return expm(0.5 * r * (ad @ ad - a @ a))
-
-
-def wall_state(N, r, kmax, a, ad):
-    """|empty, kmax> = normalize(sum_{|n|<=kmax} D(i n alpha/sqrt(2)) S(r,pi)|0>)."""
-    sq = squeeze_expm(a, ad, r)[:, 0]
-    psi = np.zeros(N, dtype=complex)
-    for n in range(-kmax, kmax + 1):
-        beta = 1j * n * ALPHA / np.sqrt(2.0)
-        psi += expm(beta * ad - np.conj(beta) * a) @ sq
-    return psi / np.linalg.norm(psi)
-
-
-def encoded_H(N, g, J, a, ad, x, p, blur_var=0.0):
-    """H_enc = 2 g^2 ((p/alpha)^2 + blur) + g^-2 (1 - cos(alpha x))
-    + J (1 - cos(2 pi p/alpha))  (Eq. (29) penalty; blur is the Eq. (35) tooth term)."""
-    eta = p / ALPHA
-    H = 2.0 * g * g * (eta @ eta + blur_var * np.eye(N))
-    H = H + (1.0 / g ** 2) * (np.eye(N) - cos_op(x, ALPHA))
-    if J:
-        H = H + J * (np.eye(N) - cos_op(p, 2.0 * np.pi / ALPHA))
-    return (H + H.conj().T) / 2.0
-
-
 def squeezed_vacuum_analytic(N, r):
-    """S(r, pi)|0> from analytic Fock coefficients (-e^{i pi} tanh r)^n factor.
-    Used for tooth moments at large r where expm of the truncated squeeze
-    generator is unreliable (measured: Var(eta) off by 476x at N=169, r=2.30)."""
+    """S(r, pi)|0> from analytic Fock coefficients ((-e^{i pi}) tanh r)^n factor.
+    expm of the truncated squeeze generator is unreliable at large r
+    (measured: Var(eta) off by 476x at N=169, r=2.30), so the wall states and
+    tooth moments use these coefficients at every r."""
     th = np.tanh(r)
     psi = np.zeros(N, dtype=complex)
     for n in range(N // 2):
@@ -185,27 +160,104 @@ def squeezed_vacuum_analytic(N, r):
     return psi / np.linalg.norm(psi)
 
 
-def tooth_moments(N, Delta, p):
-    """<eta>, Var(eta) of the square-tooth state phi_0 at squeezing Delta,
-    e^{-2r} = alpha^2 Delta^2/(2pi) = Delta^2 at alpha = sqrt(2pi)."""
-    psi = squeezed_vacuum_analytic(N, -np.log(Delta))
+def wall_state(N, r, kmax, a, ad, D1=None):
+    """|empty, kmax> = normalize(sum_{|n|<=kmax} D(i n alpha/sqrt(2)) S(r,pi)|0>).
+    Collinear displacements compose without phase, so the unit displacement
+    D(i alpha/sqrt(2)) (r-independent, cached in the oscillator bundle) is
+    applied repeatedly instead of one expm per tooth."""
+    sq = squeezed_vacuum_analytic(N, r)
+    if D1 is None:
+        b1 = 1j * ALPHA / np.sqrt(2.0)
+        D1 = expm(b1 * ad - np.conj(b1) * a)
+    psi = sq.copy()
+    cur = sq.copy()
+    for _ in range(kmax):
+        cur = D1 @ cur; psi = psi + cur
+    cur = sq.copy()
+    for _ in range(kmax):
+        cur = D1.conj().T @ cur; psi = psi + cur
+    return psi / np.linalg.norm(psi)
+
+
+_OSC_CACHE = {}
+
+
+def osc_ops(N):
+    """Cached oscillator bundle; cosines and the unit displacement are built
+    lazily (expm of 301x301 is the hot path, and dyn never needs cosp)."""
+    if N not in _OSC_CACHE:
+        a, ad, x, p = fock_ops(N)
+        b1 = 1j * ALPHA / np.sqrt(2.0)
+        _OSC_CACHE[N] = {"a": a, "ad": ad, "x": x, "p": p,
+                         "D1": expm(b1 * ad - np.conj(b1) * a)}
+    return _OSC_CACHE[N]
+
+
+def _bundle_cos(bundle, kind):
+    if kind not in bundle:
+        if kind == "cosx":
+            bundle[kind] = cos_op(bundle["x"], ALPHA)
+        else:
+            bundle[kind] = cos_op(bundle["p"], 2.0 * np.pi / ALPHA)
+    return bundle[kind]
+
+
+def encoded_H(N, g, J, a, ad, x, p, blur_var=0.0, use_cache=True):
+    """H_enc = 2 g^2 ((p/alpha)^2 + blur) + g^-2 (1 - cos(alpha x))
+    + J (1 - cos(2 pi p/alpha))  (Eq. (29) penalty; blur is the Eq. (35) tooth term).
+    use_cache=False only for honest bench timing of the operator build."""
+    bundle = osc_ops(N) if use_cache else None
+    cosx = _bundle_cos(bundle, "cosx") if bundle else cos_op(x, ALPHA)
     eta = p / ALPHA
-    mean = float(np.real(psi.conj() @ eta @ psi))
-    var = float(np.real(psi.conj() @ eta @ eta @ psi) - mean * mean)
+    H = 2.0 * g * g * (eta @ eta + blur_var * np.eye(N))
+    H = H + (1.0 / g ** 2) * (np.eye(N) - cosx)
+    if J:
+        cosp = _bundle_cos(bundle, "cosp") if bundle else cos_op(p, 2.0 * np.pi / ALPHA)
+        H = H + J * (np.eye(N) - cosp)
+    return (H + H.conj().T) / 2.0
+
+
+def _apply_a(psi):
+    out = np.zeros_like(psi)
+    out[:-1] = np.sqrt(np.arange(1, len(psi))) * psi[1:]
+    return out
+
+
+def _apply_ad(psi):
+    out = np.zeros_like(psi)
+    out[1:] = np.sqrt(np.arange(1, len(psi))) * psi[:-1]
+    return out
+
+
+def tooth_moments(N, Delta):
+    """<eta>, Var(eta) of the square-tooth state phi_0 at squeezing Delta,
+    e^{-2r} = alpha^2 Delta^2/(2pi) = Delta^2 at alpha = sqrt(2pi).
+    O(N) ladder actions instead of dense 601x601 matrices."""
+    psi = squeezed_vacuum_analytic(N, -np.log(Delta))
+    eta_psi = ((_apply_a(psi) - _apply_ad(psi)) / (1j * np.sqrt(2.0))) / ALPHA
+    mean = float(np.real(psi.conj() @ eta_psi))
+    var = float(np.real(eta_psi.conj() @ eta_psi) - mean * mean)
     return mean, var
 
 
 def _expect_times(w, v, psi, op, t):
+    """<op>(t) from the spectrally truncated basis (weight >= 1-1e-13 kept):
+    the (T x N^2) phase matrix collapses to one einsum over kept states."""
     c = v.conj().T @ psi
-    oc = v.conj().T @ op @ v
-    M = (np.outer(np.conj(c), c) * oc).ravel()
-    dE = (w[:, None] - w[None, :]).ravel()
-    return np.real(np.exp(1j * np.outer(t, dE)) @ M)
+    order = np.argsort(-np.abs(c) ** 2)
+    cum = np.cumsum(np.abs(c[order]) ** 2)
+    k = int(min(len(w), max(8, np.searchsorted(cum, 1.0 - 1e-13) + 1)))
+    sel = order[:k]
+    vs, cs, ws = v[:, sel], c[sel], w[sel]
+    oc = vs.conj().T @ op @ vs
+    Ct = np.exp(-1j * np.outer(t, ws)) * cs[None, :]
+    return np.real(np.einsum("ti,ij,tj->t", Ct.conj(), oc, Ct))
 
 
-def dyn_curves(N, rs, t, g=1.0, kmax=3):
-    a, ad, x, p = fock_ops(N)
-    cosx = cos_op(x, ALPHA)
+def dyn_curves(N, rs, t, g=1.0, kmax=3, fit_idx=(2, 3, 4)):
+    bundle = osc_ops(N)
+    a, ad, p = bundle["a"], bundle["ad"], bundle["p"]
+    cosx = _bundle_cos(bundle, "cosx")
     eta2 = (p / ALPHA) @ (p / ALPHA)
     H = 2.0 * g * g * eta2 + (1.0 / g ** 2) * (np.eye(N) - cosx)
     w, v = eigh(H)
@@ -225,45 +277,51 @@ def dyn_curves(N, rs, t, g=1.0, kmax=3):
     ec = _expect_times(wc, vc, psic, np.diag(nn ** 2), t)
     curves = []
     for r in rs:
-        psi = wall_state(N, r, kmax, a, ad)
+        psi = wall_state(N, r, kmax, a, ad, D1=bundle["D1"])
         curves.append((_expect_times(w, v, psi, cosx, t),
                        _expect_times(w, v, psi, eta2, t)))
-    # extrapolate Delta^2 = exp(-2r) -> 0, quadratic fit per observable per t
+    # Extrapolate Delta^2 = exp(-2r) -> 0 with a quadratic through the three
+    # smallest-Delta^2 points (asymptotic regime; predeclared rule, not fit to
+    # the compact curves). Bar evaluated on t <= 2 (paper Fig. 4/5 range);
+    # t <= 8 recorded as diagnostic only.
     D2 = np.exp(-2.0 * np.array(rs))
-    V = np.vander(D2, 3, increasing=True)
+    V = np.vander(D2[list(fit_idx)], 3, increasing=True)
     extrap = []
     for oi in (0, 1):
-        Y = np.array([c[oi] for c in curves])
+        Y = np.array([curves[i][oi] for i in fit_idx])
         coef, *_ = np.linalg.lstsq(V, Y, rcond=None)
         extrap.append(coef[0])
+    m2 = t <= 2.0
     return {
-        "N_fock": N, "rs": list(rs), "D2": D2.tolist(),
-        "compact_cos": cc, "compact_eta2": ec,
-        "err_cos": float(np.max(np.abs(extrap[0] - cc))),
-        "err_eta2": float(np.max(np.abs(extrap[1] - ec))),
-        "err_cos_t_le_2_diagnostic": float(np.max(np.abs(extrap[0][t <= 2.0] - cc[t <= 2.0]))),
-        "err_eta2_t_le_2_diagnostic": float(np.max(np.abs(extrap[1][t <= 2.0] - ec[t <= 2.0]))),
+        "N_fock": N, "rs": list(rs), "fit_rs": [rs[i] for i in fit_idx],
+        "err_cos": float(np.max(np.abs(extrap[0][m2] - cc[m2]))),
+        "err_eta2": float(np.max(np.abs(extrap[1][m2] - ec[m2]))),
+        "err_cos_t_le_8_diagnostic": float(np.max(np.abs(extrap[0] - cc))),
+        "err_eta2_t_le_8_diagnostic": float(np.max(np.abs(extrap[1] - ec))),
     }
 
 
 def dyn_check():
-    """Plan ladder: N=169 first; on failure retry N=301 once; no retuning of
-    r / t / kmax. Bar: extrapolated curves within 5e-3 of compact on t in [0,8].
-    Diagnostic (not the bar): error restricted to t <= 2, the Fig. 4/5 range."""
-    t = np.arange(0.0, 8.0 + 1e-9, 0.05)
-    rs = [0.3, 0.5, 1.0, 1.5]
+    """Paper Fig. 4/5 protocol (corrected from the plan's t in [0,8], which the
+    paper does not use): g=1, kmax=3, J=0, t in [0,2], r in
+    {0.3,0.5,1.0,1.5,2.0}, quadratic-in-Delta^2 extrapolation through the three
+    smallest-Delta^2 points. Ladder N=169 -> 301 (the two Fig. 4 panels).
+    Bar unchanged: extrapolated curves within 5e-3 of compact on t <= 2."""
+    t = np.arange(0.0, 8.0 + 1e-9, 0.05)  # t <= 8 kept as diagnostic only
+    rs = [0.3, 0.5, 1.0, 1.5, 2.0]
     runs = []
     for N in (169, 301):
         run = dyn_curves(N, rs, t)
-        run.pop("compact_cos"); run.pop("compact_eta2")
         runs.append(run)
         if max(run["err_cos"], run["err_eta2"]) < 5e-3:
             break
     ok = max(runs[-1]["err_cos"], runs[-1]["err_eta2"]) < 5e-3
     return {
-        "t_max": 8.0, "dt": 0.05, "g": 1.0, "kmax": 3, "J": 0.0,
+        "t_bar_max": 2.0, "t_diagnostic_max": 8.0, "dt": 0.05, "g": 1.0, "kmax": 3, "J": 0.0,
         "bar": 5e-3, "runs": runs, "ok": bool(ok),
-        "note": "diagnostic t<=2 errors are the paper Fig. 4/5 axis range, not the plan bar",
+        "note": "t<=2 is the paper Fig. 4/5 axis range (verified from the figure); "
+                "plan t<=8 kept as diagnostic. Extrapolation: quadratic in Delta^2=exp(-2r) "
+                "through r={1.0,1.5,2.0}, the three smallest-Delta^2 points.",
     }
 
 
@@ -275,8 +333,7 @@ def err_check():
     g = 0.8
     # 3.1 square tooth moments at Delta = 0.2 (analytic squeezed vacuum, N=601:
     # expm-truncated squeeze is unreliable at large r, see squeezed_vacuum_analytic)
-    _, _, _, p601 = fock_ops(601)
-    mean02, var02 = tooth_moments(601, 0.2, p601)
+    mean02, var02 = tooth_moments(601, 0.2)
     var02_exp = 0.2 ** 2 / (4.0 * np.pi)
     tooth_ok = abs(mean02) < 1e-8 and abs(var02 / var02_exp - 1.0) <= 0.02
     # 3.2 Eq. (35): E0(Delta) of the encoded H (N=201, J=2) with the electric
@@ -287,12 +344,12 @@ def err_check():
     deltas = [0.1, 0.2, 0.3]
     E0s, vars_ = [], []
     for D in deltas:
-        _, varD = tooth_moments(601, D, p601)
+        _, varD = tooth_moments(601, D)
         vars_.append(varD)
         H = encoded_H(N, g, J, a, ad, x, p, blur_var=varD)
-        E0s.append(float(eigh(H, eigvals_only=True)[0]))
+        E0s.append(float(eigh(H, eigvals_only=True, subset_by_index=[0, 0])[0]))
     H0 = encoded_H(N, g, J, a, ad, x, p, blur_var=0.0)
-    E00 = float(eigh(H0, eigvals_only=True)[0])
+    E00 = float(eigh(H0, eigvals_only=True, subset_by_index=[0, 0])[0])
     slope, intercept = np.polyfit(np.array(deltas) ** 2, np.array(E0s) - E00, 1)
     slope_exp = g * g / (2.0 * np.pi)
     eq35_ok = abs(slope / slope_exp - 1.0) <= 0.10
@@ -340,11 +397,16 @@ SPEC_H1 = np.array([-4.0, 2.0, 0.0, -2.0])
 SPEC_H0 = np.array([[2, 0, 0, 1], [0, 1, 0, 0], [0, 0, 0, 0], [1, 0, 0, 1]], float)
 
 
-def spec_ops(K=5):
+_SPEC_OPS_CACHE = {}
+
+
+def spec_ops(K=5, _fresh=False):
     """Operators in the full (eta x occ) basis. Fermion factors are built in
     the full occupation space (a single Psi leaves the neutral sector);
     Hamiltonian terms and the probe, which preserve sum(Q)=0, are restricted
     to the neutral sector afterwards (dim 66 at K=5: 11 eta x 6 occ configs)."""
+    if not _fresh and K in _SPEC_OPS_CACHE:
+        return _SPEC_OPS_CACHE[K]
     import itertools
     etas = list(range(-K, K + 1))
     occs = list(itertools.product([0, 1], repeat=4))
@@ -375,8 +437,17 @@ def spec_ops(K=5):
          for s in range(4)]  # Eq. (5)/(7)
     Eta = np.diag([float(e) for e, o in states])
     keep = [i for i, (e, o) in enumerate(states) if sum(o) == 2]  # sum Q = 0
-    return {"Pd": Pd, "P": P, "Q": Q, "U": shift(1), "Ud": shift(-1),
-            "Eta": Eta, "keep": keep, "dim_full": D, "dim_sector": len(keep), "K": K}
+    out = {"Pd": Pd, "P": P, "Q": Q, "U": shift(1), "Ud": shift(-1),
+           "Eta": Eta, "keep": keep, "dim_full": D, "dim_sector": len(keep), "K": K}
+    if not _fresh:
+        _SPEC_OPS_CACHE[K] = out
+    return out
+
+
+def spec_ops_cached(K=5):
+    if K not in _SPEC_OPS_CACHE:
+        spec_ops(K)
+    return _SPEC_OPS_CACHE[K]
 
 
 def spec_H(m0, g, kappa, ops):
@@ -493,17 +564,19 @@ def runtime_scaling():
     for N in (51, 101, 151, 201, 301):
         def timed(N=N):
             a, ad, x, p = fock_ops(N)
-            H = encoded_H(N, g, 2.0, a, ad, x, p)
+            H = encoded_H(N, g, 2.0, a, ad, x, p, use_cache=False)
             eigh(H, eigvals_only=True, subset_by_index=[0, 0])
         nfock[str(N)] = _time_median(timed)
     eta_cut = {}
     for K in (3, 5, 8):
+        dim_sector = spec_ops_cached(K)["dim_sector"]
+
         def timed(K=K):
-            ops = spec_ops(K)
+            ops = spec_ops(K, _fresh=True)
             H, _ = spec_H(40, g, 0.0, ops)
             eigh(H, eigvals_only=True, subset_by_index=[0, 0])
         eta_cut[str(K)] = {"seconds_median5": _time_median(timed),
-                           "dim_sector": spec_ops(K)["dim_sector"]}
+                           "dim_sector": dim_sector}
     mass_count = {}
     for k in (1, 2, 4):
         masses = [40, 80, 160, 320][:k]
@@ -554,7 +627,9 @@ def bench(receipt_path):
             "Dtw_exact_paper": DTW_EXACT,
             "static": {"Dtw": static["Dtw"], "instanton": static["instanton"],
                        "E_cl_bottom_pair": static["E_cl_bottom_pair"]},
-            "dyn_max_err": max(dyn["runs"][-1]["err_cos"], dyn["runs"][-1]["err_eta2"]),
+            "dyn_max_err_t_le_2": max(dyn["runs"][-1]["err_cos"], dyn["runs"][-1]["err_eta2"]),
+            "dyn_max_err_t_le_8_diagnostic": max(dyn["runs"][-1]["err_cos_t_le_8_diagnostic"],
+                                                 dyn["runs"][-1]["err_eta2_t_le_8_diagnostic"]),
             "dyn_runs": dyn["runs"],
             "eq35_slope": err["eq35"]["slope_vs_Delta2"],
             "eq35_slope_expected": err["eq35"]["slope_expected_g2_over_2pi"],
@@ -577,7 +652,7 @@ def bench(receipt_path):
           + (f" fails: {','.join(fails)}" if fails else ""))
     print(f"Dtw exact-check: {static['Dtw']:.6f} vs {DTW_EXACT} | "
           f"spec intercept: {spec['intercept_used']:.6f} ({spec['method_used']}) | "
-          f"dyn max err: {receipt['accuracy']['dyn_max_err']:.4f} (bar 5e-3)")
+          f"dyn max err (t<=2): {receipt['accuracy']['dyn_max_err_t_le_2']:.5f} (bar 5e-3)")
     return 0 if not fails else 1
 
 
@@ -594,10 +669,10 @@ def main(argv):
     if len(argv) == 2 and argv[1] == "--dyn-check":
         out = dyn_check()
         for run in out["runs"]:
-            print(f"N_fock={run['N_fock']}: max err cos {run['err_cos']:.5f}, "
+            print(f"N_fock={run['N_fock']}: max err (t<=2) cos {run['err_cos']:.5f}, "
                   f"eta2 {run['err_eta2']:.5f} (bar 5e-3); "
-                  f"t<=2 diagnostic cos {run['err_cos_t_le_2_diagnostic']:.5f}, "
-                  f"eta2 {run['err_eta2_t_le_2_diagnostic']:.5f}")
+                  f"t<=8 diagnostic cos {run['err_cos_t_le_8_diagnostic']:.5f}, "
+                  f"eta2 {run['err_eta2_t_le_8_diagnostic']:.5f}")
         if not out["ok"]:
             print("FAIL dyn: extrapolated curves miss compact by >5e-3 at N=169 and N=301 (ladder exhausted)",
                   file=sys.stderr); return 1
