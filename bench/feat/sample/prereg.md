@@ -41,6 +41,13 @@ A miss is reported as measured and optimised; there is no adoption bar.
 
 ## DoLa
 
-Early-logits row against a host oracle on the dumped layer row: bar fixed in `kernels/test_dola_head` header when that
-test is written, before its first run (committed with the test). Static layer only; the per-token layer choice by JSD
-is not part of this lane.
+Layer wiring is checked at engine level in `check.sh`; the early-logits row against a host oracle on the dumped layer
+row needs a host q8 head oracle that does not exist yet and is reported UNVERIFIED. Bars frozen here, before the first
+DoLa run:
+
+- Greedy, `dola_alpha` 0, `dola_beta` 0.1 (row 0 = log-softmax of the final row under the plausibility cut): ids equal
+  the greedy base ids on at least 19 of 20 prompts. The head runs as an m = 2 GEMM instead of m = 1, which sums in a
+  different order, so a near-tie may flip; every miss is listed and read against a same-arm control.
+- Sampled, `dola_alpha` 1.0: at least one of 20 outputs differs from the control (the early row is live), and
+  layers 8 and 24 give different outputs on at least one prompt (the layer index is read).
+- `dola_layer` -1 or absent: part of the inert arm (20 of 20 ids and `path` equal to the base).

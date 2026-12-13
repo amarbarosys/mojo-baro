@@ -18,6 +18,7 @@ Build: ./.venv/bin/mojo build kernels/test_fuse_psv.mojo -I kernels -I serve -o 
 """
 from std.math import exp, log, sqrt, cos
 from std.sys import has_accelerator, exit
+from std.os import getenv
 from max.gpu.host import DeviceContext, DeviceBuffer
 from layout import TileTensor, row_major
 
@@ -27,6 +28,8 @@ from sample import SAMP_THREADS
 from sample_ref import rng_word, unif
 
 comptime R = 4
+comptime WWK = 8
+comptime xw_l = row_major[WWK, VOCAB]()
 comptime x_l = row_major[R, VOCAB]()
 comptime s_l = row_major[3 * FUSE_MAX]()
 comptime FLOOR = -3.4028234663852886e38
@@ -176,9 +179,42 @@ def boost(mut row: List[Float32], tok: Int, v: Float32):
     row[tok] = v
 
 
+def ww_mode(ctx: DeviceContext) raises:
+    # Capture harness (bench/feat/sample/ww.sh): 8 member rows, so amar_fuse_bias runs 970 x 8 workgroups; the 12th
+    # dispatch of each kernel is the one rocprofv3 traces. amar_fuse_vote is one workgroup by design.
+    var rows = List[List[Float32]]()
+    for r in range(WWK):
+        rows.append(synthetic_row(UInt64(31 + 7 * r)))
+    var h = ctx.enqueue_create_host_buffer[DType.float32](WWK * VOCAB)
+    ctx.synchronize()
+    for r in range(WWK):
+        for i in range(VOCAB):
+            h[r * VOCAB + i] = rows[r][i]
+    var d = ctx.enqueue_create_buffer[DType.float32](WWK * VOCAB)
+    var sd = ctx.enqueue_create_buffer[DType.float32](3 * FUSE_MAX)
+    var rv = SIMD[DType.int32, FUSE_MAX](0)
+    var sv = SIMD[DType.float32, FUSE_MAX](0)
+    var kv = SIMD[DType.uint64, FUSE_MAX](0)
+    for j in range(WWK):
+        rv[j] = Int32(j)
+        sv[j] = 1.0
+        kv[j] = UInt64(11 + j)
+    for it in range(14):
+        ctx.enqueue_copy(dst_buf=d, src_buf=h)
+        ctx.synchronize()
+        ctx.enqueue_function[amar_fuse_bias[type_of(xw_l)]](TileTensor(d, xw_l), rv, sv, kv, Int32(VOCAB), grid_dim=((VOCAB + 255) // 256, WWK), block_dim=256)
+        ctx.enqueue_function[amar_fuse_stats[type_of(xw_l), type_of(s_l)]](TileTensor(d, xw_l), TileTensor(sd, s_l), rv, Int32(VOCAB), grid_dim=WWK, block_dim=SAMP_THREADS)
+        ctx.enqueue_function[amar_fuse_vote[type_of(xw_l), type_of(s_l)]](TileTensor(d, xw_l), TileTensor(sd, s_l), rv, Int32(WWK), Int32(VOCAB), grid_dim=1, block_dim=SAMP_THREADS)
+        ctx.synchronize()
+    print("ww harness: 14 launches of amar_fuse_bias, amar_fuse_stats and amar_fuse_vote over", WWK, "rows")
+
+
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
+    if getenv("FP_WW", "0") == "1":
+        ww_mode(ctx)
+        return
     var rows = List[List[Float32]]()
     for r in range(R):
         rows.append(synthetic_row(UInt64(31 + 7 * r)))

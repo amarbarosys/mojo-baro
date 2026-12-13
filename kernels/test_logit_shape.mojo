@@ -38,6 +38,9 @@ comptime x_l = row_major[1, VOCAB]()
 comptime s_l = row_major[8]()
 comptime i_l = row_major[SAMP_CAP]()
 comptime n_l = row_major[1]()
+comptime WWR = 192
+comptime xw_l = row_major[WWR, VOCAB]()
+comptime sw_l = row_major[8 * WWR]()
 
 
 def path_exists(path: String) -> Bool:
@@ -398,6 +401,48 @@ def dry_checks(mut fails: Int) raises:
         fails += 1
 
 
+def ww_mode(ctx: DeviceContext, row: List[Float32]) raises:
+    # Capture harness (bench/feat/sample/ww.sh): WWR copies of one real row, one workgroup each, so the traced WGP gets
+    # work; the 12th dispatch of each kernel is the one rocprofv3 traces. The row is re-uploaded before every launch.
+    var h = ctx.enqueue_create_host_buffer[DType.float32](WWR * VOCAB)
+    ctx.synchronize()
+    for r in range(WWR):
+        for i in range(VOCAB):
+            h[r * VOCAB + i] = row[i]
+    var d = ctx.enqueue_create_buffer[DType.float32](WWR * VOCAB)
+    var sd = ctx.enqueue_create_buffer[DType.float32](8 * WWR)
+    var ids_d = ctx.enqueue_create_buffer[DType.int32](SAMP_CAP)
+    var vals_d = ctx.enqueue_create_buffer[DType.float32](SAMP_CAP)
+    var np_d = ctx.enqueue_create_buffer[DType.int32](1)
+    var ids_h = ctx.enqueue_create_host_buffer[DType.int32](SAMP_CAP)
+    var vals_h = ctx.enqueue_create_host_buffer[DType.float32](SAMP_CAP)
+    var np_h = ctx.enqueue_create_host_buffer[DType.int32](1)
+    ctx.synchronize()
+    for k in range(256):
+        ids_h[k] = Int32(k * 17 + 3)
+        vals_h[k] = Float32(k % 7) - 3.0
+    np_h[0] = 256
+    ctx.enqueue_copy(dst_buf=ids_d, src_buf=ids_h)
+    ctx.enqueue_copy(dst_buf=vals_d, src_buf=vals_h)
+    ctx.enqueue_copy(dst_buf=np_d, src_buf=np_h)
+    for it in range(14):
+        ctx.enqueue_copy(dst_buf=d, src_buf=h)
+        ctx.synchronize()
+        ctx.enqueue_function[amar_logit_shape[type_of(xw_l), type_of(sw_l)]](
+            TileTensor(d, xw_l), TileTensor(sd, sw_l), Int32(VOCAB), Float32(2.0), Float32(0.9), Float32(1.0), Float32(0.05), Float32(0.5), Float32(1.0), Float32(0.7), UInt64(5), UInt64(21),
+            grid_dim=WWR, block_dim=SAMP_THREADS,
+        )
+        ctx.synchronize()
+        ctx.enqueue_copy(dst_buf=d, src_buf=h)
+        ctx.synchronize()
+        ctx.enqueue_function[amar_logit_add[type_of(xw_l), type_of(i_l), type_of(i_l), type_of(n_l)]](
+            TileTensor(d, xw_l), TileTensor(ids_d, i_l), TileTensor(vals_d, i_l), TileTensor(np_d, n_l),
+            Int32(VOCAB), Float32(-100.0), grid_dim=WWR, block_dim=ADD_THREADS,
+        )
+        ctx.synchronize()
+    print("ww harness: 14 launches of amar_logit_shape and amar_logit_add over", WWR, "rows")
+
+
 def main() raises:
     comptime assert has_accelerator(), "Requires a GPU"
     var ctx = DeviceContext()
@@ -432,6 +477,9 @@ def main() raises:
     rows.append(synthetic_row(99))
     names.append("synthetic-2")
     print("rows:", real, "real,", len(rows) - real, "synthetic, VOCAB", VOCAB)
+    if getenv("LS_WW", "0") == "1":
+        ww_mode(ctx, rows[0])
+        return
     var fails = 0
     var removed = 0
     var fired = 0

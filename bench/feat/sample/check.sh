@@ -20,7 +20,7 @@ read -r -a prompts <<< "$(echo bench/mtp-prompts/p[0-9][0-9]-*.tokens)"; np=${#p
 mkdir -p "$out"
 echo "lane $(sha256sum "$lane" | cut -c1-16) base $(sha256sum "$base" | cut -c1-16) pack $pack N $N prompts $np tree $(git rev-parse --short HEAD)" > "$out/arm.txt"
 ptext() { tr -s ' \n' ',,' < "$1" | sed 's/,$//'; }
-# arm index: 1 ctrl, 2 gctrl, 3 off, 4 bias, 5 dry, 6 sigma, 7 typical, 8 xtc, 9 dyn, 10 dola, 11 gbias
+# arm index: 1 ctrl, 2 gctrl, 3 off, 4 bias, 5 dry, 6 sigma, 7 typical, 8 xtc, 9 dyn, 10 dola, 11 gbias, 12 dola alpha 0 greedy, 13 dola layer 8
 req() {  # file arm prompt-index extra-json-fields
   printf '{"id":%d,"prompt":[%s],"n":%d,"spec":false,%s}\n' "$(( $2 * 100 + $3 ))" "$(ptext "${prompts[$(( $3 - 1 ))]}")" "$N" "$4" >> "$1"
 }
@@ -60,12 +60,14 @@ for i in $(seq 1 "$np"); do
   req "$out/req-lane.jsonl" 9 "$i" "$SAMP,\"dynatemp_range\":0.5,\"dynatemp_exponent\":1.0"
   req "$out/req-lane.jsonl" 10 "$i" "$SAMP,\"dola_layer\":${DOLA_LAYER:-24},\"dola_alpha\":1.0,\"dola_beta\":0.1"
   req "$out/req-lane.jsonl" 11 "$i" "$GREEDY,\"logit_bias\":[[${first_g[$i]},-100]]"
+  req "$out/req-lane.jsonl" 12 "$i" "$GREEDY,\"dola_layer\":${DOLA_LAYER:-24},\"dola_alpha\":0,\"dola_beta\":0.1"
+  req "$out/req-lane.jsonl" 13 "$i" "$SAMP,\"dola_layer\":${DOLA_LAYER2:-8},\"dola_alpha\":1.0,\"dola_beta\":0.1"
 done
 run lane "$lane" "$out/req-lane.jsonl"
 rc=0
 nb=$(grep -c '"done": *true' "$out/base.out" || true); nl=$(grep -c '"done": *true' "$out/lane.out" || true)
 [ "$nb" = "$(( np * 2 ))" ] || { echo "FAIL base: $nb of $(( np * 2 )) done lines"; exit 1; }
-[ "$nl" = "$(( np * 11 ))" ] || { echo "FAIL lane: $nl of $(( np * 11 )) done lines"; exit 1; }
+[ "$nl" = "$(( np * 13 ))" ] || { echo "FAIL lane: $nl of $(( np * 13 )) done lines"; exit 1; }
 if grep -qE '"fail": *[1-9]' "$out/base.out" "$out/lane.out"; then echo "FAIL: a done line carries a set fail word"; exit 1; fi
 stage() {  # name arm key word bias-kind (0 none, 1 sampled ban, 2 greedy ban)
   local name=$1 a=$2 key=$3 word=$4 bk=$5 k=0 i bad_word=0 banned=0 ids ban
@@ -92,6 +94,14 @@ stage xtc 8 shape xtc 0
 stage dyn 9 shape dyn 0
 stage dola 10 dola "${DOLA_LAYER:-24}" 0
 stage bias-greedy 11 shape bias 2
+stage dola-layer8 13 dola "${DOLA_LAYER2:-8}" 0
+k=0; eq0=0
+for i in $(seq 1 "$np"); do
+  [ "$(ids_of "$out/lane.out" "$((10 * 100 + i))")" != "$(ids_of "$out/lane.out" "$((13 * 100 + i))")" ] && k=$((k + 1))
+  [ "$(ids_of "$out/lane.out" "$((12 * 100 + i))")" = "$(ids_of "$out/lane.out" "$((2 * 100 + i))")" ] && eq0=$((eq0 + 1))
+done
+if [ "$k" -ge 1 ]; then echo "PASS dola-layer-read: layers ${DOLA_LAYER:-24} and ${DOLA_LAYER2:-8} differ on $k/$np prompts"; else echo "FAIL dola-layer-read: layers ${DOLA_LAYER:-24} and ${DOLA_LAYER2:-8} give the same output on every prompt"; rc=1; fi
+if [ "$eq0" -ge $(( np - 1 )) ]; then echo "PASS dola-alpha0: greedy ids equal gctrl on $eq0/$np prompts (bar np-1)"; else echo "FAIL dola-alpha0: greedy ids equal gctrl on $eq0/$np prompts (bar np-1)"; rc=1; fi
 inert=0
 for i in $(seq 1 "$np"); do
   for pair in "1 1" "2 2" "3 1"; do

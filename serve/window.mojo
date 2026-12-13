@@ -45,11 +45,12 @@ from grammar_rt import reasoning_boundary_observe
 from grammar.vocab import load_vocab
 from std.memory import ArcPointer
 from logit_shape import amar_logit_add, amar_logit_shape, ADD_THREADS
+from fuse import amar_fuse_stats, amar_fuse_rows, FUSE_MAX
 from samplers import ShapeState, shape_active, shape_armed, dry_pairs, merge_pairs, token_has_breaker, SH_BIAS, SH_DRY, SH_SIGMA, SH_TYPICAL, SH_XTC, SH_DYN, DRY_CAP, BAN
 
 comptime shape_ids_layout = row_major[SAMP_CAP]()
 comptime shape_n_layout = row_major[1]()
-comptime shape_s_layout = row_major[8]()
+comptime shape_s_layout = row_major[3 * FUSE_MAX]()
 comptime logit_add_k = amar_logit_add[type_of(vm_layout), type_of(shape_ids_layout), type_of(shape_ids_layout), type_of(shape_n_layout)]
 comptime logit_shape_k = amar_logit_shape[type_of(vm_layout), type_of(shape_s_layout)]
 comptime rmsc2_k = amar_rmsnorm_cast2[type_of(xm_layout), type_of(h_layout), type_of(xm_layout), type_of(h2_layout)]
@@ -1492,21 +1493,26 @@ def draft_draw(
     )
 
 
+def shape_alloc(ctx: DeviceContext, mut st: WindowState) raises:
+    if st.shape.ids_d:
+        return
+    st.shape.ids_d = ctx.enqueue_create_buffer[DType.int32](SAMP_CAP)
+    st.shape.vals_d = ctx.enqueue_create_buffer[DType.float32](SAMP_CAP)
+    st.shape.npair_d = ctx.enqueue_create_buffer[DType.int32](1)
+    st.shape.s_d = ctx.enqueue_create_buffer[DType.float32](3 * FUSE_MAX)
+    st.shape.ids_h = ctx.enqueue_create_host_buffer[DType.int32](SAMP_CAP)
+    st.shape.vals_h = ctx.enqueue_create_host_buffer[DType.float32](SAMP_CAP)
+    st.shape.npair_h = ctx.enqueue_create_host_buffer[DType.int32](1)
+    st.shape.tok_h = ctx.enqueue_create_host_buffer[DType.int32](DRY_CAP)
+    ctx.synchronize()
+
+
 def shape_step(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: WindowState) raises:
     # One generated token, m == 1: merged bias + DRY list into the row, then the stage kernel (sigma, typical, XTC,
     # dynatemp). Bias-only requests upload their list once per request; DRY re-reads the token tail (only the new
     # tokens after the first step) and syncs once per token, like the penalty path.
     var X = TileTensor(b.logits_d, vm_layout)
-    if not st.shape.ids_d:
-        st.shape.ids_d = ctx.enqueue_create_buffer[DType.int32](SAMP_CAP)
-        st.shape.vals_d = ctx.enqueue_create_buffer[DType.float32](SAMP_CAP)
-        st.shape.npair_d = ctx.enqueue_create_buffer[DType.int32](1)
-        st.shape.s_d = ctx.enqueue_create_buffer[DType.float32](8)
-        st.shape.ids_h = ctx.enqueue_create_host_buffer[DType.int32](SAMP_CAP)
-        st.shape.vals_h = ctx.enqueue_create_host_buffer[DType.float32](SAMP_CAP)
-        st.shape.npair_h = ctx.enqueue_create_host_buffer[DType.int32](1)
-        st.shape.tok_h = ctx.enqueue_create_host_buffer[DType.int32](DRY_CAP)
-        ctx.synchronize()
+    shape_alloc(ctx, st)
     var armed = shape_armed(cfg.sample)
     var dry_on = (armed & SH_DRY) != 0
     var has_pairs = (armed & (SH_BIAS | SH_DRY)) != 0
@@ -1703,8 +1709,11 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         var moe_w = 1
         var ssm_i = 0
         var att_i = 0
-        var plain_head = cfg.sample.embed == 0 and cfg.sample.hidden == 0 and cfg.sample.logits_topk <= 0 and cfg.sample.temperature <= 0 and cfg.sample.presence_penalty == 0 and cfg.sample.frequency_penalty == 0 and cfg.sample.top_logprobs <= 0 and not st.grammar.__bool__() and not shape_active(cfg.sample)
-        var use_mega = cfg.mega and m == 1 and not win_spec and st.pos + 1 >= cfg.n_prompt
+        var plain_head = cfg.sample.embed == 0 and cfg.sample.hidden == 0 and cfg.sample.logits_topk <= 0 and cfg.sample.temperature <= 0 and cfg.sample.presence_penalty == 0 and cfg.sample.frequency_penalty == 0 and cfg.sample.top_logprobs <= 0 and not st.grammar.__bool__() and not shape_active(cfg.sample) and cfg.sample.dola_layer < 0
+        var use_mega = cfg.mega and m == 1 and not win_spec and st.pos + 1 >= cfg.n_prompt and cfg.sample.dola_layer < 0
+        var dola_here = m == 1 and not win_spec and st.pos + 1 >= cfg.n_prompt and cfg.sample.dola_layer >= 0
+        if dola_here and cfg.sample.dola_layer >= N_LAYERS - 1:
+            raise Error("dola_layer " + String(cfg.sample.dola_layer) + " is outside 0.." + String(N_LAYERS - 2))
         comptime if IS_MOE:
             use_mega = use_mega and not b.steer_on  # the MoE persistent kernel has no steering epilogue
         if graft_layer >= 0 and use_mega:
@@ -2350,6 +2359,8 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), m * H, owning=False))
                 if cap >= 0:
                     ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(cap + 2 * H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))
+                if dola_here and layer == cfg.sample.dola_layer:
+                    ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr().unsafe_offset(H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))
                 if cfg.dump and m == 1 and st.pos + 1 >= cfg.n_prompt:
                     if not cfg.dump4:
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.dbg_d.unsafe_ptr().unsafe_offset((2 * layer + 1) * H), H, owning=False), src_buf=DeviceBuffer[f32](ctx, b.x_d.unsafe_ptr(), H, owning=False))
@@ -2378,6 +2389,9 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
             ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, b.dump_h.unsafe_ptr().unsafe_offset(st.n_dumped * 2 * N_LAYERS * H), 2 * N_LAYERS * H, owning=False), src_buf=b.dbg_d)
             st.n_dumped += 1
         # -- head --
+        # Item 10 (DoLa): row 1 of the residual holds the state after block dola_layer; the head runs on both
+        # rows and amar_fuse_rows mode 3 contrasts them in the sampler branch below.
+        var mh = 2 if dola_here else m
         if b.tier.bell_on:
             b.tier.drain(ctx)
         if cfg.prof:
@@ -2397,12 +2411,12 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
             if not head_folded:
                 ctx.enqueue_function[rmsc_k](
                     Xm, tens_f32(ctx, b.wbuf, b.off[w], H, h_layout), CurBm,
-                    Int32(H), Float32(1e-6), grid_dim=m, block_dim=256,
+                    Int32(H), Float32(1e-6), grid_dim=mh, block_dim=256,
                 )
                 var Wheadq = tens_q8q(ctx, b.wbuf, b.off[w + 1], H * VOCAB, q_h_v)
                 var Wheads = tens_q8s(ctx, b.wbuf, b.off[w + 1], H * VOCAB, s_h_v)
-                gemm_w8[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pv, m, b.fwq_d, b.fws_d)
-                ctx.enqueue_function[r_head](Pv, Logitsm, Int32(m), Int32(VOCAB), grid_dim=ceildiv(m * VOCAB, 256), block_dim=256)
+                gemm_w8[VOCAB, H](ctx, CurBm, b.wbuf, b.off[w + 1], b.kind[w + 1], Pv, mh, b.fwq_d, b.fws_d)
+                ctx.enqueue_function[r_head](Pv, Logitsm, Int32(mh), Int32(VOCAB), grid_dim=ceildiv(mh * VOCAB, 256), block_dim=256)
             if head_folded:
                 pass
             elif win_spec and cfg.sample.temperature > 0:
@@ -2503,6 +2517,20 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                 # the real position.
                 var SampTok = TileTensor(b.dtok_d, dtok_layout)
                 var SampProb = TileTensor(b.hmax_d, dtok_layout)
+                if dola_here:
+                    # logp(final) - alpha * logp(early) with the plausibility cut of the final row, into row 0.
+                    shape_alloc(ctx, st)
+                    var rv = SIMD[DType.int32, FUSE_MAX](0)
+                    rv[1] = 1
+                    var wv = SIMD[DType.float32, FUSE_MAX](0)
+                    wv[0] = 1
+                    wv[1] = 1
+                    var Sd = TileTensor(st.shape.s_d.value(), shape_s_layout)
+                    ctx.enqueue_function[amar_fuse_stats[type_of(vm_layout), type_of(shape_s_layout)]](Logitsm, Sd, rv, Int32(VOCAB), grid_dim=2, block_dim=SAMP_THREADS)
+                    ctx.enqueue_function[amar_fuse_rows[type_of(vm_layout), type_of(shape_s_layout)]](
+                        Logitsm, Sd, rv, wv, Int32(2), Int32(VOCAB), Int32(3), Float32(cfg.sample.dola_alpha), Float32(cfg.sample.dola_beta),
+                        grid_dim=ceildiv(VOCAB, 256), block_dim=256)
+                    st.shape.dola_ran = True
                 # Item 3-4, briefs/2026-09-16-sampling-all-models-lane.md:
                 # penalties (applied to Logitsm in place, before the draw)
                 # and top-N logprobs (of the same penalized/truncated row

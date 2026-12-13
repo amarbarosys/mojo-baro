@@ -166,6 +166,7 @@ def merge_pairs(s: SampleParams, dry_ids: List[Int], dry_vals: List[Float32], ca
 
 struct ShapeState(Copyable, Movable):
     var ran: Int
+    var dola_ran: Bool
     var primed: Bool
     var hist: List[Int]
     var hist_end: Int
@@ -182,6 +183,7 @@ struct ShapeState(Copyable, Movable):
 
     def __init__(out self):
         self.ran = 0
+        self.dola_ran = False
         self.primed = False
         self.hist = List[Int]()
         self.hist_end = 0
@@ -198,6 +200,7 @@ struct ShapeState(Copyable, Movable):
 
     def reset(mut self):
         self.ran = 0
+        self.dola_ran = False
         self.primed = False
         self.hist = List[Int]()
         self.hist_end = 0
