@@ -20,13 +20,18 @@ RQ=bench/feat/spark/reqs.py
 STEPS=${STEPS:-inert yarn lora evict refuse shape}
 PORT=${PORT:-8197}
 SUM="$OUT/SUMMARY.txt"
+# NPROMPTS (default 20) limits the prompt set, NO_LLAMA=1 skips the llama.cpp arms, NO_REF32K=1 skips the eviction order arms,
+# LORA_DIM names the model's dims for lora-synth: the larger-bake runs (bench/feat/spark/check-big.sh) set them.
+NPROMPTS=${NPROMPTS:-20}; NO_LLAMA=${NO_LLAMA:-0}; NO_REF32K=${NO_REF32K:-0}
+LORA_DIM=${LORA_DIM:---h 2048 --qdim 2048 --kvdim 512 --ffn 8192 --layers 16}
 PROMPTS=(bench/mtp-prompts/p*.tokens)
+PROMPTS=("${PROMPTS[@]:0:$NPROMPTS}")
 NP=${#PROMPTS[@]}
 FAILS=0
 ok()   { echo "PASS $1" | tee -a "$SUM"; }
 bad()  { echo "FAIL $1" | tee -a "$SUM"; FAILS=$((FAILS + 1)); }
 note() { echo "note: $1" | tee -a "$SUM"; }
-[ "$NP" = 20 ] || { echo "FAIL setup: $NP prompts, 20 expected"; exit 1; }
+[ "$NP" = "$NPROMPTS" ] || { echo "FAIL setup: $NP prompts, $NPROMPTS expected"; exit 1; }
 for f in "$BASE" "$LANE" "$REF32K" "$SYNTH" "$PACKER"; do [ -x "$f" ] || { echo "FAIL setup: $f missing"; exit 1; }; done
 
 # eng ENGINE REQFILE OUTFILE [K=V ...]: one engine process, request lines on stdin, knobs as env inside the call (gpu-wait carries none)
@@ -104,6 +109,13 @@ step_yarn() {
   eng "$LANE" "$OUT/base.req" "$OUT/yarn1.out" BARO_YARN_FACTOR=1.0 BARO_YARN_ORIG_CTX=8192
   local e1 ctl=0 s2 s1 yr chg mn2 me2 me1 ex2
   e1=$(same_ids "$OUT/base1.out" "$OUT/yarn1.out" $NP)
+  if [ "$NO_LLAMA" = 1 ]; then
+    eng "$LANE" "$OUT/base.req" "$OUT/yarn2g.out" BARO_YARN_FACTOR=2 BARO_YARN_ORIG_CTX=8192
+    yr=$(python3 $RQ ready "$OUT/yarn2g.out" yarn); chg=$((NP - $(same_ids "$OUT/base1.out" "$OUT/yarn2g.out" $NP)))
+    note "yarn: UNVERIFIED agreement against llama.cpp (NO_LLAMA=1: no CPU reference of this model was run)"
+    if [ "$e1" = $NP ] && [ "${yr%.*}" = 2 ] && [ "$chg" -ge 1 ]; then ok "yarn (no llama.cpp arm): factor 1.0 identical ($e1/$NP), factor 2 changes ids on $chg/$NP prompts, ready word yarn=$yr; agreement vs llama.cpp UNVERIFIED"; else bad "yarn (no llama.cpp arm): identity $e1/$NP, ready yarn='$yr', changed $chg/$NP"; fi
+    return
+  fi
   llama_refs yarn2 --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 8192 || return
   llama_refs yarn2b --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 8192 || return
   for i in $(seq 1 $NP); do if cmp -s "$OUT/ref-yarn2/p$i.tokens" "$OUT/ref-yarn2b/p$i.tokens"; then ctl=$((ctl + 1)); fi; done
@@ -126,7 +138,7 @@ step_yarn() {
 step_lora() {
   echo "== lora =="
   local D="$OUT/lora"; mkdir -p "$D"
-  local DIM="--h 2048 --qdim 2048 --kvdim 512 --ffn 8192 --layers 16"
+  local DIM="$LORA_DIM"
   "$SYNTH" "$D/a.blor" $DIM --rank 16 --alpha 16 --seed 1 --b-gain 0.2 --gguf "$D/a.gguf" --arch llama | tee -a "$SUM"
   "$SYNTH" "$D/b.blor" $DIM --rank 16 --alpha 16 --seed 2 --b-gain 0.2 | tee -a "$SUM"
   "$SYNTH" "$D/a5.blor" $DIM --rank 16 --alpha 16 --seed 1 --b-gain 0.5 | tee -a "$SUM"
@@ -176,11 +188,16 @@ step_lora() {
   "$PACKER" "$D/a.gguf" "$D/a-from-gguf.blor" | tee -a "$SUM"
   local pk_eq=different; if cmp -s "$D/a.blor" "$D/a-from-gguf.blor"; then pk_eq=identical; fi
   note "lora-pack of the synth GGUF vs the synth BLOR01: $pk_eq"
-  llama_refs lora-a --lora "$D/a.gguf" || return
-  forced_run lora-llama "$LANE" "$OUT/ref-lora-a" BARO_LORA="a=$D/a-from-gguf.blor" -- --json '{"lora":[["a",1]]}'
-  forced_run lora-llama-nolora "$LANE" "$OUT/ref-lora-a"
-  local s3 s3n; s3=$(agree_stats "$OUT/lora-llama.agree"); s3n=$(agree_stats "$OUT/lora-llama-nolora.agree")
-  note "lora vs llama.cpp --lora: engine with adapter [$s3]; engine without adapter against the same reference [$s3n]"
+  local s3="min 0 mean 0 exercised 0 lower 0" s3n="min 0 mean 0 exercised 0 lower 0"
+  if [ "$NO_LLAMA" = 1 ]; then
+    note "lora vs llama.cpp --lora: UNVERIFIED (NO_LLAMA=1: no CPU reference of this model was run)"
+  else
+    llama_refs lora-a --lora "$D/a.gguf" || return
+    forced_run lora-llama "$LANE" "$OUT/ref-lora-a" BARO_LORA="a=$D/a-from-gguf.blor" -- --json '{"lora":[["a",1]]}'
+    forced_run lora-llama-nolora "$LANE" "$OUT/ref-lora-a"
+    s3=$(agree_stats "$OUT/lora-llama.agree"); s3n=$(agree_stats "$OUT/lora-llama-nolora.agree")
+    note "lora vs llama.cpp --lora: engine with adapter [$s3]; engine without adapter against the same reference [$s3n]"
+  fi
   local a5m a5l cm ca lw cmin m3 x3 m3n n3; a5m=$(stat "$s5" mean); a5l=$(stat "$s5" lower); cm=$(stat "$sc" mean); ca=$(stat "$sa" mean); lw=$(stat "$sa" lower); cmin=$(stat "$sc" min)
   m3=$(stat "$s3" min); x3=$(stat "$s3" exercised); m3n=$(stat "$s3n" mean); n3=$(stat "$s3" mean)
   if [ "$iz" = $NP ] && [ "$ia" = $NP ] && [ "$swap_eq" = "$swap_n" ] && [ "$swd" = "a" ] && [ -z "$swd3" ] && [ "${cmin%.*}" = 100 ] && num "float('$a5m') <= 90 and int('$a5l') >= 10 and int('$lw') >= 10"; then
@@ -188,7 +205,9 @@ step_lora() {
   else
     bad "lora: B=0 $iz/$NP, scale 0 $ia/$NP, swap $swap_eq/$swap_n, done lora '$swd'/'$swd3', control [$sc], adapter [$sa]"
   fi
-  if [ "$pk_eq" = identical ] && num "float('$m3') >= 90 and int('$x3') >= 15 and float('$n3') > float('$m3n')"; then
+  if [ "$NO_LLAMA" = 1 ]; then
+    if [ "$pk_eq" = identical ]; then ok "lora converter: lora-pack of the synth GGUF equals the synth BLOR01 ($pk_eq); semantics vs llama.cpp --lora UNVERIFIED on this model"; else bad "lora converter: pack $pk_eq"; fi
+  elif [ "$pk_eq" = identical ] && num "float('$m3') >= 90 and int('$x3') >= 15 and float('$n3') > float('$m3n')"; then
     ok "lora vs llama.cpp: converter output equals the synth pack ($pk_eq); agreement min ${m3}% mean ${n3}% over $x3 prompts against llama.cpp --lora, engine without adapter mean ${m3n}%"
   else
     bad "lora vs llama.cpp: pack $pk_eq, adapter [$s3], no adapter [$s3n]"
@@ -203,6 +222,18 @@ step_evict() {
   ready_ok "$D/snap-short.out" evict || return
   local ev_w e0 d1 n a b; ev_w=$(python3 $RQ ready "$D/snap-short.out" kv_evict)
   e0=$(same_ids "$OUT/base1.out" "$D/snap-short.out" $NP); d1=$(python3 $RQ done "$D/snap-short.out" 1 evicted)
+  local fin ev kk n_ off_err
+  if [ "$NO_REF32K" = 1 ]; then
+    python3 $RQ req 1 "$LONG/p1.ids" 512 > "$D/c.req"
+    eng "$LANE" "$D/c.req" "$D/c-snap.out" BARO_KV_EVICT=snap
+    eng "$LANE" "$D/c.req" "$D/c-off.out"
+    fin=$(python3 $RQ done "$D/c-snap.out" 1 finish); ev=$(python3 $RQ done "$D/c-snap.out" 1 evicted); kk=$(python3 $RQ done "$D/c-snap.out" 1 kv_kept); n_=$(python3 $RQ done "$D/c-snap.out" 1 n)
+    off_err=$(python3 $RQ err "$D/c-off.out" 1)
+    note "evict order arms UNVERIFIED on this model (NO_REF32K=1: a 32768-window reference does not fit beside the desktop)"
+    if [ "$e0" = $NP ] && [ "$d1" = 0 ] && [ "$ev_w" = snap ]; then ok "evict on but never triggered identical ($e0/$NP, done evicted=$d1, ready kv_evict=$ev_w)"; else bad "evict inert: on-untriggered $e0/$NP, done evicted '$d1', ready kv_evict '$ev_w'"; fi
+    if [ "$fin" = length ] && [ "${ev:-0}" -gt 0 ] && [ "$n_" = 512 ] && grep -q "exceeds TMAX" <<< "$off_err"; then ok "evict past the window: finish length, evicted=$ev, kv_kept=$kk after $n_ tokens; without eviction the same request is refused ($off_err)"; else bad "evict past the window: finish '$fin' n '$n_' evicted '$ev' kv_kept '$kk', off answer '$off_err'"; fi
+    return
+  fi
   : > "$D/ref.req"
   for n in 1 2 3; do python3 $RQ req $n "$LONG/p$n.ids" 320 >> "$D/ref.req"; done
   for n in 1 2 3; do python3 $RQ req $((n + 10)) "$LONG/p$n.ids" 320 >> "$D/ref.req"; done
@@ -236,7 +267,7 @@ PY
   python3 $RQ req 1 "$LONG/p1.ids" 512 > "$D/c.req"
   eng "$LANE" "$D/c.req" "$D/c-snap.out" BARO_KV_EVICT=snap
   eng "$LANE" "$D/c.req" "$D/c-off.out"
-  local fin ev kk n_ off_err; fin=$(python3 $RQ done "$D/c-snap.out" 1 finish); ev=$(python3 $RQ done "$D/c-snap.out" 1 evicted); kk=$(python3 $RQ done "$D/c-snap.out" 1 kv_kept); n_=$(python3 $RQ done "$D/c-snap.out" 1 n)
+  fin=$(python3 $RQ done "$D/c-snap.out" 1 finish); ev=$(python3 $RQ done "$D/c-snap.out" 1 evicted); kk=$(python3 $RQ done "$D/c-snap.out" 1 kv_kept); n_=$(python3 $RQ done "$D/c-snap.out" 1 n)
   off_err=$(python3 $RQ err "$D/c-off.out" 1)
   note "evict past the window: snap finish=$fin n=$n_ evicted=$ev kv_kept=$kk; eviction off answers: $off_err"
   if [ "$e0" = $NP ] && [ "$d1" = 0 ] && [ "$ev_w" = snap ]; then ok "evict off identical (no kv_evict word without the knob); on but never triggered identical ($e0/$NP, done evicted=$d1, ready kv_evict=$ev_w)"; else bad "evict inert: on-untriggered $e0/$NP, done evicted '$d1', ready kv_evict '$ev_w'"; fi
