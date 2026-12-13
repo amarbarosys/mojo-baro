@@ -25,6 +25,8 @@ pub enum Event {
     Embed(Vec<f32>),
     Hidden(Vec<f32>),
     LogitsTopK(Vec<(u32, f64)>),
+    /// xfuse: the `.bhid` of this request is complete (`hid` line, once, before `Done`).
+    Hid { rows: u32, layer: u32, file: String },
     /// Latent fork/resume response with the created/resumed latent_id.
     #[allow(dead_code)]
     Latent { latent_id: String, tokens: Option<u32> },
@@ -42,6 +44,8 @@ pub struct Limits {
     pub spec_k: u32,
     pub pack: String,
     pub kv: String,
+    /// The ready line carried a `kv` key; false for spark engines (their `kv` is then only the "f32" default).
+    pub kv_reported: bool,
     /// From the ready line when the engine sends them (wire seam).
     pub tier: Option<String>,
     pub seqs: Option<u32>,
@@ -50,6 +54,8 @@ pub struct Limits {
     pub prefill: Option<u32>,
     pub kv_quant: Option<String>,
     pub warm: Option<String>,
+    /// Adapter names from the ready line (features lane, item 22); `lora` requests are checked against it.
+    pub lora: Vec<String>,
 }
 
 struct Job {
@@ -135,6 +141,8 @@ pub struct Engine {
     current: Arc<tokio::sync::Mutex<Option<u64>>>,
     cancel_tx: mpsc::UnboundedSender<u64>,
     pub limits: Limits,
+    /// The child's pid (xfuse reads `/proc/<pid>/fdinfo` for the VRAM it holds); None for a test double.
+    pub pid: Option<u32>,
     /// `shutdown` flips it; the worker (which owns the child and stdin) closes stdin and reaps the child.
     stop: watch::Sender<bool>,
     worker: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -196,6 +204,7 @@ impl Engine {
         // a preflight matching rocm-smi PIDs against baro-serve's own pid
         // checks the wrong process. Log the child's pid so a gate script can
         // grep it instead.
+        let pid = child.id();
         let label = child.id().map(|p| format!("pid {p}")).unwrap_or_else(|| "pid unknown".into());
         eprintln!("engine child pid: {} ({})", child.id().map(|p| p.to_string()).unwrap_or_else(|| "unknown".into()), engine.display());
         let stdin = child.stdin.take().ok_or("engine stdin not piped")?;
@@ -214,6 +223,7 @@ impl Engine {
                                 spec_k: ready.spec_k,
                                 pack: ready.pack,
                                 kv: ready.kv,
+                                kv_reported: ready.kv_reported,
                                 tier: ready.tier,
                                 seqs: ready.seqs,
                                 loop_on: ready.loop_on,
@@ -221,6 +231,7 @@ impl Engine {
                                 prefill: ready.prefill,
                                 kv_quant: ready.kv_quant,
                                 warm: ready.warm,
+                                lora: ready.lora,
                             })
                         }
                         EngineMsg::Log(s) => eprintln!("engine: {s}"),
@@ -242,7 +253,7 @@ impl Engine {
         state.set(EngineState::Idle, "ready line");
         let current = Arc::new(tokio::sync::Mutex::new(None));
         let handle = tokio::spawn(worker(rx, stdin, lines.into_inner(), child, queued.clone(), state.clone(), cancel_rx, current.clone(), stop_rx));
-        Ok(Engine { tx, queued, state, current, cancel_tx, limits, stop, worker: tokio::sync::Mutex::new(Some(handle)) })
+        Ok(Engine { tx, queued, state, current, cancel_tx, limits, pid, stop, worker: tokio::sync::Mutex::new(Some(handle)) })
     }
 
     pub fn alive(&self) -> bool {
@@ -274,7 +285,7 @@ impl Engine {
         }
         let (out, rx) = mpsc::unbounded_channel();
         let job = Job {
-            req: Request { id, prompt, n, spec, stop, ckpt, state_save: state.0, state_load: state.1, state_prefix, sample, schema, reasoning, embed, embeds, latent_fork: None, latent_resume: None, ipc: Default::default() },
+            req: Request { id, prompt, n, spec, stop, ckpt, state_save: state.0, state_load: state.1, state_prefix, sample, schema, reasoning, embed, embeds, latent_fork: None, latent_resume: None, ipc: Default::default(), hidden_layer: None, hidden_file: None, hidden_from: None, embeds_pad: None },
             out,
         };
         self.queued.fetch_add(1, Ordering::SeqCst);
@@ -385,7 +396,7 @@ impl EnginePool {
         EnginePool {
             engines: Vec::new(),
             next_id: AtomicU64::new(1),
-            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), tier: None, seqs: None, loop_on: None, loop_depth: None, prefill: None, kv_quant: None, warm: None },
+            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new(), loop_on: None, loop_depth: None, prefill: None, kv_quant: None, warm: None },
         }
     }
 
@@ -417,7 +428,7 @@ impl EnginePool {
         if st.is_empty() {
             return "none";
         }
-        if st.iter().any(|s| *s == EngineState::Idle) {
+        if st.contains(&EngineState::Idle) {
             return "idle";
         }
         st.iter().find(|s| s.is_live()).or_else(|| st.first()).map(EngineState::word).unwrap_or("none")
@@ -497,6 +508,7 @@ impl EnginePool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn worker(
     mut rx: mpsc::Receiver<Job>,
     mut stdin: ChildStdin,
@@ -624,6 +636,13 @@ async fn worker(
                         EngineMsg::LogitsTopK { id, values } => {
                             if let Some(out) = active.get(&id) {
                                 let _ = out.send(Event::LogitsTopK(values));
+                            } else {
+                                eprintln!("engine: line for unknown request ignored: {}", line_buf.trim_end());
+                            }
+                        }
+                        EngineMsg::Hid { id, rows, layer, file } => {
+                            if let Some(out) = active.get(&id) {
+                                let _ = out.send(Event::Hid { rows, layer, file });
                             } else {
                                 eprintln!("engine: line for unknown request ignored: {}", line_buf.trim_end());
                             }
@@ -762,7 +781,7 @@ mod tests {
     fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
         let (cancel_tx, _) = mpsc::unbounded_channel::<u64>();
-        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), tier: None, seqs: None, loop_on: None, loop_depth: None, prefill: None, kv_quant: None, warm: None };
+        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new(), loop_on: None, loop_depth: None, prefill: None, kv_quant: None, warm: None };
         let st = if alive { EngineState::Idle } else { EngineState::Dead("test".into()) };
         let e = Engine {
             tx,
@@ -771,6 +790,7 @@ mod tests {
             current: Arc::new(tokio::sync::Mutex::new(None)),
             cancel_tx,
             limits: limits.clone(),
+            pid: None,
             stop: watch::channel(false).0,
             worker: tokio::sync::Mutex::new(None),
         };

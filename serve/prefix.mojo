@@ -375,6 +375,13 @@ struct Chain(Movable):
         if save_kv_page and len(self.items[idx].kv_h) >= len(kv_d):
             ctx.enqueue_copy(dst_buf=self.items[idx].kv_h, src_buf=kv_d)
 
+    def unpin_at(mut self, pos: Int):
+        # A parked sequence's checkpoint (engine.mojo seqs_preempt) is pinned until it resumes or is cancelled.
+        for i in range(len(self.items)):
+            if self.items[i].valid and self.items[i].pinned and self.items[i].pos == pos:
+                self.items[i].pinned = False
+                return
+
     def commit(mut self):
         for i in range(len(self.items)):
             if self.items[i].pending:

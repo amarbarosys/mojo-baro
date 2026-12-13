@@ -18,7 +18,7 @@ from max.gpu import block_idx, thread_idx
 from sample import SAMP_THREADS
 from serve_proto import SampleParams
 from gemv_kq import amar_gemv_kq_rows, GT_Q4K, GT_Q6K
-from fuse import amar_fuse_stats, amar_fuse_rows, FUSE_MAX
+from fuse import amar_fuse_stats, amar_fuse_rows, amar_fuse_bias, amar_fuse_vote, FUSE_MAX
 from prefill_rows import kq_gemm_lds
 
 
@@ -200,10 +200,24 @@ def fuse_rows_step(ctx: DeviceContext, b: WindowBufs, samples: List[SampleParams
                 wv[j] = Float32(samples[r + j].fuse_w)
             var X = TileTensor(b.logits_d, fz_l)
             var S = TileTensor(b.p_32_d, fs_l)
+            # Item 9 (lane features): each member's FIXED random logit bias before the statistics; scale 0 skips
+            # the launch, so a request without psv_scale leaves the rows untouched.
+            var sv = SIMD[DType.float32, FUSE_MAX](0)
+            var kv = SIMD[DType.uint64, FUSE_MAX](0)
+            var psv = False
+            for j in range(e - r):
+                sv[j] = Float32(samples[r + j].psv_scale)
+                kv[j] = samples[r + j].psv_seed
+                psv = psv or samples[r + j].psv_scale > 0
+            if psv:
+                ctx.enqueue_function[amar_fuse_bias[type_of(fz_l)]](X, rv, sv, kv, Int32(VOCAB), grid_dim=(ceildiv(VOCAB, 256), e - r), block_dim=256)
             ctx.enqueue_function[amar_fuse_stats[type_of(fz_l), type_of(fs_l)]](X, S, rv, Int32(VOCAB), grid_dim=e - r, block_dim=SAMP_THREADS)
-            ctx.enqueue_function[amar_fuse_rows[type_of(fz_l), type_of(fs_l)]](
-                X, S, rv, wv, Int32(e - r), Int32(VOCAB), Int32(samples[r].fuse_mode), Float32(samples[r].fuse_alpha), Float32(0.1),
-                grid_dim=ceildiv(VOCAB, 256), block_dim=256)
+            if samples[r].fuse_mode == 4:
+                ctx.enqueue_function[amar_fuse_vote[type_of(fz_l), type_of(fs_l)]](X, S, rv, Int32(e - r), Int32(VOCAB), grid_dim=1, block_dim=SAMP_THREADS)
+            else:
+                ctx.enqueue_function[amar_fuse_rows[type_of(fz_l), type_of(fs_l)]](
+                    X, S, rv, wv, Int32(e - r), Int32(VOCAB), Int32(samples[r].fuse_mode), Float32(samples[r].fuse_alpha), Float32(0.1),
+                    grid_dim=ceildiv(VOCAB, 256), block_dim=256)
         r = e
     return lead^
 

@@ -11,6 +11,7 @@ Parity target: byte-identical token ids vs llama.cpp on the same GGUF.
 from std.math import ceildiv, sqrt, exp, log
 from std.memory import bitcast, unsafe_memcpy
 from std.os import getenv, setenv, makedirs
+from std.os.path import exists
 from kvpage import PageTable
 from std.sys import exit, has_accelerator
 from std.time import perf_counter_ns
@@ -43,6 +44,8 @@ from grammar_rt import GrammarRuntime, compile_schema_matcher, compile_tool_matc
 from wire import reset_request_knobs, slens_base_ok, slens_base_error, tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
 from grammar.automaton import Bitset
 from latent_mlp import LatentMLPAdapter
+from feat_loop import LoopReq, LoopRun, DraftStats, scan_loop, loop_arm, loop_after_step, regex_arm, think_arm_error, draft_propose, sync_history, pop_best, sort_priority, cont_line, prompt_len, req_priority
+from suffix import SuffixIndex
 
 
 
@@ -717,6 +720,8 @@ def parse_a3b_request(line: String, tmax: Int, mut req_id: Int, mut prompt: List
         return err
     if sample.embed == 1:
         return "embed is not wired on the multi-sequence path (BARO_SEQS > 1); send it to a single-sequence engine"
+    if json_key(line, "hidden_layer") >= 0:
+        return "hidden_layer is not wired on the multi-sequence path (BARO_SEQS > 1); send it to a single-sequence engine"
     if len(prompt) < 1:
         return "empty prompt"
     if gen_n < 1:
@@ -1074,6 +1079,14 @@ struct PairSeq(Copyable, Movable):
     var t_prefill_end: Int
     var tag: SeqTag  # phase + finish reason (wire.mojo, B-M7): one writer, SeqTag.end
     var pair_steps: Int
+    # item 21 (priority, preemption): the request line, its priority, and what a parked life carried over
+    var line: String
+    var prio: Int
+    var preempted: Int
+    var n_prior: Int
+    var cached0: Int
+    var prefill_rows0: Int
+    var pf_rows0: Int
 
 
 def parse_force_field(req: String, mut force: List[Int]):
@@ -1140,8 +1153,13 @@ def pair_admit(
         perr = "n must be >= 1"
     if perr == "" and len(prompt) + req_n > tmax:
         perr = "prompt+n exceeds TMAX " + String(tmax)
-    if perr == "" and (s_save != "" or s_load != "" or json_key(line, "schema") >= 0 or json_key(line, "embeds") >= 0 or sample.hidden != 0 or sample.embed != 0 or sample.logits_topk > 0 or sample.top_logprobs > 0 or sample.presence_penalty != 0 or sample.frequency_penalty != 0):
+    if perr == "" and (s_save != "" or s_load != "" or json_key(line, "schema") >= 0 or json_key(line, "embeds") >= 0 or json_key(line, "hidden_layer") >= 0 or sample.hidden != 0 or sample.embed != 0 or sample.logits_topk > 0 or sample.top_logprobs > 0 or sample.presence_penalty != 0 or sample.frequency_penalty != 0):
         perr = "BARO_SEQS=2 serves prompt/n/stop/ckpt/sampling requests only"
+    var lq = scan_loop(line)
+    if perr == "":
+        perr = lq.err
+    if perr == "":
+        perr = lq.refuse_seqs()
     if perr != "":
         print(err_line(req_id, perr))
         return None
@@ -1205,7 +1223,7 @@ def pair_admit(
     st.pos = cached
     st.pos_prev = cached
     print("prompt tokens:", len(prompt), " n:", req_n, " spec: False  temperature:", sample.temperature, " slot:", slot, " cached:", cached, " replay rows:", len(prompt) - 1 - cached)
-    return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, tag=SeqTag(), pair_steps=0)
+    return PairSeq(id=req_id, prompt=prompt^, stop_seqs=stop_seqs^, ckpt_hints=ckpt_hints^, force=force^, predicted=List[Int](), cfg=cfg^, st=st^, view=view^, slot=slot, cached=cached, pf_rows=pf_rows, restore_s=restore_s, t0=t0, t_prefill_end=t0, tag=SeqTag(), pair_steps=0, line="", prio=5, preempted=0, n_prior=0, cached0=-1, prefill_rows0=-1, pf_rows0=-1)
 
 
 def pair_after_step(ctx: DeviceContext, mut q: PairSeq, mut chain: Chain, pos_before: Int, ckpt_cap: Int, toks_h: HostBuffer[DType.int32], tmax: Int, save_end: Bool = True) raises:
@@ -1328,7 +1346,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     var dt = Float64(perf_counter_ns() - q.t0) / 1e9
     var prefill_s = Float64(tpe - q.t0) / 1e9
     var decode_s = dt - prefill_s
-    var n_gen = q.st.pos + 1 - len(q.prompt)
+    var n_gen = q.st.pos + 1 - len(q.prompt) + q.n_prior
     if len(q.force) > 0:
         var ps = String("")
         var agree = 0
@@ -1349,7 +1367,7 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     var done_line = String("{\"id\":") + String(q.id) + ",\"done\":true,\"n\":" + String(n_gen)
     done_line += ",\"prefill_s\":" + String(prefill_s) + ",\"decode_s\":" + String(decode_s)
     done_line += ",\"tok_s\":" + String(Float64(n_gen - 1) / decode_s if n_gen > 1 else 0.0)
-    done_line += ",\"cached\":" + String(q.cached) + ",\"prefill_rows\":" + String(len(q.prompt) - 1 - q.cached) + ",\"pf_rows\":" + String(q.pf_rows) + ",\"restore_s\":" + String(q.restore_s) + ",\"checkpoints\":" + String(chain.count_valid())
+    done_line += ",\"cached\":" + String(q.cached if q.cached0 < 0 else q.cached0) + ",\"prefill_rows\":" + String(len(q.prompt) - 1 - q.cached if q.prefill_rows0 < 0 else q.prefill_rows0) + ",\"pf_rows\":" + String(q.pf_rows if q.pf_rows0 < 0 else q.pf_rows0) + ",\"restore_s\":" + String(q.restore_s) + ",\"checkpoints\":" + String(chain.count_valid())
     done_line += ",\"load_s\":0.0,\"load_read_s\":0.0,\"load_parse_s\":0.0,\"load_pin_s\":0.0,\"load_host_s\":0.0"
     done_line += ",\"pair_steps\":" + String(q.pair_steps) + ",\"slot\":" + String(q.slot)
     done_line += ",\"finish\":\"" + finish + "\""
@@ -1357,6 +1375,8 @@ def pair_finish(ctx: DeviceContext, q: PairSeq, mut chain: Chain, bufs: WindowBu
     dw.fail = Int(flw[2])
     dw.path = path
     dw.grammar = grammar_word(False, False, False)  # pair and seqs serve no response_format
+    if q.preempted > 0:
+        done_line += ",\"preempted\":" + String(q.preempted)
     print(done_line + dw.json() + "}")
 
 
@@ -1495,6 +1515,92 @@ def fuse_chunk_end(active: List[PairSeq], dec: List[Int], g0: Int, cap: Int) -> 
     return g1
 
 
+@fieldwise_init
+struct Parked(Copyable, Movable):
+    var id: Int
+    var n: Int
+    var k: Int
+    var pos: Int
+    var cached0: Int
+    var prefill_rows0: Int
+    var pf_rows0: Int
+    var t0: Int
+    var t_prefill_end: Int
+    var pair_steps: Int
+
+
+def seqs_preempt(
+    ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, mut active: List[PairSeq], mut pending: List[String],
+    mut parked: List[Parked], toks_h: HostBuffer[DType.int32], tmax: Int,
+) raises:
+    # Item 21: every slot is busy. When a waiting request outranks the lowest-priority decoding sequence (never one
+    # with a grammar, a fuse group or a forced reference; youngest first on a tie), that sequence takes a pinned
+    # chain checkpoint at its position, leaves its slot and is re-queued as a continuation: prompt = prompt + the ids
+    # generated so far, n = what is left. Re-admission restores the checkpoint (chain.lookup), and the sampler is
+    # counter-based (counter = position), so the continuation draws the tokens the parked life would have drawn.
+    var bp = -1
+    var bline = -1
+    for li in range(len(pending)):
+        if is_cancel_line(pending[li])[0]:
+            continue
+        var pp = req_priority(pending[li])
+        if pp > bp:
+            bp = pp
+            bline = li
+    if bline < 0:
+        return
+    var vi = -1
+    for ai in range(len(active)):
+        if active[ai].prio >= bp or active[ai].tag.ended() or active[ai].st.pos + 1 < active[ai].cfg.n_prompt or active[ai].st.pos >= active[ai].cfg.n_total - 1:
+            continue
+        if active[ai].st.grammar.__bool__() or active[ai].st.tool_re != "" or active[ai].cfg.sample.fuse_group > 0 or len(active[ai].force) > 0 or active[ai].line == "":
+            continue
+        if vi < 0 or active[ai].prio < active[vi].prio or (active[ai].prio == active[vi].prio and ai > vi):
+            vi = ai
+    if vi < 0:
+        return
+    var need_new = min(bufs.tpages, ceildiv(prompt_len(pending[bline]) + atol(getenv("BARO_SEQS_RESERVE", "512")) + KMAX + 1, KVPAGE))
+    var freed = max(0, len(chain.lives[active[vi].slot]) - ceildiv(active[vi].st.pos, KVPAGE))
+    if chain.free_pages() + freed < need_new:
+        return
+    ctx.synchronize()
+    ctx.enqueue_copy(dst_buf=toks_h, src_buf=DeviceBuffer[DType.int32](ctx, active[vi].view.toks_d.unsafe_ptr(), tmax, owning=False))
+    ctx.synchronize()
+    var ids = List[Int]()
+    for i in range(active[vi].st.pos + 1):
+        ids.append(Int(toks_h[i]))
+    var cont = cont_line(active[vi].line, ids, active[vi].cfg.n_total - active[vi].st.pos - 1)
+    if cont == "":
+        return
+    chain.save(ctx, active[vi].view.convstate_d, active[vi].view.sstate_d, active[vi].st.ring, active[vi].st.pos, ids, True, False, active[vi].slot)
+    ctx.synchronize()
+    chain.commit()
+    var ck = chain.lookup(ids, len(ids))
+    if ck < 0 or chain.pos_of(ck) != active[vi].st.pos:
+        chain.unpin_at(active[vi].st.pos)
+        return
+    ref v = active[vi]
+    var rows0 = v.prefill_rows0 if v.prefill_rows0 >= 0 else len(v.prompt) - 1 - v.cached
+    parked.append(Parked(id=v.id, n=v.n_prior + v.st.pos + 1 - len(v.prompt), k=v.preempted + 1, pos=v.st.pos, cached0=v.cached0 if v.cached0 >= 0 else v.cached, prefill_rows0=rows0, pf_rows0=v.pf_rows0 if v.pf_rows0 >= 0 else v.pf_rows, t0=v.t0, t_prefill_end=v.t_prefill_end, pair_steps=v.pair_steps))
+    print("seqs: parked id", v.id, "slot", v.slot, "at pos", v.st.pos, "priority", v.prio, "for a priority", bp, "request")
+    chain.lives[v.slot] = List[Int32]()
+    pending.append(cont^)
+    _ = active.pop(vi)
+
+
+def resume_parked(mut chain: Chain, mut q: PairSeq, pk: Parked):
+    q.n_prior = pk.n
+    q.preempted = pk.k
+    q.cached0 = pk.cached0
+    q.prefill_rows0 = pk.prefill_rows0
+    q.pf_rows0 = pk.pf_rows0
+    q.t0 = pk.t0
+    q.t_prefill_end = pk.t_prefill_end
+    q.pair_steps = pk.pair_steps
+    q.tag.decoding()
+    chain.unpin_at(pk.pos)
+
+
 def serve_seqs(
     ctx: DeviceContext, mut bufs: WindowBufs, mut chain: Chain, mut pending: List[String], tmax: Int,
     pf_on: Bool, pf_min: Int, proto_cfg: WindowCfg, force_env: List[Int], ckpt_cap: Int, nseq: Int, packdir: String,
@@ -1523,6 +1629,9 @@ def serve_seqs(
     var n_rows = 0
     var loops = 0
     var active = List[PairSeq]()
+    var parked = List[Parked]()
+    var preempt_on = getenv("BARO_PREEMPT", "1") == "1" and chain.cap > 0
+    print("seqs: BARO_PREEMPT", preempt_on)
     var n_deferred = 0
     var toks_h = ctx.enqueue_create_host_buffer[DType.int32](tmax)
     var one_h = ctx.enqueue_create_host_buffer[DType.int32](1)
@@ -1540,6 +1649,10 @@ def serve_seqs(
             drain_stdin(pending)
         var keep = List[String]()
         var blocked = False
+        sort_priority(pending)
+        if preempt_on and len(active) >= nseq:
+            seqs_preempt(ctx, bufs, chain, active, pending, parked, toks_h, tmax)
+        var dropped = List[Int]()
         for li in range(len(pending)):
             var line = pending[li].copy()
             var cancel = is_cancel_line(line)
@@ -1548,6 +1661,15 @@ def serve_seqs(
                 for ai in range(len(active)):
                     if active[ai].id == cid:
                         active[ai].tag.end(FIN_CANCELLED)
+                for pj in range(len(parked)):
+                    if parked[pj].id == cid:
+                        print("{\"id\":" + String(cid) + ",\"done\":true,\"n\":" + String(parked[pj].n) + ",\"prefill_s\":0.0,\"decode_s\":0.0,\"tok_s\":0.0,\"cached\":0,\"prefill_rows\":0,\"restore_s\":0.0,\"checkpoints\":0,\"finish\":\"cancelled\",\"preempted\":" + String(parked[pj].k) + "}")
+                        chain.unpin_at(parked[pj].pos)
+                        dropped.append(cid)
+                        _ = parked.pop(pj)
+                        break
+                continue
+            if len(dropped) > 0 and line_id(line) in dropped:
                 continue
             if json_key(line, "latent_fork") >= 0 or json_key(line, "latent_resume") >= 0 or json_key(line, "ipc_export") >= 0 or json_key(line, "ipc_release") >= 0 or json_key(line, "ipc_sha") >= 0 or json_key(line, "ipc_ingest") >= 0 or json_key(line, "a3b") >= 0 or json_key(line, "a3c") >= 0 or json_key(line, "a3c2") >= 0:
                 print(err_line(0, "BARO_SEQS>2: control line not served in multi-sequence mode"))
@@ -1563,6 +1685,13 @@ def serve_seqs(
                 var adm = pair_admit(ctx, bufs, chain, line, slot, tmax, pf_on, pf_min, proto_cfg, force_env, deferred, lazy=True, defer_full=len(active) > 0)
                 if adm:
                     var q = adm.take()
+                    q.line = line.copy()
+                    q.prio = req_priority(line)
+                    for pj in range(len(parked)):
+                        if parked[pj].id == q.id:
+                            resume_parked(chain, q, parked[pj])
+                            _ = parked.pop(pj)
+                            break
                     var terr = String("")
                     try:
                         terr = tool_arm(q.st, grt, packdir, line)
@@ -1854,7 +1983,15 @@ def main() raises:
         kcfg = 1
     var ngram_min = atol(getenv("BARO_NGRAM_MIN", "1"))
     print("spec k:", kcfg, " ngram min:", ngram_min)
-    if getenv("BARO_SPEC", "1") == "1" and kcfg + 2 > SLOTS:
+    var ng_env = getenv("BARO_NGRAM", "0") == "1"
+    var suf_env = getenv("BARO_SUFFIX", "0") == "1"
+    var suf_min = atol(getenv("BARO_SUFFIX_MIN", "4"))
+    var suffix = SuffixIndex(atol(getenv("BARO_SUFFIX_TOKENS", "1000000")))
+    var suffix_file = getenv("BARO_SUFFIX_FILE", "")
+    if suf_env and suffix_file != "" and exists(suffix_file):
+        print("BARO_SUFFIX_FILE:", suffix_file, " loaded tokens:", suffix.load(suffix_file))
+    print("BARO_NGRAM:", ng_env, " BARO_SUFFIX:", suf_env, " min:", suf_min, " corpus cap:", suffix.cap)
+    if (getenv("BARO_SPEC", "1") == "1" or (not IS_MOE and (ng_env or suf_env))) and kcfg + 2 > SLOTS:
         raise Error("BARO_SLOTS=" + String(SLOTS) + " too small: need kcfg+2=" + String(kcfg + 2))
     # Prefill plan (bench/prefill-protocol.md): prompt rows 0 .. L-2 go through
     # prefill_forward in chunks of pf_chunk; the last prompt token still runs
@@ -1891,6 +2028,13 @@ def main() raises:
         for ci in range(cap_fields.byte_length()):
             if cap_fields.as_bytes()[ci] != UInt8(ord("x")) and cap_fields.as_bytes()[ci] != UInt8(ord("y")) and cap_fields.as_bytes()[ci] != UInt8(ord("r")):
                 raise Error("BARO_CAPTURE_FIELDS: letters x y r only")
+    var hid_env = getenv("BARO_HID", "0") == "1"
+    if hid_env and cap_on:
+        raise Error("BARO_HID and BARO_CAPTURE cannot be combined")
+    comptime if IS_MOE:
+        if hid_env:
+            print("BARO_HID: dense qwen35 only, a hidden_layer request answers an error line")
+    print("BARO_HID:", hid_env)
     var steer_serve = getenv("BARO_STEER_SERVE", "0") == "1"
     var imp_loaded = getenv("BARO_IMPLANTS", "") != ""
     var pf_on = getenv("BARO_PREFILL", "1") == "1" and getenv("BARO_STEER", "") == "" and not steer_serve and not imp_loaded  # steering has no batched-prefill hook here
@@ -2131,11 +2275,17 @@ def main() raises:
     var ipc_busy = List[Int]()
     var ipc_next = 0
     var ipc_opens = 0
+    var hid_cur = -1
     while True:
         gtt_base = gtt_check("request", gtt_base)
+        if hid_cur >= 0:
+            bufs.cap_slot[hid_cur] = -1
+            hid_cur = -1
         var prompt = List[Int]()
         var gen_n = GEN_N
         var spec = spec_env
+        var lq = LoopReq()
+        var reasoning_req = True
         var ckpt_idx = -1
         var cached = 0
         var slens_c = -1
@@ -2164,10 +2314,18 @@ def main() raises:
         var req_semantic_now_s = Int64(0)
         var embeds = List[String]()
         var has_img = False
+        var hid_req = False
+        var hid_layer = -1
+        var hid_path = String("")
+        var hid_from = 0
+        var hid_flags = 0
+        var hid_n = 0
+        var hid_rows = List[Float32]()
         if serve:
             var line_in = Optional[String](None)
+            drain_stdin(pending)
             if len(pending) > 0:
-                line_in = Optional(pending.pop(0))
+                line_in = Optional(pop_best(pending))
             else:
                 line_in = read_line(0)
             if not line_in:
@@ -2333,6 +2491,16 @@ def main() raises:
                 perr = "n must be >= 1"
             if perr == "" and len(prompt) + req_n > tmax:
                 perr = "prompt+n exceeds TMAX " + String(tmax)
+            lq = scan_loop(line_in.value())
+            reasoning_req = parse_reasoning_field(line_in.value())
+            if perr == "":
+                perr = lq.err
+            if perr == "":
+                perr = lq.refuse_single()
+            if perr == "":
+                perr = think_arm_error(lq)
+            if lq.spec_off():
+                spec = False
             # per-request steering (BARO_STEER_SERVE=1): steer_file (f32[N_LAYERS * H], or f32[H] with steer_layer) or
             # steer_bank + steer_layer + steer_row + steer_scale; a request without them runs unsteered.
             if perr == "":
@@ -2374,6 +2542,36 @@ def main() raises:
                         capture_meta(cap_req, getenv("BARO_CAPTURE_MODEL", pack.packdir), cap_fields, bufs)
                     except e:
                         perr = String(e)
+            # request fields "hidden_layer", "hidden_file", "hidden_from" (docs/design/xfuse.md 4.1): the layer-L residual rows to a .bhid file
+            var hlkey = json_key(line_in.value(), "hidden_layer")
+            var hfkey = json_key(line_in.value(), "hidden_file")
+            var hokey = json_key(line_in.value(), "hidden_from")
+            if perr == "" and hlkey < 0 and (hfkey >= 0 or hokey >= 0):
+                perr = "hidden_file and hidden_from need hidden_layer"
+            if perr == "" and hlkey >= 0:
+                comptime if IS_MOE:
+                    perr = "hidden_layer: dense qwen35 only"
+                if perr == "" and not hid_env:
+                    perr = "hidden_layer needs the engine started with BARO_HID=1"
+                if perr == "" and not json_int(line_in.value(), hlkey, hid_layer):
+                    perr = "hidden_layer must be an integer"
+                if perr == "" and (hid_layer < 0 or hid_layer >= N_LAYERS):
+                    perr = "hidden_layer must be 0.." + String(N_LAYERS - 1)
+                if perr == "" and (hfkey < 0 or not json_str(line_in.value(), hfkey, hid_path)):
+                    perr = "hidden_layer needs hidden_file, an absolute path string"
+                if perr == "" and (hid_path.byte_length() < 2 or hid_path.as_bytes()[0] != UInt8(ord("/")) or "\"" in hid_path or "\\" in hid_path):
+                    perr = "hidden_file must be an absolute path without quote or backslash"
+                if perr == "" and hokey >= 0 and not json_int(line_in.value(), hokey, hid_from):
+                    perr = "hidden_from must be an integer"
+                if perr == "" and hid_from < 0:
+                    perr = "hidden_from must be >= 0"
+                if perr == "" and has_img:
+                    perr = "hidden_layer cannot be combined with embeds"
+                if perr == "" and hid_from > len(prompt) + req_n - 2:
+                    perr = "hidden_from " + String(hid_from) + " is past the last row " + String(len(prompt) + req_n - 2)
+                if perr == "":
+                    hid_req = True
+                    spec = False
             bufs.imp_on = imp_loaded  # request field "implants": 0 switches the loaded set off for this request
             var ikey = json_key(line_in.value(), "implants")
             var ival = 1
@@ -2504,6 +2702,8 @@ def main() raises:
                 # speculation decodes without it instead of faulting on the draft weights.
                 print("kq pack: spec requested, served without speculation")
                 spec = False
+            if lq.spec_off() or lq.draft == "off" or lq.draft == "ngram" or lq.draft == "suffix":
+                spec = False
             # A1 (bench/spec-sample-protocol.md): temperature > 0 used to force
             # spec off, because accepting a draft on argmax equality under
             # sampling silently changes the output distribution. The window now
@@ -2542,6 +2742,16 @@ def main() raises:
                 wst.grammar_pending_think = parse_reasoning_field(line_in.value())
                 wst.grammar_mask = Bitset(VOCAB)
                 print("response_format: schema compiled, reasoning wait:", wst.grammar_pending_think)
+            var rx_err = String("")
+            try:
+                rx_err = regex_arm(wst, grt, packdir, lq, reasoning_req, schema_raw != "")
+            except e:
+                rx_err = "regex: grammar runtime failed to load: " + String(e)
+            if rx_err != "":
+                print(err_line(req_id, rx_err))
+                continue
+            if lq.has_regex:
+                print("regex: pattern compiled, reasoning wait:", wst.grammar_pending_think)
             wst.tool_re = ""
             wst.tool_buf = List[UInt8]()
             wst.grammar_tool = False
@@ -2650,7 +2860,7 @@ def main() raises:
                 # state_prefix / ipc_ingest grew the prompt after the first window check: an error line, never exit(2) (B-M1)
                 print(err_line(req_id, window_error(len(prompt), gen_n, tmax)))
                 continue
-            ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on or df_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
+            ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on or hid_req or df_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
             cached = chain.pos_of(ckpt_idx)
             chain.touch(ckpt_idx)
             if chain.npages > 0:
@@ -2705,7 +2915,7 @@ def main() raises:
                     prompt.append(val)
             print("prompt tokens:", len(prompt))
             if chain.cap > 0:
-                ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on or df_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
+                ckpt_idx = -1 if (has_img or bufs.steer_on or cap_on or hid_req or df_on) else chain.lookup(prompt, len(prompt) - 1 if spec else len(prompt))  # a steered prompt must not reuse (or leave) unsteered state
                 cached = chain.pos_of(ckpt_idx)
                 if ckpt_idx >= 0:
                     var t_rs = perf_counter_ns()
@@ -2770,9 +2980,12 @@ def main() raises:
         # possibly 0) could silently never reach it. Force both the
         # megakernel and speculation off for the rest of THIS request instead
         # of letting the parameter fall through unused.
-        var want_extra = sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.hidden == 1 or sample.logits_topk > 0 or slens_c >= 0
+        var lp = loop_arm(lq, len(prompt), wst.grammar.__bool__() and wst.tool_re == "" and not wst.grammar_tool and not cap_on and len(force) == 0, reasoning_req)
+        if cap_on or len(force) > 0:
+            lp.think.on = False
+        var want_extra = sample.presence_penalty != 0 or sample.frequency_penalty != 0 or sample.top_logprobs > 0 or sample.hidden == 1 or sample.logits_topk > 0 or slens_c >= 0 or lp.want_entropy()
         var want_grammar = wst.grammar.__bool__() or wst.tool_re != ""
-        if want_extra or want_grammar:
+        if want_extra or want_grammar or hid_req:
             spec = False
         comptime if IS_MOE:
             # Prompt lookup currently verifies plain greedy tokens only.
@@ -2785,6 +2998,25 @@ def main() raises:
                     multi_stop = True
             if sample.temperature > 0 or sample.embed != 0 or dump or expert_trace or multi_stop:
                 spec = False
+        # Items 3 and 12 (docs/design/features-lane.md): dense packs verify prompt-lookup and suffix drafts through the
+        # same m > 1 window the DFlash2 drafter uses. Per step a proposal runs the window with the MTP draft off;
+        # no proposal leaves the step to MTP (spec) or to the plain path. Same exclusions as the MoE path.
+        var dr_ng = False
+        var dr_suf = False
+        comptime if not IS_MOE:
+            dr_ng = (ng_env and lq.draft != "off" and lq.draft != "mtp" and lq.draft != "suffix") or lq.draft == "ngram"
+            dr_suf = (suf_env and lq.draft != "off" and lq.draft != "mtp" and lq.draft != "ngram") or lq.draft == "suffix"
+            var multi_stop_d = False
+            for si in range(len(stop_seqs)):
+                if len(stop_seqs[si]) > 1:
+                    multi_stop_d = True
+            if want_extra or want_grammar or sample.temperature > 0 or multi_stop_d or sample.embed != 0 or dump or expert_trace or has_img or df_on or cap_on or bufs.steer_on or bufs.imp_on or len(bufs.gain_l) != 0 or bufs.spl_layer >= 0 or steer_serve or imp_loaded:
+                dr_ng = False
+                dr_suf = False
+        var drafting = dr_ng or dr_suf
+        var dstats = DraftStats()
+        dstats.on = drafting or lq.draft != ""
+        var dsrc_step = 0
         # A6 (bench/chat-protocol.md A6): every m == 1 decode step runs the
         # megakernel. window.mojo folds the head (argmax inside the launch)
         # only for a plain greedy request; sampling, penalties, top_logprobs
@@ -2793,7 +3025,7 @@ def main() raises:
         # sampler after it, so their logits edits and mask sit between the
         # head and the draw as before (amar_sample_row is argmax-equivalent
         # at temperature <= 0, P-K2).
-        var plan = decide_path(mega, mega_win, spec, cap_on, len(bufs.gain_l) != 0 or bufs.imp_on or bufs.spl_layer >= 0, want_extra, want_grammar, has_img, sample.temperature > 0)
+        var plan = decide_path(mega, mega_win, spec, cap_on or hid_req, len(bufs.gain_l) != 0 or bufs.imp_on or bufs.spl_layer >= 0, want_extra, want_grammar, has_img, sample.temperature > 0)
         var mega_req = plan.mega
         # A1: the megakernel WINDOW writes the window's tokens itself, so it
         # cannot host the speculative sampling rule (which needs the target's
@@ -2803,9 +3035,15 @@ def main() raises:
         var mega_win_req = plan.mega_win
         print("path:", path_word(plan.tag), "" if plan.why == "" else " (megakernel off: " + plan.why + ")")
         var dump_pen = want_extra and (dump_pen_dir != "" or slens_c >= 0)
-        var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
+        var cfg = WindowCfg(pack_q4=pack_q4, draft_q4=draft_q4, q4_off=q4_off, e=e, kcfg=kcfg, spec=spec, spec_dbg=spec_dbg, expert_trace=expert_trace, serve=serve, req_id=req_id, prof=prof, pf2=pf2, pf3=pf3, pf4=pf4, dump=dump, dump4=dump4, dump_layer=dump_layer, mega=mega_req, att_split=att_split, mega_win=mega_win_req, dot3=dot3, pf_chunk=pf_chunk, pf_rows=pf_rows, pf_tail=pf_tail, n_total=n_total, fr_k=fr_k, fr_off=fr_off, fr_ids_off=fr_ids_off, replay_m=1 if hid_req else replay_m, n_prompt=len(prompt), sample=sample.copy(), dump_pen=dump_pen, mrope=has_img, inject=has_img)
         if len(force) > 0 and cfg.spec:
             raise Error("BARO_FORCE requires BARO_SPEC=0 (teacher forcing is a no-spec identity gate)")
+        if hid_req:
+            bufs.cap_slot[hid_layer] = 0
+            hid_cur = hid_layer
+            hid_rows = List[Float32](length=max(n_total - 1 - hid_from, 1) * H, fill=0)
+        var cfg_ng = cfg.copy()
+        cfg_ng.spec = False
         wst.reset(t0)
         wst.pos = cached
         var df_hist = List[Int](length=8, fill=0)  # dflash2: accepted drafts per cycle (forced: draft prefix equal to the reference)
@@ -2889,6 +3127,34 @@ def main() raises:
                         ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, bufs.toks_d.unsafe_ptr().unsafe_offset(wst.pos + 1), ngram_n, owning=False), src_buf=bufs.win_h.create_sub_buffer[DType.int32](0, ngram_n))
                         ctx.synchronize()
                     df_ns += Int(perf_counter_ns() - draft_start)
+            comptime if not IS_MOE:
+                if drafting and wst.pos >= len(prompt) and wst.pos + 2 < n_total:
+                    var draft_start = perf_counter_ns()
+                    sync_history(ctx, bufs, history, hist_end, wst.pos)
+                    var proposed = draft_propose(history, suffix, dr_suf, dr_ng, min(min(kcfg, MROWS - 1), n_total - 2 - wst.pos), suf_min, ngram_min, dsrc_step)
+                    ngram_n = len(proposed)
+                    if len(force) > 0:
+                        # Teacher forcing as for DFlash2: the window carries the reference ids, the proposal is scored against them.
+                        var fi0 = wst.pos + 1 - len(prompt)
+                        ngram_n = max(0, min(ngram_n, len(force) - fi0))
+                        var a = 0
+                        while a < ngram_n and proposed[a] == force[fi0 + a]:
+                            a += 1
+                        if ngram_n > 0:
+                            dstats.add(dsrc_step, ngram_n, a)
+                        for ni in range(ngram_n):
+                            bufs.win_h[ni] = Int32(force[fi0 + ni])
+                    else:
+                        for ni in range(len(proposed)):
+                            for si in range(len(stop_seqs)):
+                                if ni < ngram_n and stop_seqs[si][0] == proposed[ni]:
+                                    ngram_n = ni
+                        for ni in range(ngram_n):
+                            bufs.win_h[ni] = Int32(proposed[ni])
+                    if ngram_n > 0:
+                        ctx.enqueue_copy(dst_buf=DeviceBuffer[DType.int32](ctx, bufs.toks_d.unsafe_ptr().unsafe_offset(wst.pos + 1), ngram_n, owning=False), src_buf=bufs.win_h.create_sub_buffer[DType.int32](0, ngram_n))
+                        ctx.synchronize()
+                    ngram_ns += Int(perf_counter_ns() - draft_start)
             var verify_start = perf_counter_ns()
             if len(ckpt_hints) > 0 and wst.pos < pf_rows:
                 # A hint may fall inside what would otherwise be one big
@@ -2897,8 +3163,12 @@ def main() raises:
                 var step_cfg = cfg.copy()
                 step_cfg.pf_chunk = min(cfg.pf_chunk, next_ckpt_stop(ckpt_hints, wst.pos, pf_rows) - wst.pos)
                 step_window(ctx, bufs, step_cfg, wst)
+            elif ngram_n > 0 and cfg.spec:
+                step_window(ctx, bufs, cfg_ng, wst, ngram_n)
             else:
                 step_window(ctx, bufs, cfg, wst, ngram_n)
+            if drafting and ngram_n > 0 and len(force) == 0:
+                dstats.add(dsrc_step, ngram_n, wst.pos - pos_before - 1)
             if df_on:
                 var n_new = wst.pos - pos_before
                 if ngram_n > 0 and len(force) == 0:
@@ -2915,6 +3185,17 @@ def main() raises:
                     capture_write_chunk(ctx, bufs, cap_req, cap_fields, pos_before, adv, req_id)
                 else:
                     raise Error("BARO_CAPTURE: a step advanced " + String(adv) + " positions (speculation or the megakernel is on, or a prefill chunk over " + String(PF_CAP_ROWS) + " rows)")
+            elif hid_req:
+                var hadv = wst.pos - pos_before
+                if hadv == 1 or (hadv > 1 and pos_before < pf_rows and hadv <= PF_CAP_ROWS):
+                    var hadd = hid_collect(ctx, bufs, hid_rows, hid_n, pos_before, hadv, hid_from)
+                    hid_n += hadd
+                    if hadv > 1 and hadd > 0:
+                        hid_flags = 1
+                else:
+                    print(err_line(req_id, "hidden_layer: a step advanced " + String(hadv) + " positions (speculation or the megakernel is on, or a prefill chunk over " + String(PF_CAP_ROWS) + " rows)"))
+                    errored = True
+                    break
             if pos_before == len(prompt) - 1 and wst.pos == pos_before + 1 and getenv("BARO_VRAM_LOG", "0") == "1":
                 ctx.synchronize()
                 print_vram_log("after_first_token")
@@ -3003,7 +3284,7 @@ def main() raises:
                     js += "]}"
                     jf.write_bytes(js.as_bytes())
             if len(force) > 0 and pos_before >= len(prompt) - 1:
-                if wst.pos != pos_before + 1 and not df_on:
+                if wst.pos != pos_before + 1 and not df_on and ngram_n == 0:
                     raise Error("BARO_FORCE: step advanced by more than one position (spec/prefill batching) -- void arm")
                 # dflash2 keeps n_acc + 1 positions: the rows before the last carried reference tokens the target's argmax
                 # equalled (that is what accepted them), the last position holds its own argmax.
@@ -3055,6 +3336,10 @@ def main() raises:
                 break
             if wst.pos >= len(prompt):
                 tool_after_step(ctx, wst, bufs, one_h, grt)
+            if lp.active() and wst.pos >= len(prompt):
+                if loop_after_step(ctx, bufs, cfg, wst, lp, pos_before, len(prompt), n_total, serve, stop_seqs, req_id):
+                    stopped = True
+                    break
             if wst.grammar_stop:
                 # JSON-enforcement item 1: the matcher reached an accepting
                 # state with no further legal byte -- same "stop" finish as
@@ -3330,6 +3615,21 @@ def main() raises:
         var generated = List[Int]()
         for i in range(len(prompt), wst.pos + 1):
             generated.append(Int(toks_h[i]))
+        if hid_req and not errored and not cancelled:
+            if hid_n < 1 or hid_n != wst.pos - hid_from:
+                print(err_line(req_id, "hidden_layer: " + String(hid_n) + " rows collected for positions " + String(hid_from) + " .. " + String(wst.pos - 1)))
+                errored = True
+            else:
+                var hid_err = String("")
+                try:
+                    hid_write(hid_path, toks_h, hid_rows, hid_n, hid_layer, hid_from, len(prompt), hid_flags)
+                except e:
+                    hid_err = String(e)
+                if hid_err != "":
+                    print(err_line(req_id, hid_err))
+                    errored = True
+                else:
+                    print("{\"id\":" + String(req_id) + ",\"hid\":{\"rows\":" + String(hid_n) + ",\"layer\":" + String(hid_layer) + ",\"file\":\"" + hid_path + "\"}}")
         var prefill_s = Float64(t_prefill_end - t0) / 1e9
         var decode_s = dt - prefill_s
         var n_gen = len(generated)
@@ -3346,6 +3646,14 @@ def main() raises:
         for i in range(len(generated)):
             line += String(generated[i]) + " "
         print("GENERATED:", line)
+        comptime if not IS_MOE:
+            if suf_env and n_gen > 0 and not errored and not cancelled:
+                suffix.extend(generated)
+                if suffix_file != "":
+                    try:
+                        suffix.save(suffix_file)
+                    except e:
+                        print("suffix file not saved:", String(e))
         # B4 stage 2b gate 3: the tier's own counters, per request. Printed
         # here rather than in window.mojo so the wiring patch stays small.
         if bufs.tier.active:
@@ -3425,6 +3733,10 @@ def main() raises:
                 dw.gaccepted = wst.grammar_accepted
                 dw.grejected = wst.grammar.value().rejected
             done_line += dw.json()
+            if dstats.on and len(force) == 0:
+                dstats.md = max(0, wst.n_drafted - dstats.nd - dstats.sd)
+                dstats.ma = max(0, wst.n_accepted - dstats.na - dstats.sa)
+            done_line += lp.done_words() + dstats.json()
             if spec:
                 done_line += ",\"drafted\":" + String(wst.n_drafted) + ",\"accepted\":" + String(wst.n_accepted) + ",\"k\":" + String(kcfg)
                 comptime if IS_MOE:

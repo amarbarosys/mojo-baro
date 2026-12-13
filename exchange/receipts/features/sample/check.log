@@ -1,0 +1,12 @@
+PASS stage=bias changed=20/20 shape=bias
+PASS stage=dry changed=19/20 shape=dry
+PASS stage=sigma changed=19/20 shape=sigma
+PASS stage=typical changed=20/20 shape=typical
+PASS stage=xtc changed=20/20 shape=xtc
+PASS stage=dyn changed=20/20 shape=dyn
+PASS stage=dola changed=20/20 shape=24
+PASS stage=bias-greedy changed=20/20 shape=bias
+PASS stage=dola-layer8 changed=20/20 shape=8
+PASS dola-layer-read: layers 24 and 8 differ on 20/20 prompts
+PASS dola-alpha0: greedy ids equal gctrl on 20/20 prompts (bar np-1)
+PASS inert: 20/20 ids and path equal to base 652dcfd (ctrl, greedy and every-field-off arms, 60/60 request pairs)

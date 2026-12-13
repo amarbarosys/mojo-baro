@@ -1,0 +1,128 @@
+# data · 2026-12-02T01:57:58+01:00 · HEAD 56c5363 · xfuse bin sha b05c0337ef94
+$ .work/xfuse/t5/bin/xdata texts /home/mario/Models/datasets/gsm8k/main/train.jsonl .work/xfuse/t5/dump 80
+ok texts 80 -> .work/xfuse/t5/dump
+$ .work/xfuse/t5/bin/xdata spans .work/xfuse/t5/dump/prompts.txt /home/mario/Models/llama-3.1-8b-instruct-gguf/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf /home/mario/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf .work/xfuse/t5/dump
+ok spans 80 prompts -> .work/xfuse/t5/dump
+llama.cpp CPU rows: 80 prompts, layer 30 (HIP_VISIBLE_DEVICES=-1; GPU_CPU_ALLOW: the spec fixes src=llamacpp rows on the CPU, the card is shared)
+$ env GPU_CPU_ALLOW=1 HIP_VISIBLE_DEVICES=-1 .work/xfuse/t5/bin/xdump /home/mario/Models/llama-3.1-8b-instruct-gguf/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf 30 .work/xfuse/t5/dump/prompts.txt .work/xfuse/t5/dump 8
+p0 tokens 33 n_embd 4096
+p1 tokens 34 n_embd 4096
+p2 tokens 52 n_embd 4096
+p3 tokens 77 n_embd 4096
+p4 tokens 39 n_embd 4096
+p5 tokens 95 n_embd 4096
+p6 tokens 49 n_embd 4096
+p7 tokens 88 n_embd 4096
+p8 tokens 79 n_embd 4096
+p9 tokens 227 n_embd 4096
+p10 tokens 86 n_embd 4096
+p11 tokens 51 n_embd 4096
+p12 tokens 48 n_embd 4096
+p13 tokens 51 n_embd 4096
+p14 tokens 89 n_embd 4096
+p15 tokens 66 n_embd 4096
+p16 tokens 165 n_embd 4096
+p17 tokens 100 n_embd 4096
+p18 tokens 55 n_embd 4096
+p19 tokens 91 n_embd 4096
+p20 tokens 94 n_embd 4096
+p21 tokens 31 n_embd 4096
+p22 tokens 121 n_embd 4096
+p23 tokens 60 n_embd 4096
+p24 tokens 117 n_embd 4096
+p25 tokens 160 n_embd 4096
+p26 tokens 84 n_embd 4096
+p27 tokens 74 n_embd 4096
+p28 tokens 92 n_embd 4096
+p29 tokens 33 n_embd 4096
+p30 tokens 56 n_embd 4096
+p31 tokens 41 n_embd 4096
+p32 tokens 107 n_embd 4096
+p33 tokens 34 n_embd 4096
+p34 tokens 80 n_embd 4096
+p35 tokens 109 n_embd 4096
+p36 tokens 54 n_embd 4096
+p37 tokens 84 n_embd 4096
+p38 tokens 75 n_embd 4096
+p39 tokens 55 n_embd 4096
+p40 tokens 110 n_embd 4096
+p41 tokens 52 n_embd 4096
+p42 tokens 27 n_embd 4096
+p43 tokens 19 n_embd 4096
+p44 tokens 70 n_embd 4096
+p45 tokens 108 n_embd 4096
+p46 tokens 48 n_embd 4096
+p47 tokens 82 n_embd 4096
+p48 tokens 46 n_embd 4096
+p49 tokens 82 n_embd 4096
+p50 tokens 113 n_embd 4096
+p51 tokens 120 n_embd 4096
+p52 tokens 67 n_embd 4096
+p53 tokens 103 n_embd 4096
+p54 tokens 86 n_embd 4096
+p55 tokens 62 n_embd 4096
+p56 tokens 59 n_embd 4096
+p57 tokens 71 n_embd 4096
+p58 tokens 35 n_embd 4096
+p59 tokens 130 n_embd 4096
+p60 tokens 154 n_embd 4096
+p61 tokens 107 n_embd 4096
+p62 tokens 53 n_embd 4096
+p63 tokens 23 n_embd 4096
+p64 tokens 71 n_embd 4096
+p65 tokens 131 n_embd 4096
+p66 tokens 51 n_embd 4096
+p67 tokens 45 n_embd 4096
+p68 tokens 57 n_embd 4096
+p69 tokens 51 n_embd 4096
+p70 tokens 27 n_embd 4096
+p71 tokens 77 n_embd 4096
+p72 tokens 98 n_embd 4096
+p73 tokens 68 n_embd 4096
+p74 tokens 116 n_embd 4096
+p75 tokens 44 n_embd 4096
+p76 tokens 48 n_embd 4096
+p77 tokens 38 n_embd 4096
+p78 tokens 38 n_embd 4096
+p79 tokens 36 n_embd 4096
+ids of llama.cpp and our tokenizer equal on all 80 prompts; pairs appended: 80 items, 6818 rows
+$ .work/xfuse/t5/bin/xdata freq /home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data
+freq train rows 5697 top_token 220 count 559 share 0.09812181850096542
+freq val rows 1121 top_token 220 count 136 share 0.12132024977698483
+one real TRAIN pair (item 0, speaker token | aligned member row | member token):
+$ .work/xfuse/t5/bin/xdata show .work/xfuse/t5/dump/p0.spans .work/xfuse/t5/dump/p0.mids .work/xfuse/t5/dump/p0.sids /home/mario/Models/llama-3.1-8b-instruct-gguf/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf /home/mario/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf 14
+speaker token | member row | member token
+   0 [N] | 1 | [N]
+   1 [atal] | 2 | [atal]
+   2 [ia] | 3 | [ia]
+   3 [ sold] | 4 | [ sold]
+   4 [ ] | 5 | [ ]
+   5 [4] | 6 | [48]
+   6 [8] | 6 | [48]
+   7 [/] | 7 | [/]
+   8 [2] | 8 | [2]
+   9 [ =] | 9 | [ =]
+   10 [ ] | 10 | [ ]
+   11 [2] | 11 | [24]
+   12 [4] | 11 | [24]
+   13 [ clips] | 12 | [ clips]
+  member rows 33 speaker tokens 36
+one real VAL pair (item 64):
+$ .work/xfuse/t5/bin/xdata show .work/xfuse/t5/dump/p64.spans .work/xfuse/t5/dump/p64.mids .work/xfuse/t5/dump/p64.sids /home/mario/Models/llama-3.1-8b-instruct-gguf/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf /home/mario/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf 14
+speaker token | member row | member token
+   0 [Hillary] | 1 | [Hillary]
+   1 [ sells] | 2 | [ sells]
+   2 [ ] | 3 | [ ]
+   3 [3] | 4 | [3]
+   4 [ crafts] | 5 | [ crafts]
+   5 [ for] | 6 | [ for]
+   6 [ ] | 7 | [ ]
+   7 [1] | 8 | [12]
+   8 [2] | 8 | [12]
+   9 [ dollars] | 9 | [ dollars]
+   10 [ each] | 10 | [ each]
+   11 [,] | 11 | [,]
+   12 [ for] | 12 | [ for]
+   13 [ a] | 13 | [ a]
+  member rows 71 speaker tokens 79
+data PASS: /home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data

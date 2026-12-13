@@ -60,6 +60,20 @@ def compile_tool_matcher(rt: GrammarRuntime, pattern: String) raises -> Matcher:
     return Matcher(a^, rt.trie, rt.vocab, release=True)
 
 
+def compile_regex_matcher(rt: GrammarRuntime, pattern: String) raises -> Matcher:
+    # Whole-reply constraint (request field `regex`): unlike compile_tool_matcher the matcher is not released at
+    # termination, so the reply ends at the pattern's first accepting state like a schema reply does. A pattern
+    # no token can start is refused here, by name, instead of drawing from an empty mask.
+    var a = Automaton()
+    a.start_rule = compile_regex_to_rule(a, pattern, "reply_regex")
+    var m = Matcher(a^, rt.trie, rt.vocab)
+    var mask = Bitset(rt.vocab_size)
+    m.fill_mask(mask)
+    if not m.is_terminated() and mask.count() == 0:
+        raise Error("no token can start a match of this pattern")
+    return m^
+
+
 def tool_open_observe(mut buf: List[UInt8], tok_bytes: List[UInt8]) -> Bool:
     # The same substring scan as reasoning_boundary_observe, for the
     # tool-call opening; the special <tool_call> token decodes to its own

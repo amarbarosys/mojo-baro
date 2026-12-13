@@ -1,0 +1,25 @@
+# Llama-3.2-1B-Instruct Q4_K_M on serve/spark.mojo, the validated small dense member: it fits next to the Ornith
+# speaker at the 16K floor, which the 8B does not (see llama31-8b.toml). Built by the X0 lane into
+# ~/.cache/baro/xfuse/llama32-1b (DONE there names the commands and sha256 values), f32 KV, comptime TMAX 16384.
+# Numbers read 2026-12-02 through gen-profile: H 2048, N_LAYERS 16, VOCAB 128256. vram_gb 3.4 = the 3420 MiB
+# drm-memory-vram of the engine's pid alone at tmax 16384 (sysfs delta 3464 MiB); it answered a chat prompt
+# correctly by hand before this file was written ("17 plus 25 equals 42.").
+[member]
+id = "llama32-1b"
+name = "Llama 3.2 1B Instruct"
+family = "llama"
+engine_kind = "spark"
+engine = "~/.cache/baro/xfuse/llama32-1b/engine"
+pack = "~/.cache/baro/xfuse/llama32-1b/pack"
+tokenizer = ""
+chat_template_file = ""
+source = "~/Models/llama-3.2-1b-instruct-q4_K_M/Llama-3.2-1B-Instruct-Q4_K_M.gguf"
+hidden = 2048
+layers = 16
+vocab = 128256
+think = "none"
+soft_pad_id = -1
+vram_gb = 3.4
+
+[env]
+BARO_SPEC = "0"

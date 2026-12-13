@@ -7,8 +7,11 @@ docs/provenance/gemma4.md. Attention: kernels/gemma4_attn.mojo with two KV pools
 Env (same CLI contract as serve/spark.mojo for bench/dense-run.sh):
   BARO_PACK=dir  BARO_PROMPT=ids file  BARO_GEN=n  BARO_FORCE=ids file (teacher-forced: feed these, count argmax hits)
   BARO_DUMP_DIR=dir  write l_out-<il> (every prompt position, [n_prompt, H] f32) in the tdiff layout
-  BARO_SERVE=1  serve/PROTOCOL.md line loop on stdin (greedy; sampling fields parsed, not used)
+  BARO_SERVE=1  serve/PROTOCOL.md line loop on stdin (temperature 0 = greedy argmax; temperature > 0 draws with amar_sample_row on the
+                softcapped logits: seed, top_k, top_p, min_p; the shaping, fuse, DoLa, regex, think and lora keys are refused by name)
   BARO_KV_ROUTE=own  reverse arm: a shared-KV layer attends slot 0 of its pool instead of its source's slot
+  BARO_HID=1  serve requests may carry hidden_layer / hidden_file / hidden_from: the residual row after that layer for every fed
+              position >= hidden_from goes to a .bhid file (xfuse spec 4.3) and a {"id":N,"hid":{...}} line precedes done
 Prints: generated: ..., predicted: ..., forced agreement: A / N, tok/s_gen: X (N steps, S s)
 
 Build: ./.venv/bin/mojo build serve/gemma4.mojo -I PACKDIR -I . -I kernels -I serve -I tools -o .work/gemma4/engine
@@ -19,7 +22,10 @@ from std.math import ceildiv, sqrt
 from std.os import getenv, setenv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
-from serve_proto import read_line, is_cancel_line, idle_cancel_note, parse_request, default_sample_params
+from serve_proto import read_line, is_cancel_line, idle_cancel_note, parse_request, default_sample_params, json_key, json_int, json_str, SampleParams
+from sample import amar_sample_row, SAMP_THREADS
+from elementwise import amar_tok_copy
+from logit_shape import amar_logit_softcap
 from wire import err_line, window_exceeded, window_error
 from layout import TileTensor, row_major
 from matmul_skinny import ROW_WAVES, ROW_THREADS
@@ -38,6 +44,15 @@ comptime tok_l = row_major[TMAX]()
 comptime v_l = row_major[VOCAB]()
 comptime k_amax = amar_argmax_part[AM_NB, type_of(v_l), type_of(am_l), type_of(am_l)]
 comptime k_afin = amar_argmax_final[AM_NB, type_of(am_l), type_of(am_l), type_of(tok_l)]
+comptime sx_l = row_major[1, VOCAB]()
+comptime so_l = row_major[1]()
+comptime k_samp = amar_sample_row[type_of(sx_l), type_of(so_l), type_of(so_l)]
+comptime k_tokcp = amar_tok_copy[type_of(so_l), type_of(tok_l)]
+comptime k_softcap = amar_logit_softcap[type_of(sx_l)]
+comptime SOFTCAP = Float32(30.0)
+comptime REFUSED = ["logit_bias", "typical_p", "top_n_sigma", "dynatemp_range", "dynatemp_exponent", "dry_multiplier", "dry_base",
+    "dry_allowed_length", "dry_penalty_last_n", "dry_sequence_breakers", "xtc_probability", "xtc_threshold", "psv_scale", "psv_seed",
+    "fuse_mode", "dola_layer", "dola_alpha", "dola_beta", "regex", "think_budget", "think_entropy", "think_entropy_run", "lora"]
 comptime QMAX = NQH * HD_F
 comptime PGN = NQH * 8 * (HD_F + G4_PHDR)
 # activation arena, f32 offsets
@@ -110,6 +125,10 @@ struct Eng(Movable):
     var dump: Int  # 0 = no layer dump
     var n_prompt: Int
     var own_route: Bool
+    var hid: Int  # device rows [TMAX, H] of the BARO_HID layer, 0 = BARO_HID off
+    var hid_layer: Int  # layer whose residual row step() keeps per position, -1 = none
+    var samp_tok: Int  # int32[1] and float32[1] scratch of the sampler
+    var samp_prob: Int
 
     def f(self, o: Int) -> Int:
         return self.a + 4 * o
@@ -253,15 +272,91 @@ def step(ctx: DeviceContext, e: Eng, pos: Int) raises:
         if e.dump != 0 and pos < e.n_prompt:
             ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.dump + 4 * (il * e.n_prompt + pos) * H), H, owning=False),
                 src_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=x), H, owning=False))
+        if il == e.hid_layer:
+            ctx.enqueue_copy(dst_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.hid + 4 * pos * H), H, owning=False),
+                src_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=x), H, owning=False))
 
 
-def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int) raises:
-    """Argmax of the logits after position pos into toks[pos + 1] (the forced id there when forced >= 0) and pred[pos + 1].
-    No softcap: 30 tanh(l / 30) is monotonic, so the argmax is the same."""
+def put32(mut o: List[UInt8], v: Int):
+    for b in range(4):
+        o.append(UInt8((v >> (8 * b)) & 0xFF))
+
+
+def parse_hid(line: String, enabled: Bool, mut layer: Int, mut file: String, mut from_pos: Int) -> String:
+    """xfuse spec 4.1: hidden_layer / hidden_file / hidden_from. "" when absent or valid, else the error text; layer stays -1 on an error."""
+    layer = -1
+    file = String("")
+    from_pos = 0
+    var kl = json_key(line, "hidden_layer")
+    var kf = json_key(line, "hidden_file")
+    var ko = json_key(line, "hidden_from")
+    if kl < 0:
+        if kf >= 0 or ko >= 0:
+            return "hidden_file / hidden_from need hidden_layer"
+        return ""
+    if not enabled:
+        return "hidden_layer needs the engine started with BARO_HID=1"
+    var l = 0
+    if not json_int(line, kl, l):
+        return "hidden_layer must be an integer"
+    if l < 0 or l >= NL:
+        return "hidden_layer " + String(l) + " is out of range 0.." + String(NL - 1)
+    var f = String("")
+    if kf < 0 or not json_str(line, kf, f) or f.byte_length() == 0:
+        return "hidden_file (an absolute path) is required with hidden_layer"
+    var fb = f.as_bytes()
+    if fb[0] != 47:
+        return "hidden_file must be an absolute path: " + f
+    for i in range(len(fb)):
+        if fb[i] == 34 or fb[i] == 92 or fb[i] < 32:
+            return "hidden_file must not hold quotes, backslashes or control characters"
+    var o = 0
+    if ko >= 0 and (not json_int(line, ko, o) or o < 0):
+        return "hidden_from must be a non-negative integer"
+    layer = l
+    file = f
+    from_pos = o
+    return ""
+
+
+def write_bhid(path: String, layer: Int, pos0: Int, n_prompt: Int, toks: List[Int], rows: HostBuffer[f32], n: Int) raises:
+    """xfuse spec 4.3: .bhid = 32-byte header, i32 token ids, f32 rows; written to path.tmp and renamed. No batched prefill here: flags 0."""
+    var head = List[UInt8]()
+    head.append(66)
+    head.append(72)
+    head.append(73)
+    head.append(68)
+    for v in [1, n, H, layer, pos0, n_prompt, 0]:
+        put32(head, v)
+    for r in range(n):
+        put32(head, toks[r])
+    var tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write_bytes(Span(head))
+        f.write_bytes(Span[UInt8](unsafe_ptr=rows.unsafe_ptr().unsafe_bitcast[UInt8](), length=n * H * 4))
+    var b = path
+    if external_call["rename", Int32](tmp.as_c_string_slice().unsafe_ptr(), b.as_c_string_slice().unsafe_ptr()) != 0:
+        raise Error("cannot rename " + tmp + " to " + path)
+
+
+def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int, sp: SampleParams) raises:
+    """Token after position pos into toks[pos + 1]: the argmax (the forced id there when forced >= 0, pred[pos + 1] too) at
+    temperature 0, where 30 tanh(l / 30) is monotonic so the softcap is skipped; at temperature > 0 the logits are softcapped
+    and amar_sample_row draws with the request seed and counter pos."""
     var hb = e.f(O_HB)
     var lg = e.f(O_LOG)
     rms(ctx, e.f(O_X), e.out_norm, 0, hb, 0, 1, H, EPS, RMS_W)
     gemv[0](ctx, e.emb, hb, lg, 0, VOCAB, H)
+    if sp.temperature > 0:
+        var X = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=lg), VOCAB, owning=False), sx_l)
+        var So = TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.samp_tok), 1, owning=False), so_l)
+        var Sp = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.samp_prob), 1, owning=False), so_l)
+        ctx.enqueue_function[k_softcap](X, Int32(VOCAB), SOFTCAP, grid_dim=ceildiv(VOCAB, 256), block_dim=256)
+        ctx.enqueue_function[k_samp](X, So, Sp, Int32(VOCAB), Float32(sp.temperature), Int32(sp.top_k), Float32(sp.top_p), Float32(sp.min_p), sp.seed, UInt64(pos),
+            grid_dim=1, block_dim=SAMP_THREADS)
+        ctx.enqueue_function[k_tokcp](So, TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.toks), TMAX, owning=False), tok_l), Int32(0), Int32(pos + 1), Int32(1),
+            grid_dim=1, block_dim=32)
+        return
     var amv = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.f(O_AM)), AM_NB, owning=False), am_l)
     var ami = TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.f(O_AM + AM_NB)), AM_NB, owning=False), am_l)
     ctx.enqueue_function[k_amax](TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=lg), VOCAB, owning=False), v_l),
@@ -271,8 +366,8 @@ def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int) raises:
         Int32(pos + 1), Int32(forced), grid_dim=1, block_dim=32)
 
 
-def serve(ctx: DeviceContext, e: Eng, mut toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32]) raises:
-    """serve/PROTOCOL.md line loop, greedy (sampling fields are parsed and ignored), one request at a time.
+def serve(ctx: DeviceContext, mut e: Eng, mut toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32]) raises:
+    """serve/PROTOCOL.md line loop, one request at a time; temperature > 0 samples, the keys of REFUSED answer an error line.
     A request overwrites the KV from position 0 and attention reads only [t_lo, t_len), so nothing is cleared."""
     var tok1 = ctx.enqueue_create_host_buffer[DType.int32](1)
     print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"gemma4\"}")
@@ -301,13 +396,36 @@ def serve(ctx: DeviceContext, e: Eng, mut toks_h: HostBuffer[DType.int32], toks_
         var mp = 0
         var now = Int64(0)
         var perr = parse_request(l, id, prompt, n, spec, has_spec, stop, ckpt, sample, s1, s2, sp, m1, m2, mp, now)
+        if perr == "":
+            var names = materialize[REFUSED]()
+            for k in range(len(names)):
+                if json_key(l, String(names[k])) >= 0:
+                    perr = String(names[k]) + ": not served by the gemma4 engine (temperature, top_k, top_p, min_p and seed only)"
+                    break
         if perr == "" and (len(prompt) == 0 or n < 1):
             perr = "empty prompt or n < 1"
         if perr == "" and window_exceeded(len(prompt), n, TMAX):
             perr = window_error(len(prompt), n, TMAX)
+        var hid_layer = -1
+        var hid_file = String("")
+        var hid_from = 0
+        if perr == "":
+            perr = parse_hid(l, e.hid != 0, hid_layer, hid_file, hid_from)
+        if perr == "" and hid_layer >= 0:
+            if json_key(l, "embeds") >= 0:
+                perr = "hidden_layer does not combine with embeds (gemma4 takes no embeds in v1)"
+            elif hid_from > len(prompt) + n - 2:
+                perr = "hidden_from " + String(hid_from) + " is past the last row " + String(len(prompt) + n - 2)
+            else:
+                try:
+                    with open(hid_file + ".tmp", "w") as hf:
+                        pass
+                except ex:
+                    perr = "hidden_file is not writable: " + String(ex)
         if perr != "":
             print(err_line(id, perr))
             continue
+        e.hid_layer = hid_layer
         for i in range(len(prompt)):
             toks_h[i] = Int32(prompt[i])
         ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
@@ -320,7 +438,7 @@ def serve(ctx: DeviceContext, e: Eng, mut toks_h: HostBuffer[DType.int32], toks_
         var finish = String("length")
         for i in range(n):
             var pos = len(prompt) - 1 + i
-            head(ctx, e, pos, -1)
+            head(ctx, e, pos, -1, sample)
             ctx.enqueue_copy(dst_buf=tok1, src_buf=toks_d.create_sub_buffer[DType.int32](pos + 1, 1))
             if i + 1 < n:
                 step(ctx, e, pos + 1)  # queued before the sync: the host prints while the GPU runs the next step
@@ -341,6 +459,23 @@ def serve(ctx: DeviceContext, e: Eng, mut toks_h: HostBuffer[DType.int32], toks_
         ctx.synchronize()
         var dec = Float64(perf_counter_ns() - t1) / 1e9
         var ng = len(gen)
+        if hid_layer >= 0:
+            var want = max(0, len(prompt) + ng - 1 - hid_from)
+            try:
+                var rows_h = ctx.enqueue_create_host_buffer[f32](max(1, want * H))
+                if want > 0:
+                    ctx.enqueue_copy(dst_buf=rows_h.create_sub_buffer[f32](0, want * H),
+                        src_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.hid + 4 * hid_from * H), want * H, owning=False))
+                ctx.synchronize()
+                var hid_tok = List[Int]()
+                for r in range(want):
+                    var hp = hid_from + r
+                    hid_tok.append(prompt[hp] if hp < len(prompt) else gen[hp - len(prompt)])
+                write_bhid(hid_file, hid_layer, hid_from, len(prompt), hid_tok, rows_h, want)
+                print("{\"id\":" + String(id) + ",\"hid\":{\"rows\":" + String(want) + ",\"layer\":" + String(hid_layer) + ",\"file\":\"" + hid_file + "\"}}")
+            except ex:
+                print(err_line(id, "hidden_file: " + String(ex)))
+            e.hid_layer = -1
         print("{\"id\":" + String(id) + ",\"done\":true,\"n\":" + String(ng) + ",\"prefill_s\":" + String(Float64(t1 - t0) / 1e9)
             + ",\"decode_s\":" + String(dec) + ",\"tok_s\":" + String(Float64(ng - 1) / dec if ng > 1 else 0.0) + ",\"finish\":\"" + finish + "\"}")
     _ = tok1.unsafe_ptr()
@@ -393,6 +528,10 @@ def main() raises:
     var pred_d = ctx.enqueue_create_buffer[DType.int32](TMAX)
     var n_dump = NL * n_prompt * H if dump_dir != "" else 1
     var dump_d = ctx.enqueue_create_buffer[f32](n_dump)
+    var hid_on = serving and getenv("BARO_HID", "0") == "1"
+    var hid_d = ctx.enqueue_create_buffer[f32](TMAX * H if hid_on else 1)
+    var samp_tok_d = ctx.enqueue_create_buffer[DType.int32](1)
+    var samp_prob_d = ctx.enqueue_create_buffer[f32](1)
     for i in range(TPAGES):
         tab_h[i] = Int32(i)
     for i in range(TMAX):
@@ -404,13 +543,13 @@ def main() raises:
         base + off["per_layer_proj_norm.weight"], base + off["output_norm.weight"], base + off["rope_freqs.weight"],
         Int(act.unsafe_ptr()), Int(ks.unsafe_ptr()), Int(vs.unsafe_ptr()), Int(kf.unsafe_ptr()), Int(vf.unsafe_ptr()),
         Int(tab_d.unsafe_ptr()), Int(tab_h.unsafe_ptr()), Int(toks_d.unsafe_ptr()), Int(pred_d.unsafe_ptr()),
-        Int(dump_d.unsafe_ptr()) if dump_dir != "" else 0, n_prompt, own_route)
+        Int(dump_d.unsafe_ptr()) if dump_dir != "" else 0, n_prompt, own_route, Int(hid_d.unsafe_ptr()) if hid_on else 0, -1, Int(samp_tok_d.unsafe_ptr()), Int(samp_prob_d.unsafe_ptr()))
     print("gemma4 engine: H", H, "layers", NL, "TMAX", TMAX, "prompt", n_prompt, "gen", n_gen, "force", len(force), "kv_route", "own" if own_route else "source")
 
     if serving:
         serve(ctx, e, toks_h, toks_d)
         _ = (wbuf.unsafe_ptr(), act.unsafe_ptr(), ks.unsafe_ptr(), vs.unsafe_ptr(), kf.unsafe_ptr(), vf.unsafe_ptr(), dump_d.unsafe_ptr())
-        _ = (tab_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(), tab_h.unsafe_ptr())
+        _ = (tab_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(), tab_h.unsafe_ptr(), hid_d.unsafe_ptr(), samp_tok_d.unsafe_ptr(), samp_prob_d.unsafe_ptr())
         return
     var t_pf = perf_counter_ns()
     for pos in range(n_prompt):
@@ -419,7 +558,7 @@ def main() raises:
     var t_gen = perf_counter_ns()
     for i in range(n_gen):
         var pos = n_prompt - 1 + i
-        head(ctx, e, pos, force[i] if i < len(force) else -1)
+        head(ctx, e, pos, force[i] if i < len(force) else -1, default_sample_params())
         if i + 1 < n_gen:
             step(ctx, e, pos + 1)
     ctx.synchronize()

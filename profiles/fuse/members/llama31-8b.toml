@@ -1,0 +1,31 @@
+# Llama-3.1-8B-Instruct Q4_K_M on serve/spark.mojo (engine_kind spark), built by the X0 lane into
+# ~/.cache/baro/xfuse/llama31-8b (DONE there names the commands and sha256 values). Numbers read 2026-12-02 from the
+# GGUF through gen-profile: H 4096, N_LAYERS 32, VOCAB 128256, comptime TMAX 16384; tokenizer.ggml.eos_token_id
+# 128009 (<|eot_id|>).
+#
+# The engine is the f32-KV build. A -D BARO_KVQ=int8 build compiles (spark.mojo checks only that the word is f32 or
+# int8) but has no int8 KV path and answers garbage: "generated: 14924 220 279 1887 320 320 320 ..." for a chat prompt
+# the f32 build answers correctly (measured 2026-12-02; the binary is kept as engine-int8-broken next to the engine).
+# f32 KV at 16384 costs 4 GiB: the engine holds 11134 MiB (drm-memory-vram of its pid, tmax 16384), so next to the
+# Ornith speaker (14186 MiB) it does not fit on a 24 GiB card (25320 MiB). vram_gb below is that measured value; the
+# preset qwen-llama is refused at load with 503 fuse_vram_insufficient until spark gets int8 KV or a smaller window
+# buffer, and qwen-llama1b (llama32-1b) is the pair that runs today.
+[member]
+id = "llama31-8b"
+name = "Llama 3.1 8B Instruct"
+family = "llama"
+engine_kind = "spark"
+engine = "~/.cache/baro/xfuse/llama31-8b/engine"
+pack = "~/.cache/baro/xfuse/llama31-8b/pack"
+tokenizer = ""
+chat_template_file = ""
+source = "~/Models/llama-3.1-8b-instruct-gguf/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+hidden = 4096
+layers = 32
+vocab = 128256
+think = "none"
+soft_pad_id = -1
+vram_gb = 10.9
+
+[env]
+BARO_SPEC = "0"

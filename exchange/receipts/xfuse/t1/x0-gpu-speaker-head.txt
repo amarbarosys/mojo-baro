@@ -1,0 +1,11 @@
+Let me work through this step by step.
+
+**April sales:** Natalia sold 48 clips.
+
+**May sales:** She sold half as many as in April:
+48 ÷ 2 = 24 clips
+
+**Total (April + May):**
+48 + 24 = **72 clips**
+
+Natalia sold **72 clips** altogether in April and May.

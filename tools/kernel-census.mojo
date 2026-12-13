@@ -206,6 +206,7 @@ def main() raises:
     var users: List[String] = [
         REG,
         "serve/engine.mojo",
+        "serve/gemma4.mojo",
         "serve/spark.mojo",
         "serve/q4x.mojo",
         "serve/window.mojo",

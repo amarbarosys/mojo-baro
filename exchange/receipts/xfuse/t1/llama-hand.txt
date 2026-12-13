@@ -1,0 +1,19 @@
+MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT: 2
+GGUF dynamic parse status: using comptime profile defaults (gguf: bad magic)
+pack loaded 6718742784 bytes in 1.049549479 s  matrices: q8 0 kquant 161  act: float32
+spark knobs: QKV_S 4 O_S 1 DOWN_S 1 HEAD_S 1
+BARO_SP_MEGA: 0  grid: 96  tokens per launch: 0
+{"ready":true,"tmax":16384,"mrows":1,"kmax":0,"spec_k":0,"pack":"/home/mario/.cache/baro/xfuse/llama31-8b/pack","twins":1,"pack_b":""}
+prompt tokens: 3 ( sem: 0 text: 3 ) gen: 8
+prefill_s: 0.037795791  prefill rows: 2  chunk: 0
+{"id":1,"tok":279}
+{"id":1,"tok":1887}
+{"id":1,"tok":320}
+{"id":1,"tok":320}
+{"id":1,"tok":320}
+{"id":1,"tok":320}
+{"id":1,"tok":320}
+{"id":1,"tok":320}
+generated: 279 1887 320 320 320 320 320 320 
+tok/s_gen: 36.443758629597326 ( 8 steps, 0.219516326 s )
+{"id":1,"done":true,"n":8,"prefill_s":0.037795791,"decode_s":0.219516326,"tok_s":31.88828880089766,"finish":"length"}

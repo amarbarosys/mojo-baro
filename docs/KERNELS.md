@@ -43,7 +43,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_scale_one` | `elementwise.mojo` | `` |  | serve/spark.mojo |
 | `amar_softmax_rows` | `elementwise.mojo` | `XLayout: TensorLayout` |  | kernels/test_elementwise.mojo |
 | `amar_swiglu` | `elementwise.mojo` | `GLayout: TensorLayout, ULayout: TensorLayout, OLayout: TensorLayout` |  | kernels/test_elementwise.mojo, kernels/test_q8_gemm.mojo |
-| `amar_tok_copy` | `elementwise.mojo` | `SLayout: TensorLayout, DLayout: TensorLayout` | tokcp_k, tokcp_b | serve/registry.mojo, serve/spark.mojo, bench/mspec_gaps.mojo |
+| `amar_tok_copy` | `elementwise.mojo` | `SLayout: TensorLayout, DLayout: TensorLayout` | tokcp_k, tokcp_b | serve/registry.mojo, serve/gemma4.mojo, serve/spark.mojo, bench/mspec_gaps.mojo |
 | `amar_tok_remap` | `elementwise.mojo` | `MLayout: TensorLayout, DLayout: TensorLayout` | remap_d | serve/registry.mojo |
 | `amar_fewrow_iu4` | `fewrow.mojo` | `N: Int, K: Int, D: Int, P: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout, ABLA: Int = 0,` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
 | `amar_fewrow_iu4d` | `fewrow.mojo` | `N: Int, K: Int, DQ: Int, DA: Int, P: Int, AQLayout: TensorLayout, ASLayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, PLayout: TensorLayout,` |  | bench/bench_turbo_rows.mojo |
@@ -58,14 +58,19 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_fw_prep4r` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | serve/window.mojo, bench/bench_turbo_rows.mojo |
 | `amar_fw_prep4s` | `fewrow.mojo` | `P: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
 | `amar_q8_cols` | `fewrow.mojo` | `ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout` |  | bench/bench_turbo_rows.mojo |
-| `amar_fuse_rows` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | kernels/test_fuse_rows.mojo |
-| `amar_fuse_stats` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | kernels/test_fuse_rows.mojo |
-| `amar_attn_decode_gemma4` | `gemma4_attn.mojo` | `HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int, BT: Int, QLayout: TensorLayout, KLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, NQH_: Int = 8, KVT: DType = DType.float32,` |  | kernels/test_gemma4_attn.mojo |
-| `amar_attn_merge_gemma4` | `gemma4_attn.mojo` | `HD_: Int, PLayout: TensorLayout, OLayout: TensorLayout,` |  | kernels/test_gemma4_attn.mojo |
+| `amar_fuse_bias` | `fuse.mojo` | `XLayout: TensorLayout` |  | kernels/test_fuse_psv.mojo |
+| `amar_fuse_rows` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | serve/window.mojo, kernels/test_fuse_rows.mojo |
+| `amar_fuse_stats` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | serve/window.mojo, kernels/test_fuse_psv.mojo, kernels/test_fuse_rows.mojo |
+| `amar_fuse_vote` | `fuse.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | kernels/test_fuse_psv.mojo |
+| `amar_attn_decode_gemma4` | `gemma4_attn.mojo` | `HD_: Int, WINDOW: Int, NAT: Int, GB: Int, NLD: Int, BT: Int, QLayout: TensorLayout, KLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, NQH_: Int = 8, KVT: DType = DType.float32,` |  | serve/gemma4.mojo, kernels/test_gemma4_attn.mojo |
+| `amar_attn_merge_gemma4` | `gemma4_attn.mojo` | `HD_: Int, PLayout: TensorLayout, OLayout: TensorLayout,` |  | serve/gemma4.mojo, kernels/test_gemma4_attn.mojo |
 | `amar_gemv_kq` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo, serve/window.mojo, bench/gemv-kq-att.mojo, bench/gemv-kq-rows.mojo, kernels/test_gemv_kq.mojo, kernels/test_gemv_kq_rows.mojo, kernels/test_kq_prefill_gemm.mojo |
 | `amar_gemv_kq_gateup` | `gemv_kq.mojo` | `GT: Int, GELU: Bool, ALayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo |
 | `amar_gemv_kq_rows` | `gemv_kq.mojo` | `GT: Int, R: Int, ALayout: TensorLayout, CLayout: TensorLayout, ADT: DType = bf16` |  | kernels/test_gemv_kq_rows.mojo |
 | `amar_gemv_kq_splitk` | `gemv_kq.mojo` | `GTA: Int, GTB: Int, S: Int, EPI: Int, ALayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = bf16` |  | serve/spark.mojo |
+| `amar_logit_add` | `logit_shape.mojo` | `XLayout: TensorLayout, ILayout: TensorLayout, VLayout: TensorLayout, NLayout: TensorLayout` |  | serve/spark.mojo, serve/window.mojo, kernels/test_logit_shape.mojo |
+| `amar_logit_shape` | `logit_shape.mojo` | `XLayout: TensorLayout, SLayout: TensorLayout` |  | serve/spark.mojo, serve/window.mojo, kernels/test_logit_shape.mojo |
+| `amar_logit_softcap` | `logit_shape.mojo` | `XLayout: TensorLayout` |  | serve/gemma4.mojo, kernels/test_logit_shape.mojo |
 | `amar_matmul_naive` | `matmul.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
 | `amar_matmul_regtile` | `matmul.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
 | `amar_matmul_tiled` | `matmul.mojo` | `ALayout: TensorLayout, BLayout: TensorLayout, CLayout: TensorLayout` |  | bench/bench.mojo |
@@ -179,25 +184,31 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_apply_penalties` | `sample.mojo` | `XLayout: TensorLayout, ILayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout` | apply_penalties_k | serve/registry.mojo, kernels/test_sample_pen.mojo |
 | `amar_sample_probs` | `sample.mojo` | `XLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` | sample_probs_k, sample_probs_1 | serve/registry.mojo, kernels/test_sample.mojo, kernels/test_sample_device.mojo, kernels/test_sample_mask.mojo |
 | `amar_sample_probs_masked` | `sample.mojo` | `XLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` |  | kernels/test_sample_mask.mojo |
-| `amar_sample_row` | `sample.mojo` | `XLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` | sample_row_k, sample_row_1 | serve/registry.mojo, serve/engine.mojo, serve/spark.mojo, serve/window.mojo, bench/sample-spark-device.mojo, kernels/test_sample.mojo, kernels/test_sample_device.mojo, kernels/test_sample_mask.mojo, kernels/test_sample_pen.mojo |
+| `amar_sample_row` | `sample.mojo` | `XLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` | sample_row_k, sample_row_1 | serve/registry.mojo, serve/engine.mojo, serve/gemma4.mojo, serve/spark.mojo, serve/window.mojo, bench/sample-spark-device.mojo, kernels/test_sample.mojo, kernels/test_sample_device.mojo, kernels/test_sample_mask.mojo, kernels/test_sample_pen.mojo |
 | `amar_sample_row_masked` | `sample.mojo` | `XLayout: TensorLayout, OLayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` | sample_row_masked_k | serve/registry.mojo, serve/spark.mojo, serve/window.mojo, kernels/test_sample_device.mojo, kernels/test_sample_mask.mojo |
 | `amar_spec_accept` | `sample.mojo` | `PLayout: TensorLayout, TLayout: TensorLayout` | spec_accept_k | serve/registry.mojo, kernels/test_sample.mojo, kernels/test_sample_device.mojo |
 | `amar_topn_probs` | `sample.mojo` | `XLayout: TensorLayout, ILayout: TensorLayout, PLayout: TensorLayout, CAP: Int = SAMP_CAP` | topn_probs_k | serve/registry.mojo, serve/spark.mojo, kernels/test_sample_pen.mojo |
 | `amar_attn_micro` | `slens_kernels.mojo` | `HD_: Int, NQH_: Int, NKVH_: Int, ODT: DType` |  | serve/spark.mojo |
 | `amar_micro_init` | `slens_kernels.mojo` | `` |  | serve/spark.mojo |
-| `amar_rope_micro` | `slens_kernels.mojo` | `HD_: Int, NROT: Int, NEOX: Bool, FF: Bool` |  | serve/spark.mojo |
+| `amar_rope_micro` | `slens_kernels.mojo` | `HD_: Int, NROT: Int, NEOX: Bool, FF: Bool, YARN: Bool = False` |  | serve/spark.mojo |
 | `amar_rows_add_vec` | `slens_kernels.mojo` | `` |  | serve/spark.mojo, serve/window.mojo |
-| `amar_argmax_final` | `spark_kernels.mojo` | `NB: Int, VLayout: TensorLayout, ILayout: TensorLayout, OLayout: TensorLayout` |  | serve/spark.mojo |
-| `amar_argmax_part` | `spark_kernels.mojo` | `NB: Int, XLayout: TensorLayout, VLayout: TensorLayout, ILayout: TensorLayout` |  | serve/spark.mojo |
+| `amar_attn_score` | `spark_feat.mojo` | `NQH_: Int` |  | serve/spark.mojo, kernels/test_spark_feat.mojo |
+| `amar_attn_score_logits` | `spark_feat.mojo` | `NAT: Int, HD_: Int, NQH_: Int, NKVH_: Int` |  | serve/spark.mojo, kernels/test_spark_feat.mojo |
+| `amar_kv_gather` | `spark_feat.mojo` | `NAT: Int, HD_: Int, NKVH_: Int` |  | serve/spark.mojo, kernels/test_spark_feat.mojo |
+| `amar_kv_scatter` | `spark_feat.mojo` | `NAT: Int, HD_: Int, NKVH_: Int` |  | serve/spark.mojo, kernels/test_spark_feat.mojo |
+| `amar_lora_apply` | `spark_feat.mojo` | `ADT: DType` |  | kernels/test_spark_feat.mojo |
+| `amar_rope_qkv_p` | `spark_feat.mojo` | `NROT_: Int, NAT: Int, QLayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False, YARN: Bool = False` |  | serve/spark.mojo |
+| `amar_argmax_final` | `spark_kernels.mojo` | `NB: Int, VLayout: TensorLayout, ILayout: TensorLayout, OLayout: TensorLayout` |  | serve/gemma4.mojo, serve/spark.mojo |
+| `amar_argmax_part` | `spark_kernels.mojo` | `NB: Int, XLayout: TensorLayout, VLayout: TensorLayout, ILayout: TensorLayout` |  | serve/gemma4.mojo, serve/spark.mojo |
 | `amar_attn_decode_swa_gated` | `spark_kernels.mojo` | `QLayout: TensorLayout, KLayout: TensorLayout, GLayout: TensorLayout, OLayout: TensorLayout, NAT: Int, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, HAS_GATE: Bool = True, ODT: DType = DType.bfloat16` |  | serve/spark.mojo, kernels/test_gemma4_attn.mojo, kernels/test_spark_attn.mojo |
 | `amar_attn_split_merge` | `spark_kernels.mojo` | `GLayout: TensorLayout, OLayout: TensorLayout, HD_: Int = HD, HAS_GATE: Bool = True, ODT: DType = DType.bfloat16` |  | serve/spark.mojo, kernels/test_gemma4_attn.mojo |
 | `amar_attn_split_part` | `spark_kernels.mojo` | `QLayout: TensorLayout, KLayout: TensorLayout, NAT: Int, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH` |  | serve/spark.mojo, kernels/test_gemma4_attn.mojo |
 | `amar_bias_add` | `spark_kernels.mojo` | `XLayout: TensorLayout, BLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_embed_lookup_f32` | `spark_kernels.mojo` | `TLayout: TensorLayout, OLayout: TensorLayout, KLayout: TensorLayout` |  | serve/spark.mojo |
 | `amar_gemv_q8` | `spark_kernels.mojo` | `EPI: Int, ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout, CLayout: TensorLayout, BLayout: TensorLayout, ADT: DType = DType.bfloat16` |  | serve/spark.mojo |
-| `amar_rope_kv_append` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo, kernels/test_rope_qkv.mojo, kernels/test_spark_attn.mojo |
-| `amar_rope_plain` | `spark_kernels.mojo` | `NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo, serve/dflash.mojo, kernels/test_rope_qkv.mojo |
-| `amar_rope_qkv` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, QLayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False` |  | serve/spark.mojo, kernels/test_rope_qkv.mojo |
+| `amar_rope_kv_append` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False, YARN: Bool = False` |  | serve/spark.mojo, kernels/test_rope_qkv.mojo, kernels/test_spark_attn.mojo |
+| `amar_rope_plain` | `spark_kernels.mojo` | `NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False, YARN: Bool = False` |  | serve/spark.mojo, serve/dflash.mojo, kernels/test_rope_qkv.mojo |
+| `amar_rope_qkv` | `spark_kernels.mojo` | `NROT_: Int, NAT: Int, QLayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False, YARN: Bool = False` |  | serve/spark.mojo, kernels/test_rope_qkv.mojo |
 | `amar_trace_sum` | `spark_kernels.mojo` | `` |  | serve/spark.mojo |
 | `amar_spark_mega` | `spark_mega.mojo` | `ADT: DType` |  | serve/spark.mojo |
 | `amar_cast_bf16` | `ssm.mojo` | `XLayout: TensorLayout, OLayout: TensorLayout` | cast_m, cast_1 | serve/registry.mojo, kernels/test_attn_block.mojo, kernels/test_moe_block.mojo, kernels/test_ssm_block.mojo |
@@ -248,6 +259,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_elementwise.mojo` | manual | Host-reference checks for the elementwise/decode kernel pack. |
 | `test_expert_tier.mojo` | manual | B4 stage 2b gate 1: the tier's own LRU reproduces the offline replay. |
 | `test_freivalds.mojo` | run-tests.sh | Gate for kernels/freivalds.mojo (exchange/freivalds-prereg-2026-10-12.md, frozen). |
+| `test_fuse_psv.mojo` | run-tests.sh | Logit PSV (lane features item 9): amar_fuse_bias and amar_fuse_vote vs a float64 host oracle at real VOCAB width. |
 | `test_fuse_rows.mojo` | manual | Logit fusion kernels vs an f64 host oracle at real VOCAB width (docs/plans/2026-11-30-fusion-program.md phase 1). |
 | `test_gemm.mojo` | run-tests.sh | Numeric check: shim GEMM on gfx1100 vs a host reference. |
 | `test_gemma4_attn.mojo` | run-tests.sh | gemma4 decode attention (kernels/gemma4_attn.mojo: amar_attn_decode_gemma4, amar_attn_merge_gemma4) against a CPU brute-force oracle with f64 accumulation. Mojo only, no Python twin. |
@@ -261,6 +273,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_iq_lanes.mojo` | manual | IQ lane decoders + iq_row embed kernels vs gguf-py dequant on real GSQ blocks. |
 | `test_kq_prefill_gemm.mojo` | run-tests.sh | Kq batched prefill GEMM on real Ornith Q4_K / Q6_K rows at m = 1, 17, 128, 1024: run 9's dequant + WMMA (kernels/prefill_rows.mojo kq_dequant + kq_gemm), run 10's in-staging decode (kq_gemm_lds -> amar_matmul_prefill_kq, kernels/matmul_prefill_kq.mojo, the path serve/window.mojo gemm_pw_kq launches), next to the m=1 GEMV per row (amar_gemv_kq as window.gemm_kq launches it). The ACC=True instance of the lds kernel must double its own output bit for bit. Every arm is dumped for tools/kq-prefill-ref.py, the fp64 numpy oracle over the same dequantised bytes (bar |err| <= 2^-8 |ref| + 2^-19 sum|a w|, see the oracle); this binary fails only on a NaN or a missing tensor. |
 | `test_latent.mojo` | run-tests.sh | Mint/ingest round trip for the LatentOS sidecar (serve/latent.mojo). |
+| `test_logit_shape.mojo` | run-tests.sh | Logit shaping (lane features items 1 and 2): kernels/logit_shape.mojo and serve/samplers.mojo against the independent oracles in serve/sample_ref.mojo (float64 textbook forms, full sorts, brute-force DRY). |
 | `test_mega_block.mojo` | tools/mega-gate.sh | Stage 1+2+3 (+ multi-row window) gate of bench/megakernel-protocol.md. |
 | `test_mega_rows.mojo` | manual | Parity: the dense pair megakernel row bodies (kernels/mega_rows.mojo) at R=2 against serial m=1, BIT-EXACT per phase on real Q4 pack weights (needs .work/bake27/verify3/pack). |
 | `test_mmq.mojo` | manual | Parity for the int8 MMQ prefill path (bench/prefill-protocol.md R5). |
@@ -284,6 +297,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_sample_pen.mojo` | run-tests.sh | Penalties and top-N logprobs: device kernels vs the host reference at real VOCAB width (briefs/2026-09-16-fable-sample-kernels.md). |
 | `test_sample_ref.mojo` | run-tests.sh | Host reference sampler gate (bench/chat-protocol.md C3, P-I1..P-I4). |
 | `test_spark_attn.mojo` | run-tests.sh | KATT head-dimension parity (bench/dense-protocol.md, KATT section). The Spark attention path, amar_rope_kv_append then amar_attn_decode_swa_gated, runs at (HD, NQH, NKVH) = (64, 32, 8), (128, 28, 4), (256, 16, 4) on synthetic data. Inputs, the appended cache row and the bf16 outputs are dumped to KATT_OUT (default .work/katt) for tools/spark-attn-ref.py, the numpy float64 oracle that decides pass or fail. |
+| `test_spark_feat.mojo` | manual | Kernel tests of the spark features lane (kernels/spark_feat.mojo, serve/kv_evict.mojo) on real bytes. |
 | `test_ssm_block.mojo` | manual | Parity: one decode token through the qwen35 gated-delta-net block on GPU vs the numpy reference (tools/ssm-ref.py implementing docs/qwen35-ssm-notes.md). |
 | `test_ssm_rows.mojo` | run-tests.sh | Parity: amar_ssm_delta_rows (one launch, m rows, state kept in registers) against amar_ssm_delta_step[1] launched once per row through the state ring, BIT-EXACT on the per-row outputs and on the final state slot. The rows kernel stages the next row's k/q in LDS while the current row runs. |
 | `test_ternary_gemm.mojo` | manual | Parity check for the three ternary wave-per-row GEMV kernels (matmul_ternary.mojo: q2b3row = Q2_B3/B3S, tq1row = TQ1_0, tq2row = TQ2_0) against the C reference codec. |

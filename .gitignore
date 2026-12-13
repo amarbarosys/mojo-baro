@@ -7,6 +7,10 @@ __pycache__/
 whiteboard.md
 bench/log.jsonl
 bench/sweep.jsonl
+# qwen harness generated state (lessons/rounds are run output, not source)
+bench/qwen-harness-loop/rounds/
+bench/qwen-harness-loop/score.tsv
+bench/qwen-harness-loop/lessons.md
 .claude/
 .codex/
 bench/ruler/prompts/

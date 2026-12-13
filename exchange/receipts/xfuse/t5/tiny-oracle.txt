@@ -1,0 +1,16 @@
+# tiny-oracle · 2026-12-02T02:09:58+01:00 · HEAD f183513 · xfuse bin sha fd773ddde7ec
+$ .work/oracle-venv/bin/python -P tools/xfuse_oracle.py check .work/xfuse/t5/case-tiny .work/xfuse/t5/tiny 1e-4
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/tools/xfuse_oracle.py:106: UserWarning: Converting a tensor with requires_grad=True to a scalar may lead to unexpected behavior.
+Consider using tensor.detach() first. (Triggered internally at /__w/pytorch/pytorch/torch/csrc/autograd/generated/python_variable_methods.cpp:820.)
+  for n, mine, ref in (("ce", float(bt["ce"][0]), float(ce)), ("cos", float(bt["cos"][0]), float(cs))):
+gm  rel_l2 3.972e-07 ok
+wp  rel_l2 3.787e-07 ok
+w1  rel_l2 5.256e-07 ok
+w3  rel_l2 5.067e-07 ok
+w2  rel_l2 4.534e-07 ok
+g   rel_l2 3.906e-08 ok
+ce  rel_err 1.393e-09 ok
+cos rel_err 1.590e-07 ok
+PASS oracle
+gate can fail: the same case at tolerance 1e-9 exits non-zero (9 tensors flagged)
+tiny-oracle PASS

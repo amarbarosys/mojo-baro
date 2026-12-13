@@ -12,7 +12,15 @@ if [ -x "$SETTINGS_BIN" ] && { [ -n "$PROMPT" ] || [ -n "$PROMPT_FILE" ] || [ "$
   args=(--mode "$MODE" --format env)
   [ -n "$PROMPT" ] && args+=(--prompt "$PROMPT")
   [ -n "$PROMPT_FILE" ] && args+=(--prompt-file "$PROMPT_FILE")
-  eval "$("$SETTINGS_BIN" "${args[@]}" | sed 's/^/export /')"
+  # No eval of settings output: allowlisted keys + value charset only.
+  while IFS='=' read -r _k _v; do
+    case "$_k" in Q4X_*|QWEN_MODE|QWEN_URL|QWEN_HEALTH|QWEN_MAX_TOKENS|QWEN_ENABLE_THINKING|QWEN_TEMPERATURE|QWEN_CONTEXT_CMD|BARO_PACK) ;;
+    *) echo "FAIL: qwen-settings emitted disallowed key: $_k" >&2; exit 2 ;;
+    esac
+    case "$_v" in *[!A-Za-z0-9_./:-]*|"") echo "FAIL: qwen-settings emitted bad value for $_k" >&2; exit 2 ;;
+    esac
+    export "$_k=$_v"
+  done < <("$SETTINGS_BIN" "${args[@]}")
   echo "qwen-settings: mode=${QWEN_MODE} tmax=${Q4X_TMAX} max_tokens=${QWEN_MAX_TOKENS}"
 fi
 CONTEXT_BIN="${QWEN_CONTEXT_BIN:-$PWD/.work/qwen-context}"
@@ -41,7 +49,11 @@ if [ "${Q4X_PREFILL:-0}" = "1" ] && [ "${Q4X_SPEC:-0}" != "0" ]; then echo "FAIL
 if [ "${Q4X_NOSYNC:-0}" = "1" ]; then echo "FAIL: Q4X_NOSYNC=1 forbidden for quality/exam/agent runs"; exit 2; fi
 PORT="${PORT:-8092}"
 HOST="${HOST:-127.0.0.1}"
-TOKENIZER="${TOKENIZER:-/home/mario/Models/Qwen3.5-35B-A3B-tokenizer/tokenizer.json}"
+TOKENIZER="${TOKENIZER:-${Q4X_TOKENIZER:-/home/mario/Models/Qwen3.5-35B-A3B-tokenizer/tokenizer.json}}"
+if [ -n "${Q4X_TOKENIZER_SHA256:-}" ]; then
+  _tok_sha="$(sha256sum "$TOKENIZER" | cut -d' ' -f1)"
+  if [ "$_tok_sha" != "$Q4X_TOKENIZER_SHA256" ]; then echo "FAIL: tokenizer sha256 mismatch: $_tok_sha != $Q4X_TOKENIZER_SHA256 ($TOKENIZER)" >&2; exit 2; fi
+fi
 ENGINE="${ENGINE:-.work/q4x-dev}"
 LOG="${LOG:-.work/qwen-champion-serve.log}"
 [ -x "$ENGINE" ] || { echo "FAIL: ENGINE binary missing or not executable: $ENGINE" >&2; exit 2; }

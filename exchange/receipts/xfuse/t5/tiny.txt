@@ -1,0 +1,6 @@
+# tiny · 2026-12-02T02:09:44+01:00 · HEAD f183513 · xfuse bin sha fd773ddde7ec
+$ .work/oracle-venv/bin/python -P tools/xfuse_oracle.py gen .work/xfuse/t5/tiny 1
+gen .work/xfuse/t5/tiny rows 189
+vram_used_MB free_MB at start 1118 23441
+$ .work/xfuse/t5/bin/xfuse check data=.work/xfuse/t5/tiny case=.work/xfuse/t5/case-tiny b=16 r=48 seed=1 ginit=0.3
+CHECK written to .work/xfuse/t5/case-tiny ce 9.41560447216034 cos -0.03446415951475501 top1 0.0
