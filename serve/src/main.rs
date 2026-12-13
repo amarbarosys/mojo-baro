@@ -85,6 +85,8 @@ struct App {
     metrics: turn::Metrics,
     /// `--fuse-dir`: the xfuse coordinator (`serve/src/fuse.rs`, docs/design/xfuse.md); None = every `/v1/fuse/*` route is 404.
     fuse: Option<fuse::Fuse>,
+    /// Item 11: the big engine of the token cascade (`--cascade-engine`, `--cascade-pack`); None = no cascade.
+    cascade: Option<cascade::Cascade>,
 }
 
 type Shared = Arc<App>;
@@ -144,6 +146,9 @@ struct Opts {
     fuse_dir: Option<PathBuf>,
     /// `--fuse-only`: like `--audio-only` (no own engine, no pack, no tokenizer); needs `--fuse-dir`.
     fuse_only: bool,
+    /// `--cascade-engine PATH` + `--cascade-pack DIR` (or BARO_CASCADE_ENGINE and BARO_CASCADE_PACK): the big engine of the cascade.
+    cascade_engine: Option<PathBuf>,
+    cascade_pack: Option<PathBuf>,
 }
 
 fn parse_opts() -> Result<Opts, String> {
@@ -165,6 +170,8 @@ fn parse_opts() -> Result<Opts, String> {
         warm_save: None,
         fuse_dir: None,
         fuse_only: false,
+        cascade_engine: std::env::var("BARO_CASCADE_ENGINE").ok().filter(|v| !v.is_empty()).map(PathBuf::from),
+        cascade_pack: std::env::var("BARO_CASCADE_PACK").ok().filter(|v| !v.is_empty()).map(PathBuf::from),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -181,6 +188,8 @@ fn parse_opts() -> Result<Opts, String> {
                 let all = std::env::var("BARO_CORS_ORIGINS").unwrap_or_default();
                 std::env::set_var("BARO_CORS_ORIGINS", if all.is_empty() { v } else { format!("{all},{v}") });
             }
+            "--cascade-engine" => o.cascade_engine = Some(PathBuf::from(val("--cascade-engine")?)),
+            "--cascade-pack" => o.cascade_pack = Some(PathBuf::from(val("--cascade-pack")?)),
             "--audio-only" => o.audio_only = true,
             "--embed-only" => o.embed_only = true,
             "--fuse-dir" => o.fuse_dir = Some(PathBuf::from(val("--fuse-dir")?)),
@@ -206,7 +215,7 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--fuse-dir DIR] [--fuse-only] [--cors-origin ORIGIN]... [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--fuse-dir DIR] [--fuse-only] [--cors-origin ORIGIN]... [--cascade-engine PATH --cascade-pack DIR] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -336,7 +345,21 @@ async fn main() {
         }
         eprintln!("embed-only: {} ready", embed::MODEL);
     }
-    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight, fuse });
+    let cascade = match (&opts.cascade_engine, &opts.cascade_pack) {
+        (Some(e), Some(p)) if !no_engine => match cascade::init(e, p, &opts.engine_env, &identity).await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                eprintln!("FAIL cascade: {e}");
+                std::process::exit(2);
+            }
+        },
+        (None, None) => None,
+        _ => {
+            eprintln!("FAIL cascade: --cascade-engine and --cascade-pack (BARO_CASCADE_ENGINE, BARO_CASCADE_PACK) come together, with an LLM engine");
+            std::process::exit(2);
+        }
+    };
+    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight, fuse, cascade });
     let agent = Arc::new(agent::Agent::new(agent_cfg(), listener.local_addr().map(|a| a.port()).unwrap_or(opts.port), &listener.local_addr().map(|a| a.to_string()).unwrap_or_default()));
     agent::install(agent.clone());
     agent.spawn_reaper();
@@ -455,6 +478,9 @@ async fn main() {
     app.engine.shutdown().await;
     if let Some(f) = &app.fuse {
         f.shutdown().await;
+    }
+    if let Some(c) = &app.cascade {
+        c.engine.shutdown().await;
     }
     app.audio.shutdown().await;
 }
@@ -2379,7 +2405,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
         base_pos = c.pos;
-    } else if let Some((c, l)) = app.ckpts.find_longest_prefix(&full_prompt, now()).and_then(|c| app.ckpts.lease(&c.id, now())) {
+    } else if let Some((c, l)) = (r.sampler.cascade != Some(true)).then(|| app.ckpts.find_longest_prefix(&full_prompt, now())).flatten().and_then(|c| app.ckpts.lease(&c.id, now())) {
         if c.identity.pack == app.identity.pack && c.tokens.len() > 16 && full_prompt.len() > c.pos {
             _lease = Some(l);
             state_source = checkpoints::StateSource::Auto;
@@ -2412,7 +2438,11 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         embed: None,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
-    let (req_id, rx) = check_and_submit(&app, &g)?;
+    let (req_id, rx) = if r.sampler.cascade == Some(true) {
+        cascade::start(&app, &g, r.sampler.cascade_threshold.unwrap_or(0.5), r.sampler.cascade_span.unwrap_or(8) as u32)?
+    } else {
+        check_and_submit(&app, &g)?
+    };
     diskcache::after_submit(&app, &full_prompt, &boundaries);
     let id = format!("chatcmpl-{req_id}");
     let n_prompt = n_full;

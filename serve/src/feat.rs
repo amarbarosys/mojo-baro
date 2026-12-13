@@ -162,13 +162,16 @@ pub fn validate(app: &App, f: &SamplerFields, c: &Ctx) -> Result<(), ApiError> {
             return Err(err("sc_extract", "last_line, last_number, boxed or regex:<pattern with one capture group>"));
         }
     }
-    range("cascade_threshold", f.cascade_threshold, 0.0, 1.0, true, true)?;
+    range("cascade_threshold", f.cascade_threshold, 0.0, 1.0, false, false)?;
     irange("cascade_span", f.cascade_span, 1, 64)?;
     if f.sc_n.is_some_and(|k| k >= 2) && f.temperature.is_none_or(|t| t <= 0.0) {
         return Err(err("sc_n", "needs temperature > 0 (votes of identical greedy rows carry nothing)"));
     }
     if f.n.is_some_and(|k| k > 1) && (c.checkpoint || c.hidden || c.logits_topk) {
         return Err(err("n", "n > 1 cannot be combined with checkpoint, hidden or logits_topk"));
+    }
+    if f.cascade == Some(true) && (c.response_format || f.regex.is_some() || c.checkpoint) {
+        return Err(err("cascade", "cannot be combined with response_format, regex or checkpoint (a grammar or state cannot follow the switch between engines)"));
     }
     if f.cascade == Some(true) && !crate::cascade::enabled(app) {
         return Err(err("cascade", "needs a cascade engine (BARO_CASCADE_ENGINE and BARO_CASCADE_PACK)"));
