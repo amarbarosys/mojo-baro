@@ -71,6 +71,11 @@ INNER_ENV="export BARO_PACK='$BARO_PACK' Q4X_TMAX='$Q4X_TMAX' Q4X_PREFILL='$Q4X_
 if [ -n "${Q4X_MTP:-}" ]; then INNER_ENV+=" Q4X_MTP='$Q4X_MTP'"; fi
 if [ "$VISION_ON" = on ]; then INNER_ENV+=" BARO_MTMD_EMBED='$VISION_EMBED' BARO_MMPROJ='$VISION_MMPROJ' BARO_TEXT_GGUF='$VISION_TEXT_GGUF'"; fi
 if [ -n "${Q4X_LOOP_REQUIRED:-}" ]; then INNER_ENV+=" Q4X_LOOP_REQUIRED='$Q4X_LOOP_REQUIRED'"; fi
+if [ -z "${CRAWL4AI_API_TOKEN:-}" ] && command -v docker >/dev/null 2>&1; then
+  CRAWL4AI_API_TOKEN="$(docker inspect crawl4ai --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^CRAWL4AI_API_TOKEN=//p' || true)"
+fi
+if [ -n "${CRAWL4AI_API_TOKEN:-}" ]; then INNER_ENV+=" CRAWL4AI_API_TOKEN='$CRAWL4AI_API_TOKEN'"; fi
+if [ -n "${BARO_CRAWL4AI_TOKEN:-}" ]; then INNER_ENV+=" BARO_CRAWL4AI_TOKEN='$BARO_CRAWL4AI_TOKEN'"; fi
 INNER_CMD="cd '$PWD' && $INNER_ENV && exec ./serve/target/release/baro-serve --engine '$ENGINE' --pack '$BARO_PACK' --port '$PORT' --host '$HOST' --tokenizer '$TOKENIZER' --chat-template-file '$CHAT_TEMPLATE_FILE'"
 if [ -n "${GPU_WAITING_ROOM_JOB:-}" ]; then exec bash -c "$INNER_CMD"; fi
 exec gpu-wait run --exclusive --mem 16 --priority "${PRIORITY:-10}" --timeout "${TIMEOUT:-1800}" -- bash -c "$INNER_CMD"
