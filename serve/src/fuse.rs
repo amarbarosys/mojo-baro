@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio_stream::StreamExt;
 
-use crate::engine::{Engine, Event};
+use crate::engine::{Engine, Event, Limits};
 use crate::protocol::{Request, SampleParams};
 use crate::text::{ChatMessage, Detok, Text};
 use crate::{Acc, ApiError, Shared, ThinkSplit};
@@ -675,6 +675,12 @@ pub struct Fuse {
     measured_gb: StdMutex<HashMap<String, f64>>,
 }
 
+/// The KV dtype word of an engine: its ready line's, or "unreported" when the line has none (spark engines print no
+/// `kv`; the "f32" the parser defaults to would be a guess, not a read-back).
+fn kv_word(l: &Limits) -> String {
+    if l.kv_reported { l.kv.clone() } else { "unreported".into() }
+}
+
 fn unix_s() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -842,7 +848,7 @@ impl Fuse {
                 m.insert(def.info.id.clone(), vram as f64 / 1024.0);
             }
         }
-        eprintln!("fuse: {} {} ready: tmax {} kv {} pid {:?} vram {vram} MiB", role.word(), def.info.id, engine.limits.tmax, engine.limits.kv, engine.pid);
+        eprintln!("fuse: {} {} ready: tmax {} kv {} pid {:?} vram {vram} MiB", role.word(), def.info.id, engine.limits.tmax, kv_word(&engine.limits), engine.pid);
         Ok(Arc::new(Live { def: def.clone(), role, engine, text: Arc::new(text), hid }))
     }
 
@@ -905,7 +911,7 @@ impl Fuse {
             .map(|l| {
                 let lim = &l.engine.limits;
                 json!({"member": l.def.info.id, "role": l.role.word(), "state": l.engine.state().word(), "pid": l.engine.pid,
-                       "tmax": lim.tmax, "kv": lim.kv, "vram_mb": self.vram_of(l.engine.pid, card.as_ref()),
+                       "tmax": lim.tmax, "kv": kv_word(lim), "vram_mb": self.vram_of(l.engine.pid, card.as_ref()),
                        "gtt_mb": card.as_ref().map(|c| c.gtt_used_mb)})
             })
             .collect();
@@ -1444,7 +1450,7 @@ async fn run_member(
     let n = pf.fuse.max_member_tokens.min(tmax - prompt.len() as u32);
     o.prompt_tokens = prompt.len();
     o.tmax = tmax;
-    o.kv = live.engine.limits.kv.clone();
+    o.kv = kv_word(&live.engine.limits);
     ctx.member_chunk(&info.id, "start", None);
     let hid_file = arm.latent().then(|| f.run.join(format!("{run_stem}-{}.bhid", info.id)));
     let mut req = Request {
@@ -1718,7 +1724,7 @@ async fn run_speaker(
     let fuse_block = json!({
         "preset": pf.fuse.name, "arm": arm.word(), "channel": if arm == Arm::SpeakerAlone { "none" } else { pf.fuse.channel.as_str() },
         "badge": badge(preset, members), "arm_sha": arm_sha(pf, members), "members": mem_json,
-        "speaker": {"id": info.id, "tmax": tmax, "kv": speaker.engine.limits.kv, "vram_mb": f.vram_of(speaker.engine.pid, card.as_ref()),
+        "speaker": {"id": info.id, "tmax": tmax, "kv": kv_word(&speaker.engine.limits), "vram_mb": f.vram_of(speaker.engine.pid, card.as_ref()),
                     "prompt_tokens": n_prompt, "tokens": acc.tokens.len(), "tok_s": stats.tok_s},
         "vram": card.as_ref().map(|c| json!({"total_mb": c.total_mb, "used_mb": c.used_mb, "gtt_used_mb": c.gtt_used_mb})).unwrap_or(Value::Null),
     });
@@ -1937,6 +1943,23 @@ mod tests {
         let p = parse_preset(base).unwrap();
         assert_eq!((p.fuse.share.as_str(), p.fuse.max_member_tokens, p.fuse.max_soft_rows, p.fuse.prefix_wrap.as_str()), ("all", 16000, 2048, "bare"));
         assert!(p.member[0].resident && p.member[0].weight == 1.0);
+    }
+
+    #[test]
+    fn the_shipped_profiles_parse_and_validate() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../profiles/fuse");
+        let f = Fuse::new(&dir).unwrap();
+        let m = f.scan_members().unwrap();
+        assert_eq!(m.keys().map(String::as_str).collect::<Vec<_>>(), ["forge1-e2b", "llama31-8b", "ornith15-9b"]);
+        assert_eq!((m["ornith15-9b"].info.soft_pad_id, m["ornith15-9b"].info.layers, m["ornith15-9b"].info.vocab), (248056, 32, 248320));
+        assert_eq!((m["llama31-8b"].info.hidden, m["llama31-8b"].info.layers, m["llama31-8b"].info.vocab, m["llama31-8b"].info.soft_pad_id), (4096, 32, 128256, -1));
+        assert_eq!((m["forge1-e2b"].info.hidden, m["forge1-e2b"].info.layers, m["forge1-e2b"].info.vocab), (1536, 35, 262144));
+        let (presets, refused) = f.scan_presets(&m);
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(presets.len(), 1);
+        let p = &presets[0].file;
+        assert_eq!((p.fuse.name.as_str(), p.fuse.speaker.as_str(), p.fuse.channel.as_str(), p.member[0].id.as_str()), ("qwen-llama", "ornith15-9b", "text", "llama31-8b"));
+        assert!(p.fuse.max_member_tokens >= FLOOR_TOKENS);
     }
 
     #[test]
@@ -2300,6 +2323,17 @@ mod tests {
         assert!(std::fs::read_to_string(fx.dir.join("spk.log")).unwrap().contains(&format!("embeds=[\"{}\"]", override_bemb.display())), "the override replaces the bridge output; the member still ran");
         let n_member_requests = std::fs::read_to_string(fx.dir.join("m1.log")).unwrap().matches("\nrequest ").count();
         assert_eq!(n_member_requests, 4);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_ready_line_without_kv_is_reported_as_unreported() {
+        let fx = fixture("chat-kv", &[], &[("STUB_KV", "none".to_string())], 0.5, TEXT_PRESET);
+        let base = serve(app_with(Some(fx.fuse))).await;
+        let (c, v) = call("POST", &format!("{base}/v1/chat/completions"), Some(chat_body(false, json!({})))).await;
+        assert_eq!(c, 200, "{v}");
+        assert_eq!((v["fuse"]["members"][0]["kv"].as_str(), v["fuse"]["speaker"]["kv"].as_str()), (Some("unreported"), Some("int8")));
+        let (_, st) = call("GET", &format!("{base}/v1/fuse/status"), None).await;
+        assert_eq!(st["engines"][1]["kv"], json!("unreported"));
     }
 
     #[tokio::test(flavor = "current_thread")]

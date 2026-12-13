@@ -259,6 +259,8 @@ pub struct ReadyData {
     /// The engine's KV dtype from its ready line ("int8", "bf16", "f32"). The engine fixes it at compile
     /// time (int8 is the MoE default since f3220ad), so baro-serve's own env cannot know it.
     pub kv: String,
+    /// False when the ready line has no `kv` key (spark engines): `kv` is then the old "f32" default, not a read-back.
+    pub kv_reported: bool,
     /// Wire seam: the expert-tier mode word and the number of concurrent sequences; absent on an older engine.
     pub tier: Option<String>,
     pub seqs: Option<u32>,
@@ -391,6 +393,7 @@ pub fn parse_line(line: &str) -> EngineMsg {
                     _ => "f32",
                 }
                 .to_string(),
+                kv_reported: v.get("kv").and_then(Value::as_str).is_some(),
                 tier: v.get("tier").and_then(Value::as_str).map(str::to_string),
                 seqs: get_u32(&v, "seqs"),
             }));
@@ -786,6 +789,7 @@ mod tests {
                 spec_k: 2,
                 pack: ".work/engine-pack-q4".into(),
                 kv: "f32".into(),
+                kv_reported: false,
                 tier: None,
                 seqs: None,
             }))
@@ -793,11 +797,11 @@ mod tests {
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"int8\",\"pack\":\"p\"}") else {
             panic!("not a ready line")
         };
-        assert_eq!(r.kv, "int8");
+        assert_eq!((r.kv.as_str(), r.kv_reported), ("int8", true));
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"float32\",\"pack\":\"p\"}") else {
             panic!("not a ready line")
         };
-        assert_eq!(r.kv, "f32");
+        assert_eq!((r.kv.as_str(), r.kv_reported), ("f32", true));
     }
 
     #[test]

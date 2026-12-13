@@ -44,6 +44,8 @@ pub struct Limits {
     pub spec_k: u32,
     pub pack: String,
     pub kv: String,
+    /// The ready line carried a `kv` key; false for spark engines (their `kv` is then only the "f32" default).
+    pub kv_reported: bool,
     /// From the ready line when the engine sends them (wire seam).
     pub tier: Option<String>,
     pub seqs: Option<u32>,
@@ -214,6 +216,7 @@ impl Engine {
                                 spec_k: ready.spec_k,
                                 pack: ready.pack,
                                 kv: ready.kv,
+                                kv_reported: ready.kv_reported,
                                 tier: ready.tier,
                                 seqs: ready.seqs,
                             })
@@ -380,7 +383,7 @@ impl EnginePool {
         EnginePool {
             engines: Vec::new(),
             next_id: AtomicU64::new(1),
-            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), tier: None, seqs: None },
+            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None },
         }
     }
 
@@ -765,7 +768,7 @@ mod tests {
     fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
         let (cancel_tx, _) = mpsc::unbounded_channel::<u64>();
-        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), tier: None, seqs: None };
+        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None };
         let st = if alive { EngineState::Idle } else { EngineState::Dead("test".into()) };
         let e = Engine {
             tx,

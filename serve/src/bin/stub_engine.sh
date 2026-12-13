@@ -4,7 +4,7 @@
 # write a valid .bhid and print the `hid` line; embeds and embeds_pad are logged). Needs jq.
 #   STUB_MODE   ok (default) | error (every request answers an error line) | nohid (ignores hidden_layer: no hid line)
 #   STUB_LOG    one line per event
-#   STUB_TMAX   ready-line tmax (default 16384)    STUB_KV  ready-line kv (default int8)
+#   STUB_TMAX   ready-line tmax (default 16384)    STUB_KV  ready-line kv (default int8; "none" omits the key, as spark does)
 #   STUB_IDS    token ids a request answers with (default "5 6 7 8 9 10 11 12"), cut at the request's n
 #   STUB_H      n_embd of the .bhid rows (default 8)
 #   STUB_GTT_FILE, STUB_GTT_BYTES  write the bytes into that file before the ready line (a fake mem_info_gtt_used)
@@ -15,7 +15,9 @@ log=${STUB_LOG:-/dev/null}
 h=${STUB_H:-8}
 read -r -a ids <<<"${STUB_IDS:-5 6 7 8 9 10 11 12}"
 [ -n "${STUB_GTT_FILE:-}" ] && echo "${STUB_GTT_BYTES:-0}" >"$STUB_GTT_FILE"
-echo "{\"ready\":true,\"tmax\":${STUB_TMAX:-16384},\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"stub\",\"kv\":\"${STUB_KV:-int8}\"}"
+kvpart=",\"kv\":\"${STUB_KV:-int8}\""
+[ "${STUB_KV:-}" = none ] && kvpart=""
+echo "{\"ready\":true,\"tmax\":${STUB_TMAX:-16384},\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"stub\"$kvpart}"
 echo "ready mode=$mode hid=${BARO_HID:-0} pack=${BARO_PACK:-}" >>"$log"
 trap 'echo "stdin-eof" >>"$log"' EXIT
 le32() { printf "$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(($1 & 255)) $((($1 >> 8) & 255)) $((($1 >> 16) & 255)) $((($1 >> 24) & 255)))"; }
