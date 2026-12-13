@@ -1955,15 +1955,17 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../profiles/fuse");
         let f = Fuse::new(&dir).unwrap();
         let m = f.scan_members().unwrap();
-        assert_eq!(m.keys().map(String::as_str).collect::<Vec<_>>(), ["forge1-e2b", "llama31-8b", "ornith15-9b"]);
+        assert_eq!(m.keys().map(String::as_str).collect::<Vec<_>>(), ["forge1-e2b", "llama31-8b", "llama32-1b", "ornith15-9b"]);
+        assert_eq!((m["llama32-1b"].info.hidden, m["llama32-1b"].info.layers, m["llama32-1b"].info.vocab), (2048, 16, 128256));
         assert_eq!((m["ornith15-9b"].info.soft_pad_id, m["ornith15-9b"].info.layers, m["ornith15-9b"].info.vocab), (248056, 32, 248320));
         assert_eq!((m["llama31-8b"].info.hidden, m["llama31-8b"].info.layers, m["llama31-8b"].info.vocab, m["llama31-8b"].info.soft_pad_id), (4096, 32, 128256, -1));
         assert_eq!((m["forge1-e2b"].info.hidden, m["forge1-e2b"].info.layers, m["forge1-e2b"].info.vocab), (1536, 35, 262144));
         let (presets, refused) = f.scan_presets(&m);
         assert!(refused.is_empty(), "{refused:?}");
-        assert_eq!(presets.len(), 1);
+        assert_eq!(presets.iter().map(|p| p.file.fuse.name.as_str()).collect::<Vec<_>>(), ["qwen-llama", "qwen-llama1b"]);
         let p = &presets[0].file;
         assert_eq!((p.fuse.name.as_str(), p.fuse.speaker.as_str(), p.fuse.channel.as_str(), p.member[0].id.as_str()), ("qwen-llama", "ornith15-9b", "text", "llama31-8b"));
+        assert_eq!(presets[1].file.member[0].id, "llama32-1b");
         assert!(p.fuse.max_member_tokens >= FLOOR_TOKENS);
     }
 

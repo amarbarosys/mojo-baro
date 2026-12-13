@@ -6,8 +6,10 @@
 #      readers: without --fuse-dir /v1/models and one chat response are byte-identical to the binary built from the
 #      base commit (X0_BASE_BIN, default .work/xfuse/t1/base-target/release/baro-serve; built by
 #      `git archive e607b7b serve` + `cargo build --release`).
-# gpu: the real pair (profiles/fuse: qwen-llama, Ornith-1.5-9B speaker + Llama-3.1-8B member) under one gpu-wait job:
-#      baro-serve --fuse-only prints ready, /v1/models lists fuse:qwen-llama, a streamed GSM8K-style chat with
+# gpu: real engines (profiles/fuse) under one gpu-wait job. First the shipped pair qwen-llama (Ornith-1.5-9B + Llama-3.1-8B):
+#      its engines need 25320 MiB at 16K (measured), so the load must answer 503 fuse_vram_insufficient with the real
+#      numbers (or 200 on a card that fits it; either is recorded). Then the pair that runs, qwen-llama1b (Ornith +
+#      Llama-3.2-1B): baro-serve --fuse-only prints ready, /v1/models lists fuse:qwen-llama1b, a streamed GSM8K-style chat with
 #      max_tokens 16000 returns member chunks then speaker text, the last chunk's fuse block shows tmax >= 16384 and
 #      vram_mb > 0 (read from fdinfo) for both engines, and /v1/fuse/status agrees with sysfs.
 # Knobs: X0_BIN (default serve/target/release/baro-serve), X0_WORK (default .work/xfuse/t1/x0check),
@@ -182,7 +184,7 @@ stage_gpu() {
   command -v gpu-wait > /dev/null 2>&1 || fail gpu-tools "gpu-wait is not installed"
   mkdir -p "$W/gpu" "$REC"
   # gpu-wait carries neither env nor stdin: everything the inner stage reads goes inside the queued command
-  gpu-wait run --shared --vram 23 --mem 24 --timeout 1500 --priority "${X0_PRIORITY:-0}" --label x0-check-gpu -- \
+  gpu-wait run --shared --vram 19 --mem 24 --timeout 1500 --priority "${X0_PRIORITY:-0}" --label x0-check-gpu -- \
     bash -c "cd $ROOT && env X0_BIN=$BIN X0_WORK=$W X0_RECEIPTS=$REC bash bench/xfuse/x0-check.sh gpu-inner" || fail gpu "the gpu-wait job failed (see $W/gpu/)"
   ok gpu "real pair stage"
 }
@@ -195,29 +197,39 @@ stage_gpu_inner() {
   BARO_FUSE_USER_DIR=$W/gpu/user BARO_FUSE_RUN_DIR=$run start_server gpu "$BIN" --fuse-only --fuse-dir "$ROOT/profiles/fuse"
   ok gpu-ready "baro-serve --fuse-only printed ready on port $PORT"
   call GET /v1/models
-  expect gpu-models 200 '[.data[].id] | index("fuse:qwen-llama") != null'
+  expect gpu-models 200 '[.data[].id] | index("fuse:qwen-llama1b") != null'
   call GET /v1/fuse/members
-  expect gpu-members 200 '[.data[] | select(.id == "ornith15-9b" or .id == "llama31-8b") | .available] | length == 2 and all'
+  expect gpu-members 200 '[.data[] | select(.id == "ornith15-9b" or .id == "llama32-1b") | .available] | length == 2 and all'
+  call POST /v1/fuse/load '{"preset":"qwen-llama"}'
+  if [ "$CODE" = 503 ]; then
+    expect gpu-pair8b 503 '.error.type == "fuse_vram_insufficient" and .error.member == "llama31-8b" and (.error.need_mb + 1024 > .error.free_mb)'
+    cp "$W/resp.json" "$REC/x0-gpu-pair8b-refusal.json"
+    ok gpu-pair8b "qwen-llama refused at load, as measured: $(jq -c '.error | {need_mb, free_mb, member}' "$W/resp.json")"
+  else
+    expect gpu-pair8b 200 '.loaded == "qwen-llama" and (.engines | length == 2) and all(.engines[]; .tmax >= 16384 and .vram_mb > 0)'
+    cp "$W/resp.json" "$REC/x0-gpu-pair8b-status.json"
+    ok gpu-pair8b "qwen-llama loaded on this card: $(jq -c '[.engines[] | {member, vram_mb}]' "$W/resp.json")"
+  fi
   local q='Natalia sold clips to 48 of her friends in April, and then she sold half as many clips in May. How many clips did Natalia sell altogether in April and May? Think it through and give the final number.'
   local body
-  body=$(jq -nc --arg q "$q" '{model:"fuse:qwen-llama",stream:true,max_tokens:16000,messages:[{role:"user",content:$q}]}')
+  body=$(jq -nc --arg q "$q" '{model:"fuse:qwen-llama1b",stream:true,max_tokens:16000,messages:[{role:"user",content:$q}]}')
   curl -sN -H 'content-type: application/json' --data "$body" "$BASEURL/v1/chat/completions" > "$W/gpu/chat.sse" || fail gpu-chat "curl failed: $(tail -3 "$W/gpu.err")"
   events "$W/gpu/chat.sse" > "$W/gpu/events.json"
   jq -e '[.[] | select(.error != null)] | length == 0' "$W/gpu/events.json" > /dev/null || fail gpu-chat "an error event: $(jq -c '[.[] | select(.error != null)] | .[0]' "$W/gpu/events.json")"
-  jq -e '[.[] | select(.fuse.member == "llama31-8b") | .fuse.phase] | .[0] == "start" and .[-1] == "done" and (index("answer") != null or index("think") != null)' "$W/gpu/events.json" > /dev/null || fail gpu-chat "no llama31-8b member chunks with a think or answer phase"
+  jq -e '[.[] | select(.fuse.member == "llama32-1b") | .fuse.phase] | .[0] == "start" and .[-1] == "done" and (index("answer") != null or index("think") != null)' "$W/gpu/events.json" > /dev/null || fail gpu-chat "no llama32-1b member chunks with a think or answer phase"
   jq -e '[.[] | select((.choices | length) > 0 and (.choices[0].delta.content // "" | length) > 0)] | length > 0' "$W/gpu/events.json" > /dev/null || fail gpu-chat "no speaker text"
-  jq -e '(map(select(.choices | length > 0)) | first) as $f | (index($f)) as $i | (.[:$i] | length > 0 and all(.fuse.member == "llama31-8b"))' "$W/gpu/events.json" > /dev/null || fail gpu-chat "member chunks do not precede the speaker's"
-  jq -e '.[-1] | .choices[0].finish_reason != null and .fuse.members[0].id == "llama31-8b" and .fuse.members[0].tmax >= 16384 and .fuse.speaker.id == "ornith15-9b" and .fuse.speaker.tmax >= 16384' "$W/gpu/events.json" > /dev/null || fail gpu-chat "last chunk fuse block: $(jq -c '.[-1].fuse' "$W/gpu/events.json")"
+  jq -e '(map(select(.choices | length > 0)) | first) as $f | (index($f)) as $i | (.[:$i] | length > 0 and all(.fuse.member == "llama32-1b"))' "$W/gpu/events.json" > /dev/null || fail gpu-chat "member chunks do not precede the speaker's"
+  jq -e '.[-1] | .choices[0].finish_reason != null and .fuse.members[0].id == "llama32-1b" and .fuse.members[0].tmax >= 16384 and .fuse.speaker.id == "ornith15-9b" and .fuse.speaker.tmax >= 16384' "$W/gpu/events.json" > /dev/null || fail gpu-chat "last chunk fuse block: $(jq -c '.[-1].fuse' "$W/gpu/events.json")"
   jq -e '.[-1] | .fuse.members[0].vram_mb > 0 and .fuse.speaker.vram_mb > 0' "$W/gpu/events.json" > /dev/null || fail gpu-vram "vram_mb is not > 0 from fdinfo: $(jq -c '.[-1].fuse' "$W/gpu/events.json")"
   jq -e '(.[-1].fuse.members[0].tokens > 0) and (.[-1].fuse.speaker.tokens > 0)' "$W/gpu/events.json" > /dev/null || fail gpu-chat "a role produced no tokens"
   jq -e '.[-1].timings.fail == null or .[-1].timings.fail == 0' "$W/gpu/events.json" > /dev/null || fail gpu-chat "speaker fail word set"
   jq -c '{fuse: .[-1].fuse, usage: .[-1].usage, finish: .[-1].choices[0].finish_reason}' "$W/gpu/events.json" > "$REC/x0-gpu-last-chunk.json"
   jq -r '[.[] | select(.choices | length > 0) | .choices[0].delta.content // ""] | join("") | .[0:600]' "$W/gpu/events.json" > "$REC/x0-gpu-speaker-head.txt"
-  jq -r '[.[] | select(.fuse.member == "llama31-8b" and (.fuse.delta != null)) | .fuse.delta] | join("") | .[0:600]' "$W/gpu/events.json" > "$REC/x0-gpu-member-head.txt"
+  jq -r '[.[] | select(.fuse.member == "llama32-1b" and (.fuse.delta != null)) | .fuse.delta] | join("") | .[0:600]' "$W/gpu/events.json" > "$REC/x0-gpu-member-head.txt"
   ok gpu-chat "member chunks, then speaker text; tmax >= 16384 and vram_mb > 0 for both engines (last chunk)"
   call GET /v1/fuse/status
   cp "$W/resp.json" "$REC/x0-gpu-status.json"
-  expect gpu-status 200 '.loaded == "qwen-llama" and (.engines | length == 2) and all(.engines[]; .tmax >= 16384 and .vram_mb > 0 and .state == "idle")'
+  expect gpu-status 200 '.loaded == "qwen-llama1b" and (.engines | length == 2) and all(.engines[]; .tmax >= 16384 and .vram_mb > 0 and .state == "idle")'
   local used_sys status_used card
   card=$(for c in /sys/class/drm/card[0-9]*; do [ -r "$c/device/mem_info_vram_total" ] && echo "$(cat "$c/device/mem_info_vram_total") $c"; done | sort -n | tail -1 | cut -d' ' -f2)
   used_sys=$(( $(cat "$card/device/mem_info_vram_used") / 1048576 ))
