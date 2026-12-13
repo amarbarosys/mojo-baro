@@ -2818,6 +2818,7 @@ mod sse_tests {
             metrics: turn::Metrics::default(),
             max_inflight: 1,
             fuse: None,
+            cascade: None,
         })
     }
 

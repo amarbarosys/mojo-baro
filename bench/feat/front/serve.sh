@@ -13,7 +13,7 @@ start)
   used=$(cat /sys/class/drm/card1/device/mem_info_vram_used); total=$(cat /sys/class/drm/card1/device/mem_info_vram_total)
   echo "vram used $((used / 1048576)) MiB of $((total / 1048576)) MiB before start"
   : > "$OUT/serve-$port.log"
-  nohup gpu-wait run --shared --vram "${FRONT_VRAM:-9}" --timeout "${FRONT_TIMEOUT:-3000}" --cwd "$ROOT" -- \
+  nohup gpu-wait run --shared --vram "${FRONT_VRAM:-9}" --mem "${FRONT_MEM:-16}" --timeout "${FRONT_TIMEOUT:-3000}" --cwd "$ROOT" -- \
     env BARO_TMAX=${BARO_TMAX:-16384} ${FRONT_ENV:-} "$BIN" --engine "$ROOT/.work/engine" --pack "$ROOT/.work/engine-pack-q4" --port "$port" "$@" \
     > "$OUT/serve-$port.log" 2>&1 &
   echo $! > "$OUT/serve-$port.gw.pid"
