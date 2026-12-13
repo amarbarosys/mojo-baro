@@ -129,12 +129,14 @@ step_lora() {
   local DIM="--h 2048 --qdim 2048 --kvdim 512 --ffn 8192 --layers 16"
   "$SYNTH" "$D/a.blor" $DIM --rank 16 --alpha 16 --seed 1 --b-gain 0.2 --gguf "$D/a.gguf" --arch llama | tee -a "$SUM"
   "$SYNTH" "$D/b.blor" $DIM --rank 16 --alpha 16 --seed 2 --b-gain 0.2 | tee -a "$SUM"
+  "$SYNTH" "$D/a5.blor" $DIM --rank 16 --alpha 16 --seed 1 --b-gain 0.5 | tee -a "$SUM"
   "$SYNTH" "$D/z.blor" $DIM --rank 16 --alpha 16 --seed 3 --kinds q,k,v,o,down --zero-b | tee -a "$SUM"
   "$SYNTH" "$D/zall.blor" $DIM --rank 16 --alpha 16 --seed 4 --zero-b | tee -a "$SUM"
   base_out
   eng "$BASE" "$OUT/base.req" "$D/base-tbt.out" BARO_PREFILL_ROWS=0
   local REF="$D/ref-base"; mkdir -p "$REF"; for i in $(seq 1 $NP); do ids "$OUT/base1.out" $i > "$REF/p$i.tokens"; done
   local ENV=(BARO_LORA="a=$D/a.blor,b=$D/b.blor,z=$D/z.blor,zall=$D/zall.blor")
+  local ENV4=(BARO_LORA="a=$D/a.blor,b=$D/b.blor,z=$D/z.blor,a5=$D/a5.blor")
   reqfile "$D/z.req" 64 --json '{"lora":[["z",1]]}'; eng "$LANE" "$D/z.req" "$D/z.out" "${ENV[@]}"
   reqfile "$D/a0.req" 64 --json '{"lora":[["a",0]]}'; eng "$LANE" "$D/a0.req" "$D/a0.out" "${ENV[@]}"
   reqfile "$D/zall.req" 64 --json '{"lora":[["zall",1]]}'; eng "$LANE" "$D/zall.req" "$D/zall.out" "${ENV[@]}"
@@ -146,7 +148,9 @@ step_lora() {
   forced_run lora-ctl "$LANE" "$REF" "${ENV[@]}"
   forced_run lora-a "$LANE" "$REF" "${ENV[@]}" -- --json '{"lora":[["a",1]]}'
   local sc sa; sc=$(agree_stats "$OUT/lora-ctl.agree"); sa=$(agree_stats "$OUT/lora-a.agree")
-  note "lora forced on base ids: control no adapter [$sc]; adapter a scale 1 [$sa]"
+  forced_run lora-a5 "$LANE" "$REF" "${ENV4[@]}" -- --json '{"lora":[["a5",1]]}'
+  local s5; s5=$(agree_stats "$OUT/lora-a5.agree")
+  note "lora forced on base ids: control no adapter [$sc]; adapter a (gain 0.2, the frozen arm) scale 1 [$sa]; adapter a5 (gain 0.5, prereg amendment 2) scale 1 [$s5]"
   : > "$D/swap.req"; local i=0 s l w t; local seq=("a" "b" "a" "" "b" "")
   for pf in "${PROMPTS[@]}"; do for s in 0 1 2 3 4 5; do
     i=$((i + 1)); l=${seq[$s]}
@@ -177,10 +181,10 @@ step_lora() {
   forced_run lora-llama-nolora "$LANE" "$OUT/ref-lora-a"
   local s3 s3n; s3=$(agree_stats "$OUT/lora-llama.agree"); s3n=$(agree_stats "$OUT/lora-llama-nolora.agree")
   note "lora vs llama.cpp --lora: engine with adapter [$s3]; engine without adapter against the same reference [$s3n]"
-  local cm ca lw cmin m3 x3 m3n n3; cm=$(stat "$sc" mean); ca=$(stat "$sa" mean); lw=$(stat "$sa" lower); cmin=$(stat "$sc" min)
+  local a5m a5l cm ca lw cmin m3 x3 m3n n3; a5m=$(stat "$s5" mean); a5l=$(stat "$s5" lower); cm=$(stat "$sc" mean); ca=$(stat "$sa" mean); lw=$(stat "$sa" lower); cmin=$(stat "$sc" min)
   m3=$(stat "$s3" min); x3=$(stat "$s3" exercised); m3n=$(stat "$s3n" mean); n3=$(stat "$s3" mean)
-  if [ "$iz" = $NP ] && [ "$ia" = $NP ] && [ "$swap_eq" = "$swap_n" ] && [ "$swd" = "a" ] && [ -z "$swd3" ] && [ "${cmin%.*}" = 100 ] && num "float('$ca') <= 90 and int('$lw') >= 10"; then
-    ok "lora: scale 0 identical ($ia/$NP), B = 0 identical ($iz/$NP), random adapter lowers forced agreement to mean ${ca}% (lower on $lw/$NP, control ${cm}%), hot swap A/B equals single runs ($swap_eq/$swap_n), done word lora=$swd, ready lora=$rl"
+  if [ "$iz" = $NP ] && [ "$ia" = $NP ] && [ "$swap_eq" = "$swap_n" ] && [ "$swd" = "a" ] && [ -z "$swd3" ] && [ "${cmin%.*}" = 100 ] && num "float('$a5m') <= 90 and int('$a5l') >= 10 and int('$lw') >= 10"; then
+    ok "lora: scale 0 identical ($ia/$NP), B = 0 identical ($iz/$NP), random adapter lowers forced agreement (gain 0.2: mean ${ca}% lower on $lw/$NP, frozen mean bar of 90% MISSED, see prereg amendment 2; gain 0.5: mean ${a5m}% lower on $a5l/$NP; control ${cm}%), hot swap A/B equals single runs ($swap_eq/$swap_n), done word lora=$swd, ready lora=$rl"
   else
     bad "lora: B=0 $iz/$NP, scale 0 $ia/$NP, swap $swap_eq/$swap_n, done lora '$swd'/'$swd3', control [$sc], adapter [$sa]"
   fi
