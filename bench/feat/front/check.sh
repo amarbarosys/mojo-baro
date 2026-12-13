@@ -3,7 +3,7 @@
 # with a real engine under gpu-wait (BARO_TMAX >= 16384, --parallel 8, max_tokens 16000), runs every front feature over
 # real HTTP, saves the curl outputs to exchange/receipts/features/front/, prints one PASS/FAIL/UNVERIFIED line per check.
 # Stub-engine checks say "stub". Exit 0 only when no line is FAIL or UNVERIFIED.
-#   STAGES="cargo wire cascade_stub live"   pick stages (default all); a server already up: FRONT_URL=http://127.0.0.1:P
+#   STAGES="cargo wire cascade_stub cpu live"   pick stages (default all); a server already supervised on FRONT_PORT is reused; FRONT_KEEP=1 leaves it running
 # No errexit and no pipefail on purpose: every stage runs and prints its own verdict.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -14,9 +14,9 @@ STUB=$CARGO_TARGET_DIR/release/stub_engine
 OUT=$ROOT/.work/feat/front
 RC=$ROOT/exchange/receipts/features/front
 PACK=$ROOT/.work/engine-pack-q4
-PORT=${FRONT_PORT:-8791}
+PORT=${FRONT_PORT:-18795}
 URL=${FRONT_URL:-http://127.0.0.1:$PORT}
-STAGES=${STAGES:-cargo wire cascade_stub live}
+STAGES=${STAGES:-cargo wire cascade_stub cpu live}
 H='content-type: application/json'
 mkdir -p "$OUT" "$RC"
 FAILS=0
@@ -96,15 +96,47 @@ print(' '.join(map(str,out)),'')")
   else fail "cascade stub: server did not start ($OUT/stub-8792.out)"; fi
 fi
 
+if stage cpu; then
+  # CPU only: baro-serve --embed-only (no engine) with the real bge-small sidecar and a CORS allowlist; URL is its own
+  EMBED_ENV="BARO_EMBED_BIN=$OUT/embed/serve_embed BARO_EMBED_NORM=$OUT/embed/norm.tsv"
+  env $EMBED_ENV BARO_CORS_ORIGINS=http://localhost:3000 "$BIN" --embed-only --port 8794 > "$OUT/embed-only.out" 2>&1 &
+  stubpids+=($!)
+  for i in $(seq 1 60); do grep -q '^ready' "$OUT/embed-only.out" 2>/dev/null && break; sleep 0.5; done
+  SAVE_URL=$URL; URL=http://127.0.0.1:8794
+# cors
+curl -si -X OPTIONS "$URL/v1/chat/completions" -H 'Origin: http://localhost:3000' > "$RC/cors-listed-options.txt"
+curl -si "$URL/health" -H 'Origin: http://localhost:3000' > "$RC/cors-listed-get.txt"
+curl -si "$URL/health" -H 'Origin: http://evil.example' > "$RC/cors-unlisted-get.txt"
+curl -si -X OPTIONS "$URL/v1/chat/completions" -H 'Origin: http://evil.example' > "$RC/cors-unlisted-options.txt"
+first=$(head -n 1 "$RC/cors-listed-options.txt")
+if grep -qi '^access-control-allow-origin: http://localhost:3000' "$RC/cors-listed-get.txt" && [[ "$first" == *" 204"* ]] && ! grep -qi 'access-control-allow-origin' "$RC/cors-unlisted-get.txt" "$RC/cors-unlisted-options.txt" && ! grep -qi 'access-control-allow-origin: \*' "$RC/cors-listed-get.txt"; then
+  pass "cors: listed origin echoed (preflight 204), unlisted origin gets no header, never *"; else fail "cors: see $RC/cors-*.txt"; fi
+
+# web
+ls serve/web/feat/ > "$RC/web-feat-ls.txt" 2>&1
+curl -s -o /dev/null -w '%{http_code}' "$URL/web/feat/boot.js" > "$RC/web-boot-status.txt"
+sw=$(curl -s "$URL/web/sw.js")
+if [ "$(cat "$RC/web-boot-status.txt")" = 200 ] && [[ "$sw" == *"/web/feat/boot.js"* ]]; then pass "web: GET /web/feat/boot.js 200 and sw.js lists it"
+else say "UNVERIFIED web: GET /web/feat/boot.js is $(cat "$RC/web-boot-status.txt") (serve/web/feat/ holds: $(tr '\n' ' ' < "$RC/web-feat-ls.txt")); the six web.rs rows and the sw.js paths are the integrator's hand-off until T5's files are committed"; FAILS=$((FAILS + 1)); fi
+
+# rerank
+if [ -x "$OUT/embed/serve_embed" ]; then
+  curl -s "$URL/v1/rerank" -H "$H" -d '{"query":"How do lighthouses warn ships at night?","documents":["Bananas are rich in potassium and grow in tropical climates.","A lighthouse uses a rotating beam of light to warn ships of rocks and coastlines at night.","The stock market closed higher on Tuesday after strong earnings.","Python is a programming language with dynamic typing.","Mount Everest is the tallest mountain above sea level.","A recipe for sourdough bread needs flour, water and salt."],"top_n":3,"return_documents":true}' > "$RC/rerank.json"
+  top=$(jq -r '.results[0].index' "$RC/rerank.json"); cnt=$(jq '.results | length' "$RC/rerank.json")
+  if [ "$top" = 1 ] && [ "$cnt" = 3 ]; then pass "rerank (bge-small cosine; the cross-encoder is not built): planted document ranks first, top_n=3 honoured ($(jq -c '[.results[] | {index, s: (.relevance_score * 1000 | round / 1000)}]' "$RC/rerank.json"))"; else fail "rerank: top=$top count=$cnt ($(head -c 200 "$RC/rerank.json"))"; fi
+else unver "rerank: the embed sidecar binary $OUT/embed/serve_embed is not built (embed/build.sh with BARO_EMBED_DIR)"; fi
+
+  URL=$SAVE_URL
+fi
+
 stage live || { say "done: $FAILS failing line(s)"; exit $((FAILS > 0)); }
 
 # ---- live checks: real engine ---------------------------------------------------------------------------------
 DISK_ENV="BARO_DISK_CACHE=1 BARO_DISK_CACHE_MIN=256 BARO_DISK_CACHE_EVERY_S=1"
-EMBED_ENV="BARO_EMBED_BIN=$OUT/embed/serve_embed BARO_EMBED_NORM=$OUT/embed/norm.tsv"
-SERVE_ENV="$DISK_ENV $EMBED_ENV BARO_CORS_ORIGINS=http://localhost:3000"
-if [ -z "${FRONT_URL:-}" ]; then
+SERVE_ENV="$DISK_ENV"
+if [ -z "$("$ROOT/bench/feat/front/serve.sh" pid "$PORT")" ]; then
   FRONT_ENV="$SERVE_ENV" "$ROOT/bench/feat/front/serve.sh" start "$PORT" --parallel 8 --kv-pool "${FRONT_KVPOOL:-3}" || { fail "live: server A did not start"; exit 1; }
-fi
+else say "live: using the server already supervised on port $PORT (pid $("$ROOT/bench/feat/front/serve.sh" pid "$PORT"))"; fi
 curl -s "$URL/health" > "$RC/health-A.json"
 say "server A: $(jq -c '{status, limits, capacity}' "$RC/health-A.json")"
 
@@ -139,29 +171,6 @@ print(("OK" if ok else "BAD"), f"j_per_token={j} ref(shell 100ms: {w:.1f} W x {w
 PY
 if grep -q '^OK' "$RC/energy-verdict.txt"; then pass "energy: timings.j_per_token > 0 and within 10% of a 100 ms shell sampler around the same request, $(cut -d' ' -f2- "$RC/energy-verdict.txt")"; else fail "energy: $(cat "$RC/energy-verdict.txt")"; fi
 
-# cors
-curl -si -X OPTIONS "$URL/v1/chat/completions" -H 'Origin: http://localhost:3000' > "$RC/cors-listed-options.txt"
-curl -si "$URL/health" -H 'Origin: http://localhost:3000' > "$RC/cors-listed-get.txt"
-curl -si "$URL/health" -H 'Origin: http://evil.example' > "$RC/cors-unlisted-get.txt"
-curl -si -X OPTIONS "$URL/v1/chat/completions" -H 'Origin: http://evil.example' > "$RC/cors-unlisted-options.txt"
-first=$(head -n 1 "$RC/cors-listed-options.txt")
-if grep -qi '^access-control-allow-origin: http://localhost:3000' "$RC/cors-listed-get.txt" && [[ "$first" == *" 204"* ]] && ! grep -qi 'access-control-allow-origin' "$RC/cors-unlisted-get.txt" "$RC/cors-unlisted-options.txt" && ! grep -qi 'access-control-allow-origin: \*' "$RC/cors-listed-get.txt"; then
-  pass "cors: listed origin echoed (preflight 204), unlisted origin gets no header, never *"; else fail "cors: see $RC/cors-*.txt"; fi
-
-# web
-ls serve/web/feat/ > "$RC/web-feat-ls.txt" 2>&1
-curl -s -o /dev/null -w '%{http_code}' "$URL/web/feat/boot.js" > "$RC/web-boot-status.txt"
-sw=$(curl -s "$URL/web/sw.js")
-if [ "$(cat "$RC/web-boot-status.txt")" = 200 ] && [[ "$sw" == *"/web/feat/boot.js"* ]]; then pass "web: GET /web/feat/boot.js 200 and sw.js lists it"
-else say "UNVERIFIED web: GET /web/feat/boot.js is $(cat "$RC/web-boot-status.txt") (serve/web/feat/ holds: $(tr '\n' ' ' < "$RC/web-feat-ls.txt")); the six web.rs rows and the sw.js paths are the integrator's hand-off until T5's files are committed"; FAILS=$((FAILS + 1)); fi
-
-# rerank
-if [ -x "$OUT/embed/serve_embed" ]; then
-  curl -s "$URL/v1/rerank" -H "$H" -d '{"query":"How do lighthouses warn ships at night?","documents":["Bananas are rich in potassium and grow in tropical climates.","A lighthouse uses a rotating beam of light to warn ships of rocks and coastlines at night.","The stock market closed higher on Tuesday after strong earnings.","Python is a programming language with dynamic typing.","Mount Everest is the tallest mountain above sea level.","A recipe for sourdough bread needs flour, water and salt."],"top_n":3,"return_documents":true}' > "$RC/rerank.json"
-  top=$(jq -r '.results[0].index' "$RC/rerank.json"); cnt=$(jq '.results | length' "$RC/rerank.json")
-  if [ "$top" = 1 ] && [ "$cnt" = 3 ]; then pass "rerank (bge-small cosine; the cross-encoder is not built): planted document ranks first, top_n=3 honoured ($(jq -c '[.results[] | {index, s: (.relevance_score * 1000 | round / 1000)}]' "$RC/rerank.json"))"; else fail "rerank: top=$top count=$cnt ($(head -c 200 "$RC/rerank.json"))"; fi
-else unver "rerank: the embed sidecar binary $OUT/embed/serve_embed is not built (embed/build.sh with BARO_EMBED_DIR)"; fi
-
 # best_of > n needs a single-session engine
 MSGS='[{"role":"user","content":"hi"}]' chat ',"temperature":0.8,"n":1,"best_of":3' > "$RC/best-of-parallel.json"
 say "info best_of=3 on the --parallel engine: $(jq -r '.error.type' "$RC/best-of-parallel.json")"
@@ -193,11 +202,13 @@ killed_at=-1
 for i in $(seq 1 600); do
   c=$(curl -s "$URL/v1/batches/$BID" | jq '.request_counts.completed'); [ "${c:-0}" -ge 8 ] && { killed_at=$c; break; }; sleep 0.2
 done
-if [ -z "${FRONT_URL:-}" ]; then
-  kill -9 "$(cat "$OUT/serve-$PORT.pid")" 2>/dev/null; sleep 3
-  ps -p "$(cat "$OUT/serve-$PORT.pid")" > /dev/null 2>&1 && say "FAIL kill: server still alive"
-  say "server A killed (SIGKILL) with $killed_at of 40 completed"
-  FRONT_ENV="$SERVE_ENV" "$ROOT/bench/feat/front/serve.sh" start "$PORT" --parallel 8 --kv-pool "${FRONT_KVPOOL:-3}" || { fail "live: server B did not start"; exit 1; }
+if true; then
+  nready=$(grep -c '^ready' "$OUT/serve-$PORT.log")
+  spid=$("$ROOT/bench/feat/front/serve.sh" pid "$PORT")
+  kill -9 "$spid" 2>/dev/null; sleep 3
+  ps -p "$spid" > /dev/null 2>&1 && say "FAIL kill: server still alive"
+  say "server A (pid $spid) killed with SIGKILL with $killed_at of 40 completed"
+  "$ROOT/bench/feat/front/serve.sh" restarted "$PORT" $((nready + 1)) || { fail "live: server B did not start"; exit 1; }
 fi
 for i in $(seq 1 900); do
   st=$(curl -s "$URL/v1/batches/$BID" | jq -r '.status'); [ "$st" = completed ] && break; sleep 1
@@ -218,6 +229,6 @@ if [ "$ss" = auto ] && { [ "${ct:-null}" != null ] && [ "$ct" -gt 0 ] || [ "${ct
   pass "disk cache: after a server restart the same conversation plus one turn answers state_source=$ss with usage.baro.cached_tokens=$ct (prompt_tokens_details.cached_tokens=$ctd); prefill cold $cold s vs warm $warm s (prompt $(jq '.usage.prompt_tokens' "$RC/cache-turn1.json") vs $(jq '.usage.prompt_tokens' "$RC/cache-turn2.json") tokens)"
 else fail "disk cache: state_source=$ss cached_tokens=$ct details=$ctd ($(head -c 200 "$RC/cache-turn2.json"))"; fi
 
-[ -z "${FRONT_URL:-}" ] && "$ROOT/bench/feat/front/serve.sh" stop "$PORT"
+[ -z "${FRONT_KEEP:-}" ] && "$ROOT/bench/feat/front/serve.sh" stop "$PORT"
 say "done: $FAILS failing line(s)"
 exit $((FAILS > 0))
