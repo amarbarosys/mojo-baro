@@ -115,6 +115,22 @@ t .work/test_latent "kernels/test_latent.mojo -I . -I kernels -I serve" -- ./.wo
 t .work/test_serve_proto "serve/test_serve_proto.mojo -I . -I serve" -- ./.work/test_serve_proto
 # engine wire words on the CPU (serve/wire.mojo): err_line escaping, done-line fields, finish words, is_cancel_line, decide_path
 t .work/test_fsm_wire "serve/test_fsm_wire.mojo -I . -I serve -I kernels" -- ./.work/test_fsm_wire
+# features lane (docs/design/features-lane.md section 5): suffix index vs a brute-force matcher, request-key scan and draft
+# source order of feat_loop, jump-forward forced tokens vs a one-legal-token oracle (needs the q4 pack for its vocabulary).
+t .work/test_suffix "serve/test_suffix.mojo -I serve" -- ./.work/test_suffix
+t .work/test_feat_loop "serve/test_feat_loop.mojo -I serve" -- ./.work/test_feat_loop
+if [ -f .work/engine-pack-q4/tokenizer.json ]; then
+  t .work/test_forced "grammar/test_forced.mojo -I ." -- ./.work/test_forced
+else
+  echo "SKIP test_forced (needs .work/engine-pack-q4)"
+fi
+# logit shaping kernels vs the float64 oracles on real decode rows (bench/feat/sample/mkrows.sh writes them), logit PSV bias and vote
+if ls .work/feat/sample/rows/*.bin > /dev/null 2>&1; then
+  t .work/test_logit_shape "kernels/test_logit_shape.mojo -I kernels -I serve -I ." -- ./.work/test_logit_shape
+else
+  echo "SKIP test_logit_shape (no real rows in .work/feat/sample/rows, run bench/feat/sample/mkrows.sh)"
+fi
+t .work/test_fuse_psv "kernels/test_fuse_psv.mojo -I kernels -I serve" -- ./.work/test_fuse_psv
 
 t .work/test_semantic_latent "serve/test_semantic_latent.mojo -I . -I serve" latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 -- ./.work/test_semantic_latent latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 3 2
 
