@@ -503,6 +503,77 @@ calls, since the engine stays single-request). `serve/src/protocol.rs`
 bind Mojo's exported C symbols only — never the C++ hipBLASLt shim
 (`docs/BASELINE.md`, "Layers").
 
+## xfuse: hidden dump, soft prefix and the fuse coordinator
+
+Source of truth: `docs/design/xfuse.md` (sections 3 to 5). Coordinator code: `serve/src/fuse.rs`.
+
+### Engine request fields (stdin) and the `hid` line (stdout)
+
+| key | type | meaning |
+|---|---|---|
+| `hidden_layer` | int | L, `0 <= L < N_LAYERS`: rows are the residual stream after block L (llama.cpp `l_out-L`), not the post-final-norm row of `hidden` |
+| `hidden_file` | string | absolute output path of the `.bhid`; required with `hidden_layer` |
+| `hidden_from` | int | first position written, default 0; rows are positions `hidden_from .. n_prompt + n_generated - 2` |
+| `embeds_pad` | int | spark engines: the token id whose runs in the prompt take one `embeds` file each, in order |
+
+Every key is absent unless set, so a request without them is the same bytes as before xfuse. The engine must run with
+`BARO_HID=1` for `hidden_layer`; without it the answer is the error line `hidden_layer needs the engine started with
+BARO_HID=1`. An engine built before xfuse ignores unknown keys (see above), so the coordinator requires the `hid` line.
+
+```
+{"id":ID,"hid":{"rows":N,"layer":L,"file":"/abs/path.bhid"}}
+```
+
+Printed once, after the file is complete (written as `<file>.tmp`, then renamed), before `done`. It does not end the
+request. `baro-serve` parses it as `EngineMsg::Hid` and hands it on as `Event::Hid`; a `hid` line with a missing or
+negative field is a log line.
+
+Files (little endian):
+
+- `.bhid`: `"BHID"`, u32 version 1, u32 n_rows, u32 n_embd, u32 layer, u32 pos0, u32 n_prompt, u32 flags (bit 0 = a row
+  came from a batched prefill chunk), then `i32 tok[n_rows]` (-1 for a soft row), then `f32 rows[n_rows][n_embd]`.
+  Size is exactly `32 + 4n + 4nH`; a reader refuses any other size.
+- `.bemb` (soft prefix, read by the vision path and by spark `embeds`): `"BEMB"`, u32 version 1, u32 n_tok, u32 n_embd,
+  u32 n_pos, `i32 (t,x,y)[n_tok]`, then `f32 rows[n_tok][n_embd]`. Size is `20 + 12n + 4nH`. A fuse soft prefix is a
+  text-like run: `(t,x,y) = (j,j,j)`, `n_pos = n_tok`.
+- spans (text, two lines): `m <cumulative end byte of each .bhid row's token>` and `s <cumulative end byte of each
+  speaker token of the same text>`; written by the coordinator, read by `xbridge apply`.
+
+### Fuse routes
+
+`baro-serve --fuse-dir DIR` turns them on (`DIR` = `profiles/fuse`: `members/<id>.toml` plus the shipped presets);
+`--fuse-only` additionally starts no engine of its own. Without `--fuse-dir` every route below answers 404
+`fuse_disabled` and `/v1/models` is unchanged. Env: `BARO_FUSE_USER_DIR` (writable presets, default
+`~/.config/baro/fuse`), `BARO_FUSE_RUN_DIR` (run files, default `.work/xfuse/run`), `BARO_XBRIDGE` (the bridge tool
+binary). Errors keep the `{"error":{"message","type","code"}}` shape; `type` is the fuse word, extra fields sit beside it.
+
+| route | answer |
+|---|---|
+| `GET /v1/models` | the existing list plus `{"id":"fuse:<name>",...,"owned_by":"mojo-baro-fuse"}` per valid preset |
+| `GET /v1/fuse/members` | the `[member]` tables as JSON plus `"available"` (engine file and pack directory exist) |
+| `GET /v1/fuse/presets` | presets as JSON (`members`, `source` shipped or user, `badge`, `measured`, `arm_sha`) and `"loaded"` |
+| `PUT /v1/fuse/presets/{name}` | save a user preset (400 `fuse_invalid` with `key`; 400 `fuse_measured_not_writable` for a non-null `measured`; 409 `fuse_preset_readonly` for a shipped name) |
+| `DELETE /v1/fuse/presets/{name}` | 200 `{"deleted":true}`; 409 for a shipped name; 404 |
+| `POST /v1/fuse/load` `{"preset":N}` | start the speaker and every resident member; status |
+| `POST /v1/fuse/unload` | stop every fuse engine; status |
+| `GET /v1/fuse/status` | `loaded`, per engine `member role state pid tmax kv vram_mb gtt_mb`, card `vram` |
+| `POST /v1/chat/completions` | `model: "fuse:<name>"`; loads the preset when needed |
+
+Refusals at load: 503 `fuse_vram_insufficient` (`need_mb`, `free_mb`, `member`: start only if `need + 1024 <= free`),
+409 `fuse_window_under_floor` (ready `tmax < 16384`, engine stopped again), 503 `fuse_vram_gtt_spill` (GTT use grew by
+more than 256 MiB), 409 `fuse_bridge_missing` (channel latent or both without a readable bridge), 409
+`fuse_member_unavailable`, 502 `fuse_engine_start`. At chat: 409 `fuse_hid_not_loaded`, 503 `fuse_xbridge_missing`,
+502 `fuse_hid_missing` (no `hid` line, or no file), 502 `fuse_hid_mismatch`, 502 `fuse_bridge_failed`, 500
+`fuse_soft_pad_mismatch`, 502 `fuse_member_failed`, 502 `fuse_speaker_failed`.
+
+A chat body may carry only `model messages stream max_tokens max_completion_tokens temperature top_p top_k min_p seed
+stop fuse`; any other field is a 400. `fuse` is `{"arm": "preset"|"speaker_alone"|"text"|"latent"|"both",
+"embeds_override": {"<member id>": "/abs/x.bemb"}, "keep": false}`. SSE: member activity arrives first as chunks with
+empty `choices` and a `fuse` object (`member`, `phase` start|think|answer|bridge|done, `delta`); the speaker's tokens
+follow as ordinary chat chunks; the last chunk and the non-streaming response carry `fuse` (`preset arm channel badge
+arm_sha members[] speaker vram`). Every number in it is read back (ready line, done line, sysfs, fdinfo); `kv` is
+`"unreported"` when the engine's ready line has no `kv` key (spark engines).
+
 ## Verifying
 
 ```
