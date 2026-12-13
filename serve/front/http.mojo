@@ -436,7 +436,7 @@ struct Front[T: TextLike, E: EngineLike](Handler):
             body = chat_response(oid, now_secs(), self._model(call), parsed[0], parsed[1], acc.tokens, reason, call.n_prompt, stats)
         else:
             body = completion_response(oid, now_secs(), self._model(call), text_out, acc.tokens, reason, call.n_prompt, stats)
-        self._json(resp, 200, message_response(body, call.stop_sequences) if call.anthropic else body)
+        self._json(resp, 200, message_response(body, call.stop_sequences, call.cache_break) if call.anthropic else body)
 
     def _model(self, call: Call) -> String:
         return call.model if call.model != "" else self.model
@@ -460,7 +460,7 @@ struct Front[T: TextLike, E: EngineLike](Handler):
         var model = self._model(call)
         var acc = Acc[Self.T](self.text)
         var ts = ToolStream()
-        var anthropic_stream = MessageStream(call.stop_sequences.copy())
+        var anthropic_stream = MessageStream(call.stop_sequences.copy(), call.cache_break)
         if call.anthropic and not self._send_raw(resp, messages_stream_start(oid, model, call.n_prompt)):
             self._request_cancel(id)
             return

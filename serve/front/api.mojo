@@ -43,7 +43,7 @@ struct GenRequest(Copyable, Movable):
     var n: Int
     var spec: Bool
     var stop: List[List[Int32]]
-    var ckpt: List[Int32]  # role-boundary hints: not produced by this front (finding)
+    var ckpt: List[Int32]  # checkpoint hints: token positions; the Anthropic route sends its cache_control breakpoints
     var temperature: Optional[Float64]
     var top_p: Optional[Float64]
     var top_k: Optional[Int]
@@ -369,6 +369,7 @@ struct Call(Copyable, Movable):
     var stop_sequences: Json
     var force: String  # text forced after the generation prompt (tool_choice)
     var n_prompt: Int
+    var cache_break: Int  # token position of the last cache_control breakpoint (Anthropic), 0 = none
 
     def __init__(out self):
         self.gen = GenRequest()
@@ -380,6 +381,7 @@ struct Call(Copyable, Movable):
         self.stop_sequences = Json()
         self.force = ""
         self.n_prompt = 0
+        self.cache_break = 0
 
 
 def prompt_ids[T: TextLike](text: T, prompt: Json) raises ApiError -> List[Int32]:
@@ -747,6 +749,9 @@ def usage_json(n_prompt: Int, n_completion: Int, stats: Json) -> Json:
     u.set("prompt_tokens", Json.of(n_prompt))
     u.set("completion_tokens", Json.of(n_completion))
     u.set("total_tokens", Json.of(n_prompt + n_completion))
+    var d = Json.object()
+    d.set("cached_tokens", stats.get("cached"))
+    u.set("prompt_tokens_details", d)
     var b = Json.object()
     b.set("cached_tokens", stats.get("cached"))
     b.set("prefill_rows", stats.get("prefill_rows"))

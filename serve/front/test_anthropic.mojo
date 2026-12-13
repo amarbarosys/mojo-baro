@@ -12,6 +12,7 @@ Validates the full Messages event machine:
    - Clean vision refusal (400 `invalid_request_error`)
    - Error cases (400 on malformed input)
 5. Table-driven oracle tests from `serve/front/testdata/anthropic-oracle.jsonl`
+6. cache_control: breakpoint token positions as `ckpt` hints, the three usage fields, the OpenAI cached_tokens detail
 
 Build: ./.venv/bin/mojo build serve/front/test_anthropic.mojo -I . -I serve/front -o .work/test_anthropic
 """
@@ -20,11 +21,12 @@ from anthropic import (
     messages_stream_start, messages_stream_chunk, messages_stream_error
 )
 from api import (
-    GenRequest, Ev, ApiError, ENG_IDLE, cancel_id, check_gen, fit_n, resolve_tool_choice, DEFAULT_MAX_TOKENS, TextLike, Call
+    GenRequest, Ev, ApiError, ENG_IDLE, cancel_id, check_gen, fit_n, resolve_tool_choice, DEFAULT_MAX_TOKENS, TextLike, Call,
+    usage_json, stats_json
 )
 from fakes import (
     FakeText, FakeEngine, Probe, FAKE_EOS, M_NORMAL, M_ERR_BEFORE, M_ERR_AFTER, M_NO_TERMINAL, M_SLOW, M_DEAD_MID,
-    M_DEAD_IDLE, M_SUBMIT_FAIL, M_FAIL_WORD, P_SUBMITS, P_CANCELS, P_LAST_CANCEL, P_LAST_N
+    M_DEAD_IDLE, M_SUBMIT_FAIL, M_FAIL_WORD, P_SUBMITS, P_CANCELS, P_LAST_CANCEL, P_LAST_N, FakeDetok
 )
 from http import Front
 from bento.server import Server
@@ -398,6 +400,154 @@ def test_socket_errors(mut t: Tally) raises:
     rig^.close()
 
 
+# ---- cache_control ------------------------------------------------------------
+
+
+struct ToolText(TextLike):
+    """FakeText whose template prints the tool names in a leading system turn, so a tool breakpoint has a position."""
+
+    comptime D = FakeDetok
+
+    var inner: FakeText
+
+    def __init__(out self):
+        self.inner = FakeText(True)
+
+    def encode(self, s: String, add_special: Bool) raises -> List[Int32]:
+        return self.inner.encode(s, add_special)
+
+    def decode(self, ids: Span[Int32, _]) -> String:
+        return self.inner.decode(ids)
+
+    def apply_chat_template(self, messages: Json, tools: Json, kwargs: Json) raises -> String:
+        var out = String()
+        if tools.kind() == ARR and tools.len() > 0:
+            out += "<|im_start|>system\nTOOLS:"
+            for tool in tools.items():
+                out += tool.get("function").get("name").str() + ";"
+            out += "<|im_end|>\n"
+        return out + self.inner.apply_chat_template(messages, Json(), kwargs)
+
+    def tool_xml(self) -> Bool:
+        return True
+
+    def stop_ids(self) -> List[Int32]:
+        return self.inner.stop_ids()
+
+    def detok(self) -> FakeDetok:
+        return FakeDetok()
+
+
+def _ids(text: FakeText, s: String) raises -> Int:
+    return len(text.encode(s, True))
+
+
+def test_cache_control(mut t: Tally) raises:
+    var text = FakeText(True)
+    var cc = '"cache_control":{"type":"ephemeral"}'
+
+    var none = _parse_messages(text, parse('{"messages":[{"role":"user","content":"hi"}]}'), 0)
+    t.eqi(len(none.gen.ckpt), 0, "cache_control: no breakpoint sends no ckpt hint")
+    t.eqi(none.cache_break, 0, "cache_control: no breakpoint, cache_break 0")
+
+    var sys = _parse_messages(text, parse('{"system":[{"type":"text","text":"be brief",' + cc + '},{"type":"text","text":" and kind"}],"messages":[{"role":"user","content":"hi"}]}'), 0)
+    t.eqi(len(sys.gen.ckpt), 1, "cache_control: system block gives one hint")
+    t.eqi(Int(sys.gen.ckpt[0]), _ids(text, "<|im_start|>system\nbe brief"), "cache_control: system hint is the prefix ending at the block")
+    t.eqi(sys.cache_break, _ids(text, "<|im_start|>system\nbe brief"), "cache_control: cache_break = last hint")
+
+    var msg = _parse_messages(text, parse('{"messages":[{"role":"user","content":[{"type":"text","text":"read this",' + cc + '},{"type":"text","text":" now"}]}]}'), 0)
+    t.eqi(Int(msg.gen.ckpt[0]), _ids(text, "<|im_start|>user\nread this"), "cache_control: message block hint")
+
+    var whole = _parse_messages(text, parse('{"messages":[{"role":"user","content":[{"type":"text","text":"hi",' + cc + '}]}]}'), 0)
+    t.eqi(Int(whole.gen.ckpt[0]), len(whole.gen.prompt), "cache_control: last block of the last message covers the whole prompt")
+
+    var both = _parse_messages(text, parse('{"system":[{"type":"text","text":"S",' + cc + '}],"messages":[{"role":"user","content":[{"type":"text","text":"a",' + cc + '},{"type":"text","text":"b"}]}]}'), 0)
+    t.eqi(len(both.gen.ckpt), 2, "cache_control: two breakpoints, two hints")
+    t.check(both.gen.ckpt[0] < both.gen.ckpt[1], "cache_control: hints ascend")
+    t.eqi(both.cache_break, Int(both.gen.ckpt[1]), "cache_control: cache_break is the last hint")
+
+    var tt = ToolText()
+    var tools = _parse_messages(tt, parse('{"tools":[{"name":"a","input_schema":{"type":"object"},' + cc + '},{"name":"b","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"hi"}]}'), 0)
+    t.eqi(Int(tools.gen.ckpt[0]), _ids(text, "<|im_start|>system\nTOOLS:a;"), "cache_control: tool hint ends after the first tool")
+
+    var bad_type = False
+    var j_bad = parse('{"messages":[{"role":"user","content":[{"type":"text","text":"x","cache_control":{"type":"forever"}}]}]}')
+    try:
+        _ = parse_messages(text, j_bad, 0)
+    except e:
+        bad_type = e.status == 400
+    t.check(bad_type, "cache_control: a type other than ephemeral is a 400")
+
+    var too_many = False
+    var j_five = parse('{"messages":[{"role":"user","content":[{"type":"text","text":"1",' + cc + '},{"type":"text","text":"2",' + cc + '},{"type":"text","text":"3",' + cc + '},{"type":"text","text":"4",' + cc + '},{"type":"text","text":"5",' + cc + '}]}]}')
+    try:
+        _ = parse_messages(text, j_five, 0)
+    except e:
+        too_many = e.status == 400 and "maximum of 4" in e.body
+    t.check(too_many, "cache_control: five breakpoints is a 400 naming the limit")
+
+
+def test_cache_usage(mut t: Tally) raises:
+    var chat = '{"id":"u1","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":4,"baro":{"cached_tokens":60}}}'
+    var u1 = parse(_message_response_cb(chat, 80)).get("usage")
+    t.eqi(u1.get("cache_read_input_tokens").int(), 60, "usage: cache_read = engine cached")
+    t.eqi(u1.get("cache_creation_input_tokens").int(), 20, "usage: cache_creation = breakpoint - cached")
+    t.eqi(u1.get("input_tokens").int(), 20, "usage: input = prompt - read - creation")
+    t.eqi(u1.get("output_tokens").int(), 4, "usage: output_tokens kept")
+
+    var u2 = parse(_message_response_cb(chat, 0)).get("usage")
+    t.eqi(u2.get("cache_creation_input_tokens").int(), 0, "usage: no breakpoint, no creation")
+    t.eqi(u2.get("input_tokens").int(), 40, "usage: no breakpoint, input = prompt - read")
+
+    var warm = '{"id":"u2","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":4,"baro":{"cached_tokens":80}}}'
+    var u3 = parse(_message_response_cb(warm, 80)).get("usage")
+    t.eqi(u3.get("cache_creation_input_tokens").int(), 0, "usage: second call, breakpoint already cached, no creation")
+    t.eqi(u3.get("cache_read_input_tokens").int(), 80, "usage: second call reads the breakpoint")
+    t.eqi(u3.get("input_tokens").int(), 20, "usage: second call input = the tail")
+
+    var bare = '{"id":"u3","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":4}}'
+    var u4 = parse(_message_response_cb(bare, 0)).get("usage")
+    t.eqi(u4.get("input_tokens").int(), 12, "usage: no cached field, input = prompt")
+    t.eqi(u4.get("cache_read_input_tokens").int(), 0, "usage: no cached field, read 0")
+
+    var st = MessageStream(Json(), 80)
+    var fin = '{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":2,"baro":{"cached_tokens":60}}}'
+    var sse = _messages_stream_chunk(st, fin)
+    t.check('"cache_creation_input_tokens":20' in sse, "stream: message_delta carries cache_creation")
+    t.check('"cache_read_input_tokens":60' in sse, "stream: message_delta carries cache_read")
+    t.check('"input_tokens":20' in sse, "stream: message_delta carries input_tokens")
+
+    var stats = stats_json('{"cached":7,"prefill_rows":3}')
+    var oa = usage_json(10, 2, stats)
+    t.eqi(oa.get("prompt_tokens_details").get("cached_tokens").int(), 7, "openai usage: prompt_tokens_details.cached_tokens")
+    t.eqi(oa.get("baro").get("cached_tokens").int(), 7, "openai usage: usage.baro.cached_tokens kept")
+
+
+def _message_response_cb(chat_json: String, cache_break: Int) raises -> String:
+    try:
+        return message_response(chat_json, Json(), cache_break)
+    except e:
+        raise Error(e.body)
+
+
+def test_socket_cache(mut t: Tally) raises:
+    var script = List[Int32]()
+    script.append(114)
+    script.append(110)
+    var rig = Rig(M_NORMAL, script^, 64, 15.0, "test-pack")
+    var req = '{"messages":[{"role":"user","content":[{"type":"text","text":"read this","cache_control":{"type":"ephemeral"}},{"type":"text","text":" now"}]}],"max_tokens":10}'
+    var got = call(rig.port, "POST", "/v1/messages", req)
+    rig^.close()
+    t.eqi(got.status, 200, "socket cache: status 200")
+    var u = got.json().get("usage")
+    var text = FakeText(True)
+    var pos = _ids(text, "<|im_start|>user\nread this")
+    var total = _ids(text, "<|im_start|>user\nread this now<|im_end|>\n<|im_start|>assistant\n")
+    t.eqi(u.get("cache_creation_input_tokens").int(), pos, "socket cache: creation = the breakpoint (engine cached 0)")
+    t.eqi(u.get("cache_read_input_tokens").int(), 0, "socket cache: read 0")
+    t.eqi(u.get("input_tokens").int(), total - pos, "socket cache: input = the tail")
+
+
 def test_oracle_vectors(mut t: Tally) raises:
     var text: String
     with open("serve/front/testdata/anthropic-oracle.jsonl", "r") as f:
@@ -427,6 +577,9 @@ def test_oracle_vectors(mut t: Tally) raises:
                 t.eq(got_body.get("role").str(), want_body.get("role").str(), "oracle " + name + ": role")
             if want_body.has("input_tokens"):
                 t.eqi(got_body.get("input_tokens").int(), want_body.get("input_tokens").int(), "oracle " + name + ": input_tokens")
+            if name.startswith("anthropic-cache") and want_body.has("usage"):
+                for k in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]:
+                    t.eqi(got_body.get("usage").get(k).int(), want_body.get("usage").get(k).int(), "oracle " + name + ": usage." + k)
         elif kind == "error":
             t.eqi(got.status, 400, "oracle " + name + ": error status is 400")
 
@@ -444,6 +597,9 @@ def main() raises:
     test_socket_count_tokens(t)
     test_socket_auth(t)
     test_socket_errors(t)
+    test_cache_control(t)
+    test_cache_usage(t)
+    test_socket_cache(t)
     test_oracle_vectors(t)
 
     print("PASS " + String(t.ok) + "/" + String(t.n))

@@ -1,6 +1,6 @@
 """Anthropic Messages wire adapters for the Mojo front."""
 from api import TextLike, Call, ApiError, bad, parse_chat, _pos
-from json import Json, parse, STR, ARR, OBJ
+from json import Json, parse, STR, ARR, OBJ, INT
 
 
 def _anthropic_text(v: Json) raises ApiError -> String:
@@ -150,8 +150,7 @@ def _messages(j: Json) raises ApiError -> Json:
     return out^
 
 
-def parse_messages[T: TextLike](text: T, j: Json, spec_k: Int) raises ApiError -> Call:
-    """Translate an Anthropic request to the existing chat-template request path."""
+def _openai_request(j: Json) raises ApiError -> Json:
     var request = Json.object()
     request.set("messages", _messages(j))
     request.set("tools", _tool_defs(j.get("tools")))
@@ -163,9 +162,159 @@ def parse_messages[T: TextLike](text: T, j: Json, spec_k: Int) raises ApiError -
     var stops = j.get("stop_sequences")
     if not stops.is_null():
         request.set("stop", stops)
-    var call = parse_chat(text, request, spec_k, True)
+    return request^
+
+
+comptime MAX_CACHE_BREAKPOINTS = 4
+
+
+@fieldwise_init
+struct _Bp(Copyable, Movable):
+    """One cache_control breakpoint: kind 0 = tool `a`, 1 = system block `b`, 2 = message `a` content block `b`."""
+
+    var kind: Int
+    var a: Int
+    var b: Int
+
+
+def _has_cache_control(block: Json) raises ApiError -> Bool:
+    if block.kind() != OBJ:
+        return False
+    var cc = block.get("cache_control")
+    if cc.is_null():
+        return False
+    if cc.kind() != OBJ or cc.get("type").kind() != STR or cc.get("type").str() != "ephemeral":
+        raise bad("cache_control.type must be \"ephemeral\"")
+    var ttl = cc.get("ttl")
+    if not ttl.is_null() and (ttl.kind() != STR or (ttl.str() != "5m" and ttl.str() != "1h")):
+        raise bad("cache_control.ttl must be \"5m\" or \"1h\"")
+    return True
+
+
+def _breakpoints(j: Json) raises ApiError -> List[_Bp]:
+    """Blocks that carry cache_control, in prompt order (tools, system, messages); at most four, as Anthropic."""
+    var out = List[_Bp]()
+    var tools = j.get("tools")
+    if tools.kind() == ARR:
+        var i = 0
+        for t in tools.items():
+            if _has_cache_control(t):
+                out.append(_Bp(0, i, 0))
+            i += 1
+    var system = j.get("system")
+    if system.kind() == ARR:
+        var i = 0
+        for b in system.items():
+            if _has_cache_control(b):
+                out.append(_Bp(1, 0, i))
+            i += 1
+    var messages = j.get("messages")
+    if messages.kind() == ARR:
+        var m = 0
+        for msg in messages.items():
+            var content = msg.get("content")
+            if content.kind() == ARR:
+                var i = 0
+                for b in content.items():
+                    if _has_cache_control(b):
+                        out.append(_Bp(2, m, i))
+                    i += 1
+            m += 1
+    if len(out) > MAX_CACHE_BREAKPOINTS:
+        raise bad("A maximum of " + String(MAX_CACHE_BREAKPOINTS) + " blocks with cache_control may be provided. Found " + String(len(out)) + ".")
+    return out^
+
+
+def _prefix(items: Json, n: Int) -> Json:
+    var out = Json.array()
+    var i = 0
+    for x in items.items():
+        if i >= n:
+            break
+        out.push(x.copy())
+        i += 1
+    return out^
+
+
+def _cut_request(j: Json, bp: _Bp) -> Json:
+    """The request as it stands up to and including the breakpoint block. A tool or system cut keeps the first
+    message so the template has a turn to render; the common prefix with the full prompt ends at the cut anyway."""
+    var cut = Json.object()
+    var messages = j.get("messages")
+    var tools = j.get("tools")
+    var system = j.get("system")
+    if bp.kind == 0:
+        cut.set("tools", _prefix(tools, bp.a + 1))
+        if not system.is_null():
+            cut.set("system", system.copy())
+        cut.set("messages", _prefix(messages, 1))
+    elif bp.kind == 1:
+        if not tools.is_null():
+            cut.set("tools", tools.copy())
+        cut.set("system", _prefix(system, bp.b + 1))
+        cut.set("messages", _prefix(messages, 1))
+    else:
+        if not tools.is_null():
+            cut.set("tools", tools.copy())
+        if not system.is_null():
+            cut.set("system", system.copy())
+        var msgs = _prefix(messages, bp.a)
+        var last = Json.object()
+        var src = messages.at(bp.a)
+        last.set("role", src.get("role"))
+        last.set("content", _prefix(src.get("content"), bp.b + 1))
+        msgs.push(last)
+        cut.set("messages", msgs)
+    return cut^
+
+
+def _common_prefix(a: List[Int32], b: List[Int32]) -> Int:
+    var n = min(len(a), len(b))
+    for i in range(n):
+        if a[i] != b[i]:
+            return i
+    return n
+
+
+def _cache_positions[T: TextLike](text: T, j: Json, spec_k: Int, full: List[Int32]) raises ApiError -> List[Int]:
+    """Token position of every breakpoint: the common prefix of the full prompt ids and the ids of the render cut
+    after that block. Ascending, no duplicates. A cut the template cannot render is skipped (the hint is optional)."""
+    var out = List[Int]()
+    var bps = _breakpoints(j)
+    for bp in bps:
+        try:
+            var ids = parse_chat(text, _openai_request(_cut_request(j, bp)), spec_k, True).gen.prompt.copy()
+            var n = _common_prefix(full, ids)
+            if n > 0:
+                var seen = False
+                for p in out:
+                    if p == n:
+                        seen = True
+                if not seen:
+                    out.append(n)
+        except:
+            continue
+    for i in range(1, len(out)):
+        var v = out[i]
+        var k = i - 1
+        while k >= 0 and out[k] > v:
+            out[k + 1] = out[k]
+            k -= 1
+        out[k + 1] = v
+    return out^
+
+
+def parse_messages[T: TextLike](text: T, j: Json, spec_k: Int) raises ApiError -> Call:
+    """Translate an Anthropic request to the existing chat-template request path. cache_control blocks become
+    `ckpt` hints (token positions) and `cache_break` (the last one), which the usage fields are computed from."""
+    var call = parse_chat(text, _openai_request(j), spec_k, True)
     call.anthropic = True
+    var stops = j.get("stop_sequences")
     call.stop_sequences = stops.copy()
+    var positions = _cache_positions(text, j, spec_k, call.gen.prompt)
+    for p in positions:
+        call.gen.ckpt.append(Int32(p))
+        call.cache_break = p
     return call^
 
 
@@ -214,7 +363,22 @@ def _content_blocks(text: String) -> Json:
     return out^
 
 
-def message_response(chat_json: String, stop_sequences: Json) raises ApiError -> String:
+def _usage_fields(src: Json, cache_break: Int) -> Json:
+    """Anthropic usage from the chat usage object: cache_read = what the engine restored (`usage.baro.cached_tokens`),
+    cache_creation = the part of the last breakpoint the engine had to prefill, input = the rest of the prompt."""
+    var prompt = src.get("prompt_tokens").int() if src.get("prompt_tokens").kind() == INT else 0
+    var cached = src.get("baro").get("cached_tokens")
+    var read = cached.int() if cached.kind() == INT else 0
+    read = min(max(read, 0), prompt)
+    var created = min(max(cache_break - read, 0), prompt - read) if cache_break > 0 else 0
+    var u = Json.object()
+    u.set("input_tokens", Json.of(prompt - read - created))
+    u.set("cache_creation_input_tokens", Json.of(created))
+    u.set("cache_read_input_tokens", Json.of(read))
+    return u^
+
+
+def message_response(chat_json: String, stop_sequences: Json, cache_break: Int = 0) raises ApiError -> String:
     var src = Json.object()
     try:
         src = parse(chat_json)
@@ -262,8 +426,7 @@ def message_response(chat_json: String, stop_sequences: Json) raises ApiError ->
                 stop_sequence = seq.copy()
                 break
     var usage = src.get("usage")
-    var u = Json.object()
-    u.set("input_tokens", usage.get("prompt_tokens"))
+    var u = _usage_fields(usage, cache_break)
     u.set("output_tokens", usage.get("completion_tokens"))
     var out = Json.object()
     out.set("id", Json.of("msg_" + src.get("id").str()))
@@ -285,8 +448,10 @@ struct MessageStream(Movable):
     var text: String
     var pending: String
     var thinking: Bool
+    var cache_break: Int
 
-    def __init__(out self, var stop_sequences: Json = Json()):
+    def __init__(out self, var stop_sequences: Json = Json(), cache_break: Int = 0):
+        self.cache_break = cache_break
         self.block_index = -1
         self.block_kind = 0
         self.stop_sequences = stop_sequences^
@@ -499,7 +664,7 @@ def messages_stream_chunk(mut state: MessageStream, chat_chunk: String) raises A
             var event = Json.object()
             event.set("type", Json.of("message_delta"))
             event.set("delta", delta)
-            var u = Json.object()
+            var u = _usage_fields(usage, state.cache_break)
             u.set("output_tokens", usage.get("completion_tokens"))
             event.set("usage", u)
             output += _sse("message_delta", event)
