@@ -12,6 +12,7 @@
 
 mod agent;
 mod audio;
+mod batch;
 mod cascade;
 mod energy;
 mod feat;
@@ -33,6 +34,7 @@ mod turn;
 mod ollama;
 mod protocol;
 mod settings;
+mod rerank;
 mod state;
 mod text;
 mod vision;
@@ -338,6 +340,7 @@ async fn main() {
     let agent = Arc::new(agent::Agent::new(agent_cfg(), listener.local_addr().map(|a| a.port()).unwrap_or(opts.port), &listener.local_addr().map(|a| a.to_string()).unwrap_or_default()));
     agent::install(agent.clone());
     agent.spawn_reaper();
+    batch::resume(&app);
     if opts.warm {
         early.set("warming");
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
@@ -412,6 +415,14 @@ async fn main() {
         .route("/v1/fuse/load", post(fuse::load))
         .route("/v1/fuse/unload", post(fuse::unload))
         .route("/v1/fuse/status", get(fuse::status))
+        .route("/v1/files", post(batch::upload))
+        .route("/v1/files/{id}/content", get(batch::content))
+        .route("/v1/batches", post(batch::create).get(batch::list))
+        .route("/v1/batches/{id}", get(batch::get_one))
+        .route("/v1/batches/{id}/cancel", post(batch::cancel))
+        .route("/v1/batch", post(batch::create_raw))
+        .route("/v1/rerank", post(rerank::rerank))
+        .route("/rerank", post(rerank::rerank))
         .with_state(app.clone())
         // axum's 2 MB default refuses a 110k-token prompt; a full 262,144-token
         // context as text or token ids fits well under 64 MiB.
