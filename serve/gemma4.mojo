@@ -7,7 +7,8 @@ docs/provenance/gemma4.md. Attention: kernels/gemma4_attn.mojo with two KV pools
 Env (same CLI contract as serve/spark.mojo for bench/dense-run.sh):
   BARO_PACK=dir  BARO_PROMPT=ids file  BARO_GEN=n  BARO_FORCE=ids file (teacher-forced: feed these, count argmax hits)
   BARO_DUMP_DIR=dir  write l_out-<il> (every prompt position, [n_prompt, H] f32) in the tdiff layout
-  BARO_SERVE=1  serve/PROTOCOL.md line loop on stdin (greedy; sampling fields parsed, not used)
+  BARO_SERVE=1  serve/PROTOCOL.md line loop on stdin (temperature 0 = greedy argmax; temperature > 0 draws with amar_sample_row on the
+                softcapped logits: seed, top_k, top_p, min_p; the shaping, fuse, DoLa, regex, think and lora keys are refused by name)
   BARO_KV_ROUTE=own  reverse arm: a shared-KV layer attends slot 0 of its pool instead of its source's slot
   BARO_HID=1  serve requests may carry hidden_layer / hidden_file / hidden_from: the residual row after that layer for every fed
               position >= hidden_from goes to a .bhid file (xfuse spec 4.3) and a {"id":N,"hid":{...}} line precedes done
@@ -21,7 +22,10 @@ from std.math import ceildiv, sqrt
 from std.os import getenv, setenv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
-from serve_proto import read_line, is_cancel_line, idle_cancel_note, parse_request, default_sample_params, json_key, json_int, json_str
+from serve_proto import read_line, is_cancel_line, idle_cancel_note, parse_request, default_sample_params, json_key, json_int, json_str, SampleParams
+from sample import amar_sample_row, SAMP_THREADS
+from elementwise import amar_tok_copy
+from logit_shape import amar_logit_softcap
 from wire import err_line, window_exceeded, window_error
 from layout import TileTensor, row_major
 from matmul_skinny import ROW_WAVES, ROW_THREADS
@@ -40,6 +44,15 @@ comptime tok_l = row_major[TMAX]()
 comptime v_l = row_major[VOCAB]()
 comptime k_amax = amar_argmax_part[AM_NB, type_of(v_l), type_of(am_l), type_of(am_l)]
 comptime k_afin = amar_argmax_final[AM_NB, type_of(am_l), type_of(am_l), type_of(tok_l)]
+comptime sx_l = row_major[1, VOCAB]()
+comptime so_l = row_major[1]()
+comptime k_samp = amar_sample_row[type_of(sx_l), type_of(so_l), type_of(so_l)]
+comptime k_tokcp = amar_tok_copy[type_of(so_l), type_of(tok_l)]
+comptime k_softcap = amar_logit_softcap[type_of(sx_l)]
+comptime SOFTCAP = Float32(30.0)
+comptime REFUSED = ["logit_bias", "typical_p", "top_n_sigma", "dynatemp_range", "dynatemp_exponent", "dry_multiplier", "dry_base",
+    "dry_allowed_length", "dry_penalty_last_n", "dry_sequence_breakers", "xtc_probability", "xtc_threshold", "psv_scale", "psv_seed",
+    "fuse_mode", "dola_layer", "dola_alpha", "dola_beta", "regex", "think_budget", "think_entropy", "think_entropy_run", "lora"]
 comptime QMAX = NQH * HD_F
 comptime PGN = NQH * 8 * (HD_F + G4_PHDR)
 # activation arena, f32 offsets
@@ -114,6 +127,8 @@ struct Eng(Movable):
     var own_route: Bool
     var hid: Int  # device rows [TMAX, H] of the BARO_HID layer, 0 = BARO_HID off
     var hid_layer: Int  # layer whose residual row step() keeps per position, -1 = none
+    var samp_tok: Int  # int32[1] and float32[1] scratch of the sampler
+    var samp_prob: Int
 
     def f(self, o: Int) -> Int:
         return self.a + 4 * o
@@ -324,13 +339,24 @@ def write_bhid(path: String, layer: Int, pos0: Int, n_prompt: Int, toks: List[In
         raise Error("cannot rename " + tmp + " to " + path)
 
 
-def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int) raises:
-    """Argmax of the logits after position pos into toks[pos + 1] (the forced id there when forced >= 0) and pred[pos + 1].
-    No softcap: 30 tanh(l / 30) is monotonic, so the argmax is the same."""
+def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int, sp: SampleParams) raises:
+    """Token after position pos into toks[pos + 1]: the argmax (the forced id there when forced >= 0, pred[pos + 1] too) at
+    temperature 0, where 30 tanh(l / 30) is monotonic so the softcap is skipped; at temperature > 0 the logits are softcapped
+    and amar_sample_row draws with the request seed and counter pos."""
     var hb = e.f(O_HB)
     var lg = e.f(O_LOG)
     rms(ctx, e.f(O_X), e.out_norm, 0, hb, 0, 1, H, EPS, RMS_W)
     gemv[0](ctx, e.emb, hb, lg, 0, VOCAB, H)
+    if sp.temperature > 0:
+        var X = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=lg), VOCAB, owning=False), sx_l)
+        var So = TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.samp_tok), 1, owning=False), so_l)
+        var Sp = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.samp_prob), 1, owning=False), so_l)
+        ctx.enqueue_function[k_softcap](X, Int32(VOCAB), SOFTCAP, grid_dim=ceildiv(VOCAB, 256), block_dim=256)
+        ctx.enqueue_function[k_samp](X, So, Sp, Int32(VOCAB), Float32(sp.temperature), Int32(sp.top_k), Float32(sp.top_p), Float32(sp.min_p), sp.seed, UInt64(pos),
+            grid_dim=1, block_dim=SAMP_THREADS)
+        ctx.enqueue_function[k_tokcp](So, TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.toks), TMAX, owning=False), tok_l), Int32(0), Int32(pos + 1), Int32(1),
+            grid_dim=1, block_dim=32)
+        return
     var amv = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=e.f(O_AM)), AM_NB, owning=False), am_l)
     var ami = TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.f(O_AM + AM_NB)), AM_NB, owning=False), am_l)
     ctx.enqueue_function[k_amax](TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=lg), VOCAB, owning=False), v_l),
@@ -341,7 +367,7 @@ def head(ctx: DeviceContext, e: Eng, pos: Int, forced: Int) raises:
 
 
 def serve(ctx: DeviceContext, mut e: Eng, mut toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32]) raises:
-    """serve/PROTOCOL.md line loop, greedy (sampling fields are parsed and ignored), one request at a time.
+    """serve/PROTOCOL.md line loop, one request at a time; temperature > 0 samples, the keys of REFUSED answer an error line.
     A request overwrites the KV from position 0 and attention reads only [t_lo, t_len), so nothing is cleared."""
     var tok1 = ctx.enqueue_create_host_buffer[DType.int32](1)
     print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"gemma4\"}")
@@ -370,6 +396,12 @@ def serve(ctx: DeviceContext, mut e: Eng, mut toks_h: HostBuffer[DType.int32], t
         var mp = 0
         var now = Int64(0)
         var perr = parse_request(l, id, prompt, n, spec, has_spec, stop, ckpt, sample, s1, s2, sp, m1, m2, mp, now)
+        if perr == "":
+            var names = materialize[REFUSED]()
+            for k in range(len(names)):
+                if json_key(l, String(names[k])) >= 0:
+                    perr = String(names[k]) + ": not served by the gemma4 engine (temperature, top_k, top_p, min_p and seed only)"
+                    break
         if perr == "" and (len(prompt) == 0 or n < 1):
             perr = "empty prompt or n < 1"
         if perr == "" and window_exceeded(len(prompt), n, TMAX):
@@ -406,7 +438,7 @@ def serve(ctx: DeviceContext, mut e: Eng, mut toks_h: HostBuffer[DType.int32], t
         var finish = String("length")
         for i in range(n):
             var pos = len(prompt) - 1 + i
-            head(ctx, e, pos, -1)
+            head(ctx, e, pos, -1, sample)
             ctx.enqueue_copy(dst_buf=tok1, src_buf=toks_d.create_sub_buffer[DType.int32](pos + 1, 1))
             if i + 1 < n:
                 step(ctx, e, pos + 1)  # queued before the sync: the host prints while the GPU runs the next step
@@ -498,6 +530,8 @@ def main() raises:
     var dump_d = ctx.enqueue_create_buffer[f32](n_dump)
     var hid_on = serving and getenv("BARO_HID", "0") == "1"
     var hid_d = ctx.enqueue_create_buffer[f32](TMAX * H if hid_on else 1)
+    var samp_tok_d = ctx.enqueue_create_buffer[DType.int32](1)
+    var samp_prob_d = ctx.enqueue_create_buffer[f32](1)
     for i in range(TPAGES):
         tab_h[i] = Int32(i)
     for i in range(TMAX):
@@ -509,13 +543,13 @@ def main() raises:
         base + off["per_layer_proj_norm.weight"], base + off["output_norm.weight"], base + off["rope_freqs.weight"],
         Int(act.unsafe_ptr()), Int(ks.unsafe_ptr()), Int(vs.unsafe_ptr()), Int(kf.unsafe_ptr()), Int(vf.unsafe_ptr()),
         Int(tab_d.unsafe_ptr()), Int(tab_h.unsafe_ptr()), Int(toks_d.unsafe_ptr()), Int(pred_d.unsafe_ptr()),
-        Int(dump_d.unsafe_ptr()) if dump_dir != "" else 0, n_prompt, own_route, Int(hid_d.unsafe_ptr()) if hid_on else 0, -1)
+        Int(dump_d.unsafe_ptr()) if dump_dir != "" else 0, n_prompt, own_route, Int(hid_d.unsafe_ptr()) if hid_on else 0, -1, Int(samp_tok_d.unsafe_ptr()), Int(samp_prob_d.unsafe_ptr()))
     print("gemma4 engine: H", H, "layers", NL, "TMAX", TMAX, "prompt", n_prompt, "gen", n_gen, "force", len(force), "kv_route", "own" if own_route else "source")
 
     if serving:
         serve(ctx, e, toks_h, toks_d)
         _ = (wbuf.unsafe_ptr(), act.unsafe_ptr(), ks.unsafe_ptr(), vs.unsafe_ptr(), kf.unsafe_ptr(), vf.unsafe_ptr(), dump_d.unsafe_ptr())
-        _ = (tab_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(), tab_h.unsafe_ptr(), hid_d.unsafe_ptr())
+        _ = (tab_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(), tab_h.unsafe_ptr(), hid_d.unsafe_ptr(), samp_tok_d.unsafe_ptr(), samp_prob_d.unsafe_ptr())
         return
     var t_pf = perf_counter_ns()
     for pos in range(n_prompt):
@@ -524,7 +558,7 @@ def main() raises:
     var t_gen = perf_counter_ns()
     for i in range(n_gen):
         var pos = n_prompt - 1 + i
-        head(ctx, e, pos, force[i] if i < len(force) else -1)
+        head(ctx, e, pos, force[i] if i < len(force) else -1, default_sample_params())
         if i + 1 < n_gen:
             step(ctx, e, pos + 1)
     ctx.synchronize()
