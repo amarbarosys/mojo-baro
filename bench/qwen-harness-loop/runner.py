@@ -30,6 +30,9 @@ REQUIRED = {
 
 PROMPT_PATH = pathlib.Path(os.environ.get("QWEN_SYSTEM_PROMPT", str(pathlib.Path.home() / "Brain/mojo-baro/qwen4-system-prompt.md")))
 BASE_SYSTEM = PROMPT_PATH.read_text().strip() if PROMPT_PATH.exists() else "You are Qwen4 running natively on Mojo-Baro."
+_ctx_file = pathlib.Path(os.environ.get("QWEN_CONTEXT_FILE", str(ROOT.parent.parent / ".work" / "qwen-context.txt")))
+if _ctx_file.exists():
+    BASE_SYSTEM += "\n" + _ctx_file.read_text().strip()
 SYSTEM = BASE_SYSTEM + """
 
 Harness task rules:
@@ -207,7 +210,7 @@ def run_case(case: dict, max_rounds: int = 5) -> dict:
     lessons = load_lessons()
     history = []
     for i in range(1, max_rounds + 1):
-        prompt = SYSTEM
+        prompt = ""
         if lessons:
             prompt += "\nConsolidated lessons (sleep memory):\n" + lessons + "\n"
         prompt += "\nTask:\n" + case["prompt"] + "\n\nAnswer now."
