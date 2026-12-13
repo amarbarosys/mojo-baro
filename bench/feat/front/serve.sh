@@ -16,7 +16,7 @@ OUT=$ROOT/.work/feat/front
 cmd=${1:?start|restarted|stop}; port=${2:?port}; shift 2
 LOG=$OUT/serve-$port.log
 ready_count() { grep -c '^ready' "$LOG" 2>/dev/null || true; }
-server_pid() { ps -eo pid,args | awk -v b="$BIN" -v p="--port $port" 'index($0, b " ") && index($0, p) && !/awk/ {print $1; exit}'; }
+server_pid() { ps -eo pid,args | awk -v b="$BIN" -v p="--port $port" '(index($0, b " ") || index($0, b ".real ")) && index($0, p) && !/awk/ {print $1; exit}'; }
 wait_ready() { # wait_ready N: until N ready lines
   for i in $(seq 1 "${FRONT_WAIT:-3600}"); do
     [ "$(ready_count)" -ge "$1" ] && { echo "ready after ${i}s, server pid $(server_pid)"; return 0; }
@@ -40,7 +40,7 @@ while [ ! -f "$OUT/serve-$port.stop" ]; do
   sleep 2
 done
 EOF
-  nohup gpu-wait run --shared --vram "${FRONT_VRAM:-9}" --mem "${FRONT_MEM:-16}" --timeout "${FRONT_TIMEOUT:-5400}" --cwd "$ROOT" -- bash "$OUT/supervise-$port.sh" > "$OUT/serve-$port.gw.log" 2>&1 &
+  setsid nohup gpu-wait run --shared --vram "${FRONT_VRAM:-9}" --mem "${FRONT_MEM:-16}" --timeout "${FRONT_TIMEOUT:-5400}" --cwd "$ROOT" -- bash "$OUT/supervise-$port.sh" > "$OUT/serve-$port.gw.log" 2>&1 &
   echo $! > "$OUT/serve-$port.gw.pid"
   wait_ready 1 ;;
 pid) server_pid ;;
