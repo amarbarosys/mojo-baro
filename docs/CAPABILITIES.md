@@ -1140,6 +1140,37 @@ GEMM cold-cache rotation protocol; single-buffer GEMM timings at working
 sets of 96 MB or more are invalid on this card, Infinity Cache
 contamination.
 
+## Features lane (2026-12-02)
+
+Lane `lane-features` (design `docs/design/features-lane.md`, user guide `docs/features.md`, one report per task in
+`docs/lanes/2026-12-02-features-*-report.md`). Every request field is a `sampling.<name>` setting and every knob an entry of
+`docs/settings.toml`. Status words follow this file's rule: CLAIMED means committed with the builder's own unit or protocol
+check but no end-to-end check by the integrator yet; it is not a promise. Rows marked "not landed" were not in HEAD when this
+part was written, and their settings entries may be pruned by the integrator.
+
+- **Logit shaping** (`logit_bias`, `typical_p`, `top_n_sigma`, `dynatemp_*`, `dry_*`, `xtc_*`): CLAIMED. In HEAD (`16ece35`),
+  dense and MoE engines on the m = 1 launch path only; `BARO_SEQS` engines and gemma4 refuse the keys, spark applies them only
+  where its step landed (not landed). A shaped request leaves the folded head and runs without speculation; cost per token
+  unmeasured here. Stage order differs from llama.cpp (typical_p and XTC run before top_p).
+- **Decode controls** (`regex`, `jump_forward`, `draft`, `think_budget`, `think_entropy*`, `priority`, `BARO_SUFFIX*`,
+  `BARO_NGRAM` on dense, `BARO_PREEMPT`): CLAIMED, none is a default. Single-sequence engines for the grammar and think rules;
+  preemption needs `BARO_SEQS` above 1. The speed of each draft source is decided by the loop lane's preregistered table, not here.
+- **More than one reply** (`n`, `best_of`, `sc_n`, `sc_extract`, `BARO_MAX_N`): CLAIMED (`fb7445a`). Cost is the row count times the
+  tokens; `best_of` above `n` needs a single-session engine; `sc_n` needs a temperature above 0.
+- **Token cascade** (`cascade*`, `BARO_CASCADE_ENGINE`, `BARO_CASCADE_PACK`): CLAIMED (`bd4416d`); a second engine costs its own VRAM.
+- **Disk prefix cache** (`BARO_DISK_CACHE*`): DEFAULT-OFF (`BARO_DISK_CACHE=0`, because it writes up to 20 GiB under `$HOME/.cache/baro/prefix`
+  unasked). CLAIMED (`fb7445a`).
+- **Energy per token** (`BARO_ENERGY`, `timings.j_per_token`): CLAIMED (`fa6ed8d`). The board reading includes every other GPU job.
+- **Batch and rerank** (`/v1/files`, `/v1/batches`, `/v1/batch`, `/v1/rerank`): CLAIMED (`50462af`). `BARO_RERANK_MODEL` answers 501 (cross-encoder not built).
+- **CORS allowlist** (`BARO_CORS_ORIGINS`, `--cors-origin`): CLAIMED (`fb7445a`); exact origins only, never `*`.
+- **PSV, DoLa, gemma4 sampling**: CLAIMED, in HEAD (`d5bfd7f`, `79e8f0e`, `df147c6`); quality bars are in the sample lane report.
+- **YaRN and KV eviction on spark, multi-LoRA**: not landed at the time of writing (files untracked in the lane tree).
+- **Anthropic prompt caching** (`cache_control`, `cache_read_input_tokens`, `cache_creation_input_tokens`, OpenAI `prompt_tokens_details.cached_tokens`):
+  see the verified line below the table of checks in the T5 report; the unit cases are in `serve/front/test_anthropic.mojo`
+  with oracle rows in `serve/front/testdata/anthropic-oracle.jsonl`.
+- **Lab panel of the web GUI** (heatmap, confidence badge, compare, steering presets): see the T5 report for the browser checks and screenshots
+  (`exchange/receipts/features/gui/`). Heatmap and confidence need logprobs, which the `--parallel` engine refuses.
+
 ## Known gaps in this document
 
 - P4 is being re-investigated on branch `lane-p4` as this was written. Its
