@@ -22,7 +22,7 @@ Commits (by pathspec): 7ae5cf9 coordinator, 172001b kv word, 890dcd7 profiles, 2
 
 | check | command | result |
 |---|---|---|
-| unit tests | `cd serve && cargo test --bins` | 179 + 24 pass (the 24 fuse tests over stub processes, plus the protocol tests) |
+| unit tests | `cd serve && cargo test --bins` | 180 + 24 pass (the 24 fuse tests over stub processes, plus the protocol tests) |
 | lint | `cargo clippy --bins --all-targets -- -D warnings` | clean (two old `engine.rs` lints fixed on the way) |
 | stub stage | `bash bench/xfuse/x0-check.sh cpu` | PASS: text channel stream and not, latent plumbing (hid, spans, bridge apply, embeds line, BARO_HID on the member, keep), 409 readonly and bridge_missing, 400 measured and bad arm, 503 vram_insufficient |
 | readers | same stage, `cpu-readers` | without `--fuse-dir`, `/v1/models` (171 bytes) and one chat response are byte-identical to the binary built from e607b7b; shown to FAIL against a binary run with fusion on |
