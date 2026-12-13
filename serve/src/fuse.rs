@@ -1850,6 +1850,7 @@ mod tests {
             metrics: crate::turn::Metrics::default(),
             max_inflight: 1,
             fuse,
+            cascade: None,
         })
     }
 
