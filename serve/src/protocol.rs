@@ -155,6 +155,11 @@ pub struct Request {
     pub prompt: Vec<u32>,
     pub n: u32,
     pub spec: bool,
+    /// Per-request chunked prefill (q4x today): run the prompt through the
+    /// batched prefill path, speculation off for this request only. Absent
+    /// when false, so every other engine and wire line is unchanged.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prefill: bool,
     /// Token-id sequences; generation stops as soon as the tail of the
     /// generated tokens equals any of them (EOS ids included, as length-1
     /// sequences -- `serve/src/main.rs` builds this list).
@@ -631,6 +636,7 @@ mod tests {
             prompt: vec![760, 6511, 314],
             n: 64,
             spec: false,
+            prefill: false,
             stop: vec![],
             ckpt: vec![],
             state_save: None,
@@ -659,6 +665,7 @@ mod tests {
             prompt: vec![1],
             n: 8,
             spec: false,
+            prefill: false,
             stop: vec![vec![151645], vec![9707, 11]],
             ckpt: vec![],
             state_save: None,
@@ -690,6 +697,7 @@ mod tests {
             prompt: vec![1, 2, 3],
             n: 8,
             spec: false,
+            prefill: false,
             stop: vec![],
             ckpt: vec![7914, 8020],
             state_save: None,
@@ -721,6 +729,7 @@ mod tests {
             prompt: vec![1],
             n: 8,
             spec: false,
+            prefill: false,
             stop: vec![],
             ckpt: vec![],
             state_save: None,
@@ -762,6 +771,7 @@ mod tests {
             prompt: vec![1],
             n: 8,
             spec: false,
+            prefill: false,
             stop: vec![],
             ckpt: vec![],
             state_save: None,
@@ -796,6 +806,7 @@ mod tests {
             prompt: vec![1],
             n: 1,
             spec: false,
+            prefill: false,
             stop: vec![],
             ckpt: vec![],
             state_save: None,

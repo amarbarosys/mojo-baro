@@ -38,6 +38,9 @@ impl ChatBackend for RealBackend {
     async fn chat(&self, mut body: Value) -> Result<Value, String> {
         body["stream"] = json!(false);
         body["neurons"] = json!(false);
+        if body.get("prefill").is_none() {
+            body["prefill"] = json!(true);
+        }
         if std::env::var("Q4X_MEM_CACHE").ok().as_deref() == Some("1") {
             if body.get("state_save").is_none() {
                 body["state_save"] = json!("__mem__");

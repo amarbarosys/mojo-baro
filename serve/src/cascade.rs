@@ -43,7 +43,7 @@ fn leg(g: &Gen, extra: &[u32], n: u32, sample: protocol::SampleParams) -> Gen {
     let mut prompt = g.prompt.clone();
     prompt.extend_from_slice(extra);
     Gen {
-        prompt, n, spec: g.spec, stream: true, stop: g.stop.clone(), ckpt: g.ckpt.clone(), state: (None, None), state_prefix: false, base_pos: 0,
+        prompt, n, spec: g.spec, prefill: g.prefill, stream: true, stop: g.stop.clone(), ckpt: g.ckpt.clone(), state: (None, None), state_prefix: false, base_pos: 0,
         embeds: g.embeds.clone(), hidden_layer: g.hidden_layer, hidden_file: g.hidden_file.clone(), hidden_from: g.hidden_from, sample, schema: None, reasoning: g.reasoning, embed: None,
     }
 }
@@ -98,8 +98,8 @@ pub fn start(app: &Shared, g: &Gen, threshold: f64, span: u32) -> Result<(u64, m
     let (small_g, client_lp) = (leg(g, &[], g.n, protocol::SampleParams { top_logprobs: Some(1), ..g.sample.clone() }), g.sample.top_logprobs.is_some());
     let (first_id, first_rx) = check_and_submit(app, &small_g)?;
     let (tx, rx) = mpsc::unbounded_channel();
-    let (app, g_prompt, stop, sample, n_total, spec, reasoning, tmax_big) = (
-        app.clone(), g.prompt.clone(), g.stop.clone(), g.sample.clone(), fit_n(g.n, g.prompt.len(), app.engine.limits.tmax as u64) as usize, g.spec, g.reasoning, big.limits.tmax as usize,
+    let (app, g_prompt, stop, sample, n_total, spec, g_prefill, reasoning, tmax_big) = (
+        app.clone(), g.prompt.clone(), g.stop.clone(), g.sample.clone(), fit_n(g.n, g.prompt.len(), app.engine.limits.tmax as u64) as usize, g.spec, g.prefill, g.reasoning, big.limits.tmax as usize,
     );
     let (g_embeds, g_ckpt) = (g.embeds.clone(), g.ckpt.clone());
     tokio::spawn(async move {
@@ -116,7 +116,7 @@ pub fn start(app: &Shared, g: &Gen, threshold: f64, span: u32) -> Result<(u64, m
             let (id, rx) = match next.take() {
                 Some(x) => x,
                 None => {
-                    let gs = Gen { prompt: g_prompt.clone(), n: (n_total - acc.len()) as u32, spec, stream: true, stop: stop.clone(), ckpt: g_ckpt.clone(), state: (None, None), state_prefix: false, base_pos: 0,
+                    let gs = Gen { prompt: g_prompt.clone(), n: (n_total - acc.len()) as u32, spec, prefill: g_prefill, stream: true, stop: stop.clone(), ckpt: g_ckpt.clone(), state: (None, None), state_prefix: false, base_pos: 0,
                                    embeds: g_embeds.clone(), hidden_layer: None, hidden_file: None, hidden_from: None, sample: protocol::SampleParams { top_logprobs: Some(1), ..sample.clone() }, schema: None, reasoning, embed: None };
                     let gs = leg(&gs, &acc, gs.n, gs.sample.clone());
                     match check_and_submit(&app, &gs) {
@@ -143,7 +143,7 @@ pub fn start(app: &Shared, g: &Gen, threshold: f64, span: u32) -> Result<(u64, m
             }
             let mut bsample = sample.clone();
             bsample.top_logprobs = if client_lp { sample.top_logprobs } else { None };
-            let (bid, brx) = match big.submit(prompt, n_big, spec, stop.clone(), g_ckpt.clone(), bsample, None, reasoning, (None, None), false, None, g_embeds.clone(), None, None, None) {
+            let (bid, brx) = match big.submit(prompt, n_big, spec, g_prefill, stop.clone(), g_ckpt.clone(), bsample, None, reasoning, (None, None), false, None, g_embeds.clone(), None, None, None) {
                 Ok(x) => x,
                 Err(e) => break Err(e),
             };

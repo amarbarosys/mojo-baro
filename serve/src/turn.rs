@@ -106,6 +106,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         prompt,
         n,
         spec: spec_default(&app, r.spec),
+        prefill: false,
         stream: false,
         stop: compute_stop(&app, r.stop),
         ckpt: vec![],

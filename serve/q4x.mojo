@@ -680,7 +680,13 @@ struct Q4X:
             if env_on("Q4X_SPARSE"):
                 raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires dense f32 (unset Q4X_SPARSE)")
         self.pf = env_on("Q4X_PREFILL")
-        self.cap = min(self.kvmax, Int(getenv("Q4X_CHUNK", String(self.kvmax)))) if self.pf else self.spec + 1
+        var serve_cap = self.spec + 1
+        if getenv("BARO_SERVE", "") == "1":
+            var chunk_env = Int(getenv("Q4X_CHUNK", "0"))
+            if chunk_env == 0:
+                chunk_env = 1024
+            serve_cap = max(serve_cap, min(self.kvmax, chunk_env))
+        self.cap = min(self.kvmax, Int(getenv("Q4X_CHUNK", String(self.kvmax)))) if self.pf else serve_cap
         var cap = self.cap
         var sm = SMAX if self.pf else 1
         self.T = 0
@@ -3232,9 +3238,22 @@ def main() raises:
             var sp = 0
             var sn = Int64(0)
             var embeds = List[String]()
+            var req_prefill = False
             var err = parse_request(line.value(), rid, prompt, n, spec, has_spec, stop, ckpt, sample, save, load, prefix, sm, sv, sp, sn)
             if err == "":
                 err = parse_embeds(line.value(), embeds)
+            if err == "":
+                var pfi = json_key(line.value(), "prefill")
+                if pfi == -1:
+                    req_prefill = False
+                else:
+                    var pb = line.value().as_bytes()
+                    if pb[pfi] == 116:
+                        req_prefill = True
+                    elif pb[pfi] == 102:
+                        req_prefill = False
+                    else:
+                        err = "prefill must be true or false"
             if err == "" and rid < 0:
                 err = "id must be >= 0"
             if err == "" and n < 1:
@@ -3259,7 +3278,7 @@ def main() raises:
                 print("vision: state __mem__ ignored for image request, prefix checkpoints off")
             eng.reset(keep_mem=(load == "__mem__" or save == "__mem__" or automem) and not has_img)
             try:
-                run(eng, prompt, n, force, "", rid, stop, pending, ckpt, save_mem=(save == "__mem__" or automem) and not has_img, load_mem=(load == "__mem__" or automem) and not has_img, embeds=embeds)
+                run(eng, prompt, n, force, "", rid, stop, pending, ckpt, save_mem=(save == "__mem__" or automem) and not has_img, load_mem=(load == "__mem__" or automem) and not has_img, embeds=embeds, prefill_req=req_prefill)
             except e:
                 eng.mem_ok = False
                 eng.snap_clear()
@@ -3324,7 +3343,10 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
     return False
 
 
-def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], ckpt: List[Int], save_mem: Bool = False, load_mem: Bool = False, embeds: List[String] = List[String]()) raises:
+def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], ckpt: List[Int], save_mem: Bool = False, load_mem: Bool = False, embeds: List[String] = List[String](), prefill_req: Bool = False) raises:
+    var use_pf = eng.pf or prefill_req
+    var spec_eff = 0 if use_pf else eng.spec
+
     var has_img = len(embeds) > 0
     if eng.loop_pass_banks and eng.loop_depth > 1 and (save_mem or load_mem) and not has_img:
         raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 does not support __mem__ prefix reuse yet")
@@ -3342,7 +3364,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         if err != "":
             raise Error("q4x: " + err)
     var reused = 0
-    var memreq = (save_mem or load_mem) and eng.pf and not has_img
+    var memreq = (save_mem or load_mem) and use_pf and not has_img
     if memreq:
         print("q4x: mem ckpt hints", len(ckpt), ckpt[0] if len(ckpt) > 0 else -1, ckpt[len(ckpt) - 1] if len(ckpt) > 0 else -1)
     if load_mem and not has_img:
@@ -3373,8 +3395,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 lg = eng.step_vec(prompt[i], vrow)
             else:
                 lg = eng.step(prompt[i])
-    elif eng.pf:
-        if eng.spec > 0:
+    elif use_pf:
+        if spec_eff > 0:
             raise Error("q4x: Q4X_SPEC runs the prompt with step(); unset Q4X_PREFILL")
         if memreq:
             lg = eng.prefill_mem(prompt, reused, ckpt)
@@ -3389,7 +3411,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             eng.toks = nt^
             reused = keep
         for i in range(len(prompt)):
-            if eng.spec > 0 and i > 0:
+            if spec_eff != 0 and i != 0:
                 eng.idsh.unsafe_ptr()[0] = Int32(prompt[i])
                 eng.ctx.enqueue_copy(dst_buf=eng.idsd.create_sub_buffer[i32](0, 1), src_buf=eng.idsh.create_sub_buffer[i32](0, 1))
                 eng.mtp_pass(1, Q4X.ia(eng.idsd), i)
@@ -3400,8 +3422,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         # Snapshots taken during the prompt pass, before generation mutates state.
         eng.save_mem(prompt)
     var nsoft = Int(getenv("Q4X_SOFT", "0"))
-    if nsoft > 0:
-        if eng.spec > 0 or has_img:
+    if nsoft != 0:
+        if spec_eff != 0 or has_img:
             raise Error("q4x: Q4X_SOFT steps run without Q4X_SPEC or vision")
         var sk = Int(getenv("Q4X_SOFT_K", "1024"))
         var snorm = Float32(atof(getenv("Q4X_SOFT_NORM", "0")))
@@ -3424,7 +3446,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 f.write(sids + "\n")
     var vpath = getenv("Q4X_VEC", "")
     if vpath != "":
-        if eng.spec > 0 or has_img:
+        if spec_eff != 0 or has_img:
             raise Error("q4x: Q4X_VEC steps run without Q4X_SPEC or vision")
         var vs = getenv("Q4X_VEC_IDS", "")
         if vs == "":
@@ -3470,7 +3492,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         if tag != "":
             print("FORCE_LOGP_TAG tag=" + tag + " sum=" + String(sum_lp) + " mean=" + String(sum_lp / Float64(len(force))) + " n=" + String(len(force)))
         return
-    if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0 and not has_img:
+    if (spec_eff != 0 or eng.dflash_on) and len(lg) != 0 and ngen != 0 and not has_img:
         var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.7")))
         var got = 0
         var rounds = 0
@@ -3497,7 +3519,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         hist.append(g)
         var pos = len(eng.toks)
         while got < ngen and not spec_stop:
-            var spec_k = 7 if eng.dflash_on else eng.spec
+            var spec_k = 7 if eng.dflash_on else spec_eff
             var k = min(spec_k, ngen - got - 1)
             var win = List[Int]()
             win.append(g)
@@ -3561,7 +3583,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             pos += n
         var t2 = perf_counter_ns()
         dt = Float64(t2 - t1) / 1e9
-        print("spec rounds", rounds, "k", eng.spec, "pmin", pmin, "drafted", drafted, "accepted", accepted, "tokens/round", Float64(got - 1) / Float64(max(rounds, 1)), "draft ms/round", Float64(tdraft) / 1e6 / Float64(max(rounds, 1)), "verify ms/round", Float64(tver) / 1e6 / Float64(max(rounds, 1)), "verify misses/round", Float64(mver) / Float64(max(rounds, 1)), "gen ms/token", Float64(t2 - t1) / 1e6 / Float64(max(got - 1, 1)))
+        print("spec rounds", rounds, "k", spec_eff, "pmin", pmin, "drafted", drafted, "accepted", accepted, "tokens/round", Float64(got - 1) / Float64(max(rounds, 1)), "draft ms/round", Float64(tdraft) / 1e6 / Float64(max(rounds, 1)), "verify ms/round", Float64(tver) / 1e6 / Float64(max(rounds, 1)), "verify misses/round", Float64(mver) / Float64(max(rounds, 1)), "gen ms/token", Float64(t2 - t1) / 1e6 / Float64(max(got - 1, 1)))
         comptime if LOGDE:
             var t = List[Int](length=DOV_W, fill=0)
             for il in range(NL):
@@ -3599,7 +3621,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         dt = Float64(perf_counter_ns() - t1) / 1e9
         print("gen ms/token", dt * 1e3 / Float64(max(ngen - 1, 1)))
     print(out if tag == "" else "out " + tag + " " + out)
-    print("prompt", "prefill" if eng.pf else "decode", "tokens", len(prompt), "sequences", eng.S, "R", 1 if len(prompt) == 1 or not eng.pf else PF_R, "ms/token", Float64(t1 - t0) / 1e6 / Float64(max(len(prompt), 1)), "ms", Float64(t1 - t0) / 1e6)
+    print("prompt", "prefill" if use_pf else "decode", "tokens", len(prompt), "sequences", eng.S, "R", 1 if len(prompt) == 1 or not use_pf else PF_R, "ms/token", Float64(t1 - t0) / 1e6 / Float64(max(len(prompt), 1)), "ms", Float64(t1 - t0) / 1e6)
     print("expert misses", eng.misses, "of", len(eng.toks) * NL * TOPK, "MB/token", Float64(eng.ebytes) / 1048576.0 / Float64(max(len(eng.toks), 1)), "cpu expert-rows", eng.cpun)
     var nt = Float64(max(len(eng.toks), 1))
     print("prof ms/token hc", Float64(eng.prof[0]) / 1e6 / nt, "ssm", Float64(eng.prof[1]) / 1e6 / nt, "attn", Float64(eng.prof[2]) / 1e6 / nt, "ffn", Float64(eng.prof[3]) / 1e6 / nt, "tokens", len(eng.toks), "total ms", Float64(eng.prof[0] + eng.prof[1] + eng.prof[2] + eng.prof[3]) / 1e6)

@@ -123,6 +123,7 @@ fn build_gen(app: &App, t: &Text, msgs: &[ChatMessage], max_tokens: Option<i64>,
             .or_else(|| opts.num_predict.filter(|&n| n > 0).map(|n| n as u32))
             .unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(app, None),
+        prefill: false,
         stream: false,
         stop: compute_stop(app, opts.stop.clone().map(StopParam::Many)),
         ckpt,

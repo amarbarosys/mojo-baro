@@ -276,7 +276,9 @@ impl Engine {
     /// request's output, the engine still runs it to completion.
     #[allow(clippy::too_many_arguments)]
     pub fn submit(
-        &self, id: u64, prompt: Vec<u32>, n: u32, spec: bool, stop: Vec<Vec<u32>>, ckpt: Vec<u32>, sample: SampleParams,
+        &self, id: u64, prompt: Vec
+<u32>, n: u32, 
+spec: bool, prefill: bool, stop: Vec<Vec<u32>>, ckpt: Vec<u32>, sample: SampleParams,
         schema: Option<serde_json::Value>, reasoning: Option<bool>,
         state: (Option<String>, Option<String>), state_prefix: bool, embed: Option<bool>, embeds: Vec<String>,
         hidden_layer: Option<u32>, hidden_file: Option<String>, hidden_from: Option<u32>,
@@ -286,7 +288,7 @@ impl Engine {
         }
         let (out, rx) = mpsc::unbounded_channel();
         let job = Job {
-            req: Request { id, prompt, n, spec, stop, ckpt, state_save: state.0, state_load: state.1, state_prefix, sample, schema, reasoning, embed, embeds, latent_fork: None, latent_resume: None, ipc: Default::default(), hidden_layer, hidden_file, hidden_from, embeds_pad: None },
+            req: Request { id, prompt, n, spec, prefill, stop, ckpt, state_save: state.0, state_load: state.1, state_prefix, sample, schema, reasoning, embed, embeds, latent_fork: None, latent_resume: None, ipc: Default::default(), hidden_layer, hidden_file, hidden_from, embeds_pad: None },
             out,
         };
         self.queued.fetch_add(1, Ordering::SeqCst);
@@ -461,7 +463,9 @@ impl EnginePool {
 
     #[allow(clippy::too_many_arguments)]
     pub fn submit(
-        &self, prompt: Vec<u32>, n: u32, spec: bool, stop: Vec<Vec<u32>>, ckpt: Vec<u32>, sample: SampleParams,
+        &self, prompt: Vec
+<u32>, n: u32, 
+spec: bool, prefill: bool, stop: Vec<Vec<u32>>, ckpt: Vec<u32>, sample: SampleParams,
         schema: Option<serde_json::Value>, reasoning: Option<bool>,
         state: (Option<String>, Option<String>), state_prefix: bool, embed: Option<bool>, embeds: Vec<String>,
         hidden_layer: Option<u32>, hidden_file: Option<String>, hidden_from: Option<u32>,
@@ -479,7 +483,7 @@ impl EnginePool {
         }
         let Some((best, _)) = pick else { return Err("engine process has exited".into()) };
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let rx = self.engines[best].submit(id, prompt, n, spec, stop, ckpt, sample, schema, reasoning, state, state_prefix, embed, embeds, hidden_layer, hidden_file, hidden_from)?;
+        let rx = self.engines[best].submit(id, prompt, n, spec, prefill, stop, ckpt, sample, schema, reasoning, state, state_prefix, embed, embeds, hidden_layer, hidden_file, hidden_from)?;
         Ok((id, rx))
     }
 
@@ -826,7 +830,7 @@ mod tests {
     }
 
     fn submit(p: &EnginePool) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
-        p.submit(vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None)
+        p.submit(vec![1], 1, false, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None)
     }
 
     /// A-M1: a dead engine drains to queue depth 0, so it used to win the least-queued pick and every
@@ -854,7 +858,7 @@ mod tests {
     async fn a_dropped_receiver_cancels_the_running_request() {
         let (e, log) = stub("slow", "a-m2-drop").await;
         let id = 7;
-        let mut rx = e.submit(id, vec![1], 400, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None).unwrap();
+        let mut rx = e.submit(id, vec![1], 400, false, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None).unwrap();
         for _ in 0..2 {
             assert!(matches!(rx.recv().await, Some(Event::Tok { .. })));
         }
@@ -874,7 +878,7 @@ mod tests {
         let st = e.state();
         assert_eq!(st.word(), "dead");
         assert!(st.reason().unwrap_or("").contains("exit status: 3"), "{st:?}");
-        let r = e.submit(1, vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None);
+        let r = e.submit(1, vec![1], 1, false, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None);
         assert_eq!(r.unwrap_err(), "engine process has exited");
     }
 

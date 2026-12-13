@@ -726,6 +726,10 @@ struct Gen {
     prompt: Vec<u32>,
     n: u32,
     spec: bool,
+    /// Per-request chunked prefill (q4x): batched prefill path, speculation
+    /// off for this request only. False at every construction site that does
+    /// not carry a caller request.
+    prefill: bool,
     stream: bool,
     /// Token-id sequences that end generation early (M2 control block): the
     /// tokenizer's own stop ids plus any caller-supplied `stop` strings,
@@ -849,7 +853,7 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     }
     app.engine
         .submit(
-            g.prompt.clone(), n, g.spec, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
+            g.prompt.clone(), n, g.spec, g.prefill, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
             g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(), g.hidden_layer, g.hidden_file.clone(), g.hidden_from,
         )
         .map_err(|e| ApiError::Plain(if e.starts_with("queue full") { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::SERVICE_UNAVAILABLE }, e))
@@ -892,6 +896,7 @@ async fn warm(app: &Shared, tools: Option<&Value>, save: Option<String>) {
         prompt,
         n: 1,
         spec: false,
+        prefill: false,
         stream: false,
         stop: compute_stop(app, None),
         ckpt,
@@ -1486,6 +1491,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         hidden_layer: r.hidden_layer, hidden_file: r.hidden_file.clone(), hidden_from: r.hidden_from,
         n: r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(&app, r.spec),
+        prefill: false,
         stream: r.stream,
         stop: compute_stop(&app, r.stop),
         ckpt: vec![],
@@ -1590,6 +1596,7 @@ async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<Resp
             n: b.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             hidden_layer: None, hidden_file: None, hidden_from: None,
             spec: spec_default(&app, b.spec),
+            prefill: false,
             stream: false,
             stop: compute_stop(&app, b.stop),
             ckpt: vec![],
@@ -1642,6 +1649,10 @@ struct ChatReq {
     max_completion_tokens: Option<u32>,
     #[serde(default)]
     stream: bool,
+    /// Baro extension: chunked-prefill this request (q4x), speculation off
+    /// for it only. Absent or false keeps the engine default path.
+    #[serde(default)]
+    prefill: bool,
     #[serde(default)]
     spec: Option<bool>,
     #[serde(default)]
@@ -2494,6 +2505,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         prompt,
         n: r.max_completion_tokens.or(r.max_tokens).unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(&app, r.spec),
+        prefill: r.prefill,
         stream: r.stream,
         stop: compute_stop(&app, r.stop),
         ckpt: if from_ckpt.is_some() { vec![] } else { ckpt },
@@ -2937,7 +2949,7 @@ mod sse_tests {
     }
 
     fn gen_for(prompt: usize, n: u32) -> Gen {
-        Gen { prompt: vec![1; prompt], n, spec: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
+        Gen { prompt: vec![1; prompt], n, spec: false, prefill: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
               base_pos: 0, embeds: vec![], hidden_layer: None, hidden_file: None, hidden_from: None, sample: Default::default(), schema: None, reasoning: None, embed: None }
     }
 

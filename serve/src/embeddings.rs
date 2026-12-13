@@ -132,6 +132,7 @@ pub async fn embeddings(State(app): State<Shared>, Json(r): Json<EmbeddingsReq>)
             prompt,
             n: 1,
             spec: false,
+            prefill: false,
             stream: false,
             stop: vec![],
             ckpt: vec![],
