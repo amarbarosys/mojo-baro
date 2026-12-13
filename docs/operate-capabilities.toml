@@ -633,7 +633,7 @@ enable = "BARO_DISK_CACHE=1; timings.j_per_token (BARO_ENERGY); POST /v1/files, 
 default = "disk cache off; energy on; CORS off (no origin allowed)"
 best = "The energy figure includes every other job on the GPU. Rerank scores by embedding cosine; BARO_RERANK_MODEL answers 501. Allow exact origins only, never a wildcard."
 status = "PARTIAL"
-gui = "yes (shown, read-only: Lab compare shows J/token): Lab tab"
+gui = "yes (shown, read-only: Lab compare shows J/token): Server tab"
 check = "bench/feat/front/check.sh and cargo test (front lane); disk cache restart check in the front lane report"
 source = "docs/features.md; serve/PROTOCOL.md"
 settings = ["BARO_DISK_CACHE", "BARO_DISK_CACHE_MIN", "BARO_DISK_CACHE_TTL_S", "BARO_DISK_CACHE_EVERY_S", "BARO_ENERGY", "BARO_POWER_PATH", "BARO_POWER_MS", "BARO_BATCH_DIR", "BARO_BATCH_CONC", "BARO_RERANK_MODEL", "BARO_CORS_ORIGINS"]

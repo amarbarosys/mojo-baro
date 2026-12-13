@@ -83,6 +83,9 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [lanes/2026-12-02-settings/gui.md](lanes/2026-12-02-settings/gui.md): report of task gui: the settings page and its checks in a browser.
 - [lanes/2026-12-02-settings/docs.md](lanes/2026-12-02-settings/docs.md): report of task docs: link, archive and index counts, the skill check.
 - [lanes/2026-12-02-settings-report.md](lanes/2026-12-02-settings-report.md): the lane report: status per goal, every check with its result, what the review changed, open items, merge notes.
+- [lanes/2026-12-02-features-gui-docs-report.md](lanes/2026-12-02-features-gui-docs-report.md): features lane GUI/docs report: Lab panel browser check receipts.
+- [lanes/2026-12-02-features-loop-report.md](lanes/2026-12-02-features-loop-report.md): features lane loop report: T2 features in the dense engine, done-check results.
+- [lanes/2026-12-02-features-sample-report.md](lanes/2026-12-02-features-sample-report.md): features lane sample report: logit shaping checks, cost table, open items.
 
 - [2026-12-08-port-q4x-host-merge.md](2026-12-08-port-q4x-host-merge.md): port/q4x-host merge conflict resolution report.
 
