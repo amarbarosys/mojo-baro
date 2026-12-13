@@ -586,10 +586,12 @@ async function fuseCall(method, path, body) {
     let data = null;
     try { data = await r.json(); } catch { /* not JSON */ }
     const e = (data && data.error) || null;
-    const extra = e ? Object.entries(e).filter(([k]) => !["message", "type", "code"].includes(k)) : [];
-    return { ok: r.ok, status: r.status, data, code: (e && e.code) || "", message: (e && e.message) || (r.ok ? "" : `HTTP ${r.status}`), extra };
+    // the machine word is error.code in spec 3.3 but error.type on the built server (code is the HTTP number there)
+    const word = e ? (typeof e.code === "string" ? e.code : e.type || "") : "";
+    const extra = e ? Object.entries(e).filter(([k]) => !["message", "type", "code", "key"].includes(k)) : [];
+    return { ok: r.ok, status: r.status, data, code: word, key: (e && e.key) || "", message: (e && e.message) || (r.ok ? "" : `HTTP ${r.status}`), extra };
   } catch (err) {
-    return { ok: false, status: 0, data: null, code: "network", message: `server unreachable: ${err.message}`, extra: [] };
+    return { ok: false, status: 0, data: null, code: "network", key: "", message: `server unreachable: ${err.message}`, extra: [] };
   }
 }
 
@@ -774,7 +776,7 @@ $f("unload").addEventListener("click", () => fuseLoadAction("unload"));
 
 /* editor */
 function edBlank() {
-  const first = fuse.members.find((m) => m.available) || fuse.members[0];
+  const first = fuse.members.find((m) => m.available && m.soft_pad_id >= 0) || fuse.members.find((m) => m.available) || fuse.members[0];
   return { src: "new", readonly: false, name: "", description: "", speaker: first ? first.id : "", channel: "text", share: "all", max_member_tokens: 16000, max_soft_rows: 2048, prefix_wrap: "bare", members: [] };
 }
 
@@ -952,6 +954,12 @@ const FUSE_FORM_KEYS = ["max_member_tokens", "max_soft_rows", "prefix_wrap", "sh
 
 function fuseErrSlot(r) {
   if (r.code === "fuse_preset_readonly") return "name";
+  if (r.key) {
+    const k = String(r.key);
+    if (k.startsWith("member")) return "members";
+    if (FUSE_KEY_SLOT[k]) return FUSE_KEY_SLOT[k];
+    if (FUSE_FORM_KEYS.includes(k)) return "form";
+  }
   let best = null, at = Infinity;
   for (const k of [...Object.keys(FUSE_KEY_SLOT), ...FUSE_FORM_KEYS]) {
     const i = r.message.search(new RegExp(`\\b${k}\\b`));

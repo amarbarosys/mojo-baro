@@ -544,6 +544,7 @@ form#composer {
 }
 .fuse-sheet .field input:disabled, .fuse-sheet .field select:disabled, .fuse-sheet .field textarea:disabled { opacity: 0.6; }
 .fuse-sheet textarea { resize: vertical; }
+.fuse-sheet ::placeholder { color: var(--muted); opacity: 1; }
 .fuse-sheet .field label, .fuse-label, .fuse-sheet legend {
   display: block;
   font-size: 13px;

@@ -1,7 +1,8 @@
 // Mock of the xfuse routes (docs/design/xfuse.md 2.2, 3.3, 3.5) plus the web shell.
 // Dev only, not shipped (serve/src/web.rs embeds a fixed asset table).
-// usage: node mock-fuse.mjs PORT [--web DIR] [--disabled] [--third] [--delay MS]
+// usage: node mock-fuse.mjs PORT [--web DIR] [--proxy URL] [--disabled] [--third] [--delay MS]
 //   --web DIR   serve DIR instead of serve/web (old-shell cache upgrade test)
+//   --proxy URL serve the shell from disk and forward every other route to a real baro-serve (real-server check)
 //   --disabled  every /v1/fuse/* route answers 404 fuse_disabled
 //   --third     add a third member that is unavailable
 //   --delay MS  pause between SSE chunks (default 35)
@@ -19,6 +20,7 @@ if (!Number.isInteger(port) || port < 1) {
 }
 const opt = (name) => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
 const webDir = path.resolve(opt("--web") || path.join(here, ".."));
+const proxy = opt("--proxy");
 const disabled = args.includes("--disabled");
 const third = args.includes("--third");
 const delay = Number(opt("--delay") || 35);
@@ -69,7 +71,8 @@ const json = (res, code, body) => {
   res.writeHead(code, { "content-type": "application/json", "content-length": Buffer.byteLength(s) });
   res.end(s);
 };
-const err = (res, code, type, ecode, message, extra = {}) => json(res, code, { error: { message, type, code: ecode, ...extra } });
+// error shape of the built baro-serve (checked with curl 2026-12-02): type = machine word, code = HTTP number, optional key
+const err = (res, code, _type, word, message, extra = {}) => json(res, code, { error: { message, type: word, code, ...extra } });
 const readBody = (req) => new Promise((ok) => { const c = []; req.on("data", (d) => c.push(d)); req.on("end", () => ok(Buffer.concat(c).toString("utf8"))); });
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const memberById = (id) => members.find((m) => m.id === id);
@@ -127,7 +130,7 @@ async function fuseRoute(req, res, url) {
       const cur = presets.get(name);
       if (cur && cur.source === "shipped") return err(res, 409, "invalid_request_error", "fuse_preset_readonly", `name: '${name}' is a shipped preset and read-only`);
       const bad = validate(name, body);
-      if (bad) return err(res, 400, "invalid_request_error", "fuse_invalid", bad[1]);
+      if (bad) return err(res, 400, "invalid_request_error", "fuse_invalid", bad[1], bad[0] === "form" ? {} : { key: bad[0] === "members" ? "member[0].id" : bad[0] });
       const saved = {
         name, description: body.description || "", speaker: body.speaker, channel: body.channel, share: body.share || "all",
         max_member_tokens: body.max_member_tokens || 16000, max_soft_rows: body.max_soft_rows || 2048, prefix_wrap: body.prefix_wrap || "bare",
@@ -237,6 +240,14 @@ http.createServer(async (req, res) => {
   try {
     if (p === "/") return shell(res, "index.html");
     if (p.startsWith("/web/")) return shell(res, p.slice(5));
+    if (proxy && p !== "/__mock/log") {
+      const body = ["GET", "HEAD"].includes(req.method) ? undefined : await readBody(req);
+      const up = await fetch(new URL(req.url, proxy), { method: req.method, headers: { "content-type": req.headers["content-type"] || "application/json" }, body });
+      if (req.method !== "GET") note(`${req.method} ${req.url} ${body ? body.slice(0, 600) : ""} -> ${up.status}`);
+      res.writeHead(up.status, { "content-type": up.headers.get("content-type") || "application/octet-stream" });
+      if (up.body) { for await (const chunk of up.body) res.write(chunk); }
+      return res.end();
+    }
     if (p === "/health") return json(res, 200, { status: "ok", pack: "/mock/fuse-mock", engine_state: "ready", limits: { tmax: 16384 } });
     if (p === "/v1/models") {
       const data = [{ id: "mock", object: "model", created: 0, owned_by: "mojo-baro" }];
