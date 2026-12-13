@@ -1,0 +1,3 @@
+forced: schemas 32  positions 3207  positions with forced > 0: 328  forced tokens 357  longest run 2  oracle tokens missed by the first-byte precheck: 0
+PASS forced == one-legal-token oracle on every position of the random walks
+rc=0
