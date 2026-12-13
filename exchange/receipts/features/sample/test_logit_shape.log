@@ -1,0 +1,2 @@
+rows: 12 real, 2 synthetic, VOCAB 248320
+PASS: logit_shape and samplers match the oracles on 12 real rows and 2 synthetic rows; known-bad cases rejected; xtc fired 39 held 73 ; sigma removed 13904132 entries in all

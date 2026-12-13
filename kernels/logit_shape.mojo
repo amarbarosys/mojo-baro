@@ -16,12 +16,12 @@ amar_logit_shape: one workgroup per row, stages in this order: top_n_sigma, typi
 S = [max, logZ, H, sigma, nvalid, Td, xtc_fired, 0]; logZ and H are those of the typical stage (0 when it did
 not run), nvalid is the count after XTC, Td is 0 when dynatemp did not run.
 """
-from max.gpu import block_idx, thread_idx, lane_id, WARP_SIZE
+from max.gpu import block_idx, block_dim, thread_idx, lane_id, WARP_SIZE
 from max.gpu.primitives import warp
 from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier
 from std.atomic import Atomic
-from std.math import sqrt
+from std.math import sqrt, tanh
 from std.memory import bitcast
 from std.utils.numerics import nan
 from bexp import exp, log
@@ -63,6 +63,17 @@ def amar_logit_add[
         i += ADD_THREADS
 
 
+def amar_logit_softcap[
+    XLayout: TensorLayout
+](X: TileTensor[f32, XLayout, MutAnyOrigin], n: Int32, cap: Float32):
+    comptime assert X.flat_rank == 2
+    var i = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if i < Int(n):
+        var v = X.ptr.unsafe_load[width=1](i)
+        if is_valid(v):
+            X.ptr.unsafe_store[width=1](i, cap * tanh(v / cap))
+
+
 @always_inline
 def bsum_f64[
     RL: TensorLayout
@@ -100,7 +111,7 @@ def row_stats[
     base: Int,
     N: Int,
     tid: Int,
-) -> Tuple[Float32, UInt64, Float64, UInt64]:
+) -> Tuple[Float32, UInt64, Float64, UInt64, Float64]:
     var m = -FMAX
     var cnt: UInt64 = 0
     var i = tid
@@ -114,22 +125,36 @@ def row_stats[
     var nv = bsum_u64(redu, tid, cnt)
     var zt: UInt64 = 0
     var st: Float64 = 0
+    var zq: Float64 = 0
     i = tid
     while i < N:
         var v = X.ptr.unsafe_load[width=1](base + i)
         if is_valid(v):
-            var ms = fixed_mass(v, mx)
-            zt += ms
-            st += Float64(ms) * Float64(v - mx)
+            zt += fixed_mass(v, mx)
+            var e = Float64(exp(v - mx))
+            zq += e
+            st += e * Float64(v - mx)
         i += SAMP_THREADS
     var z = bsum_u64(redu, tid, zt)
     var s1 = bsum_f64(redd, tid, st)
-    return (mx, z, s1, nv)
+    var zf = bsum_f64(redd, tid, zq)
+    return (mx, z, s1, nv, zf)
 
 
 @always_inline
-def entropy_of(z: UInt64, s1: Float64) -> Float64:
-    return Float64(log(Float32(Float64(z) / MASS_UNIT))) - s1 / Float64(z)
+def log_sum(zf: Float64) -> Float64:
+    var d = zf - 1.0
+    if d < 0.125:
+        var r: Float64 = 0
+        for k in range(12, 0, -1):
+            r = Float64(1) / Float64(k) - d * r
+        return d * r
+    return Float64(log(Float32(zf)))
+
+
+@always_inline
+def entropy_of(zf: Float64, s1: Float64) -> Float64:
+    return log_sum(zf) - s1 / zf
 
 
 def amar_logit_shape[
@@ -211,10 +236,10 @@ def amar_logit_shape[
         var mx = stt[0]
         var z = stt[1]
         if stt[3] > 0:
-            var h = entropy_of(z, stt[2])
-            var c = Float32(Float64(mx) + stt[2] / Float64(z))
+            var h = entropy_of(stt[4], stt[2])
+            var c = Float32(Float64(mx) + stt[2] / stt[4])
             o_max = mx
-            o_lz = Float32(Float64(mx) + Float64(log(Float32(Float64(z) / MASS_UNIT))))
+            o_lz = Float32(Float64(mx) + log_sum(stt[4]))
             o_h = Float32(h)
             var need = pmass_target(typical_p, z)
             var prefix: UInt32 = 0
@@ -334,7 +359,7 @@ def amar_logit_shape[
         if nv > 0:
             var ratio: Float32 = 0
             if nv > 1:
-                var h2 = entropy_of(stt[1], stt[2])
+                var h2 = entropy_of(stt[4], stt[2])
                 ratio = Float32(h2 / Float64(log(Float32(nv))))
                 ratio = min(max(ratio, Float32(0)), Float32(1))
             var pw = ratio
