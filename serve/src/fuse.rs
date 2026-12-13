@@ -1191,6 +1191,7 @@ struct MemberOut {
     id: String,
     name: String,
     prompt_tokens: usize,
+    n: u32,
     tokens: usize,
     tok_s: f64,
     tmax: u32,
@@ -1326,11 +1327,10 @@ async fn chat_inner(app: &Shared, f: &Fuse, body: Value) -> Result<Response, FEr
                     let _ = sink.send(final_chunk);
                 }
                 Err(FErr::Gone) => {}
-                Err(FErr::Typed { kind, msg, .. }) => {
-                    let _ = sink.send(json!({"error": {"message": msg, "type": kind}}));
-                }
-                Err(FErr::Api(_)) => {
-                    let _ = sink.send(json!({"error": {"message": "request refused", "type": "invalid_request_error"}}));
+                Err(e) => {
+                    let body = axum::body::to_bytes(e.into_response().into_body(), 1 << 16).await.unwrap_or_default();
+                    let v = serde_json::from_slice::<Value>(&body).unwrap_or_else(|_| json!({"error": {"message": "request refused", "type": "invalid_request_error"}}));
+                    let _ = sink.send(v);
                 }
             }
         });
@@ -1449,6 +1449,7 @@ async fn run_member(
     }
     let n = pf.fuse.max_member_tokens.min(tmax - prompt.len() as u32);
     o.prompt_tokens = prompt.len();
+    o.n = n;
     o.tmax = tmax;
     o.kv = kv_word(&live.engine.limits);
     ctx.member_chunk(&info.id, "start", None);
@@ -1637,13 +1638,17 @@ async fn run_speaker(
     }
     let tmax = speaker.engine.limits.tmax;
     let n_prompt = prompt.len();
-    let n = match max_completion.or(max_tokens) {
-        Some(n) => n,
-        None => (tmax as usize).saturating_sub(n_prompt) as u32,
-    };
-    if n == 0 || n_prompt as u64 + n as u64 > tmax as u64 {
+    let room = (tmax as usize).saturating_sub(n_prompt) as u32;
+    if room == 0 {
         return Err(FErr::Api(ApiError::exceed_context(n_prompt as u64, tmax as u64)));
     }
+    let asked = max_completion.or(max_tokens);
+    if asked == Some(0) {
+        return Err(invalid("max_tokens", "must be >= 1"));
+    }
+    // The notes share the window with the answer: a cap that does not fit next to them is cut to the room left and
+    // the fuse block says so (max_tokens_asked, max_tokens), never silently.
+    let n = asked.map_or(room, |a| a.min(room));
     let embeds: Vec<String> = soft.iter().filter_map(|o| o.soft.as_ref().map(|s| s.0.display().to_string())).collect();
     let spec = embeds.is_empty() && speaker.engine.limits.spec_k > 0;
     let sample: SampleParams = crate::SamplerFields { temperature, top_p, top_k, min_p, seed, ..Default::default() }.to_sample_params(None);
@@ -1705,7 +1710,7 @@ async fn run_speaker(
     let usage = crate::usage_json(n_prompt, acc.tokens.len(), &timings);
     let mut mem_json = Vec::new();
     for o in outs {
-        let mut m = json!({"id": o.id, "role": "member", "prompt_tokens": o.prompt_tokens, "tokens": o.tokens, "tok_s": o.tok_s,
+        let mut m = json!({"id": o.id, "role": "member", "prompt_tokens": o.prompt_tokens, "max_tokens": o.n, "tokens": o.tokens, "tok_s": o.tok_s,
                            "tmax": o.tmax, "kv": o.kv, "vram_mb": o.vram_mb});
         if arm.latent() {
             m["hidden_layer"] = json!(o.layer);
@@ -1725,7 +1730,7 @@ async fn run_speaker(
         "preset": pf.fuse.name, "arm": arm.word(), "channel": if arm == Arm::SpeakerAlone { "none" } else { pf.fuse.channel.as_str() },
         "badge": badge(preset, members), "arm_sha": arm_sha(pf, members), "members": mem_json,
         "speaker": {"id": info.id, "tmax": tmax, "kv": kv_word(&speaker.engine.limits), "vram_mb": f.vram_of(speaker.engine.pid, card.as_ref()),
-                    "prompt_tokens": n_prompt, "tokens": acc.tokens.len(), "tok_s": stats.tok_s},
+                    "prompt_tokens": n_prompt, "tokens": acc.tokens.len(), "tok_s": stats.tok_s, "max_tokens_asked": asked, "max_tokens": n},
         "vram": card.as_ref().map(|c| json!({"total_mb": c.total_mb, "used_mb": c.used_mb, "gtt_used_mb": c.gtt_used_mb})).unwrap_or(Value::Null),
     });
     if stream {
@@ -2323,6 +2328,25 @@ mod tests {
         assert!(std::fs::read_to_string(fx.dir.join("spk.log")).unwrap().contains(&format!("embeds=[\"{}\"]", override_bemb.display())), "the override replaces the bridge output; the member still ran");
         let n_member_requests = std::fs::read_to_string(fx.dir.join("m1.log")).unwrap().matches("\nrequest ").count();
         assert_eq!(n_member_requests, 4);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_cap_that_does_not_fit_next_to_the_notes_is_cut_and_said() {
+        let fx = fixture("chat-clamp", &[], &[], 0.5, TEXT_PRESET);
+        let base = serve(app_with(Some(fx.fuse))).await;
+        let url = format!("{base}/v1/chat/completions");
+        let (c, v) = call("POST", &url, Some(chat_body(false, json!({"max_tokens": 16384})))).await;
+        assert_eq!(c, 200, "{v}");
+        let sp = &v["fuse"]["speaker"];
+        let room = 16384 - sp["prompt_tokens"].as_u64().unwrap();
+        assert_eq!((sp["max_tokens_asked"].as_u64(), sp["max_tokens"].as_u64()), (Some(16384), Some(room)));
+        assert!(plen(&std::fs::read_to_string(fx.dir.join("spk.log")).unwrap()) as u64 == sp["prompt_tokens"].as_u64().unwrap());
+        assert!(std::fs::read_to_string(fx.dir.join("spk.log")).unwrap().contains(&format!("n={room} ")), "the engine was asked for the room, not the cap");
+        assert_eq!(v["fuse"]["members"][0]["max_tokens"].as_u64(), Some(16000));
+        let (_, v) = call("POST", &url, Some(chat_body(false, json!({"max_tokens": 100})))).await;
+        assert_eq!((v["fuse"]["speaker"]["max_tokens_asked"].as_u64(), v["fuse"]["speaker"]["max_tokens"].as_u64()), (Some(100), Some(100)));
+        let (c, v) = call("POST", &url, Some(chat_body(false, json!({"max_tokens": 0})))).await;
+        assert_eq!((c, v["error"]["key"].as_str()), (400, Some("max_tokens")));
     }
 
     #[tokio::test(flavor = "current_thread")]

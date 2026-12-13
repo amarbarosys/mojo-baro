@@ -1,7 +1,9 @@
 # Ornith-1.5-9B Q4_K_M, the first speaker. Numbers read 2026-12-02: GGUF qwen35.block_count 33 minus
 # qwen35.nextn_predict_layers 1 = 32 trunk layers (pack index blk.0 .. blk.31, blk.32 = NextN), embedding_length
 # 4096, token_embd [4096, 248320], tokenizer.json added token <|image_pad|> = 248056 (serve/engine.mojo IMAGE_PAD).
-# vram_gb: pack-fit at tmax 16384 (8.90 GB); replaced by the measured fdinfo value at the first load.
+# vram_gb: pack-fit said 8.90 GB at tmax 16384, but the engine holds 14186 MiB = 13.85 GiB (drm-memory-vram of its pid,
+# measured 2026-12-02 at tmax 16384: the pack 6.9 GiB plus 7.0 GiB of window buffers; the dense window costs hundreds of
+# KB per token, not only the 64 KB of KV). A larger window does not fit next to the Llama member (7812 MiB).
 [member]
 id = "ornith15-9b"
 name = "Ornith 1.5 9B"
@@ -17,10 +19,12 @@ layers = 32
 vocab = 248320
 think = "tags"
 soft_pad_id = 248056
-vram_gb = 8.9
+vram_gb = 13.9
 
 # BARO_SPEC=0: a kq pack has no MTP draft ("kq pack: the MTP draft reads q4/q8 only", measured 2026-12-02), and
-# baro-serve exports BARO_SPEC=1 to every child by default. BARO_TMAX pins the window to the 16K floor.
+# baro-serve exports BARO_SPEC=1 to every child by default. BARO_TMAX pins the window to the 16K floor: the speaker's
+# prompt (the notes included) plus max_tokens 16000 can then exceed it, and the coordinator clamps the speaker's n to
+# the room left and says so in the fuse block (max_tokens_asked / max_tokens).
 [env]
 BARO_SPEC = "0"
 BARO_TMAX = "16384"

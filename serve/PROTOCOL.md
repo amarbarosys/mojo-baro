@@ -571,7 +571,9 @@ stop fuse`; any other field is a 400. `fuse` is `{"arm": "preset"|"speaker_alone
 "embeds_override": {"<member id>": "/abs/x.bemb"}, "keep": false}`. SSE: member activity arrives first as chunks with
 empty `choices` and a `fuse` object (`member`, `phase` start|think|answer|bridge|done, `delta`); the speaker's tokens
 follow as ordinary chat chunks; the last chunk and the non-streaming response carry `fuse` (`preset arm channel badge
-arm_sha members[] speaker vram`). Every number in it is read back (ready line, done line, sysfs, fdinfo); `kv` is
+arm_sha members[] speaker vram`). The notes share the speaker's window with its answer: a `max_tokens` larger than
+the room left (`tmax` minus the speaker prompt) is cut to that room, and `speaker.max_tokens_asked` and
+`speaker.max_tokens` say so (members carry `max_tokens` as well). Every number in it is read back (ready line, done line, sysfs, fdinfo); `kv` is
 `"unreported"` when the engine's ready line has no `kv` key (spark engines).
 
 ## Verifying

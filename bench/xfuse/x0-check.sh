@@ -182,7 +182,7 @@ stage_gpu() {
   command -v gpu-wait > /dev/null 2>&1 || fail gpu-tools "gpu-wait is not installed"
   mkdir -p "$W/gpu" "$REC"
   # gpu-wait carries neither env nor stdin: everything the inner stage reads goes inside the queued command
-  gpu-wait run --shared --vram 17 --mem 24 --timeout 1500 --label x0-check-gpu -- \
+  gpu-wait run --shared --vram 23 --mem 24 --timeout 1500 --priority "${X0_PRIORITY:-0}" --label x0-check-gpu -- \
     bash -c "cd $ROOT && env X0_BIN=$BIN X0_WORK=$W X0_RECEIPTS=$REC bash bench/xfuse/x0-check.sh gpu-inner" || fail gpu "the gpu-wait job failed (see $W/gpu/)"
   ok gpu "real pair stage"
 }
