@@ -1,0 +1,90 @@
+[agent]
+name = "dev"
+description = "Coding tools: toolscript runner for chained reads/commands, codebase-memory graph for structure."
+max_steps = 16
+max_seconds = 600
+max_result_chars = 16000
+max_total_result_chars = 64000
+system = "Route 2+ reads or any command chain through ts_run_js in one call. Query the code graph (cbm_ tools) before grep or file reads. Report VERDICT first, evidence second."
+
+[[server]]
+name = "toolscript"
+transport = "stdio"
+command = ["node", "/home/mario/iTools/dev/toolscript-mcp/server.mjs"]
+grant = "open"
+prefix = "ts_"
+startup_ms = 8000
+call_ms = 120000
+
+  [[server.tool]]
+  name = "recall"
+  class = "read"
+
+  [[server.tool]]
+  name = "run_js"
+  class = "mutate"
+
+[[server]]
+name = "codebase-memory"
+transport = "stdio"
+command = ["/home/mario/.local/bin/codebase-memory-mcp"]
+grant = "open"
+prefix = "cbm_"
+startup_ms = 10000
+call_ms = 60000
+
+  [[server.tool]]
+  name = "search_graph"
+  class = "read"
+
+  [[server.tool]]
+  name = "trace_path"
+  class = "read"
+
+  [[server.tool]]
+  name = "get_code_snippet"
+  class = "read"
+
+  [[server.tool]]
+  name = "query_graph"
+  class = "read"
+
+  [[server.tool]]
+  name = "get_architecture"
+  class = "read"
+
+  [[server.tool]]
+  name = "list_projects"
+  class = "read"
+
+  [[server.tool]]
+  name = "index_status"
+  class = "read"
+
+  [[server.tool]]
+  name = "search_code"
+  class = "read"
+
+  [[server.tool]]
+  name = "get_file_outline"
+  class = "read"
+
+  [[server.tool]]
+  name = "check_index_coverage"
+  class = "read"
+
+  [[server.tool]]
+  name = "detect_changes"
+  class = "read"
+
+  [[server.tool]]
+  name = "get_graph_schema"
+  class = "read"
+
+  [[server.tool]]
+  name = "compare_graphs"
+  class = "read"
+
+  [[server.tool]]
+  name = "index_repository"
+  class = "mutate"
