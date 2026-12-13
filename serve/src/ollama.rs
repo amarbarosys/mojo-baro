@@ -155,7 +155,7 @@ fn ndjson_stream(app: Shared, rx: mpsc::UnboundedReceiver<Event>, mut chunk: imp
             // No Ollama route sets embed; embeddings.rs collects it separately.
             Event::Embed(_) => return None,
             Event::Hidden(_) | Event::LogitsTopK(_) => return None,
-            Event::Latent { .. } | Event::Ipc(_) => return None,
+            Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => return None,
             Event::Done(s) => {
                 ended = true;
                 let reason = acc.finish_reason(s.finish.as_deref());

@@ -148,6 +148,17 @@ pub struct Request {
     /// ids in the prompt, in order, written by `tools/mtmd-embed`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<String>,
+    /// xfuse (docs/design/xfuse.md 3.7, 4.1): layer-L residual rows of the prompt tail and the generated tokens go
+    /// to `hidden_file` (a `.bhid`), announced by one `hid` line before `done`. Absent = byte-identical request line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_layer: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_from: Option<u32>,
+    /// xfuse (5): the token id whose runs in the prompt take one `embeds` file each (spark engines).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embeds_pad: Option<u32>,
     #[serde(flatten)]
     pub ipc: IpcFields,
 }
@@ -286,6 +297,9 @@ pub enum EngineMsg {
     LatentResponse(Box<LatentResponseData>),
     /// T3b: the one reply to an IPC op (`ipc_op` set); ends request `id`.
     Ipc { id: u64, value: Box<Value> },
+    /// xfuse: `{"id":ID,"hid":{"rows":N,"layer":L,"file":"/abs.bhid"}}`, once, after the file is complete and
+    /// before `done`. Does not end the request.
+    Hid { id: u64, rows: u32, layer: u32, file: String },
     /// Anything else: engine diagnostics, or a line that failed validation.
     Log(String),
 }
@@ -446,6 +460,12 @@ pub fn parse_line(line: &str) -> EngineMsg {
         }
         return EngineMsg::Log(raw.to_string());
     }
+    if let Some(h) = v.get("hid") {
+        return match (get_u32(h, "rows"), get_u32(h, "layer"), h.get("file").and_then(Value::as_str)) {
+            (Some(rows), Some(layer), Some(file)) => EngineMsg::Hid { id, rows, layer, file: file.to_string() },
+            _ => EngineMsg::Log(raw.to_string()),
+        };
+    }
     if let Some(vector) = v.get("embed") {
         return match vector.as_array() {
             Some(arr) => match arr.iter().map(|e| e.as_f64()).collect::<Option<Vec<f64>>>() {
@@ -543,6 +563,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(r.line(), "{\"id\":7,\"prompt\":[760,6511,314],\"n\":64,\"spec\":false,\"stop\":[],\"ckpt\":[]}\n");
     }
@@ -567,6 +591,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -594,6 +622,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -631,6 +663,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -661,6 +697,10 @@ mod tests {
             schema: Some(json!({"type": "object", "properties": {"a": {"type": "string"}}})),
             reasoning: Some(false),
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -688,6 +728,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: Some(true),
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(r.line(), "{\"id\":6,\"prompt\":[1],\"n\":1,\"spec\":false,\"stop\":[],\"ckpt\":[],\"embed\":true}\n");
     }
@@ -816,6 +860,33 @@ mod tests {
         assert_eq!(
             parse_line("{\"id\":6,\"logits_topk\":[{\"id\":3,\"logit\":1.5}]}"),
             EngineMsg::LogitsTopK { id: 6, values: vec![(3, 1.5)] }
+        );
+    }
+
+    /// xfuse 3.7: the hid line parses; a hid line missing a field is a log line, never a half-trusted message.
+    #[test]
+    fn hid_line_and_the_xfuse_request_fields() {
+        assert_eq!(
+            parse_line("{\"id\":6,\"hid\":{\"rows\":12,\"layer\":30,\"file\":\"/abs/x.bhid\"}}"),
+            EngineMsg::Hid { id: 6, rows: 12, layer: 30, file: "/abs/x.bhid".into() }
+        );
+        for bad in ["{\"id\":6,\"hid\":{\"rows\":12,\"layer\":30}}", "{\"id\":6,\"hid\":\"x\"}", "{\"id\":6,\"hid\":{\"rows\":-1,\"layer\":3,\"file\":\"f\"}}"] {
+            assert!(matches!(parse_line(bad), EngineMsg::Log(_)), "{bad} must not parse");
+        }
+        let r = Request {
+            id: 8,
+            prompt: vec![1, 2],
+            n: 4,
+            hidden_layer: Some(30),
+            hidden_file: Some("/abs/x.bhid".into()),
+            hidden_from: Some(2),
+            embeds_pad: Some(248056),
+            embeds: vec!["/abs/a.bemb".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            r.line(),
+            "{\"id\":8,\"prompt\":[1,2],\"n\":4,\"spec\":false,\"stop\":[],\"ckpt\":[],\"embeds\":[\"/abs/a.bemb\"],\"hidden_layer\":30,\"hidden_file\":\"/abs/x.bhid\",\"hidden_from\":2,\"embeds_pad\":248056}\n"
         );
     }
 

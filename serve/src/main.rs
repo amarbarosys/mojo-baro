@@ -20,6 +20,7 @@ mod embeddings;
 mod early;
 mod engine;
 mod fork_target;
+mod fuse;
 mod handoff;
 mod ipc_fork;
 mod turn;
@@ -74,6 +75,8 @@ struct App {
     /// multi-session engine queues the rest itself while it waits for KV pages, so this is the hard bound).
     max_inflight: usize,
     metrics: turn::Metrics,
+    /// `--fuse-dir`: the xfuse coordinator (`serve/src/fuse.rs`, docs/design/xfuse.md); None = every `/v1/fuse/*` route is 404.
+    fuse: Option<fuse::Fuse>,
 }
 
 type Shared = Arc<App>;
@@ -129,6 +132,10 @@ struct Opts {
     /// prefix every client request shares, and have the engine save that checkpoint to FILE. Later
     /// servers skip the warm prefill and load it: `--engine-env BARO_STATE_LOAD=FILE`.
     warm_save: Option<String>,
+    /// `--fuse-dir DIR`: turn fusion on; DIR holds `members/<id>.toml` and the shipped presets (`profiles/fuse`).
+    fuse_dir: Option<PathBuf>,
+    /// `--fuse-only`: like `--audio-only` (no own engine, no pack, no tokenizer); needs `--fuse-dir`.
+    fuse_only: bool,
 }
 
 fn parse_opts() -> Result<Opts, String> {
@@ -148,6 +155,8 @@ fn parse_opts() -> Result<Opts, String> {
         warm: false,
         warm_tools: None,
         warm_save: None,
+        fuse_dir: None,
+        fuse_only: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -161,6 +170,8 @@ fn parse_opts() -> Result<Opts, String> {
             "--port" => o.port = val("--port")?.parse().map_err(|e| format!("--port: {e}"))?,
             "--audio-only" => o.audio_only = true,
             "--embed-only" => o.embed_only = true,
+            "--fuse-dir" => o.fuse_dir = Some(PathBuf::from(val("--fuse-dir")?)),
+            "--fuse-only" => o.fuse_only = true,
             "--parallel" => o.parallel = val("--parallel")?.parse().map_err(|e| format!("--parallel: {e}"))?,
             "--max-inflight" => o.max_inflight = val("--max-inflight")?.parse().map_err(|e| format!("--max-inflight: {e}"))?,
             "--kv-pool" => o.kv_pool = Some(val("--kv-pool")?.parse().map_err(|e| format!("--kv-pool: {e}"))?),
@@ -182,11 +193,14 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--fuse-dir DIR] [--fuse-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    if o.fuse_only && o.fuse_dir.is_none() {
+        return Err("--fuse-only needs --fuse-dir".into());
     }
     Ok(o)
 }
@@ -227,10 +241,19 @@ async fn main() {
     let early = early::Early::start(std_listener.try_clone().expect("clone the listener"));
     let listener = tokio::net::TcpListener::from_std(std_listener).expect("listener back into tokio");
     eprintln!("baro-serve: port bound ({}:{}); /health answers \"starting\" until the engine is ready", opts.host, opts.port);
-    let no_engine = opts.audio_only || opts.embed_only;
+    let no_engine = opts.audio_only || opts.embed_only || opts.fuse_only;
+    let mode = if opts.fuse_only { "fuse-only" } else if opts.embed_only { "embed-only" } else { "audio-only" };
+    let fuse = match opts.fuse_dir.as_deref().map(fuse::Fuse::new) {
+        Some(Ok(f)) => Some(f),
+        Some(Err(e)) => {
+            eprintln!("FAIL fuse: {e}");
+            std::process::exit(2);
+        }
+        None => None,
+    };
     let tok_path = if no_engine { PathBuf::new() } else { opts.tokenizer.clone().unwrap_or_else(|| opts.pack.join("tokenizer.json")) };
     let text = if no_engine {
-        eprintln!("{}: tokenizer not loaded, text endpoints disabled", if opts.embed_only { "embed-only" } else { "audio-only" });
+        eprintln!("{mode}: tokenizer not loaded, text endpoints disabled");
         None
     } else if tok_path.exists() {
         match Text::load(&tok_path, opts.chat_template_file.as_deref()) {
@@ -261,7 +284,7 @@ async fn main() {
     settings::init(&opts);
     let pool_size = std::env::var("BARO_POOL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);
     let engine = if no_engine {
-        eprintln!("{}: no LLM engine spawned, no pack loaded", if opts.embed_only { "embed-only" } else { "audio-only" });
+        eprintln!("{mode}: no LLM engine spawned, no pack loaded");
         EnginePool::empty()
     } else {
         match EnginePool::spawn(&opts.engine, &opts.pack, pool_size, &opts.engine_env).await {
@@ -282,8 +305,7 @@ async fn main() {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "mojo-baro".into());
     let identity = if no_engine {
-        let w = if opts.embed_only { "embed-only" } else { "audio-only" };
-        checkpoints::Identity { pack: w.into(), runtime: w.into(), tokenizer_sha: None, weights_uuid: None, portable: false }
+        checkpoints::Identity { pack: mode.into(), runtime: mode.into(), tokenizer_sha: None, weights_uuid: None, portable: false }
     } else {
         checkpoints::Identity::compute(&opts.pack, &tok_path)
     };
@@ -300,7 +322,7 @@ async fn main() {
         }
         eprintln!("embed-only: {} ready", embed::MODEL);
     }
-    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
+    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight, fuse });
     let agent = Arc::new(agent::Agent::new(agent_cfg(), listener.local_addr().map(|a| a.port()).unwrap_or(opts.port), &listener.local_addr().map(|a| a.to_string()).unwrap_or_default()));
     agent::install(agent.clone());
     agent.spawn_reaper();
@@ -371,6 +393,13 @@ async fn main() {
         .route("/v1/state/export", post(state::export))
         .route("/v1/state/import", post(state::import))
         .merge(agent::http::routes(agent.clone()))
+        // xfuse (docs/design/xfuse.md 3.3): every answer is 404 fuse_disabled without --fuse-dir.
+        .route("/v1/fuse/members", get(fuse::members))
+        .route("/v1/fuse/presets", get(fuse::presets))
+        .route("/v1/fuse/presets/{name}", axum::routing::put(fuse::put_preset).delete(fuse::delete_preset))
+        .route("/v1/fuse/load", post(fuse::load))
+        .route("/v1/fuse/unload", post(fuse::unload))
+        .route("/v1/fuse/status", get(fuse::status))
         .with_state(app.clone())
         // axum's 2 MB default refuses a 110k-token prompt; a full 262,144-token
         // context as text or token ids fits well under 64 MiB.
@@ -400,6 +429,9 @@ async fn main() {
     }
     agent.shutdown().await;
     app.engine.shutdown().await;
+    if let Some(f) = &app.fuse {
+        f.shutdown().await;
+    }
     app.audio.shutdown().await;
 }
 
@@ -554,13 +586,17 @@ async fn props(State(app): State<Shared>) -> Json<Value> {
 }
 
 async fn models(State(app): State<Shared>) -> Json<Value> {
-    Json(json!({
+    let mut v = json!({
         "object": "list",
         "data": [
             {"id": app.model.clone(), "object": "model", "created": 0, "owned_by": "mojo-baro"},
             {"id": embed::MODEL, "object": "model", "created": 0, "owned_by": "mojo-baro"}
         ]
-    }))
+    });
+    if let (Some(f), Some(data)) = (&app.fuse, v["data"].as_array_mut()) {
+        data.extend(f.model_entries());
+    }
+    Json(v)
 }
 
 async fn responses_adapter(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
@@ -985,7 +1021,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::Error(e) if acc.tokens.is_empty() => return Err(ApiError::Plain(StatusCode::BAD_REQUEST, format!("engine: {e}"))),
             Event::Error(e) => return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, format!("engine: {e}"))),
             // Latent fork/resume confirmation - ignore for regular completion
-            Event::Latent { .. } | Event::Ipc(_) => {},
+            Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => {},
         }
     }
     // A closed channel with no Done or Error (the worker task died) is not a finished answer.
@@ -1035,7 +1071,7 @@ fn sse_stream(
                     json!({"error": {"message": format!("engine: {e}"), "type": "engine_error"}})
                 }
                 // Latent fork/resume confirmation - ignore for streaming
-                Event::Latent { .. } | Event::Ipc(_) => return None,
+                Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => return None,
             };
             Some(Ok(SseEvent::default().data(v.to_string())))
         })
@@ -2016,6 +2052,9 @@ async fn neuron_hits(query: &str) -> String {
 const NEURON_ROUNDS: usize = 3;
 
 async fn chat_completions(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
+    if body.get("model").and_then(Value::as_str).is_some_and(|m| m.starts_with("fuse:")) {
+        return Ok(fuse::chat(app, body).await);
+    }
     if let Some(a) = agent::global() {
         if let Some(sel) = agent::select(&mut body, &a.cfg)? {
             return agent::chat(a.clone(), agent::RealBackend::new(app), sel, body).await;
@@ -2629,6 +2668,7 @@ mod sse_tests {
             last_prompt: Default::default(),
             metrics: turn::Metrics::default(),
             max_inflight: 1,
+            fuse: None,
         })
     }
 
