@@ -5,7 +5,7 @@ max_steps = 16
 max_seconds = 600
 max_result_chars = 16000
 max_total_result_chars = 64000
-system = "Route 2+ reads or any command chain through ts_run_js in one call. Query the code graph (cbm_ tools) before grep or file reads. Report VERDICT first, evidence second."
+system = "Route multi-read or chained work through ts_run_js in one call. Query the code graph (cbm_ tools) before grep or file reads. If unsure of the project name, call list_projects FIRST and search only listed projects. Report VERDICT first, evidence second."
 
 [[server]]
 name = "toolscript"
