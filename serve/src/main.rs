@@ -15,9 +15,12 @@ mod audio;
 mod cascade;
 mod energy;
 mod feat;
+mod multi;
 mod tool;
 mod brain;
 mod checkpoints;
+mod cors;
+mod diskcache;
 mod embed;
 mod embeddings;
 mod early;
@@ -171,6 +174,11 @@ fn parse_opts() -> Result<Opts, String> {
             "--chat-template-file" => o.chat_template_file = Some(PathBuf::from(val("--chat-template-file")?)),
             "--host" => o.host = val("--host")?,
             "--port" => o.port = val("--port")?.parse().map_err(|e| format!("--port: {e}"))?,
+            "--cors-origin" => {
+                let v = val("--cors-origin")?;
+                let all = std::env::var("BARO_CORS_ORIGINS").unwrap_or_default();
+                std::env::set_var("BARO_CORS_ORIGINS", if all.is_empty() { v } else { format!("{all},{v}") });
+            }
             "--audio-only" => o.audio_only = true,
             "--embed-only" => o.embed_only = true,
             "--fuse-dir" => o.fuse_dir = Some(PathBuf::from(val("--fuse-dir")?)),
@@ -196,7 +204,7 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--fuse-dir DIR] [--fuse-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--fuse-dir DIR] [--fuse-only] [--cors-origin ORIGIN]... [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -312,7 +320,8 @@ async fn main() {
     } else {
         checkpoints::Identity::compute(&opts.pack, &tok_path)
     };
-    let ckpts = checkpoints::Registry::from_env();
+    let mut ckpts = checkpoints::Registry::from_env();
+    diskcache::apply(&mut ckpts, &identity);
     eprintln!("checkpoints: dir {} cap {} identity {:?}", ckpts.dir.display(), ckpts.cap, identity);
     let dflt = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
     eprintln!("sampling defaults: top_k {} top_p {} min_p {}", dflt("BARO_DEFAULT_TOP_K"), dflt("BARO_DEFAULT_TOP_P"), dflt("BARO_DEFAULT_MIN_P"));
@@ -407,6 +416,7 @@ async fn main() {
         // axum's 2 MB default refuses a 110k-token prompt; a full 262,144-token
         // context as text or token ids fits well under 64 MiB.
         .layer(DefaultBodyLimit::max(4 << 30))
+        .layer(middleware::from_fn_with_state(Arc::new(cors::origins()), cors::layer))
         .layer(middleware::from_fn(access_log));
 
     let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
@@ -2151,6 +2161,9 @@ async fn chat_completions(State(app): State<Shared>, Json(mut body): Json<Value>
         }
     }
     let parse = |b: Value| serde_json::from_value::<ChatReq>(b).map_err(|e| bad(e.to_string()));
+    if multi::wanted(&body) {
+        return multi::run(app, body).await;
+    }
     let on = std::env::var("BARO_NEURONS").as_deref() == Ok("1");
     let looped = on
         && body.get("neurons") != Some(&json!(false))
@@ -2312,6 +2325,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         eprintln!("chat_template render: {} chars", rendered.len());
     }
     let ckpt = t.role_boundaries(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref());
+    let boundaries = if diskcache::enabled() && !r.checkpoint && r.checkpoint_id.is_none() { ckpt.clone() } else { Vec::new() };
     let full_prompt = t.encode(&rendered, true).map_err(bad)?;
     // Item 8: continue from a checkpoint (prefix check, suffix on the line)
     // or create one of this rendered prompt first (a 1-token prefill through
@@ -2388,6 +2402,7 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
     let (req_id, rx) = check_and_submit(&app, &g)?;
+    diskcache::after_submit(&app, &full_prompt, &boundaries);
     let id = format!("chatcmpl-{req_id}");
     let n_prompt = n_full;
     if g.stream {
