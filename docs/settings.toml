@@ -1274,7 +1274,7 @@ level = "advanced"
 status = "experimental"
 models = ["qwen35"]
 sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
-summary = "How member log-probs combine: 0 weighted, 1 entropy weighted, 2 most confident row, 3 contrast row0 - alpha * rest with a plausibility cut, 4 vote (each member's argmax is one vote, ties by summed log-prob; lane features, pairs with psv_scale)."
+summary = "Fuse combine mode: 0 weighted, 1 entropy, 2 most-confident, 3 contrast, 4 vote (features)."
 help = """0 weighted mean, 1 entropy weighted, 2 the most confident row, 3 contrast: row 0 minus alpha times the rest, with a plausibility cut, 4 a vote: each member's argmax counts one vote, the winner is the most voted token, ties go to the larger summed log-prob (lane features; pairs with psv_scale; unmeasured)."""
 
 [[setting]]
@@ -5427,7 +5427,7 @@ level = "advanced"
 status = "experimental"
 models = ["spark"]
 sources = ["serve/spark.mojo", "serve/lora.mojo"]
-summary = "LoRA packs loaded at start as name=path,... (max 4)."
+summary = "LoRA packs loaded at start as comma-separated name=path pairs (max 4)."
 help = """Each pack stays in VRAM (the byte count is printed at load and counts toward pack-fit). Requests choose adapters by name with the lora field."""
 
 [[setting]]
@@ -5551,7 +5551,7 @@ level = "advanced"
 status = "experimental"
 models = ["all"]
 sources = ["serve/src/batch.rs"]
-summary = "Where /v1/batch jobs keep files and state; unset = $HOME/.cache/baro/batch."
+summary = "Where batch jobs keep files and state; unset = the cache dir under HOME."
 help = """Input, output and error files and the job state. A restarted server resumes an unfinished batch from the output lines already written."""
 
 [[setting]]
@@ -5581,7 +5581,7 @@ level = "advanced"
 status = "experimental"
 models = ["all"]
 sources = ["serve/src/rerank.rs"]
-summary = "Cross-encoder directory for /v1/rerank (not built yet: answers 501); unset = embedding cosine."
+summary = "Cross-encoder directory for rerank (not built yet: answers 501); unset = embedding cosine."
 help = """Without it /v1/rerank scores by cosine similarity of the embedding sidecar (bge-small-en-v1.5). Setting it answers 501 for now: a cross-encoder scorer is not built (serve/PROTOCOL.md, features lane)."""
 
 [[setting]]
@@ -5674,3 +5674,48 @@ models = ["test"]
 sources = ["kernels/test_spark_feat.mojo"]
 summary = "test_spark_feat: spark pack directory that goes with BARO_TEST_KV."
 help = """test_spark_feat (lane features, spark): pack directory whose shapes match the KV dump named by BARO_TEST_KV. Test binary only, the engine never reads it."""
+
+[[setting]]
+key = "BARO_FUSE_USER_DIR"
+group = "front"
+label = "BARO_FUSE_USER_DIR"
+type = "path"
+kind = "server-env"
+default = "~/.config/baro/fuse"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/fuse.rs"]
+summary = "xfuse per-user fuse state directory (presets override base); tilde expands."
+help = """Where the fuse coordinator keeps per-user preset overrides. Default the baro/fuse dir under the config home; a tilde expands to the home directory."""
+
+[[setting]]
+key = "BARO_FUSE_RUN_DIR"
+group = "front"
+label = "BARO_FUSE_RUN_DIR"
+type = "path"
+kind = "server-env"
+default = ".work/xfuse/run"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/fuse.rs"]
+summary = "xfuse runtime state directory for loaded fuse groups."
+help = """Where the fuse coordinator keeps run state for loaded groups. Default the xfuse run dir under the work directory."""
+
+[[setting]]
+key = "BARO_XBRIDGE"
+group = "front"
+label = "BARO_XBRIDGE"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/fuse.rs"]
+summary = "xbridge binary for latent fuse channels; unset refuses latent members."
+help = """Path of the xbridge tool the latent fuse channels need. Unset, a preset with a latent channel answers fuse_xbridge_missing instead of loading."""

@@ -56,6 +56,7 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 
 - [TOKENIZER.md](TOKENIZER.md): how text becomes ids bit-equal to llama.cpp; the Mojo tokenizer is the default path since 2026-09-08.
 - [grammar.md](grammar.md): the guided-decoding library (JSON schema and regex to a pushdown automaton, token masks, rollback for speculation); the spec is `design/grammar-spec.md`.
+- [features.md](features.md): features-lane user guide: request fields, knobs and the Lab panel, one section each with a curl example
 - [vision.md](vision.md): image input in chat requests: the sidecar route, MoE engine only (2026-09-24).
 - [moe-xpack.md](moe-xpack.md): the BAROXP01 expert-major pack format and the tools that build and verify it.
 - [mtp-notes.md](mtp-notes.md): how llama.cpp implements the MTP draft head for qwen35, read before changing our MTP.
@@ -97,11 +98,13 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 
 - [design/CPU-BACKEND.md](design/CPU-BACKEND.md): CPU backend design (2026-10-07)
 - [design/agent-engine-2026-09.md](design/agent-engine-2026-09.md): baro agent engine: design (2026-09-08)
+- [design/features-lane.md](design/features-lane.md): the features lane wire contract and five-task split (2026-12-02)
 - [design/gpu-efficiency.md](design/gpu-efficiency.md): GPU and token efficiency plan (2026-09-16)
 - [design/grammar-spec.md](design/grammar-spec.md): Grammar-constrained speculative decoding (JSON lane item 3)
 - [design/moe-persistent-kernel.md](design/moe-persistent-kernel.md): R6 design: the qwen35moe persistent token kernel (2026-09-15, not built)
 - [design/multi-session-serve.md](design/multi-session-serve.md): Multi-session serve (street-sim AI lab), 2026-11-06
 - [design/settings-lane.md](design/settings-lane.md): Lane settings: every setting explained, every setting in the GUI
+- [design/xfuse.md](design/xfuse.md): cross-family fuse interface spec: coordinator, presets, members, channels (2026-12-02)
 
 ## plans/: dated plans and preregistrations (2026-11 to 2026-12)
 

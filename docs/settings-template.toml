@@ -2373,3 +2373,27 @@ default = ""
 doc = "test_spark_feat: spark pack directory that goes with BARO_TEST_KV."
 models = ["test"]
 group = "test"
+
+[settings.BARO_FUSE_USER_DIR]
+kind = "server-env"
+type = "path"
+default = "~/.config/baro/fuse"
+doc = "xfuse per-user fuse state directory (presets override base); tilde expands."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_FUSE_RUN_DIR]
+kind = "server-env"
+type = "path"
+default = ".work/xfuse/run"
+doc = "xfuse runtime state directory for loaded fuse groups."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_XBRIDGE]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "xbridge binary for latent fuse channels; unset refuses latent members."
+models = ["all"]
+group = "serving"
