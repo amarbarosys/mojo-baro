@@ -1,0 +1,26 @@
+# Forge-1 Gemma-4-E2B F16 on serve/gemma4.mojo (engine_kind gemma4, member role only: no embeds on gemma4 in v1).
+# Numbers read 2026-12-02 from the pack that tools/gemma4-pack.mojo wrote (profile.mojo H 1536, NL 35, VOCAB 262144,
+# TMAX 16384) and from the GGUF (gemma4.block_count 35, embedding_length 1536, token_embd [1536, 262144]).
+# The engine binary is built by the spark/gemma4 lane; until it exists this member lists as available = false.
+# The pack's tokenizer.json is a link to ~/Models/gemma-4-e2b-base/tokenizer.json (same 262144 vocabulary; token-id
+# parity with the Forge GGUF is not yet gated); tokenizer-meta.json comes from the GGUF.
+# vram_gb: 9.27 GB of weights read in place plus KV and scratch (docs/design/xfuse.md section 8), an estimate.
+[member]
+id = "forge1-e2b"
+name = "Forge-1 Gemma 4 E2B"
+family = "gemma4"
+engine_kind = "gemma4"
+engine = "~/.cache/baro/xfuse/forge1-e2b/engine"
+pack = "~/.cache/baro/xfuse/forge1-e2b/pack"
+tokenizer = ""
+chat_template_file = ""
+source = "~/Models/forge-1-gemma-4-e2b-f16/Forge-1-E2B-F16.gguf"
+hidden = 1536
+layers = 35
+vocab = 262144
+think = "none"
+soft_pad_id = -1
+vram_gb = 10.5
+
+[env]
+BARO_SPEC = "0"

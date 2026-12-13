@@ -31,7 +31,7 @@ def amar_embed_lookup_f32[
 
 
 def amar_rope_plain[
-    NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False
+    NROT_: Int, XLayout: TensorLayout, NEOX: Bool = True, FF: Bool = False, YARN: Bool = False
 ](
     X: TileTensor[f32, XLayout, MutAnyOrigin],
     pos: Int32,
@@ -39,12 +39,12 @@ def amar_rope_plain[
     freq_base: Float32,
     ff: Pointer[Float32, MutAnyOrigin],
 ):
-    rope_plain_body[NROT_, NEOX=NEOX, FF=FF](X, pos, nh, freq_base, ff, Int(block_idx.x), Int(block_idx.y), Int(thread_idx.x))
+    rope_plain_body[NROT_, NEOX=NEOX, FF=FF, YARN=YARN](X, pos, nh, freq_base, ff, Int(block_idx.x), Int(block_idx.y), Int(thread_idx.x))
 
 
 @always_inline
 def rope_plain_body[
-    NROT_: Int, XLayout: TensorLayout, NEOX: Bool, FF: Bool
+    NROT_: Int, XLayout: TensorLayout, NEOX: Bool, FF: Bool, YARN: Bool = False
 ](
     X: TileTensor[f32, XLayout, MutAnyOrigin],
     pos: Int32,
@@ -54,15 +54,20 @@ def rope_plain_body[
     h: Int,
     r: Int,
     j: Int,
+    poff: Int = 0,
 ):
     comptime assert X.flat_rank == 2
-    var theta = Float32(Int(pos) + r) * exp(
+    var theta = Float32(Int(pos) + r + poff) * exp(
         Float32(-2 * j) / Float32(NROT_) * log(freq_base)
     )
-    comptime if FF: # rope_freqs (Llama 3 long-context scaling): theta / ff[j], as llama.cpp's freq_factors
+    comptime if FF or YARN: # rope_freqs (Llama 3 long-context scaling) or the YaRN table: theta / ff[j], as llama.cpp's freq_factors
         theta = theta / ff[Int(j)]
     var c = cos(theta)
     var s = sin(theta)
+    comptime if YARN:
+        var ms = ff[NROT_ // 2]
+        c = c * ms
+        s = s * ms
     var row = r * Int(nh) + h
     comptime if NEOX:
         var x0 = rebind[Scalar[f32]](X[row, j])
@@ -142,7 +147,7 @@ def gemv_q8_row[
 
 
 def amar_rope_kv_append[
-    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False
+    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NKVH_: Int = NKVH, NEOX: Bool = True, FF: Bool = False, YARN: Bool = False
 ](
     Kc: TileTensor[KVT, CLayout, MutAnyOrigin],
     Vc: TileTensor[KVT, CLayout, MutAnyOrigin],
@@ -154,13 +159,13 @@ def amar_rope_kv_append[
     att_i: Int32,
     ff: Pointer[Float32, MutAnyOrigin],
 ):
-    rope_kv_body[NROT_, NAT, HD_=HD_, NKVH_=NKVH_, NEOX=NEOX, FF=FF](Kc, Vc, K, V, tab, pos, freq_base, att_i, ff, Int(block_idx.x), Int(block_idx.y),
+    rope_kv_body[NROT_, NAT, HD_=HD_, NKVH_=NKVH_, NEOX=NEOX, FF=FF, YARN=YARN](Kc, Vc, K, V, tab, pos, freq_base, att_i, ff, Int(block_idx.x), Int(block_idx.y),
         Int(thread_idx.x), Int(block_idx.z)) # grid.z = rows of a batched append (K/V [rows * NKVH, HD]); 0 at decode
 
 
 @always_inline
 def rope_kv_body[
-    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int, NKVH_: Int, NEOX: Bool, FF: Bool
+    NROT_: Int, NAT: Int, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int, NKVH_: Int, NEOX: Bool, FF: Bool, YARN: Bool = False
 ](
     Kc: TileTensor[KVT, CLayout, MutAnyOrigin],
     Vc: TileTensor[KVT, CLayout, MutAnyOrigin],
@@ -175,6 +180,7 @@ def rope_kv_body[
     which: Int,
     d: Int,
     z: Int,
+    poff: Int = 0,
 ):
     comptime assert Kc.flat_rank == 1 and K.flat_rank == 2
     var p = Int(pos) + z
@@ -188,25 +194,31 @@ def rope_kv_body[
         comptime if NEOX:
             var half = NROT_ // 2
             var j = d if d < half else d - half
-            var theta = Float32(p) * exp(
+            var theta = Float32(p + poff) * exp(
                 Float32(-2 * j) / Float32(NROT_) * log(freq_base)
             )
-            comptime if FF:
+            comptime if FF or YARN:
                 theta = theta / ff[j]
             var c = cos(theta)
             var s = sin(theta)
+            comptime if YARN:
+                c = c * ff[NROT_ // 2]
+                s = s * ff[NROT_ // 2]
             var x0 = rebind[Scalar[f32]](K[kr, j])
             var x1 = rebind[Scalar[f32]](K[kr, j + half])
             val = x0 * c - x1 * s if d < half else x0 * s + x1 * c
         else:
             var j = d // 2
-            var theta = Float32(p) * exp(
+            var theta = Float32(p + poff) * exp(
                 Float32(-2 * j) / Float32(NROT_) * log(freq_base)
             )
-            comptime if FF:
+            comptime if FF or YARN:
                 theta = theta / ff[j]
             var c = cos(theta)
             var s = sin(theta)
+            comptime if YARN:
+                c = c * ff[NROT_ // 2]
+                s = s * ff[NROT_ // 2]
             var x0 = rebind[Scalar[f32]](K[kr, 2 * j])
             var x1 = rebind[Scalar[f32]](K[kr, 2 * j + 1])
             val = x0 * c - x1 * s if d % 2 == 0 else x0 * s + x1 * c
@@ -215,7 +227,7 @@ def rope_kv_body[
 
 def amar_rope_qkv[
     NROT_: Int, NAT: Int, QLayout: TensorLayout, CLayout: TensorLayout, NLayout: TensorLayout, HD_: Int = HD, NQH_: Int = NQH, NKVH_: Int = NKVH,
-    NEOX: Bool = True, FF: Bool = False
+    NEOX: Bool = True, FF: Bool = False, YARN: Bool = False
 ](
     Q: TileTensor[f32, QLayout, MutAnyOrigin],
     Kc: TileTensor[KVT, CLayout, MutAnyOrigin],
@@ -233,10 +245,10 @@ def amar_rope_qkv[
     var t = Int(thread_idx.x)
     if b < NQH_:
         if t < NROT_ // 2:
-            rope_plain_body[NROT_, NEOX=NEOX, FF=FF](Q, pos, Int32(NQH_), freq_base, ff, b, 0, t)
+            rope_plain_body[NROT_, NEOX=NEOX, FF=FF, YARN=YARN](Q, pos, Int32(NQH_), freq_base, ff, b, 0, t)
         return
     var k = b - NQH_
-    rope_kv_body[NROT_, NAT, HD_=HD_, NKVH_=NKVH_, NEOX=NEOX, FF=FF](Kc, Vc, K, V, tab, pos, freq_base, att_i, ff, k % NKVH_, k // NKVH_, t, 0)
+    rope_kv_body[NROT_, NAT, HD_=HD_, NKVH_=NKVH_, NEOX=NEOX, FF=FF, YARN=YARN](Kc, Vc, K, V, tab, pos, freq_base, att_i, ff, k % NKVH_, k // NKVH_, t, 0)
 
 
 def amar_bias_add[

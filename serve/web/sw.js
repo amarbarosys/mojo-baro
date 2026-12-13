@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "baro-shell-v5";  // Settings and Agent share one shell revision.
+const CACHE = "baro-shell-v8";  // v8: Fuse + Settings/Agent + Lab panels (web/feat/) and app.js events; a new name drops the cached older shell
 const DATA = "/web/settings-data.json";  // network-first: a new server binary must not show an old settings list
 const SHELL = [
   "/",
@@ -13,6 +13,12 @@ const SHELL = [
   "/web/agent.css",
   "/web/manifest.webmanifest",
   "/web/icons/icon.svg",
+  "/web/feat/boot.js",
+  "/web/feat/heatmap.js",
+  "/web/feat/compare.js",
+  "/web/feat/steer.js",
+  "/web/feat/confidence.js",
+  "/web/feat/feat.css",
 ];
 
 self.addEventListener("install", (event) => {

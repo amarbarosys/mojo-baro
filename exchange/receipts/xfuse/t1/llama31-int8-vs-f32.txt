@@ -1,0 +1,8 @@
+2026-12-02 Llama-3.1-8B-Instruct Q4_K_M, serve/spark.mojo, one chat request by hand (BARO_SERVE=1, n 40, spec false)
+prompt ids 128000 128006 882 128007 271 3923 374 220 1114 5636 220 914 30 22559 304 832 11914 13 128009 128006 78191 128007 271 (what is 17 plus 25, one sentence)
+int8 KV build (-D BARO_KVQ=int8), engine-int8-broken:
+  generated: 14924 220 279 1887 320 320 320 320 ... (40 tokens, finish length); same with BARO_PREFILL_ROWS=0
+f32 KV build (no BARO_KVQ):
+  generated: 791 2694 315 220 1114 323 220 914 374 220 2983 13 128009   (The sum of 17 and 25 is 42.<eot>, finish stop)
+fdinfo drm-memory-vram of the f32 engine alone, tmax 16384: 11134 MiB (sysfs delta 11282); int8 build 7812 MiB (x0-check run 1)
+Ornith engine alone: 14186 MiB (x0-check gpu stage); Llama-3.2-1B alone: 3420 MiB (sysfs delta 3464)

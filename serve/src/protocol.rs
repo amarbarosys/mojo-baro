@@ -68,6 +68,61 @@ pub struct SampleParams {
     pub fuse_mode: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fuse_alpha: Option<f64>,
+    /// Features lane (docs/design/features-lane.md 3.1): wire keys the engines parse; each absent = byte-identical line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logit_bias: Option<Vec<(i64, f64)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_n_sigma: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynatemp_range: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynatemp_exponent: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_multiplier: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_base: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_allowed_length: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_penalty_last_n: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_sequence_breakers: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xtc_probability: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xtc_threshold: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub psv_scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub psv_seed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dola_layer: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dola_alpha: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dola_beta: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump_forward: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_budget: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_end: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_close: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_entropy: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_entropy_run: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora: Option<Vec<(String, f64)>>,
 }
 
 /// T3b (AMDHQ 06-experiments `## T3b`): HIP IPC checkpoint handoff. `ipc_export`,
@@ -148,6 +203,17 @@ pub struct Request {
     /// ids in the prompt, in order, written by `tools/mtmd-embed`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<String>,
+    /// xfuse (docs/design/xfuse.md 3.7, 4.1): layer-L residual rows of the prompt tail and the generated tokens go
+    /// to `hidden_file` (a `.bhid`), announced by one `hid` line before `done`. Absent = byte-identical request line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_layer: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden_from: Option<u32>,
+    /// xfuse (5): the token id whose runs in the prompt take one `embeds` file each (spark engines).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embeds_pad: Option<u32>,
     #[serde(flatten)]
     pub ipc: IpcFields,
 }
@@ -236,6 +302,8 @@ pub struct DoneStats {
     pub captured: Option<u64>,
     /// Where a checkpoint fork's state came from: "hot" or "file".
     pub load_tier: Option<String>,
+    /// Features lane (design 3.3): the done-line words of the engine features, copied to `timings` verbatim.
+    pub ext: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -248,9 +316,13 @@ pub struct ReadyData {
     /// The engine's KV dtype from its ready line ("int8", "bf16", "f32"). The engine fixes it at compile
     /// time (int8 is the MoE default since f3220ad), so baro-serve's own env cannot know it.
     pub kv: String,
+    /// False when the ready line has no `kv` key (spark engines): `kv` is then the old "f32" default, not a read-back.
+    pub kv_reported: bool,
     /// Wire seam: the expert-tier mode word and the number of concurrent sequences; absent on an older engine.
     pub tier: Option<String>,
     pub seqs: Option<u32>,
+    /// Features lane: the LoRA adapter names the spark engine loaded (ready-line word `lora`); empty elsewhere.
+    pub lora: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,6 +358,9 @@ pub enum EngineMsg {
     LatentResponse(Box<LatentResponseData>),
     /// T3b: the one reply to an IPC op (`ipc_op` set); ends request `id`.
     Ipc { id: u64, value: Box<Value> },
+    /// xfuse: `{"id":ID,"hid":{"rows":N,"layer":L,"file":"/abs.bhid"}}`, once, after the file is complete and
+    /// before `done`. Does not end the request.
+    Hid { id: u64, rows: u32, layer: u32, file: String },
     /// Anything else: engine diagnostics, or a line that failed validation.
     Log(String),
 }
@@ -317,6 +392,9 @@ struct TopLp {
     id: u32,
     logprob: f64,
 }
+
+/// The done-line keys of docs/design/features-lane.md section 3.3; anything else stays out of `timings`.
+pub const EXT_KEYS: [&str; 11] = ["shape", "dola", "psv", "draft_src", "gforced", "think_tokens", "think_forced", "preempted", "lora", "evicted", "kv_kept"];
 
 fn get_u64(v: &Value, key: &str) -> Option<u64> {
     v.get(key)?.as_u64()
@@ -377,8 +455,10 @@ pub fn parse_line(line: &str) -> EngineMsg {
                     _ => "f32",
                 }
                 .to_string(),
+                kv_reported: v.get("kv").and_then(Value::as_str).is_some(),
                 tier: v.get("tier").and_then(Value::as_str).map(str::to_string),
                 seqs: get_u32(&v, "seqs"),
+                lora: v.get("lora").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             }));
         }
         return EngineMsg::Log(raw.to_string());
@@ -441,10 +521,17 @@ pub fn parse_line(line: &str) -> EngineMsg {
                     grejected: get_u64(&v, "grejected"),
                     captured: get_u64(&v, "captured"),
                     load_tier: v.get("load_tier").and_then(Value::as_str).map(str::to_string),
+                    ext: EXT_KEYS.iter().filter_map(|k| Some((k.to_string(), v.get(*k)?.clone()))).collect(),
                 }),
             };
         }
         return EngineMsg::Log(raw.to_string());
+    }
+    if let Some(h) = v.get("hid") {
+        return match (get_u32(h, "rows"), get_u32(h, "layer"), h.get("file").and_then(Value::as_str)) {
+            (Some(rows), Some(layer), Some(file)) => EngineMsg::Hid { id, rows, layer, file: file.to_string() },
+            _ => EngineMsg::Log(raw.to_string()),
+        };
     }
     if let Some(vector) = v.get("embed") {
         return match vector.as_array() {
@@ -543,6 +630,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(r.line(), "{\"id\":7,\"prompt\":[760,6511,314],\"n\":64,\"spec\":false,\"stop\":[],\"ckpt\":[]}\n");
     }
@@ -567,6 +658,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -594,6 +689,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -631,6 +730,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -661,6 +764,10 @@ mod tests {
             schema: Some(json!({"type": "object", "properties": {"a": {"type": "string"}}})),
             reasoning: Some(false),
             embed: None,
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(
             r.line(),
@@ -688,6 +795,10 @@ mod tests {
             schema: None,
             reasoning: None,
             embed: Some(true),
+            hidden_layer: None,
+            hidden_file: None,
+            hidden_from: None,
+            embeds_pad: None,
         };
         assert_eq!(r.line(), "{\"id\":6,\"prompt\":[1],\"n\":1,\"spec\":false,\"stop\":[],\"ckpt\":[],\"embed\":true}\n");
     }
@@ -742,18 +853,20 @@ mod tests {
                 spec_k: 2,
                 pack: ".work/engine-pack-q4".into(),
                 kv: "f32".into(),
+                kv_reported: false,
                 tier: None,
                 seqs: None,
+                lora: vec![],
             }))
         );
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"int8\",\"pack\":\"p\"}") else {
             panic!("not a ready line")
         };
-        assert_eq!(r.kv, "int8");
+        assert_eq!((r.kv.as_str(), r.kv_reported), ("int8", true));
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"float32\",\"pack\":\"p\"}") else {
             panic!("not a ready line")
         };
-        assert_eq!(r.kv, "f32");
+        assert_eq!((r.kv.as_str(), r.kv_reported), ("f32", true));
     }
 
     #[test]
@@ -816,6 +929,33 @@ mod tests {
         assert_eq!(
             parse_line("{\"id\":6,\"logits_topk\":[{\"id\":3,\"logit\":1.5}]}"),
             EngineMsg::LogitsTopK { id: 6, values: vec![(3, 1.5)] }
+        );
+    }
+
+    /// xfuse 3.7: the hid line parses; a hid line missing a field is a log line, never a half-trusted message.
+    #[test]
+    fn hid_line_and_the_xfuse_request_fields() {
+        assert_eq!(
+            parse_line("{\"id\":6,\"hid\":{\"rows\":12,\"layer\":30,\"file\":\"/abs/x.bhid\"}}"),
+            EngineMsg::Hid { id: 6, rows: 12, layer: 30, file: "/abs/x.bhid".into() }
+        );
+        for bad in ["{\"id\":6,\"hid\":{\"rows\":12,\"layer\":30}}", "{\"id\":6,\"hid\":\"x\"}", "{\"id\":6,\"hid\":{\"rows\":-1,\"layer\":3,\"file\":\"f\"}}"] {
+            assert!(matches!(parse_line(bad), EngineMsg::Log(_)), "{bad} must not parse");
+        }
+        let r = Request {
+            id: 8,
+            prompt: vec![1, 2],
+            n: 4,
+            hidden_layer: Some(30),
+            hidden_file: Some("/abs/x.bhid".into()),
+            hidden_from: Some(2),
+            embeds_pad: Some(248056),
+            embeds: vec!["/abs/a.bemb".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            r.line(),
+            "{\"id\":8,\"prompt\":[1,2],\"n\":4,\"spec\":false,\"stop\":[],\"ckpt\":[],\"embeds\":[\"/abs/a.bemb\"],\"hidden_layer\":30,\"hidden_file\":\"/abs/x.bhid\",\"hidden_from\":2,\"embeds_pad\":248056}\n"
         );
     }
 

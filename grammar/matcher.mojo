@@ -81,6 +81,58 @@ struct Matcher(Copyable, Movable):
         var scratch: List[Frame] = []
         _walk(self.automaton, self.trie[], self.ms, 0, mask, scratch, self.release)
 
+    # A token with no legal first byte is not legal: two legal next bytes mean at least two legal tokens
+    # whenever each byte starts some legal token, so forced() skips the 250k-token walk of fill_mask there.
+    def _lone_byte(mut self) -> Bool:
+        var found = False
+        var saved_rule = self.ms.cur_rule
+        var saved_state = self.ms.cur_state
+        var saved_term = self.ms.terminated
+        var saved_stack = self.ms.call_stack.copy()
+        var many = False
+        for b in range(256):
+            if step_byte(self.automaton, self.ms, UInt8(b)):
+                if found:
+                    many = True
+                found = True
+            self.ms.cur_rule = saved_rule
+            self.ms.cur_state = saved_state
+            self.ms.terminated = saved_term
+            self.ms.call_stack = saved_stack.copy()
+            if many:
+                break
+        return found and not many
+
+    # Jump-forward: while the matcher is live and exactly one token is legal, accept it and append it to out
+    # (at most cap tokens). The tokens are the ones a masked decode would draw at those positions at any
+    # temperature, so only the numerics of the rows that carry them can differ.
+    def forced(mut self, mut out: List[Int], cap: Int) -> Int:
+        var mask = Bitset(self.vocab[].vocab_size)
+        var n = 0
+        while n < cap and not self.ms.terminated and self._lone_byte():
+            self.fill_mask(mask)
+            var only = _only_bit(mask)
+            if only < 0 or not self.accept(only):
+                break
+            out.append(only)
+            n += 1
+        return n
+
+
+def _only_bit(mask: Bitset) -> Int:
+    var found = -1
+    for w in range(len(mask.words)):
+        var x = mask.words[w]
+        if x == UInt64(0):
+            continue
+        if found >= 0 or (x & (x - UInt64(1))) != UInt64(0):
+            return -1
+        var b = 0
+        while ((x >> UInt64(b)) & UInt64(1)) == UInt64(0):
+            b += 1
+        found = w * 64 + b
+    return found
+
 
 def _mark_subtree(trie: TokenTrie, node_idx: Int, mut mask: Bitset):
     ref node = trie.nodes[node_idx]

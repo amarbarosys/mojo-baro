@@ -1,0 +1,6 @@
+To find the total number of clips Natalia sold in April and May, we need to add the number of clips she sold in April and the number of clips she sold in May.
+
+In April, Natalia sold 48 clips.
+In May, she sold half as many clips as in April, which is 48 / 2 = 24 clips.
+
+Total clips sold in April and May = 48 + 24 = 72 clips.

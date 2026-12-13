@@ -1,0 +1,23 @@
+# resume · 2026-12-02T02:09:56+01:00 · HEAD f183513 · xfuse bin sha fd773ddde7ec
+$ .work/xfuse/t5/bin/xfuse train data=.work/xfuse/t5/tiny b=16 r=48 f32=1 steps=60 every=20 ckpt=20 warmup=4 lr=3e-3 seed=3 out=.work/xfuse/t5/rs-full
+params steps 60 b 16 seed 3 lr 0.003 warmup 4 wd 0.01 clip 1.0 r 48 lam 1.0 tau 0.05 ginit 1.0 shuffle 0 train_items 6 train_rows 126 val_items 3 val_rows 63 hm 96 hs 64 vocab 300 src synthetic f32 1
+nu 7.914341926575 np 18529 vram_after_table_MB 1836
+step 0 lr 0 train_loss 10.38392 train_ce 9.34172 train_top1 0.0 val_loss 9.76776 val_ce 8.76334 val_top1 0.0 val_cos -0.00442 sep 0.1362 tanh_g 0.0 gnorm nan clip nan ms_step nan
+step 20 lr 2.49952e-3 train_loss 2.35411 train_ce 1.73274 train_top1 0.6875 val_loss 4.91343 val_ce 4.15949 val_top1 0.25397 val_cos 0.24606 sep 4.90096 tanh_g 0.78014 gnorm 4.58797 clip 0.21796 ms_step 0.70344
+checkpoint written to .work/xfuse/t5/rs-full/step-20.xbr
+step 40 lr 0.92597e-3 train_loss 0.88627 train_ce 0.40513 train_top1 0.9375 val_loss 3.341 val_ce 2.69221 val_top1 0.39683 val_cos 0.35121 sep 6.9573 tanh_g 0.7897 gnorm 2.39557 clip 0.41744 ms_step 0.60235
+checkpoint written to .work/xfuse/t5/rs-full/step-40.xbr
+step 60 lr 0.00236e-3 train_loss 0.71849 train_ce 0.30033 train_top1 0.9375 val_loss 3.13746 val_ce 2.50345 val_top1 0.42857 val_cos 0.36599 sep 7.26163 tanh_g 0.79092 gnorm 1.62055 clip 0.61707 ms_step 0.56614
+checkpoint written to .work/xfuse/t5/rs-full/step-60.xbr
+RESULT steps 60 ran 60 train_sec 0.03397 ms_per_step 0.56614 rows_per_s 28261.5857 val_ce_first 8.76334 val_ce_last 2.50345 vram_own_peak_MB 630 vram_card_peak_MB 1836 rss_peak_MB 1488 wall_sec 0.21756
+$ .work/xfuse/t5/bin/xfuse train data=.work/xfuse/t5/tiny b=16 r=48 f32=1 steps=60 every=20 ckpt=20 warmup=4 lr=3e-3 seed=3 out=.work/xfuse/t5/rs-res resume=.work/xfuse/t5/rs-full/step-20.opt
+params steps 60 b 16 seed 3 lr 0.003 warmup 4 wd 0.01 clip 1.0 r 48 lam 1.0 tau 0.05 ginit 1.0 shuffle 0 train_items 6 train_rows 126 val_items 3 val_rows 63 hm 96 hs 64 vocab 300 src synthetic f32 1
+nu 7.914341926575 np 18529 vram_after_table_MB 1836
+resumed from .work/xfuse/t5/rs-full/step-20.opt at step 20
+step 40 lr 0.92597e-3 train_loss 0.88627 train_ce 0.40513 train_top1 0.9375 val_loss 3.341 val_ce 2.69221 val_top1 0.39683 val_cos 0.35121 sep 6.9573 tanh_g 0.7897 gnorm 2.39557 clip 0.41744 ms_step 0.85855
+checkpoint written to .work/xfuse/t5/rs-res/step-40.xbr
+step 60 lr 0.00236e-3 train_loss 0.71849 train_ce 0.30033 train_top1 0.9375 val_loss 3.13746 val_ce 2.50345 val_top1 0.42857 val_cos 0.36599 sep 7.26163 tanh_g 0.79092 gnorm 1.62055 clip 0.61707 ms_step 0.67863
+checkpoint written to .work/xfuse/t5/rs-res/step-60.xbr
+RESULT steps 60 ran 40 train_sec 0.02715 ms_per_step 0.67863 rows_per_s 23576.97311 val_ce_first 0.0 val_ce_last 2.50345 vram_own_peak_MB 630 vram_card_peak_MB 1836 rss_peak_MB 1488 wall_sec 0.19524
+resume at step 20: step-60 sha256 uninterrupted 65b65b535221fc80733cdbc734db74685364ca3d0a2b4bfa28cdc16df2382ea9 resumed 65b65b535221fc80733cdbc734db74685364ca3d0a2b4bfa28cdc16df2382ea9
+resume PASS

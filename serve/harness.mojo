@@ -10,6 +10,7 @@ from std.collections import Dict
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv, sqrt
 from std.time import perf_counter_ns
+from std.memory import unsafe_memcpy
 
 from max.algorithm import parallelize
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
@@ -532,6 +533,9 @@ def alloc_bufs(ctx: DeviceContext, pack: Pack, tmax: Int) raises -> WindowBufs:
             if cap_slot[cl] < 0:
                 cap_slot[cl] = ncap
                 ncap += 1
+    comptime if not IS_MOE:
+        if ncap == 0 and getenv("BARO_HID", "0") == "1":
+            ncap = 1
     var cap_d = ctx.enqueue_create_buffer[f32](max(ncap, 1) * 3 * H)
     var capp_d = ctx.enqueue_create_buffer[f32](max(ncap, 1) * 3 * PF_CAP_ROWS * H if ncap > 0 else 1)
     var spl_d = ctx.enqueue_create_buffer[f32](SPLICE_MAX * H)  # splice rows, absolute positions 0..SPLICE_MAX-1
@@ -829,3 +833,41 @@ def capture_write_chunk(ctx: DeviceContext, b: WindowBufs, dir: String, fields: 
         f.write_bytes(Span[UInt8](unsafe_ptr=rq.unsafe_ptr().bitcast[UInt8](), length=4 * n))
     if sat > 0:
         print("capture: chunk at pos", pos, "saturated", sat, "values to f16 range")
+
+
+def hid_collect(ctx: DeviceContext, b: WindowBufs, mut rows: List[Float32], have: Int, pos: Int, cnt: Int, first: Int) raises -> Int:
+    """BARO_HID: append the f32 layer-L residual rows (plane 2 of capture slot 0) of positions pos .. pos+cnt-1 that are >= first to `rows` at row index `have`. cnt == 1 reads the one-position staging, cnt > 1 a batched-prefill chunk. Returns the rows appended."""
+    var skip = max(first - pos, 0)
+    if skip >= cnt:
+        return 0
+    var k = cnt - skip
+    var h = ctx.enqueue_create_host_buffer[f32](k * H)
+    if cnt == 1:
+        ctx.enqueue_copy(dst_buf=h, src_buf=DeviceBuffer[f32](ctx, b.cap_d.unsafe_ptr().unsafe_offset(2 * H), H, owning=False))
+    else:
+        ctx.enqueue_copy(dst_buf=h, src_buf=DeviceBuffer[f32](ctx, b.capp_d.unsafe_ptr().unsafe_offset((2 * PF_CAP_ROWS + skip) * H), k * H, owning=False))
+    ctx.synchronize()
+    unsafe_memcpy(dest=rows.unsafe_ptr().unsafe_offset(have * H).unsafe_bitcast[UInt8](), src=h.unsafe_ptr().unsafe_bitcast[UInt8](), count=k * H * 4)
+    return k
+
+
+def hid_write(path: String, toks: HostBuffer[DType.int32], rows: List[Float32], n: Int, layer: Int, pos0: Int, n_prompt: Int, flags: Int) raises:
+    """BARO_HID: write the .bhid file (spec docs/design/xfuse.md 4.3) to path.tmp, then rename it to path. tok[r] is toks[pos0 + r]."""
+    var hdr = List[Int32](length=8 + n, fill=0)
+    hdr[0] = Int32(0x44494842)
+    hdr[1] = 1
+    hdr[2] = Int32(n)
+    hdr[3] = Int32(H)
+    hdr[4] = Int32(layer)
+    hdr[5] = Int32(pos0)
+    hdr[6] = Int32(n_prompt)
+    hdr[7] = Int32(flags)
+    for r in range(n):
+        hdr[8 + r] = toks[pos0 + r]
+    var tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write_bytes(Span[UInt8](unsafe_ptr=hdr.unsafe_ptr().bitcast[UInt8](), length=(8 + n) * 4))
+        f.write_bytes(Span[UInt8](unsafe_ptr=rows.unsafe_ptr().bitcast[UInt8](), length=n * H * 4))
+    var dst = String(path)
+    if external_call["rename", Int32](tmp.as_c_string_slice().unsafe_ptr(), dst.as_c_string_slice().unsafe_ptr()) != 0:
+        raise Error("hidden_file: cannot rename " + tmp + " to " + path)

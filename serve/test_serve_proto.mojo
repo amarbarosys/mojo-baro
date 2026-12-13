@@ -108,4 +108,93 @@ def main() raises:
     assert_equal(reasoning_boundary_observe(buf2, s1), False)
     assert_equal(reasoning_boundary_observe(buf2, s2), True)
 
+    # Lane features: absent keys leave every shaping default; present keys parse; bad values name the key.
+    var base = String('{"id":1,"prompt":[1,2],"n":8')
+    var d = default_sample_params()
+    var s0 = default_sample_params()
+    assert_equal(_parse(base + "}", s0), String(""))
+    assert_equal(s0.typical_p, d.typical_p)
+    assert_equal(s0.top_n_sigma, Float64(0))
+    assert_equal(s0.dry_multiplier, Float64(0))
+    assert_equal(s0.dry_allowed_length, 2)
+    assert_equal(s0.dry_penalty_last_n, -1)
+    assert_equal(len(s0.dry_breakers), 4)
+    assert_equal(s0.dry_breakers[0], String("\n"))
+    assert_equal(len(s0.logit_bias_ids), 0)
+    assert_equal(s0.xtc_probability, Float64(0))
+    assert_equal(s0.xtc_threshold, Float64(0.1))
+    assert_equal(s0.psv_scale, Float64(0))
+    assert_equal(s0.dola_layer, -1)
+    assert_equal(s0.dola_beta, Float64(0.1))
+
+    var s1b = default_sample_params()
+    var armed = base + ',"logit_bias":[[5,-100],[7, 2.5]],"typical_p":0.9,"top_n_sigma":1.5,"dynatemp_range":0.5,"dynatemp_exponent":2'
+    armed += ',"dry_multiplier":0.8,"dry_base":2.0,"dry_allowed_length":3,"dry_penalty_last_n":99999,"dry_sequence_breakers":["\\n","ab","\\u0041"]'
+    armed += ',"xtc_probability":0.5,"xtc_threshold":0.2,"psv_scale":1.5,"psv_seed":42,"dola_layer":12,"dola_alpha":0.7,"dola_beta":0.2,"fuse_group":1,"fuse_k":2,"fuse_mode":4}'
+    assert_equal(_parse(armed, s1b), String(""))
+    assert_equal(len(s1b.logit_bias_ids), 2)
+    assert_equal(s1b.logit_bias_ids[1], 7)
+    assert_equal(s1b.logit_bias_vals[0], Float64(-100))
+    assert_equal(s1b.logit_bias_vals[1], Float64(2.5))
+    assert_equal(s1b.typical_p, Float64(0.9))
+    assert_equal(s1b.top_n_sigma, Float64(1.5))
+    assert_equal(s1b.dynatemp_exponent, Float64(2))
+    assert_equal(s1b.dry_allowed_length, 3)
+    assert_equal(s1b.dry_penalty_last_n, 4096)
+    assert_equal(len(s1b.dry_breakers), 3)
+    assert_equal(s1b.dry_breakers[0], String("\n"))
+    assert_equal(s1b.dry_breakers[2], String("A"))
+    assert_equal(s1b.xtc_threshold, Float64(0.2))
+    assert_equal(s1b.psv_seed, UInt64(42))
+    assert_equal(s1b.dola_layer, 12)
+    assert_equal(s1b.fuse_mode, 4)
+
+    var bad = List[String]()
+    bad.append(base + ',"typical_p":0}')
+    bad.append(base + ',"typical_p":1.5}')
+    bad.append(base + ',"top_n_sigma":-1}')
+    bad.append(base + ',"dynatemp_exponent":0}')
+    bad.append(base + ',"dry_base":0.5}')
+    bad.append(base + ',"dry_allowed_length":0}')
+    bad.append(base + ',"xtc_probability":1.5}')
+    bad.append(base + ',"xtc_threshold":0.6}')
+    bad.append(base + ',"psv_scale":-1}')
+    bad.append(base + ',"dola_layer":-2}')
+    bad.append(base + ',"dola_beta":1}')
+    bad.append(base + ',"logit_bias":[[1,101]]}')
+    bad.append(base + ',"logit_bias":[[1]]}')
+    bad.append(base + ',"logit_bias":[[-1,5]]}')
+    bad.append(base + ',"dry_sequence_breakers":["12345678901234567"]}')
+    bad.append(base + ',"fuse_group":1,"fuse_k":2,"fuse_mode":5}')
+    var keys = List[String]()
+    for k in ["typical_p", "typical_p", "top_n_sigma", "dynatemp_exponent", "dry_base", "dry_allowed_length", "xtc_probability", "xtc_threshold", "psv_scale", "dola_layer", "dola_beta", "logit_bias", "logit_bias", "logit_bias", "dry_sequence_breakers", "fuse_mode"]:
+        keys.append(String(k))
+    for k in range(len(bad)):
+        var sb = default_sample_params()
+        var e = _parse(bad[k], sb)
+        assert_equal(e.find(keys[k]) >= 0, True)
+    var many = base + ',"logit_bias":['
+    for k in range(257):
+        many += ("," if k > 0 else "") + "[" + String(k) + ",1]"
+    var sm = default_sample_params()
+    assert_equal(_parse(many + "]}", sm).find("256") >= 0, True)
+
     print("PASS")
+
+
+def _parse(line: String, mut sample: SampleParams) -> String:
+    var id = 0
+    var prompt = List[Int]()
+    var n = 0
+    var spec = False
+    var has_spec = False
+    var stop = List[List[Int]]()
+    var ckpt = List[Int]()
+    var state_save = String("")
+    var state_load = String("")
+    var state_prefix = False
+    var sm_path = String("")
+    var sv_path = String("")
+    var s_positions = 0
+    var s_now_s = Int64(0)
+    return parse_request(line, id, prompt, n, spec, has_spec, stop, ckpt, sample, state_save, state_load, state_prefix, sm_path, sv_path, s_positions, s_now_s)

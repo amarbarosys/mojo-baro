@@ -1,0 +1,23 @@
+diff --git a/serve/engine.mojo b/serve/engine.mojo
+index 6f9530c..18e10ca 100644
+--- a/serve/engine.mojo
++++ b/serve/engine.mojo
+@@ -39,6 +39,7 @@ from serve_proto import (
+     SampleParams, default_sample_params, parse_request,
+     parse_schema_field, parse_reasoning_field, parse_str_field,
+ )
++from samplers import shape_word
+ from grammar_rt import GrammarRuntime, compile_schema_matcher, compile_tool_matcher, tool_open_observe
+ from wire import reset_request_knobs, slens_base_ok, slens_base_error, tier_word, ready_words, grammar_word, PATH_PAIR, PATH_SEQS, decide_path, path_word, SEQ_PREFILL, SeqTag, FIN_STOP, FIN_CANCELLED, FIN_ERROR, finish_word, DoneWords, window_exceeded, window_error, line_id, latent_fork_error, latent_resume_error
+ from grammar.automaton import Bitset
+@@ -3418,6 +3419,10 @@ def main() raises:
+                 dw.gaccepted = wst.grammar_accepted
+                 dw.grejected = wst.grammar.value().rejected
+             done_line += dw.json()
++            if wst.shape.ran != 0:
++                done_line += ",\"shape\":\"" + shape_word(wst.shape.ran) + "\""
++            if wst.shape.dola_ran:
++                done_line += ",\"dola\":" + String(sample.dola_layer)
+             if spec:
+                 done_line += ",\"drafted\":" + String(wst.n_drafted) + ",\"accepted\":" + String(wst.n_accepted) + ",\"k\":" + String(kcfg)
+                 comptime if IS_MOE:

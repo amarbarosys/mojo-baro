@@ -442,6 +442,86 @@ Every result is wrapped in `<tool_result tool="NAME" trust="untrusted">` with cl
 `agentkit::toolwire`, only for names in the request's `tools`. Streaming requests on those wires still get no
 `tool_calls` deltas outside agent mode (the streaming parser is unchanged); inside agent mode every turn is
 non-streaming and parsed.
+## Features lane: request fields, done words, routes (2026-12-02)
+
+Contract: `docs/design/features-lane.md` section 3. Every field below is a member of `SamplerFields` in
+`serve/src/main.rs` (one `sampling.<name>` setting each), validated by `feat::validate` (HTTP 400 naming the field),
+forwarded through `SampleParams` with `skip_serializing_if`, so a request that sets none of them produces the
+request line byte-for-byte as before.
+
+### Request fields forwarded to the engine line
+
+| HTTP field | Wire key and form | Range | Engine reading |
+|---|---|---|---|
+| `logit_bias` | `"logit_bias":[[id,bias],...]` (the OpenAI object `{"id":bias}` is converted) | <= 256 pairs, bias -100..100 | `parse_request` |
+| `typical_p`, `top_n_sigma`, `dynatemp_range`, `dynatemp_exponent` | same name | (0,1], >= 0, >= 0, > 0 | `parse_request` |
+| `dry_multiplier`, `dry_base`, `dry_allowed_length`, `dry_penalty_last_n`, `dry_sequence_breakers` | same name | >= 0, >= 1, >= 1, -1..4096, <= 16 strings of <= 16 bytes | `parse_request` |
+| `xtc_probability`, `xtc_threshold` | same name | 0..1, 0..0.5 | `parse_request` |
+| `psv_scale`, `psv_seed`, `fuse_mode` (4 = vote) | same name | >= 0, u64, 0..4 | `parse_request` |
+| `dola_layer`, `dola_alpha`, `dola_beta` | same name | -1.., >= 0, (0,1) | `parse_request` |
+| `regex` (alias `guided_regex`) | `"regex":"..."` | 1..4096 bytes, not with `response_format` | raw line |
+| `jump_forward`, `draft`, `priority` | same name (hints, never refused) | bool, `auto\|mtp\|ngram\|suffix\|off`, 0..9 | raw line |
+| `think_budget`, `think_entropy`, `think_entropy_run` | same name, plus front-computed `think_end`, `think_close` (ids of `</think>` and `</think>\n\n`) and `reasoning` | >= 0, >= 0, 1..1024 | raw line |
+| `lora` | `"lora":[["name",scale],...]` (the front accepts `"name"`, `["a","b"]`, `[{"name","scale"}]`) | 1..4 adapters, scale -4..4, names listed in `/props.lora` | raw line (spark) |
+
+`reasoning` is sent whenever a think field is set (before: only with a schema); it follows
+`chat_template_kwargs.enable_thinking`. `/props` carries `lora`, the adapter names of the engine's ready line.
+
+### Front-only fields (never forwarded)
+
+| Field | Range | Effect |
+|---|---|---|
+| `n` | 1..`BARO_MAX_N` | `n` choices: `n` engine requests with seeds `seed + i` (random base when `seed` is absent); `usage` is summed over the rows, each choice carries its `timings`; with `stream` the rows run to the end and the merged choices go out as one SSE burst, every chunk carrying its `index` |
+| `best_of` | n..`BARO_MAX_N` | generate `best_of`, keep the `n` with the best mean token logprob (`baro.best_of`); needs a single-session engine, else 400 `best_of_needs_single_session` |
+| `sc_n`, `sc_extract` | 0 or 2..`BARO_MAX_N`; `last_line`, `last_number`, `boxed`, `regex:<prefix>(<\d+\|.+\|\w+\|\S+\|[class]+>)<suffix>` | self-consistency: `sc_n` rows, the answer of each (`sc_extract` on the content after the think split) is voted, the reply is the first row with the winning answer plus `baro.self_consistency = {n, winner, agreement, rule, votes:[{answer,count}], answers}`; needs `temperature` > 0 |
+| `cascade`, `cascade_threshold`, `cascade_span` | bool; 0..1; 1..64 | token cascade over the `--cascade-engine` pair (default threshold 0.5, span 8); `timings.cascade = {small_tokens, big_tokens, switches, threshold, span}`; not with `response_format`, `regex` or `checkpoint`; a request without a cascade engine gets 400 |
+
+### Done words copied into `timings`
+
+`shape`, `dola`, `psv`, `draft_src`, `gforced`, `think_tokens`, `think_forced`, `preempted`, `lora`, `evicted`,
+`kv_kept`: `DoneStats.ext` holds exactly these keys when the engine's done line has them; `stats_json` copies them.
+
+### Energy in `timings` (item 18)
+
+`energy_src` (`amdgpu-hwmon` or `none`), `energy_j`, `j_per_token` (energy over completion tokens), `watts_avg`,
+`energy_shared` (most requests of this server in flight at once), `cpu_energy_j` (RAPL package, whole package, not
+divided). The board reading includes every other GPU job on the card, so with other jobs running the figure is the
+whole board divided by this server's requests in flight. An unreadable sensor gives `energy_src: "none"` and no
+number. `usage.prompt_tokens_details.cached_tokens` sits beside `usage.baro.cached_tokens`.
+
+### Routes
+
+| Route | Contract |
+|---|---|
+| `POST /v1/files` | multipart, `purpose=batch`, field `file` (<= 200 MB) -> `{id:"file-<16hex>",bytes,filename}` |
+| `GET /v1/files/{id}/content` | the stored file |
+| `POST /v1/batches` | `{input_file_id, endpoint, completion_window}` -> batch object (`status` validating, in_progress, completed, failed, cancelling, cancelled; `request_counts`; `output_file_id`; `error_file_id`) |
+| `GET /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/cancel` | list, read, cancel |
+| `POST /v1/batch` | raw JSONL body: upload + create in one call |
+| `POST /v1/rerank`, `POST /rerank` | `{model?, query, documents:[string\|{text}], top_n?, return_documents?}` -> `{model, results:[{index, relevance_score, document?}], usage}`; bge-small cosine mapped to [0,1]; 503 with the build hint when the embed sidecar is missing; 501 when `BARO_RERANK_MODEL` is set (cross-encoder not built) |
+
+Batch input line: `{"custom_id","method":"POST","url":"/v1/chat/completions"|"/v1/completions","body":{...}}`.
+Output line: `{"id","custom_id","response":{"status_code","request_id","body"},"error"}`. A line that is not a runnable
+request (not JSON, no `custom_id`, a `url` outside the two endpoints, a duplicate id) goes to the error file as
+`{"id","custom_id","response":null,"error":{"code","message"}}`. A batch runs `BARO_BATCH_CONC` requests in flight (default
+the engine's capacity), longest prompt first, each at `priority: 0`; a result line is appended only when the request is
+complete, and a restart resumes an unfinished batch from the `custom_id`s already written.
+
+### Environment (server)
+
+`BARO_DISK_CACHE` (0), `BARO_DISK_CACHE_MIN` (1024), `BARO_DISK_CACHE_TTL_S` (604800), `BARO_DISK_CACHE_EVERY_S` (60),
+`BARO_ENERGY` (1), `BARO_POWER_PATH` (auto), `BARO_POWER_MS` (100), `BARO_BATCH_DIR` (`$HOME/.cache/baro/batch`),
+`BARO_BATCH_CONC` (engine capacity), `BARO_RERANK_MODEL` (unset), `BARO_CORS_ORIGINS` (unset; also `--cors-origin`),
+`BARO_CASCADE_ENGINE` and `BARO_CASCADE_PACK` (unset; also `--cascade-engine`, `--cascade-pack`), `BARO_MAX_N` (8).
+With `BARO_DISK_CACHE=1` the checkpoint directory defaults to `$HOME/.cache/baro/prefix/<first 16 hex of the pack
+identity>/` (when `BARO_CKPT_DIR` is unset), the disk cap to 20 GiB (when `BARO_CKPT_DISK_BYTES` is unset) and the entry
+cap to 64 (when `BARO_CKPT_API` is unset).
+
+### Events of the web app (`serve/web/app.js`)
+
+`baro:request` (detail `{body}`, listeners may add request fields), `baro:chunk` (`{obj, bubble}` per SSE object),
+`baro:done` (`{bubble, text, timings, usage}`), and `window.baroApp = {settings, send}`; the Lab panels under
+`serve/web/feat/` use them.
 
 ## P3a speech input
 
@@ -502,6 +582,79 @@ calls, since the engine stays single-request). `serve/src/protocol.rs`
 (the line parser and its tests) is the part that disappears. Rust must
 bind Mojo's exported C symbols only — never the C++ hipBLASLt shim
 (`docs/BASELINE.md`, "Layers").
+
+## xfuse: hidden dump, soft prefix and the fuse coordinator
+
+Source of truth: `docs/design/xfuse.md` (sections 3 to 5). Coordinator code: `serve/src/fuse.rs`.
+
+### Engine request fields (stdin) and the `hid` line (stdout)
+
+| key | type | meaning |
+|---|---|---|
+| `hidden_layer` | int | L, `0 <= L < N_LAYERS`: rows are the residual stream after block L (llama.cpp `l_out-L`), not the post-final-norm row of `hidden` |
+| `hidden_file` | string | absolute output path of the `.bhid`; required with `hidden_layer` |
+| `hidden_from` | int | first position written, default 0; rows are positions `hidden_from .. n_prompt + n_generated - 2` |
+| `embeds_pad` | int | spark engines: the token id whose runs in the prompt take one `embeds` file each, in order |
+
+Every key is absent unless set, so a request without them is the same bytes as before xfuse. The engine must run with
+`BARO_HID=1` for `hidden_layer`; without it the answer is the error line `hidden_layer needs the engine started with
+BARO_HID=1`. An engine built before xfuse ignores unknown keys (see above), so the coordinator requires the `hid` line.
+
+```
+{"id":ID,"hid":{"rows":N,"layer":L,"file":"/abs/path.bhid"}}
+```
+
+Printed once, after the file is complete (written as `<file>.tmp`, then renamed), before `done`. It does not end the
+request. `baro-serve` parses it as `EngineMsg::Hid` and hands it on as `Event::Hid`; a `hid` line with a missing or
+negative field is a log line.
+
+Files (little endian):
+
+- `.bhid`: `"BHID"`, u32 version 1, u32 n_rows, u32 n_embd, u32 layer, u32 pos0, u32 n_prompt, u32 flags (bit 0 = a row
+  came from a batched prefill chunk), then `i32 tok[n_rows]` (-1 for a soft row), then `f32 rows[n_rows][n_embd]`.
+  Size is exactly `32 + 4n + 4nH`; a reader refuses any other size.
+- `.bemb` (soft prefix, read by the vision path and by spark `embeds`): `"BEMB"`, u32 version 1, u32 n_tok, u32 n_embd,
+  u32 n_pos, `i32 (t,x,y)[n_tok]`, then `f32 rows[n_tok][n_embd]`. Size is `20 + 12n + 4nH`. A fuse soft prefix is a
+  text-like run: `(t,x,y) = (j,j,j)`, `n_pos = n_tok`.
+- spans (text, two lines): `m <cumulative end byte of each .bhid row's token>` and `s <cumulative end byte of each
+  speaker token of the same text>`; written by the coordinator, read by `xbridge apply`.
+
+### Fuse routes
+
+`baro-serve --fuse-dir DIR` turns them on (`DIR` = `profiles/fuse`: `members/<id>.toml` plus the shipped presets);
+`--fuse-only` additionally starts no engine of its own. Without `--fuse-dir` every route below answers 404
+`fuse_disabled` and `/v1/models` is unchanged. Env: `BARO_FUSE_USER_DIR` (writable presets, default
+`~/.config/baro/fuse`), `BARO_FUSE_RUN_DIR` (run files, default `.work/xfuse/run`), `BARO_XBRIDGE` (the bridge tool
+binary). Errors keep the `{"error":{"message","type","code"}}` shape; `type` is the fuse word, extra fields sit beside it.
+
+| route | answer |
+|---|---|
+| `GET /v1/models` | the existing list plus `{"id":"fuse:<name>",...,"owned_by":"mojo-baro-fuse"}` per valid preset |
+| `GET /v1/fuse/members` | the `[member]` tables as JSON plus `"available"` (engine file and pack directory exist) |
+| `GET /v1/fuse/presets` | presets as JSON (`members`, `source` shipped or user, `badge`, `measured`, `arm_sha`) and `"loaded"` |
+| `PUT /v1/fuse/presets/{name}` | save a user preset (400 `fuse_invalid` with `key`; 400 `fuse_measured_not_writable` for a non-null `measured`; 409 `fuse_preset_readonly` for a shipped name) |
+| `DELETE /v1/fuse/presets/{name}` | 200 `{"deleted":true}`; 409 for a shipped name; 404 |
+| `POST /v1/fuse/load` `{"preset":N}` | start the speaker and every resident member; status |
+| `POST /v1/fuse/unload` | stop every fuse engine; status |
+| `GET /v1/fuse/status` | `loaded`, per engine `member role state pid tmax kv vram_mb gtt_mb`, card `vram` |
+| `POST /v1/chat/completions` | `model: "fuse:<name>"`; loads the preset when needed |
+
+Refusals at load: 503 `fuse_vram_insufficient` (`need_mb`, `free_mb`, `member`: start only if `need + 1024 <= free`),
+409 `fuse_window_under_floor` (ready `tmax < 16384`, engine stopped again), 503 `fuse_vram_gtt_spill` (GTT use grew by
+more than 256 MiB), 409 `fuse_bridge_missing` (channel latent or both without a readable bridge), 409
+`fuse_member_unavailable`, 502 `fuse_engine_start`. At chat: 409 `fuse_hid_not_loaded`, 503 `fuse_xbridge_missing`,
+502 `fuse_hid_missing` (no `hid` line, or no file), 502 `fuse_hid_mismatch`, 502 `fuse_bridge_failed`, 500
+`fuse_soft_pad_mismatch`, 502 `fuse_member_failed`, 502 `fuse_speaker_failed`.
+
+A chat body may carry only `model messages stream max_tokens max_completion_tokens temperature top_p top_k min_p seed
+stop fuse`; any other field is a 400. `fuse` is `{"arm": "preset"|"speaker_alone"|"text"|"latent"|"both",
+"embeds_override": {"<member id>": "/abs/x.bemb"}, "keep": false}`. SSE: member activity arrives first as chunks with
+empty `choices` and a `fuse` object (`member`, `phase` start|think|answer|bridge|done, `delta`); the speaker's tokens
+follow as ordinary chat chunks; the last chunk and the non-streaming response carry `fuse` (`preset arm channel badge
+arm_sha members[] speaker vram`). The notes share the speaker's window with its answer: a `max_tokens` larger than
+the room left (`tmax` minus the speaker prompt) is cut to that room, and `speaker.max_tokens_asked` and
+`speaker.max_tokens` say so (members carry `max_tokens` as well). Every number in it is read back (ready line, done line, sysfs, fdinfo); `kv` is
+`"unreported"` when the engine's ready line has no `kv` key (spark engines).
 
 ## Verifying
 

@@ -1,0 +1,9 @@
+caught mutant 1: FAIL hcdown inject
+caught mutant 2: FAIL hcup cur
+caught mutant 3: FAIL gnorm_ffn residual
+PASS fuse-mutants: shipped build passes, 3/3 planted fused-kernel bugs caught
+caught psv mutant 1: FAIL bias: max normalised deviation 7.150004284620934 scale-0 or unlisted rows c
+caught psv mutant 2: FAIL vote 2-2 split, token b ahead on log-prob : device winner 1000 host 2000 ze
+caught psv mutant 3: FAIL bias: max normalised deviation 10.286748891522706 scale-0 or unlisted rows 
+PASS fuse-psv-mutants: shipped build passes, 3/3 planted psv bugs caught
+rc=0

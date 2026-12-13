@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/web/app.css">
   <link rel="stylesheet" href="/web/settings.css">
   <link rel="stylesheet" href="/web/agent.css">
+  <link rel="stylesheet" href="/web/feat/feat.css">
 </head>
 <body>
   <header>
@@ -33,6 +34,7 @@
     <div class="header-right">
       <span id="telemetry-badge" class="telemetry-badge" title="Generation Telemetry">0 tok/s</span>
       <button id="agent-btn" class="icon-btn" aria-label="Agent panel" aria-expanded="false" aria-controls="agent-panel" type="button" title="Agent: tools for the model">&#129302;</button>
+      <button id="fuse-btn" class="fuse-btn" type="button" aria-haspopup="dialog" title="Fuse models">Fuse</button>
       <button id="new-chat-btn" class="icon-btn" aria-label="New chat" type="button" title="New Chat">&#10133;</button>
     </div>
   </header>
@@ -56,7 +58,97 @@
   <aside id="agent-panel" class="agent-panel" aria-label="Agent" hidden></aside>
 
   <script src="/web/settings.js" defer></script>
+  <div id="fuse-backdrop" class="sheet-backdrop" hidden>
+    <div id="fuse-sheet" class="sheet fuse-sheet" role="dialog" aria-modal="true" aria-labelledby="fuse-title" tabindex="-1">
+      <div class="fuse-head">
+        <h2 id="fuse-title">Fuse models</h2>
+        <button id="fuse-close" class="icon-btn" type="button" aria-label="Close Fuse panel">&#10005;</button>
+      </div>
+      <p id="fuse-state" class="fuse-note" role="status">Loading...</p>
+
+      <div id="fuse-off" class="fuse-off" hidden>
+        <p>Fusion is off on this server. Start the server with this line, then reopen this panel.</p>
+        <code id="fuse-start-line">baro-serve --fuse-dir profiles/fuse</code>
+      </div>
+
+      <div id="fuse-body" hidden>
+        <section aria-labelledby="fuse-h-presets">
+          <h3 id="fuse-h-presets">Presets</h3>
+          <ul id="fuse-presets" class="fuse-presets"></ul>
+          <p id="fuse-use-line" class="fuse-note"></p>
+        </section>
+
+        <section aria-labelledby="fuse-h-engines">
+          <h3 id="fuse-h-engines">Engines</h3>
+          <div class="fuse-actions">
+            <button id="fuse-load" type="button" class="primary">Load</button>
+            <button id="fuse-unload" type="button">Unload</button>
+          </div>
+          <p id="fuse-load-err" class="ferr" role="alert"></p>
+          <div id="fuse-status" class="fuse-status" aria-live="polite"></div>
+        </section>
+
+        <section aria-labelledby="fuse-editor-title">
+          <h3 id="fuse-editor-title">New preset</h3>
+          <form id="fuse-form" novalidate autocomplete="off">
+            <div class="field">
+              <label for="fuse-name">Name</label>
+              <input id="fuse-name" type="text" maxlength="32" spellcheck="false" aria-describedby="fuse-name-hint fuse-name-err">
+              <p id="fuse-name-hint" class="hint">Lowercase letters, digits and dashes, 1 to 32 characters, starting with a letter or digit.</p>
+              <p id="fuse-name-err" class="ferr" role="alert"></p>
+            </div>
+
+            <div class="field">
+              <label for="fuse-desc">Description</label>
+              <input id="fuse-desc" type="text" aria-describedby="fuse-description-err">
+              <p id="fuse-description-err" class="ferr" role="alert"></p>
+            </div>
+
+            <div class="field">
+              <label for="fuse-speaker">Speaker</label>
+              <select id="fuse-speaker" aria-describedby="fuse-speaker-hint fuse-speaker-err"></select>
+              <p id="fuse-speaker-hint" class="hint">The one model whose words reach you. It cannot also be a member.</p>
+              <p id="fuse-speaker-err" class="ferr" role="alert"></p>
+            </div>
+
+            <fieldset class="field fuse-channel" aria-describedby="fuse-channel-note fuse-channel-err">
+              <legend>Channel</legend>
+              <div class="fuse-radios">
+                <label><input type="radio" name="fuse-channel" value="text"> text</label>
+                <label><input type="radio" name="fuse-channel" value="latent"> latent</label>
+                <label><input type="radio" name="fuse-channel" value="both"> both</label>
+              </div>
+              <p id="fuse-channel-note" class="hint"></p>
+              <p id="fuse-channel-err" class="ferr" role="alert"></p>
+            </fieldset>
+
+            <div class="field">
+              <span id="fuse-members-label" class="fuse-label">Members</span>
+              <div id="fuse-members" class="fuse-members" role="group" aria-labelledby="fuse-members-label"></div>
+              <div class="fuse-add">
+                <label for="fuse-add-sel" class="sr-only">Member to add</label>
+                <select id="fuse-add-sel"></select>
+                <button id="fuse-add-btn" type="button">Add member</button>
+              </div>
+              <p id="fuse-members-err" class="ferr" role="alert"></p>
+            </div>
+
+            <div class="row-buttons">
+              <button id="fuse-save" type="submit" class="primary">Save</button>
+              <button id="fuse-dup" type="button">Duplicate</button>
+              <button id="fuse-new" type="button">New</button>
+            </div>
+            <p id="fuse-save-note" class="hint"></p>
+            <p id="fuse-form-err" class="ferr" role="alert"></p>
+            <p id="fuse-form-ok" class="fuse-ok" role="status"></p>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <script src="/web/app.js" defer></script>
   <script src="/web/agent.js" defer></script>
+  <script type="module" src="/web/feat/boot.js"></script>
 </body>
 </html>
