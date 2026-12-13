@@ -89,13 +89,14 @@ from q4x_cpu import cpu_experts
 from xpack import XPack
 from xring import XRing, xr_pages
 from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
-from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
+from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note, json_key, json_str
 from sha256 import sha256
 from q4x_kernels import (
     amar_q4x_loop_scale,
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_bf16_row, amar_q4x_iq_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_shexp_gu_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
-    amar_q4x_ssm_conv, amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
+    amar_q4x_ssm_conv,     amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
+    amar_q4x_qkprep_mrope, amar_q4x_qkprep_mrope_kvbf16, amar_q4x_qkprep_mrope_kbf16, amar_q4x_qkprep_mrope_vbf16,
     amar_q4x_ple_gate, amar_q4x_ple_conv, amar_q4x_router, amar_q4x_router_lookup, amar_q4x_build_tiles, Q4X_SEL,
     amar_q4x_argmax_p, amar_q4x_argmax_r, amar_q4x_mtp_in, amar_q4x_mtp_tab, amar_q4x_attn_g,
     amar_q4x_attn_sc, amar_q4x_attn_sm, amar_q4x_attn_out,
@@ -156,6 +157,7 @@ comptime PLE_DIM = 128 if IS_35B else 160
 comptime PLE_EOS = 248044
 comptime PLE_HIST = 9
 comptime VOCAB = 248320
+comptime IMAGE_PAD = 248056
 comptime YMAX = 262144
 comptime IDX_D = 128
 comptime IDX_H = 4
@@ -434,6 +436,11 @@ struct Q4X:
     var prof_path: String
     var pc: List[Int]
     var ple_pf: Bool
+    var pos3d: DeviceBuffer[i32]
+    var pos3h: HostBuffer[i32]
+    var vis_on: Bool
+    var imgmap: List[Int]
+    var imgrows: List[Vec]
 
     def __init__(out self, shard: String) raises:
         self.ix = ShardIndex(shard)
@@ -678,6 +685,9 @@ struct Q4X:
         self.S = 1
         self.kv0 = 0
         self.ndt = 0
+        self.vis_on = False
+        self.imgmap = List[Int]()
+        self.imgrows = List[Vec]()
         self.yh = self.ctx.enqueue_create_host_buffer[f32](YMAX)
         self.hh = self.ctx.enqueue_create_host_buffer[f32](cap * H)
         self.xh = self.ctx.enqueue_create_host_buffer[bf16](cap * H)
@@ -721,6 +731,8 @@ struct Q4X:
         self.idsh = self.ctx.enqueue_create_host_buffer[i32](cap)
         self.sstd = self.ctx.enqueue_create_buffer[i32](cap)
         self.ssth = self.ctx.enqueue_create_host_buffer[i32](cap)
+        self.pos3d = self.ctx.enqueue_create_buffer[i32](3 * self.kvmax)
+        self.pos3h = self.ctx.enqueue_create_host_buffer[i32](3 * self.kvmax)
         self.seqsd = self.ctx.enqueue_create_buffer[i32](2 * sm)
         self.seqsh = self.ctx.enqueue_create_host_buffer[i32](2 * sm)
         self.convs = self.ctx.enqueue_create_buffer[f32](sm * 3 * CONV_CH)
@@ -1636,6 +1648,8 @@ struct Q4X:
         var T = pos + 1
         if not env_on("Q4X_SPARSE") or env_on("Q4X_DENSE"):
             return 0
+        if self.vis_on:
+            return 0
         self.fmv(p + "indexer.k_proj.weight", Self.da(self.curb, 0), H, Self.da(self.ikrd, (ai * self.kvmax + pos) * IDX_D), IDX_D)
         if T <= self.idxw:
             return 0
@@ -1770,7 +1784,16 @@ struct Q4X:
             var Q = min(QS, self.T - q0)
             var sst = IPtr(unsafe_from_address=Int(self.sstd.unsafe_ptr()) + 4 * q0)
             self.cnt("qkprep")
-            if self.kvq == 1:
+            if self.vis_on:
+                if self.kvq == 1:
+                    self.ctx.enqueue_function[amar_q4x_qkprep_mrope_kvbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc16, Int32(self.kv0 + q0), sst, Self.ia(self.pos3d), ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+                elif self.kvq == 2:
+                    self.ctx.enqueue_function[amar_q4x_qkprep_mrope_kbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc, Int32(self.kv0 + q0), sst, Self.ia(self.pos3d), ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+                elif self.kvq == 3:
+                    self.ctx.enqueue_function[amar_q4x_qkprep_mrope_vbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc16, Int32(self.kv0 + q0), sst, Self.ia(self.pos3d), ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+                else:
+                    self.ctx.enqueue_function[amar_q4x_qkprep_mrope](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc, vc, Int32(self.kv0 + q0), sst, Self.ia(self.pos3d), ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
+            elif self.kvq == 1:
                 self.ctx.enqueue_function[amar_q4x_qkprep_kvbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc16, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
             elif self.kvq == 2:
                 self.ctx.enqueue_function[amar_q4x_qkprep_kbf16](Self.da(self.yb, q0 * YW), Int32(YW), self.fp(p + "attn_q_norm.weight"), self.fp(p + "attn_k_norm.weight"), Self.da(self.qb, 0), Self.da(self.gb, 0), Int32(NQ * HD), kc16, vc, Int32(self.kv0 + q0), sst, ts, Int32(NQ), Int32(NKV), grid_dim=(NQ + NKV, Q), block_dim=HD)
@@ -2616,6 +2639,73 @@ struct Q4X:
         self.prof[3] += t4 - t3
         self.dd("l_last", il, self.rb, 0, HCD, HCD)
 
+    def stage_vision(mut self, prompt: List[Int], embeds: List[String]) raises:
+        self.imgmap = List[Int](length=len(prompt), fill=-1)
+        self.imgrows = List[Vec]()
+        var rows = 0
+        var p = 0
+        var i = 0
+        var k = 0
+        var ph = self.pos3h.unsafe_ptr()
+        while len(prompt) > i:
+            if prompt[i] != IMAGE_PAD:
+                ph[3 * i] = Int32(p)
+                ph[3 * i + 1] = Int32(p)
+                ph[3 * i + 2] = Int32(p)
+                p += 1
+                i += 1
+                continue
+            var run = 0
+            while len(prompt) > i + run and prompt[i + run] == IMAGE_PAD:
+                run += 1
+            if k >= len(embeds):
+                raise Error("q4x vision: prompt has more image runs than embeds (" + String(len(embeds)) + ")")
+            var buf: List[UInt8]
+            with open(embeds[k], "r") as f:
+                buf = f.read_bytes()
+            if 20 > len(buf) or buf[0] != 66 or buf[1] != 69 or buf[2] != 77 or buf[3] != 66:
+                raise Error("q4x vision: not a BEMB file: " + embeds[k])
+            var n_tok = le32(buf, 8)
+            var n_embd = le32(buf, 12)
+            var n_pos = le32(buf, 16)
+            if n_embd != H:
+                raise Error("q4x vision: embeds width " + String(n_embd) + " != H " + String(H) + ": " + embeds[k])
+            if n_tok != run:
+                raise Error("q4x vision: image " + String(k) + " has " + String(n_tok) + " tokens but the prompt run has " + String(run))
+            var hdr = 20 + 12 * n_tok
+            if len(buf) != hdr + 4 * n_tok * H:
+                raise Error("q4x vision: embeds file size mismatch: " + embeds[k])
+            var fp = UnsafePointer[UInt8, ImmUntrackedOrigin](unsafe_from_address=Int(buf.unsafe_ptr())).unsafe_offset(hdr).unsafe_bitcast[Float32]()
+            for j in range(n_tok):
+                var t = le32(buf, 20 + 12 * j)
+                var x = le32(buf, 24 + 12 * j)
+                var y = le32(buf, 28 + 12 * j)
+                ph[3 * (i + j)] = Int32(p + t)
+                ph[3 * (i + j) + 1] = Int32(p + y)
+                ph[3 * (i + j) + 2] = Int32(p + x)
+                self.imgmap[i + j] = rows + j
+                var row = zeros(H)
+                for c in range(H):
+                    row[c] = fp[unsafe_offset=j * H + c]
+                self.imgrows.append(row^)
+            rows += n_tok
+            p += n_pos
+            i += run
+            k += 1
+        if k != len(embeds):
+            raise Error("q4x vision: embeds has " + String(len(embeds)) + " files but the prompt has " + String(k) + " image runs")
+        var p_end = p
+        while self.kvmax > i:
+            ph[3 * i] = Int32(p)
+            ph[3 * i + 1] = Int32(p)
+            ph[3 * i + 2] = Int32(p)
+            p += 1
+            i += 1
+        self.ctx.enqueue_copy(dst_buf=self.pos3d.create_sub_buffer[i32](0, 3 * self.kvmax), src_buf=self.pos3h.create_sub_buffer[i32](0, 3 * self.kvmax))
+        self.ctx.synchronize()
+        self.vis_on = True
+        print("vision: images", len(embeds), " image tokens", rows, " text positions end at", p_end, " mrope on, spec off, prefix checkpoints off")
+
     def step_vec(mut self, tok: Int, v: Vec) raises -> Vec:
         if len(v) != H:
             raise Error("q4x: input vector of " + String(len(v)) + " values, need " + String(H))
@@ -2842,6 +2932,9 @@ struct Q4X:
         self.kv0 = 0
         self.rc = 0
         self.vin = Vec()
+        self.vis_on = False
+        self.imgmap = List[Int]()
+        self.imgrows = List[Vec]()
         self.misses = 0
         self.ebytes = 0
         self.cpun = 0
@@ -3035,6 +3128,33 @@ struct Q4X:
         return nd
 
 
+def le32(b: List[UInt8], o: Int) -> Int:
+    return Int(b[o]) | (Int(b[o + 1]) * 256) | (Int(b[o + 2]) * 65536) | (Int(b[o + 3]) * 16777216)
+
+
+def parse_embeds(line: String, mut embeds: List[String]) -> String:
+    var i = json_key(line, "embeds")
+    if 0 > i:
+        return ""
+    var b = line.as_bytes()
+    if i >= len(b) or b[i] != 91:
+        return "embeds must be an array of file paths"
+    i += 1
+    while True:
+        while len(b) > i and (b[i] == 32 or b[i] == 44):
+            i += 1
+        if i >= len(b):
+            return "unterminated embeds array"
+        if b[i] == 93:
+            break
+        var path = String("")
+        if not json_str(line, i, path):
+            return "embeds must be an array of file paths"
+        i += 1
+        embeds.append(path)
+    return ""
+
+
 def argmax(x: Vec) -> Int:
     var b = 0
     for i in range(len(x)):
@@ -3100,7 +3220,10 @@ def main() raises:
             var sv = String()
             var sp = 0
             var sn = Int64(0)
+            var embeds = List[String]()
             var err = parse_request(line.value(), rid, prompt, n, spec, has_spec, stop, ckpt, sample, save, load, prefix, sm, sv, sp, sn)
+            if err == "":
+                err = parse_embeds(line.value(), embeds)
             if err == "" and rid < 0:
                 err = "id must be >= 0"
             if err == "" and n < 1:
@@ -3119,10 +3242,13 @@ def main() raises:
             # Sound: restore copies recurrent-state snapshots (all cross-token
             # state at hint + prompt-end positions), so automem may stay on
             # (the champion launcher sets Q4X_MEM_CACHE=1).
-            var automem = env_on("Q4X_MEM_CACHE") and save == "" and load == ""
-            eng.reset(keep_mem=load == "__mem__" or save == "__mem__" or automem)
+            var has_img = len(embeds) > 0
+            var automem = env_on("Q4X_MEM_CACHE") and save == "" and load == "" and not has_img
+            if has_img and (save == "__mem__" or load == "__mem__"):
+                print("vision: state __mem__ ignored for image request, prefix checkpoints off")
+            eng.reset(keep_mem=(load == "__mem__" or save == "__mem__" or automem) and not has_img)
             try:
-                run(eng, prompt, n, force, "", rid, stop, pending, ckpt, save_mem=save == "__mem__" or automem, load_mem=load == "__mem__" or automem)
+                run(eng, prompt, n, force, "", rid, stop, pending, ckpt, save_mem=(save == "__mem__" or automem) and not has_img, load_mem=(load == "__mem__" or automem) and not has_img, embeds=embeds)
             except e:
                 eng.mem_ok = False
                 eng.snap_clear()
@@ -3187,8 +3313,9 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
     return False
 
 
-def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], ckpt: List[Int], save_mem: Bool = False, load_mem: Bool = False) raises:
-    if eng.loop_pass_banks and eng.loop_depth > 1 and (save_mem or load_mem):
+def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], ckpt: List[Int], save_mem: Bool = False, load_mem: Bool = False, embeds: List[String] = List[String]()) raises:
+    var has_img = len(embeds) > 0
+    if eng.loop_pass_banks and eng.loop_depth > 1 and (save_mem or load_mem) and not has_img:
         raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 does not support __mem__ prefix reuse yet")
     if getenv("Q4X_FORCE_LOGP", "0") == "1":
         if getenv("BARO_SERVE", "") == "1":
@@ -3204,10 +3331,10 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         if err != "":
             raise Error("q4x: " + err)
     var reused = 0
-    var memreq = (save_mem or load_mem) and eng.pf
+    var memreq = (save_mem or load_mem) and eng.pf and not has_img
     if memreq:
         print("q4x: mem ckpt hints", len(ckpt), ckpt[0] if len(ckpt) > 0 else -1, ckpt[len(ckpt) - 1] if len(ckpt) > 0 else -1)
-    if load_mem:
+    if load_mem and not has_img:
         reused = eng.try_restore_mem(prompt)
         if reused > 0:
             print("q4x: mem prefix reuse", reused, "of", len(prompt), "tokens")
@@ -3226,7 +3353,16 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             eng.snap_keep.append(ckpt[0])
     var lg = Vec()
     var t0 = perf_counter_ns()
-    if eng.pf:
+    if has_img:
+        eng.stage_vision(prompt, embeds)
+        for i in range(len(prompt)):
+            var im = eng.imgmap[i]
+            if im >= 0:
+                var vrow = eng.imgrows[im].copy()
+                lg = eng.step_vec(prompt[i], vrow)
+            else:
+                lg = eng.step(prompt[i])
+    elif eng.pf:
         if eng.spec > 0:
             raise Error("q4x: Q4X_SPEC runs the prompt with step(); unset Q4X_PREFILL")
         if memreq:
@@ -3249,13 +3385,13 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             lg = eng.step(prompt[i])
             if (save_mem or load_mem) and (i + 1) in eng.snap_keep:
                 eng.snap_take(i + 1)
-    if save_mem:
+    if save_mem and not has_img:
         # Snapshots taken during the prompt pass, before generation mutates state.
         eng.save_mem(prompt)
     var nsoft = Int(getenv("Q4X_SOFT", "0"))
     if nsoft > 0:
-        if eng.spec > 0:
-            raise Error("q4x: Q4X_SOFT steps run without Q4X_SPEC")
+        if eng.spec > 0 or has_img:
+            raise Error("q4x: Q4X_SOFT steps run without Q4X_SPEC or vision")
         var sk = Int(getenv("Q4X_SOFT_K", "1024"))
         var snorm = Float32(atof(getenv("Q4X_SOFT_NORM", "0")))
         var sout = getenv("Q4X_SOFT_OUT", "")
@@ -3277,8 +3413,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 f.write(sids + "\n")
     var vpath = getenv("Q4X_VEC", "")
     if vpath != "":
-        if eng.spec > 0:
-            raise Error("q4x: Q4X_VEC steps run without Q4X_SPEC")
+        if eng.spec > 0 or has_img:
+            raise Error("q4x: Q4X_VEC steps run without Q4X_SPEC or vision")
         var vs = getenv("Q4X_VEC_IDS", "")
         if vs == "":
             with open(vpath + ".ids", "r") as f:
@@ -3323,7 +3459,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         if tag != "":
             print("FORCE_LOGP_TAG tag=" + tag + " sum=" + String(sum_lp) + " mean=" + String(sum_lp / Float64(len(force))) + " n=" + String(len(force)))
         return
-    if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0:
+    if (eng.spec > 0 or eng.dflash_on) and len(lg) > 0 and ngen > 0 and not has_img:
         var pmin = Float32(atof(getenv("Q4X_SPEC_P", "0.7")))
         var got = 0
         var rounds = 0

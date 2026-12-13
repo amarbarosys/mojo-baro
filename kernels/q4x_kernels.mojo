@@ -1152,6 +1152,138 @@ def amar_q4x_qkprep_vbf16(y: FP, yst: Int32, qn: FP, kn: FP, q: FP, g: FP, qst: 
         kc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = out
         vc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + Int(nkv) * Q4X_HD + kh * Q4X_HD + i].cast[bf16]()
 
+def amar_q4x_qkprep_mrope(y: FP, yst: Int32, qn: FP, kn: FP, q: FP, g: FP, qst: Int32, kc: FP, vc: FP, kv0: Int32, sst: IP, p3: IP, ts: Float32, nq: Int32, nkv: Int32):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var i = Int(thread_idx.x)
+    var yp = y.unsafe_offset(t * Int(yst))
+    var kvr = Int(kv0) + t
+    var sh = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[Q4X_HD]())
+    var v: Float32
+    var wn: Float32
+    if Int(nq) > h:
+        v = yp[unsafe_offset=h * 2 * Q4X_HD + i]
+        wn = qn[unsafe_offset=i]
+    else:
+        v = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + (h - Int(nq)) * Q4X_HD + i]
+        wn = kn[unsafe_offset=i]
+    var ss = q4x_bsum[256](v * v)
+    var s = 1 / sqrt(ss / Q4X_HD + Q4X_EPS)
+    sh[i] = rebind[sh.ElementType](v * s * wn)
+    barrier()
+    if 32 > i:
+        var r = q4x_rope_pair(rebind[Scalar[f32]](sh[i]), rebind[Scalar[f32]](sh[i + 32]), i, Int(p3[unsafe_offset=3 * kvr + (i % 3)]), ts)
+        sh[i] = rebind[sh.ElementType](r[0])
+        sh[i + 32] = rebind[sh.ElementType](r[1])
+    barrier()
+    var out = rebind[Scalar[f32]](sh[i])
+    if Int(nq) > h:
+        q[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = out
+        g[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = yp[unsafe_offset=h * 2 * Q4X_HD + Q4X_HD + i]
+    else:
+        var kh = h - Int(nq)
+        kc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = out
+        vc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + Int(nkv) * Q4X_HD + kh * Q4X_HD + i]
+
+
+def amar_q4x_qkprep_mrope_kvbf16(y: FP, yst: Int32, qn: FP, kn: FP, q: FP, g: FP, qst: Int32, kc: BP, vc: BP, kv0: Int32, sst: IP, p3: IP, ts: Float32, nq: Int32, nkv: Int32):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var i = Int(thread_idx.x)
+    var yp = y.unsafe_offset(t * Int(yst))
+    var kvr = Int(kv0) + t
+    var sh = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[Q4X_HD]())
+    var v: Float32
+    var wn: Float32
+    if Int(nq) > h:
+        v = yp[unsafe_offset=h * 2 * Q4X_HD + i]
+        wn = qn[unsafe_offset=i]
+    else:
+        v = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + (h - Int(nq)) * Q4X_HD + i]
+        wn = kn[unsafe_offset=i]
+    var ss = q4x_bsum[256](v * v)
+    var s = 1 / sqrt(ss / Q4X_HD + Q4X_EPS)
+    sh[i] = rebind[sh.ElementType](v * s * wn)
+    barrier()
+    if 32 > i:
+        var r = q4x_rope_pair(rebind[Scalar[f32]](sh[i]), rebind[Scalar[f32]](sh[i + 32]), i, Int(p3[unsafe_offset=3 * kvr + (i % 3)]), ts)
+        sh[i] = rebind[sh.ElementType](r[0])
+        sh[i + 32] = rebind[sh.ElementType](r[1])
+    barrier()
+    var out = rebind[Scalar[f32]](sh[i])
+    if Int(nq) > h:
+        q[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = out
+        g[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = yp[unsafe_offset=h * 2 * Q4X_HD + Q4X_HD + i]
+    else:
+        var kh = h - Int(nq)
+        kc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = out.cast[bf16]()
+        vc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + Int(nkv) * Q4X_HD + kh * Q4X_HD + i].cast[bf16]()
+
+def amar_q4x_qkprep_mrope_kbf16(y: FP, yst: Int32, qn: FP, kn: FP, q: FP, g: FP, qst: Int32, kc: BP, vc: FP, kv0: Int32, sst: IP, p3: IP, ts: Float32, nq: Int32, nkv: Int32):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var i = Int(thread_idx.x)
+    var yp = y.unsafe_offset(t * Int(yst))
+    var kvr = Int(kv0) + t
+    var sh = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[Q4X_HD]())
+    var v: Float32
+    var wn: Float32
+    if Int(nq) > h:
+        v = yp[unsafe_offset=h * 2 * Q4X_HD + i]
+        wn = qn[unsafe_offset=i]
+    else:
+        v = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + (h - Int(nq)) * Q4X_HD + i]
+        wn = kn[unsafe_offset=i]
+    var ss = q4x_bsum[256](v * v)
+    var s = 1 / sqrt(ss / Q4X_HD + Q4X_EPS)
+    sh[i] = rebind[sh.ElementType](v * s * wn)
+    barrier()
+    if 32 > i:
+        var r = q4x_rope_pair(rebind[Scalar[f32]](sh[i]), rebind[Scalar[f32]](sh[i + 32]), i, Int(p3[unsafe_offset=3 * kvr + (i % 3)]), ts)
+        sh[i] = rebind[sh.ElementType](r[0])
+        sh[i + 32] = rebind[sh.ElementType](r[1])
+    barrier()
+    var out = rebind[Scalar[f32]](sh[i])
+    if Int(nq) > h:
+        q[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = out
+        g[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = yp[unsafe_offset=h * 2 * Q4X_HD + Q4X_HD + i]
+    else:
+        var kh = h - Int(nq)
+        kc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = out.cast[bf16]()
+        vc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + Int(nkv) * Q4X_HD + kh * Q4X_HD + i]
+
+def amar_q4x_qkprep_mrope_vbf16(y: FP, yst: Int32, qn: FP, kn: FP, q: FP, g: FP, qst: Int32, kc: FP, vc: BP, kv0: Int32, sst: IP, p3: IP, ts: Float32, nq: Int32, nkv: Int32):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var i = Int(thread_idx.x)
+    var yp = y.unsafe_offset(t * Int(yst))
+    var kvr = Int(kv0) + t
+    var sh = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[Q4X_HD]())
+    var v: Float32
+    var wn: Float32
+    if Int(nq) > h:
+        v = yp[unsafe_offset=h * 2 * Q4X_HD + i]
+        wn = qn[unsafe_offset=i]
+    else:
+        v = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + (h - Int(nq)) * Q4X_HD + i]
+        wn = kn[unsafe_offset=i]
+    var ss = q4x_bsum[256](v * v)
+    var s = 1 / sqrt(ss / Q4X_HD + Q4X_EPS)
+    sh[i] = rebind[sh.ElementType](v * s * wn)
+    barrier()
+    if 32 > i:
+        var r = q4x_rope_pair(rebind[Scalar[f32]](sh[i]), rebind[Scalar[f32]](sh[i + 32]), i, Int(p3[unsafe_offset=3 * kvr + (i % 3)]), ts)
+        sh[i] = rebind[sh.ElementType](r[0])
+        sh[i + 32] = rebind[sh.ElementType](r[1])
+    barrier()
+    var out = rebind[Scalar[f32]](sh[i])
+    if Int(nq) > h:
+        q[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = out
+        g[unsafe_offset=t * Int(qst) + h * Q4X_HD + i] = yp[unsafe_offset=h * 2 * Q4X_HD + Q4X_HD + i]
+    else:
+        var kh = h - Int(nq)
+        kc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = out
+        vc[unsafe_offset=(kvr * Int(nkv) + kh) * Q4X_HD + i] = yp[unsafe_offset=Int(nq) * 2 * Q4X_HD + Int(nkv) * Q4X_HD + kh * Q4X_HD + i].cast[bf16]()
 
 def amar_q4x_attn(q: FP, g: FP, qst: Int32, kc: FP, vc: FP, sc: FP, scst: Int32, vis: UP, xq: BP, xqst: Int32, kv0: Int32, sst: IP, masked: Int32, nq: Int32, nkv: Int32, scale: Float32):
     var h = Int(block_idx.x)

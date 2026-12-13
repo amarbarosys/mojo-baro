@@ -59,11 +59,17 @@ LOG="${LOG:-.work/qwen-champion-serve.log}"
 [ -x "$ENGINE" ] || { echo "FAIL: ENGINE binary missing or not executable: $ENGINE" >&2; exit 2; }
 [ -r "$CHAT_TEMPLATE_FILE" ] || { echo "FAIL: chat template missing: $CHAT_TEMPLATE_FILE" >&2; exit 2; }
 mkdir -p .work
+VISION_EMBED="${BARO_MTMD_EMBED:-$PWD/.work/vision/mtmd-embed}"
+VISION_MMPROJ="${BARO_MMPROJ:-/home/mario/Models/Qwen4-35B-A3B-BARO/mmproj-Qwen4-35B-A3B-F16.gguf}"
+VISION_TEXT_GGUF="${BARO_TEXT_GGUF:-$BARO_PACK}"
+VISION_ON=off
+if [ -x "$VISION_EMBED" ] && [ -r "$VISION_MMPROJ" ] && [ -r "$VISION_TEXT_GGUF" ]; then VISION_ON=on; fi
 ENGINE_SHA256="$(sha256sum "$ENGINE" | awk '{print $1}')"
 GIT_REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-echo "champion serve: pack=$BARO_PACK tmax=$Q4X_TMAX prefill=$Q4X_PREFILL chunk=$Q4X_CHUNK spec=$Q4X_SPEC spec_p=$Q4X_SPEC_P mega=$Q4X_MEGA kv_quant=$Q4X_KV_QUANT loop_dir=$Q4X_LOOP_DIR loop_mix=$Q4X_LOOP_MIX loop_depth=$Q4X_LOOP_DEPTH nosync=${Q4X_NOSYNC:-0} mem_cache=${Q4X_MEM_CACHE:-1} disk_cache=${BARO_DISK_CACHE:-0} neurons=${BARO_NEURONS:-0} mtp=${Q4X_MTP:-} warm=$Q4X_WARM warm_pct=$Q4X_WARM_PCT devarg=$Q4X_DEVARG ple_prefetch=$Q4X_PLE_PREFETCH port=$PORT engine=$ENGINE engine_sha256=$ENGINE_SHA256 git_rev=$GIT_REV tokenizer=$TOKENIZER chat_template_file=$CHAT_TEMPLATE_FILE" | tee "$LOG"
+echo "champion serve: pack=$BARO_PACK tmax=$Q4X_TMAX prefill=$Q4X_PREFILL chunk=$Q4X_CHUNK spec=$Q4X_SPEC spec_p=$Q4X_SPEC_P mega=$Q4X_MEGA kv_quant=$Q4X_KV_QUANT loop_dir=$Q4X_LOOP_DIR loop_mix=$Q4X_LOOP_MIX loop_depth=$Q4X_LOOP_DEPTH nosync=${Q4X_NOSYNC:-0} mem_cache=${Q4X_MEM_CACHE:-1} disk_cache=${BARO_DISK_CACHE:-0} neurons=${BARO_NEURONS:-0} mtp=${Q4X_MTP:-} warm=$Q4X_WARM warm_pct=$Q4X_WARM_PCT devarg=$Q4X_DEVARG ple_prefetch=$Q4X_PLE_PREFETCH port=$PORT engine=$ENGINE engine_sha256=$ENGINE_SHA256 git_rev=$GIT_REV tokenizer=$TOKENIZER chat_template_file=$CHAT_TEMPLATE_FILE vision=$VISION_ON mtmd_embed=$VISION_EMBED mmproj=$VISION_MMPROJ text_gguf=$VISION_TEXT_GGUF" | tee "$LOG"
 INNER_ENV="export BARO_PACK='$BARO_PACK' Q4X_TMAX='$Q4X_TMAX' Q4X_PREFILL='$Q4X_PREFILL' Q4X_WARM='$Q4X_WARM' Q4X_WARM_PCT='$Q4X_WARM_PCT' Q4X_DEVARG='$Q4X_DEVARG' Q4X_PLE_PREFETCH='$Q4X_PLE_PREFETCH' Q4X_CHUNK='$Q4X_CHUNK' Q4X_SPEC='$Q4X_SPEC' Q4X_SPEC_P='${Q4X_SPEC_P:-0.7}' Q4X_MEGA='$Q4X_MEGA' Q4X_KV_QUANT='$Q4X_KV_QUANT' Q4X_LOOP_DIR='$Q4X_LOOP_DIR' Q4X_LOOP_MIX='$Q4X_LOOP_MIX' Q4X_LOOP_DEPTH='$Q4X_LOOP_DEPTH' Q4X_NOSYNC='${Q4X_NOSYNC:-0}' Q4X_MEM_CACHE='${Q4X_MEM_CACHE:-1}' BARO_DISK_CACHE='${BARO_DISK_CACHE:-0}' BARO_NEURONS='${BARO_NEURONS:-0}'"
 if [ -n "${Q4X_MTP:-}" ]; then INNER_ENV+=" Q4X_MTP='$Q4X_MTP'"; fi
+if [ "$VISION_ON" = on ]; then INNER_ENV+=" BARO_MTMD_EMBED='$VISION_EMBED' BARO_MMPROJ='$VISION_MMPROJ' BARO_TEXT_GGUF='$VISION_TEXT_GGUF'"; fi
 if [ -n "${Q4X_LOOP_REQUIRED:-}" ]; then INNER_ENV+=" Q4X_LOOP_REQUIRED='$Q4X_LOOP_REQUIRED'"; fi
 INNER_CMD="cd '$PWD' && $INNER_ENV && exec ./serve/target/release/baro-serve --engine '$ENGINE' --pack '$BARO_PACK' --port '$PORT' --host '$HOST' --tokenizer '$TOKENIZER' --chat-template-file '$CHAT_TEMPLATE_FILE'"
 if [ -n "${GPU_WAITING_ROOM_JOB:-}" ]; then exec bash -c "$INNER_CMD"; fi
