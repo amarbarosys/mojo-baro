@@ -284,6 +284,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_prefix.mojo` | run-tests.sh | Byte-exact prefix checkpoint restore (bench/chat-protocol.md M1a, P-F1). |
 | `test_q2_0.mojo` | manual | Q2_0 decode + GEMV vs tools/iq-oracle.py on a real GSQ-RCO Flash-Next expert. |
 | `test_q4x_attn_split.mojo` | manual | Split decode attention (amar_q4x_attn_sc / _sm / _out) against amar_q4x_attn: byte test and cold-cache timing. |
+| `test_q4x_coalesced_parity.mojo` | run-tests.sh | Q4_K coalesced repack parity: q4k_dot_blocks over a repacked buffer must equal the non-coalesced reader over the original buffer, bit for bit. |
 | `test_q4x_hostops.mojo` | run-tests.sh | q4x device kernels vs the f32 host math they replaced (serve/q4x.mojo before c1d8604). |
 | `test_q4x_lanes.mojo` | manual | q4x GEMV lane (ggml type GT, -D GT=N) vs tools/iq-oracle.py on a real 2-D GGUF tensor in .work/p6/gt<GT>/. |
 | `test_q8_gemm.mojo` | manual | Milestone-6 checks: int8 dequant-in-kernel GEMM + fused SwiGLU epilogue. |
