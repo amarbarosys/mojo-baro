@@ -321,6 +321,11 @@ pub struct ReadyData {
     /// Wire seam: the expert-tier mode word and the number of concurrent sequences; absent on an older engine.
     pub tier: Option<String>,
     pub seqs: Option<u32>,
+    pub loop_on: Option<u32>,
+    pub loop_depth: Option<u32>,
+    pub prefill: Option<u32>,
+    pub kv_quant: Option<String>,
+    pub warm: Option<String>,
     /// Features lane: the LoRA adapter names the spark engine loaded (ready-line word `lora`); empty elsewhere.
     pub lora: Vec<String>,
 }
@@ -458,6 +463,15 @@ pub fn parse_line(line: &str) -> EngineMsg {
                 kv_reported: v.get("kv").and_then(Value::as_str).is_some(),
                 tier: v.get("tier").and_then(Value::as_str).map(str::to_string),
                 seqs: get_u32(&v, "seqs"),
+                loop_on: get_u32(&v, "loop"),
+                loop_depth: get_u32(&v, "loop_depth"),
+                prefill: get_u32(&v, "prefill"),
+                kv_quant: v
+                    .get("kv_quant")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| v.get("kv").and_then(Value::as_str).map(str::to_string)),
+                warm: v.get("warm").and_then(Value::as_str).map(str::to_string),
                 lora: v.get("lora").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             }));
         }
@@ -856,6 +870,11 @@ mod tests {
                 kv_reported: false,
                 tier: None,
                 seqs: None,
+                loop_on: None,
+                loop_depth: None,
+                prefill: None,
+                kv_quant: None,
+                warm: None,
                 lora: vec![],
             }))
         );

@@ -49,6 +49,11 @@ pub struct Limits {
     /// From the ready line when the engine sends them (wire seam).
     pub tier: Option<String>,
     pub seqs: Option<u32>,
+    pub loop_on: Option<u32>,
+    pub loop_depth: Option<u32>,
+    pub prefill: Option<u32>,
+    pub kv_quant: Option<String>,
+    pub warm: Option<String>,
     /// Adapter names from the ready line (features lane, item 22); `lora` requests are checked against it.
     pub lora: Vec<String>,
 }
@@ -221,6 +226,11 @@ impl Engine {
                                 kv_reported: ready.kv_reported,
                                 tier: ready.tier,
                                 seqs: ready.seqs,
+                                loop_on: ready.loop_on,
+                                loop_depth: ready.loop_depth,
+                                prefill: ready.prefill,
+                                kv_quant: ready.kv_quant,
+                                warm: ready.warm,
                                 lora: ready.lora,
                             })
                         }
@@ -386,7 +396,7 @@ impl EnginePool {
         EnginePool {
             engines: Vec::new(),
             next_id: AtomicU64::new(1),
-            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new() },
+            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new(), loop_on: None, loop_depth: None, prefill: None, kv_quant: None, warm: None },
         }
     }
 
@@ -771,7 +781,7 @@ mod tests {
     fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
         let (cancel_tx, _) = mpsc::unbounded_channel::<u64>();
-        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new() };
+        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new(), loop_on: None, loop_depth: None, prefill: None, kv_quant: None, warm: None };
         let st = if alive { EngineState::Idle } else { EngineState::Dead("test".into()) };
         let e = Engine {
             tx,

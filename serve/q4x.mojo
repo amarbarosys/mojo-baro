@@ -90,6 +90,7 @@ from xpack import XPack
 from xring import XRing, xr_pages
 from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note
+from sha256 import sha256
 from q4x_kernels import (
     amar_q4x_loop_scale,
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_bf16_row, amar_q4x_iq_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
@@ -106,6 +107,26 @@ from q4x_kernels import (
 from std.sys import get_defined_int
 
 comptime IS_35B = get_defined_int["Q4X_35B", 0]() != 0
+
+
+def env_on(name: String) -> Bool:
+    var v = getenv(name, "")
+    return v != "" and v != "0"
+
+
+def sha256_hex(path: String) raises -> String:
+    var data = List[UInt8]()
+    with open(path, "r") as f:
+        data = f.read_bytes()
+    var digest = sha256(Span(data))
+    var out = String("")
+    for i in range(32):
+        var b = Int(digest[i])
+        var hi = b // 16
+        var lo = b % 16
+        out += chr(hi + 48) if hi < 10 else chr(hi + 87)
+        out += chr(lo + 48) if lo < 10 else chr(lo + 87)
+    return out^
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
 comptime u8 = DType.uint8
@@ -243,6 +264,7 @@ struct Q4X:
     var misses: Int
     var ebytes: Int
     var warmed: Int
+    var warm_path: String
     var tr: FileHandle
     var tron: Bool
     var dov_d: List[Int]
@@ -405,7 +427,7 @@ struct Q4X:
     def __init__(out self, shard: String) raises:
         self.ix = ShardIndex(shard)
         self.keep = List[Int]()
-        var def_spec = IS_35B and getenv("BARO_SERVE", "") != "1" and getenv("Q4X_STDIN", "") == "" and getenv("Q4X_PREFILL", "") == "" and Int(getenv("Q4X_SOFT", "0")) == 0 and getenv("Q4X_VEC", "") == "" and getenv("Q4X_DUMP", "") == ""
+        var def_spec = IS_35B and getenv("BARO_SERVE", "") != "1" and not env_on("Q4X_STDIN") and not env_on("Q4X_PREFILL") and Int(getenv("Q4X_SOFT", "0")) == 0 and not env_on("Q4X_VEC") and not env_on("Q4X_DUMP")
         self.spec = Int(getenv("Q4X_SPEC", "3" if def_spec else "0"))
         var def_loop_dir = "/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter" if IS_35B else ""
         var loop_dir = getenv("Q4X_LOOP_DIR", def_loop_dir)
@@ -414,6 +436,17 @@ struct Q4X:
         self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "1" if IS_35B else "0") == "1"
         self.loop_mix_device = self.loop_mix_on and getenv("Q4X_LOOP_MIX_DEVICE", "0") == "1"
         self.loop_pass_banks = getenv("Q4X_LOOP_PASS_BANKS", "0") == "1"
+        var loop_required = IS_35B and getenv("Q4X_LOOP_REQUIRED", "1") != "0"
+        if loop_required and not self.loop_loaded:
+            raise Error("q4x: loop adapter missing (Q4X_LOOP_DIR=" + loop_dir + " needs loop_adapter_mlx.safetensors); set Q4X_LOOP_REQUIRED=0 to opt out")
+        if loop_required and not self.loop_mix_on:
+            raise Error("q4x: Q4X_LOOP_MIX must resolve on for the 35B loop adapter; set Q4X_LOOP_REQUIRED=0 to opt out")
+        if IS_35B and self.loop_loaded:
+            var expected_sha = getenv("Q4X_LOOP_SHA256", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")
+            if expected_sha != "off":
+                var got_sha = sha256_hex(loop_dir + "/loop_adapter_mlx.safetensors")
+                if got_sha != expected_sha:
+                    raise Error("q4x: loop adapter sha256 mismatch: got " + got_sha + " want " + expected_sha + "; set Q4X_LOOP_SHA256=off only for a deliberate adapter experiment")
         self.cur_pass = 0
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
@@ -624,9 +657,9 @@ struct Q4X:
                 raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires f32 KV cache (Q4X_KV_QUANT=f32)")
             if self.spec > 0 or self.dflash_on or self.mtp:
                 raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires Q4X_SPEC=0 (no spec/dflash/mtp)")
-            if getenv("Q4X_SPARSE", "") != "":
+            if env_on("Q4X_SPARSE"):
                 raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 requires dense f32 (unset Q4X_SPARSE)")
-        self.pf = getenv("Q4X_PREFILL", "") != ""
+        self.pf = env_on("Q4X_PREFILL")
         self.cap = min(self.kvmax, Int(getenv("Q4X_CHUNK", String(self.kvmax)))) if self.pf else self.spec + 1
         var cap = self.cap
         var sm = SMAX if self.pf else 1
@@ -701,8 +734,8 @@ struct Q4X:
         print("q4x: devarg", 1 if self.devarg else 0)
         var ppath = getenv("Q4X_PACK", "")
         self.paged = ppath != ""
-        self.force_slow = getenv("Q4X_SLOW", "") != ""
-        self.nosync = getenv("Q4X_NOSYNC", "") != ""
+        self.force_slow = env_on("Q4X_SLOW")
+        self.nosync = env_on("Q4X_NOSYNC")
         if not self.paged:
             _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
         if not self.paged and getenv("Q4X_ZC", "1") != "0":
@@ -738,29 +771,30 @@ struct Q4X:
         self.misses = 0
         self.ebytes = 0
         self.warmed = 0
-        self.tron = getenv("Q4X_EXPERTS", "") != ""
+        self.warm_path = String()
+        self.tron = env_on("Q4X_EXPERTS")
         self.dov_d = List[Int](length=NE if LOGDE else 0, fill=0)
         self.dov_p = List[Int](length=NE if LOGDE else 0, fill=0)
         self.dov_s = List[Int](length=(NL * DOV_W + 4) if LOGDE else 0, fill=0)
         self.dov_v = False
         self.dov_live = False
-        self.tr = open(getenv("Q4X_EXPERTS", "/dev/null"), "w")
-        self.mtron = getenv("Q4X_MTP_TRACE", "") != ""
-        self.mtr = open(getenv("Q4X_MTP_TRACE", "/dev/null"), "w")
+        self.tr = open(getenv("Q4X_EXPERTS", "/dev/null") if self.tron else "/dev/null", "w")
+        self.mtron = env_on("Q4X_MTP_TRACE")
+        self.mtr = open(getenv("Q4X_MTP_TRACE", "/dev/null") if self.mtron else "/dev/null", "w")
         self.mtround = 0
         self.mstep = 0
         self.mverify = False
         self.hidpath = getenv("Q4X_HIDDEN", "")
-        self.hidon = self.hidpath != ""
-        self.hidf32 = getenv("Q4X_HIDDEN_F32", "") != ""
+        self.hidon = self.hidpath != "" and self.hidpath != "0"
+        self.hidf32 = env_on("Q4X_HIDDEN_F32")
         self.hid = open(self.hidpath if self.hidon else "/dev/null", "w")
         self.hidn = 0
         self.hidtail = Int(getenv("Q4X_HIDDEN_TAIL", "0"))
-        self.atton = getenv("Q4X_DUMP_ATT", "") != ""
-        self.att = open(getenv("Q4X_DUMP_ATT", "/dev/null"), "w")
+        self.atton = env_on("Q4X_DUMP_ATT")
+        self.att = open(getenv("Q4X_DUMP_ATT", "/dev/null") if self.atton else "/dev/null", "w")
         self.atttail = Int(getenv("Q4X_DUMP_TAIL", "12"))
         self.attn = 0
-        self.keepon = getenv("Q4X_KEEP", "") != ""
+        self.keepon = env_on("Q4X_KEEP")
         self.kbias = self.ctx.enqueue_create_buffer[f32](NL * NE)
         self.kbias.enqueue_fill(0)
         if self.keepon:
@@ -792,7 +826,7 @@ struct Q4X:
             self.ctx.synchronize()
             _ = kh.unsafe_ptr()
             print("q4x: keep", ktot, "of", NL * NE, "routed experts from", kpath)
-        elif getenv("Q4X_ABLATE", "") != "":
+        elif env_on("Q4X_ABLATE"):
             self.keepon = True
             var apath = getenv("Q4X_ABLATE", "")
             var kh = self.ctx.enqueue_create_host_buffer[f32](NL * NE)
@@ -956,13 +990,13 @@ struct Q4X:
         self.mem_toks = List[Int]()
         self.mem_kv0 = 0
         self.mem_rc = 0
-        self.dump = getenv("Q4X_DUMP", "") != ""
-        self.psync = getenv("Q4X_PROF", "") != ""
+        self.dump = env_on("Q4X_DUMP")
+        self.psync = env_on("Q4X_PROF")
         self.pending = False
         self.dc = Dict[String, Int]()
         self.dn = 0
         self.role = String()
-        self.nofuse = getenv("Q4X_UNFUSED", "") != ""
+        self.nofuse = env_on("Q4X_UNFUSED")
         self.pend_ffn = False
         self.prof = List[Int](length=8, fill=0)
         self.ctx.synchronize()
@@ -972,7 +1006,7 @@ struct Q4X:
         self.rpa = 0
         self.pdone = -1
         self.victims = False
-        self.pchk = getenv("Q4X_PACK_CHECK", "") != ""
+        self.pchk = env_on("Q4X_PACK_CHECK")
         self.prof_path = getenv("Q4X_PROFILE", "")
         self.pc = List[Int](length=8, fill=0)
         self.ple_pf = getenv("Q4X_PLE_PREFETCH", "1" if IS_35B else "") not in ["", "0"]
@@ -1008,6 +1042,7 @@ struct Q4X:
         if warm == "" and exists(shard + ".warm"):
             warm = shard + ".warm"
         if warm != "" and warm != "0" and not self.paged:
+            self.warm_path = warm
             var wpct = max(0, min(100, Int(getenv("Q4X_WARM_PCT", String(95 if IS_35B else WARM_PCT)))))
             var keep = max(len(self.slot_key) - len(self.slot_key) * wpct // 100, 0)
             with open(warm, "r") as f:
@@ -1579,7 +1614,7 @@ struct Q4X:
     def indexer_vis(mut self, il: Int, ai: Int, pos: Int) raises -> Int:
         var p = "blk." + String(il) + "."
         var T = pos + 1
-        if getenv("Q4X_SPARSE", "") == "" or getenv("Q4X_DENSE", "") != "":
+        if not env_on("Q4X_SPARSE") or env_on("Q4X_DENSE"):
             return 0
         self.fmv(p + "indexer.k_proj.weight", Self.da(self.curb, 0), H, Self.da(self.ikrd, (ai * self.kvmax + pos) * IDX_D), IDX_D)
         if T <= self.idxw:
@@ -1631,7 +1666,7 @@ struct Q4X:
         for t in range(T):
             vis[t] = 1 if t >= nb * IDX_R else 0
         var budget = self.idxw - (T - nb * IDX_R)
-        if getenv("Q4X_IDXDBG", "") != "":
+        if env_on("Q4X_IDXDBG"):
             var hw = WPtr(unsafe_from_address=self.ix[p + "indexer.k_proj.weight"].addr)
             var cy = self.dl(self.curb, 0, H)
             var cur = zeros(H)
@@ -1677,7 +1712,7 @@ struct Q4X:
                 if budget > 0:
                     vis[best * IDX_R + m] = 1
                     budget -= 1
-        if getenv("Q4X_IDXDBG", "") != "":
+        if env_on("Q4X_IDXDBG"):
             var nsel = 0
             var sidx = 0
             var ssum = Float64(0)
@@ -2908,7 +2943,7 @@ def prompt_error(prompt: List[Int], ngen: Int, kvmax: Int) -> String:
 def main() raises:
     var a = argv()
     var serve = getenv("BARO_SERVE", "") == "1"
-    if not serve and (len(a) < 2 or (getenv("Q4X_STDIN", "") == "" and len(a) < 3)):
+    if not serve and (len(a) < 2 or (not env_on("Q4X_STDIN") and len(a) < 3)):
         raise Error("q4x: expected FIRST_SHARD N_GEN TOK...")
     var pack = getenv("BARO_PACK", "") if serve else String(a[1])
     var eng = Q4X(pack)
@@ -2923,7 +2958,8 @@ def main() raises:
     var nostop = List[List[Int]]()
     var nostr = List[String]()
     if serve:
-        print("{\"ready\":true,\"tmax\":" + String(eng.kvmax) + ",\"mrows\":" + String(eng.cap if eng.pf else 1) + ",\"kmax\":0,\"spec_k\":" + String(eng.spec) + ",\"pack\":\"" + pack + "\"}")
+        var kvq_word = "f32" if eng.kvq == 0 else "bf16" if eng.kvq == 1 else "kbf16" if eng.kvq == 2 else "vbf16"
+        print("{\"ready\":true,\"tmax\":" + String(eng.kvmax) + ",\"mrows\":" + String(eng.cap if eng.pf else 1) + ",\"kmax\":0,\"spec_k\":" + String(eng.spec) + ",\"loop\":" + String(1 if eng.loop_mix_on else 0) + ",\"loop_depth\":" + String(eng.loop_depth) + ",\"prefill\":" + String(1 if eng.pf else 0) + ",\"kv_quant\":\"" + kvq_word + "\",\"warm\":\"" + eng.warm_path + "\",\"pack\":\"" + pack + "\"}")
         var pending = List[String]()
         while True:
             var line = Optional[String](pending.pop(0)) if len(pending) > 0 else read_line(0)
@@ -2970,7 +3006,7 @@ def main() raises:
             except e:
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + String(e) + "\"}")
         return
-    if getenv("Q4X_STDIN", "") == "":
+    if not env_on("Q4X_STDIN"):
         var prompt = List[Int]()
         for i in range(3, len(a)):
             prompt.append(Int(a[i]))

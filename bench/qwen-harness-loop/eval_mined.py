@@ -4,20 +4,24 @@ from __future__ import annotations
 import json, os, time, urllib.request
 from pathlib import Path
 
+import os
 ROOT = Path(__file__).resolve().parent
-HOLDOUT = ROOT / "mined" / "holdout.jsonl"
-SCORE_TSV = ROOT / "score.tsv"
-BASELINE = ROOT / "rounds" / "baseline.json"
-URL = "http://127.0.0.1:8092/v1/completions"
-MODEL = "local"
-N = 10
-MAX_TOKENS = 220
+HOLDOUT = Path(os.environ.get("QWEN_CASES", str(ROOT / "mined" / "holdout.jsonl")))
+OUT_DIR = Path(os.environ.get("QWEN_ROUNDS", str(ROOT / "rounds")))
+SCORE_TSV = OUT_DIR / "score.tsv"
+BASELINE = OUT_DIR / "baseline.json"
+URL = os.environ.get("QWEN_URL", "http://127.0.0.1:8092/v1/chat/completions")
+if URL.rstrip("/").endswith("/v1/completions"):
+    URL = URL.rstrip("/")[: -len("/v1/completions")] + "/v1/chat/completions"
+MODEL = os.environ.get("QWEN_MODEL", "local")
+N = int(os.environ.get("EVAL_N", "10"))
+MAX_TOKENS = max(512, int(os.environ.get("QWEN_MAX_TOKENS", "512")))
 TIMEOUT = 120
 FIELDS = ["CLAIM:", "EVIDENCE:", "FIX:", "CHECK:", "VERDICT:"]
 
 
 def call_model(prompt):
-    body = json.dumps({"model": MODEL, "prompt": prompt, "temperature": 0, "max_tokens": MAX_TOKENS}).encode()
+    body = json.dumps({"model": MODEL, "messages": [{"role": "user", "content": prompt}], "temperature": 0, "max_tokens": MAX_TOKENS, "chat_template_kwargs": {"enable_thinking": False}}).encode()
     last=None
     for _ in range(3):
         try:
@@ -25,7 +29,13 @@ def call_model(prompt):
             t0 = time.time()
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 data = json.loads(resp.read().decode())
-            return data["choices"][0].get("text", ""), time.time() - t0
+            choice = data["choices"][0]
+            msg = choice.get("message") or {}
+            text = msg.get("content") or choice.get("text") or ""
+            if not text and msg.get("reasoning_content"):
+                rc = msg["reasoning_content"]
+                text = rc.split("</think>")[-1].strip() if "</think>" in rc else rc.strip()
+            return text, time.time() - t0
         except Exception as e:
             last=e; time.sleep(2)
     raise last

@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # Canonical champion qwen4 serve settings (required). Do not hand-roll flags.
+source bench/qwen-harness-loop/qwen4_champion.env
 # Auto-resolve from prompt/mode when qwen-settings binary exists.
 MODE="${QWEN_MODE:-auto}"
 PROMPT="${QWEN_PROMPT:-}"
@@ -34,28 +35,15 @@ if [ -x "$CONTEXT_BIN" ]; then
 elif [ -f "$CONTEXT_FILE" ]; then
   echo "qwen-context: $CONTEXT_FILE"
 fi
-export BARO_PACK="${BARO_PACK:-/home/mario/Models/Qwen4-35B-A3B-BARO/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf}"
 # Mode-split defaults: longctx => PREFILL=1 CHUNK=8192 SPEC=0 TMAX=262144; shortctx => PREFILL=0 SPEC=2 CHUNK=0 TMAX=16384
+if [ "$MODE" = "longctx" ]; then unset Q4X_TMAX Q4X_PREFILL Q4X_CHUNK Q4X_SPEC Q4X_SPEC_P Q4X_NOSYNC; fi
 if [ "$MODE" = "longctx" ]; then
   export Q4X_TMAX="${Q4X_TMAX:-262144}"
   export Q4X_PREFILL="${Q4X_PREFILL:-1}"
   export Q4X_CHUNK="${Q4X_CHUNK:-8192}"
   export Q4X_SPEC="${Q4X_SPEC:-0}"
-elif [ "$MODE" = "shortctx" ]; then
-  export Q4X_TMAX="${Q4X_TMAX:-16384}"
-  export Q4X_PREFILL="${Q4X_PREFILL:-0}"
-  export Q4X_CHUNK="${Q4X_CHUNK:-0}"
-  export Q4X_SPEC="${Q4X_SPEC:-2}"
-else
-  export Q4X_TMAX="${Q4X_TMAX:-16384}"
-  export Q4X_PREFILL="${Q4X_PREFILL:-1}"
-  export Q4X_CHUNK="${Q4X_CHUNK:-8192}"
-  export Q4X_SPEC="${Q4X_SPEC:-0}"
 fi
-export Q4X_WARM="${Q4X_WARM:-/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm}"
-export Q4X_WARM_PCT="${Q4X_WARM_PCT:-100}"
-export Q4X_DEVARG="${Q4X_DEVARG:-1}"
-export Q4X_PLE_PREFETCH="${Q4X_PLE_PREFETCH:-1}"
+CHAT_TEMPLATE_FILE="${CHAT_TEMPLATE_FILE:-$PWD/bench/qwen-harness-loop/chat-template.jinja}"
 # Safety: no prefill+spec; no nosync for quality loops.
 if [ "${Q4X_PREFILL:-0}" = "1" ] && [ "${Q4X_SPEC:-0}" != "0" ]; then echo "FAIL: Q4X_PREFILL=1 with Q4X_SPEC>0 forbidden"; exit 2; fi
 if [ "${Q4X_NOSYNC:-0}" = "1" ]; then echo "FAIL: Q4X_NOSYNC=1 forbidden for quality/exam/agent runs"; exit 2; fi
@@ -68,6 +56,15 @@ if [ -n "${Q4X_TOKENIZER_SHA256:-}" ]; then
 fi
 ENGINE="${ENGINE:-.work/q4x-dev}"
 LOG="${LOG:-.work/qwen-champion-serve.log}"
+[ -x "$ENGINE" ] || { echo "FAIL: ENGINE binary missing or not executable: $ENGINE" >&2; exit 2; }
+[ -r "$CHAT_TEMPLATE_FILE" ] || { echo "FAIL: chat template missing: $CHAT_TEMPLATE_FILE" >&2; exit 2; }
 mkdir -p .work
-echo "champion serve: pack=$BARO_PACK tmax=$Q4X_TMAX prefill=$Q4X_PREFILL chunk=$Q4X_CHUNK spec=$Q4X_SPEC warm=$Q4X_WARM warm_pct=$Q4X_WARM_PCT devarg=$Q4X_DEVARG ple_prefetch=$Q4X_PLE_PREFETCH port=$PORT engine=$ENGINE" | tee "$LOG"
-exec gpu-wait run --exclusive --mem 16 --priority "${PRIORITY:-10}" --timeout "${TIMEOUT:-1800}" -- bash -c "cd '$PWD' && export BARO_PACK='$BARO_PACK' Q4X_TMAX='$Q4X_TMAX' Q4X_WARM='$Q4X_WARM' Q4X_WARM_PCT='$Q4X_WARM_PCT' Q4X_DEVARG='$Q4X_DEVARG' Q4X_PLE_PREFETCH='$Q4X_PLE_PREFETCH' Q4X_CHUNK='$Q4X_CHUNK' Q4X_SPEC='$Q4X_SPEC' && if [ '${Q4X_PREFILL:-0}' = '1' ]; then export Q4X_PREFILL=1; else unset Q4X_PREFILL; fi && exec ./serve/target/release/baro-serve --engine '$ENGINE' --pack '$BARO_PACK' --port '$PORT' --host '$HOST' --tokenizer '$TOKENIZER'"
+ENGINE_SHA256="$(sha256sum "$ENGINE" | awk '{print $1}')"
+GIT_REV="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+echo "champion serve: pack=$BARO_PACK tmax=$Q4X_TMAX prefill=$Q4X_PREFILL chunk=$Q4X_CHUNK spec=$Q4X_SPEC spec_p=$Q4X_SPEC_P mega=$Q4X_MEGA kv_quant=$Q4X_KV_QUANT loop_dir=$Q4X_LOOP_DIR loop_mix=$Q4X_LOOP_MIX loop_depth=$Q4X_LOOP_DEPTH nosync=${Q4X_NOSYNC:-0} mtp=${Q4X_MTP:-} warm=$Q4X_WARM warm_pct=$Q4X_WARM_PCT devarg=$Q4X_DEVARG ple_prefetch=$Q4X_PLE_PREFETCH port=$PORT engine=$ENGINE engine_sha256=$ENGINE_SHA256 git_rev=$GIT_REV tokenizer=$TOKENIZER chat_template_file=$CHAT_TEMPLATE_FILE" | tee "$LOG"
+INNER_ENV="export BARO_PACK='$BARO_PACK' Q4X_TMAX='$Q4X_TMAX' Q4X_PREFILL='$Q4X_PREFILL' Q4X_WARM='$Q4X_WARM' Q4X_WARM_PCT='$Q4X_WARM_PCT' Q4X_DEVARG='$Q4X_DEVARG' Q4X_PLE_PREFETCH='$Q4X_PLE_PREFETCH' Q4X_CHUNK='$Q4X_CHUNK' Q4X_SPEC='$Q4X_SPEC' Q4X_SPEC_P='${Q4X_SPEC_P:-0.7}' Q4X_MEGA='$Q4X_MEGA' Q4X_KV_QUANT='$Q4X_KV_QUANT' Q4X_LOOP_DIR='$Q4X_LOOP_DIR' Q4X_LOOP_MIX='$Q4X_LOOP_MIX' Q4X_LOOP_DEPTH='$Q4X_LOOP_DEPTH' Q4X_NOSYNC='${Q4X_NOSYNC:-0}'"
+if [ -n "${Q4X_MTP:-}" ]; then INNER_ENV+=" Q4X_MTP='$Q4X_MTP'"; fi
+if [ -n "${Q4X_LOOP_REQUIRED:-}" ]; then INNER_ENV+=" Q4X_LOOP_REQUIRED='$Q4X_LOOP_REQUIRED'"; fi
+INNER_CMD="cd '$PWD' && $INNER_ENV && exec ./serve/target/release/baro-serve --engine '$ENGINE' --pack '$BARO_PACK' --port '$PORT' --host '$HOST' --tokenizer '$TOKENIZER' --chat-template-file '$CHAT_TEMPLATE_FILE'"
+if [ -n "${GPU_WAITING_ROOM_JOB:-}" ]; then exec bash -c "$INNER_CMD"; fi
+exec gpu-wait run --exclusive --mem 16 --priority "${PRIORITY:-10}" --timeout "${TIMEOUT:-1800}" -- bash -c "$INNER_CMD"

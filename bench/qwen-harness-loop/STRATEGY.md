@@ -18,6 +18,8 @@ Default: **Mojo**. Python only as oracle/reference, never the primary loop.
 - Python files kept only as reference until Mojo replacement passes verify.
 - One GPU engine at a time; `gpu-wait` for GPU jobs; no `Q4X_NOSYNC=1` for quality; no `Q4X_PREFILL=1` with `Q4X_SPEC>0`.
 - Settings preflight required (health idle, tmax 16384, champion pack).
+- Required settings (enforced, verbatim from `qwen4_champion.env` profile `serve-shortctx`): `Q4X_TMAX=16384 Q4X_PREFILL=0 Q4X_CHUNK=0 Q4X_SPEC=2 Q4X_SPEC_P=0.7 Q4X_NOSYNC=0 Q4X_WARM=/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm Q4X_WARM_PCT=95 Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_MEGA=1 Q4X_KV_QUANT=f32 Q4X_LOOP_DIR=/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter Q4X_LOOP_MIX=1 Q4X_LOOP_DEPTH=1`.
+- Quality honesty: raw `/v1/completions` results are **INVALID for quality**; lm-eval/GSM8K full runs are **BLOCKED greedy-only** (`serve/q4x.mojo` sampling rejection: "q4x serves greedy tokens only"); chat completions with `enable_thinking=false` is the only quality path. No cross-path comparisons.
 - `Q4X_KV_QUANT=bf16` is **parity-fail** (diverges at idx5 vs `f32`; keep `f32` default gated). `q8_0` KV is **not implemented** (`serve/q4x.mojo` raises) — there is no quantized-KV path; longctx (262144, f32 only) is UNVERIFIED on 24GB, do not claim 256k until a >16k-token completion receipt exists (2026-12-13).
 - Duplicate loops (inventory 2026-12-13): runner/sleep_loop/qlora/MCP each exist as Python + Mojo. Delete the Python side only after its Mojo twin passes the same gate; until then Python is frozen reference, do not extend it.
 - Every mistake -> lesson + SINDEX + skill/rule update same turn.
