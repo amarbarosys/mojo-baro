@@ -160,6 +160,11 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_hcup_q80` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_iq_row` | `q4x_kernels.mojo` | `GT: Int` |  | serve/q4x.mojo, kernels/test_iq_lanes.mojo |
 | `amar_q4x_loop_scale` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
+| `amar_q4x_loop_norm_rms` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
+| `amar_q4x_loop_proj_a` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
+| `amar_q4x_loop_proj_b` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
+| `amar_q4x_loop_blend_entry` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
+| `amar_q4x_loop_blend_mix` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_mtp_in` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_mtp_tab` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_ple_conv` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |

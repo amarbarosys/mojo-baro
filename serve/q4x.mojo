@@ -93,7 +93,7 @@ from xpager import XPager, xp_rank, xp_profile_read, xp_profile_write
 from serve_proto import read_line, parse_request, default_sample_params, cancel_pending, is_cancel_line, idle_cancel_note, json_key, json_str
 from sha256 import sha256
 from q4x_kernels import (
-    amar_q4x_loop_scale,
+    amar_q4x_loop_scale, amar_q4x_loop_norm_rms, amar_q4x_loop_proj_a, amar_q4x_loop_proj_b, amar_q4x_loop_blend_entry, amar_q4x_loop_blend_mix,
     amar_q4x_gemm, amar_q4x_q4k_row, amar_q4x_q3k_row, amar_q4x_q80_row, amar_q4x_bf16_row, amar_q4x_iq_row, amar_q4x_delta, amar_q4x_fmv, amar_q4x_fmv32,
     amar_q4x_gnorm, amar_q4x_gnorm_ffn, amar_q4x_hcdown, amar_q4x_hcdown_q80, amar_q4x_hcdown_split, amar_q4x_hcup, amar_q4x_hcup_q80, amar_q4x_shexp_gu_q80, amar_q4x_swiglu, amar_q4x_hcmix, amar_q4x_bcast,
     amar_q4x_ssm_conv,     amar_q4x_qkprep, amar_q4x_attn, amar_q4x_ffn_out,
@@ -250,6 +250,24 @@ struct FullPromptSlot(Copyable, Movable):
         self.k = List[Float32]()
         self.v = List[Float32]()
         self.lg = List[Float32]()
+
+
+def st_offsets(hdr: String, key: String) raises -> Tuple[Int, Int]:
+    var pat = "\"" + key + "\""
+    var pos = hdr.find(pat)
+    if pos < 0:
+        raise Error("q4x: loop adapter missing tensor " + key)
+    var doff = hdr.find("\"data_offsets\"", pos)
+    if doff < 0:
+        raise Error("q4x: loop adapter missing data_offsets for " + key)
+    var lb = hdr.find("[", doff)
+    var cm = hdr.find(",", lb + 1)
+    var rb = hdr.find("]", cm + 1)
+    if lb < 0 or cm < 0 or rb < 0:
+        raise Error("q4x: loop adapter invalid data_offsets for " + key)
+    var s = Int(String(hdr[byte=lb + 1:cm]).strip())
+    var e = Int(String(hdr[byte=cm + 1:rb]).strip())
+    return (s, e)
 
 
 struct Q4X:
@@ -409,8 +427,19 @@ struct Q4X:
     var loop_mix_on: Bool
     var loop_mix_device: Bool
     var loop_pass_banks: Bool
+    var loop_log: Bool
+    var loop_act_logged: Bool
+    var loop_calls: Int
     var cur_pass: Int
-    var loop_buf: DeviceBuffer[f32]
+    var loop_f32: DeviceBuffer[f32]
+    var loop_bf16: DeviceBuffer[bf16]
+    var loop_anchor: DeviceBuffer[f32]
+    var loop_sprev: DeviceBuffer[f32]
+    var loop_cat: DeviceBuffer[f32]
+    var loop_mid: DeviceBuffer[f32]
+    var loop_delta: DeviceBuffer[f32]
+    var loop_rms_a: DeviceBuffer[f32]
+    var loop_rms_ns: DeviceBuffer[f32]
     var mtp: Bool
     var dflash_pack: String
     var dflash_on: Bool
@@ -481,8 +510,11 @@ struct Q4X:
         self.loop_loaded = loop_dir != "" and exists(loop_dir + "/loop_adapter_mlx.safetensors")
         self.loop_depth = Int(getenv("Q4X_LOOP_DEPTH", "1" if (IS_35B and self.loop_loaded) else "1"))
         self.loop_mix_on = self.loop_loaded and getenv("Q4X_LOOP_MIX", "1" if IS_35B else "0") == "1"
-        self.loop_mix_device = self.loop_mix_on and getenv("Q4X_LOOP_MIX_DEVICE", "0") == "1"
-        self.loop_pass_banks = getenv("Q4X_LOOP_PASS_BANKS", "0") == "1"
+        self.loop_mix_device = self.loop_mix_on and getenv("Q4X_LOOP_MIX_DEVICE", "1") == "1"
+        self.loop_pass_banks = getenv("Q4X_LOOP_PASS_BANKS", "1" if (IS_35B and self.loop_depth > 1) else "0") == "1"
+        self.loop_log = getenv("Q4X_LOOP_LOG", "1") != "0"
+        self.loop_act_logged = False
+        self.loop_calls = 0
         var loop_required = IS_35B and getenv("Q4X_LOOP_REQUIRED", "1") != "0"
         if loop_required and not self.loop_loaded:
             raise Error("q4x: loop adapter missing (Q4X_LOOP_DIR=" + loop_dir + " needs loop_adapter_mlx.safetensors); set Q4X_LOOP_REQUIRED=0 to opt out")
@@ -578,25 +610,69 @@ struct Q4X:
                 raise Error("q4x: ple array lengths smaller than required")
         _ = setenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT", "2", False)
         self.ctx = DeviceContext()
-        self.loop_buf = self.ctx.enqueue_create_buffer[f32](25 * 4 * 2048 if self.loop_loaded else 1)
+        self.loop_f32 = self.ctx.enqueue_create_buffer[f32](26 * HCD if self.loop_loaded else 1)
+        self.loop_bf16 = self.ctx.enqueue_create_buffer[bf16](11534336 if self.loop_loaded else 1)
         if self.loop_loaded:
             var st_path = loop_dir + "/loop_adapter_mlx.safetensors"
             with open(st_path, "r") as f:
                 var hdr_len_bytes = f.read_bytes(8)
                 var hlen = Int(hdr_len_bytes[0]) | (Int(hdr_len_bytes[1]) << 8) | (Int(hdr_len_bytes[2]) << 16) | (Int(hdr_len_bytes[3]) << 24)
-                _ = f.read_bytes(hlen)
-                var raw = f.read_bytes(25 * 4 * 2048 * 4)
-                var hb = self.ctx.enqueue_create_host_buffer[f32](25 * 4 * 2048)
-                var dst = hb.unsafe_ptr().unsafe_bitcast[UInt8]()
-                for i in range(len(raw)):
-                    dst[i] = raw[i]
-                if self.loop_mix_device:
-                    var factors = hb.unsafe_ptr()
-                    for i in range(len(raw) // 4):
-                        factors[i] = Float32(1.0) + factors[i] * Float32(0.01)
-                self.ctx.enqueue_copy(dst_buf=self.loop_buf, src_buf=hb)
+                var hdr_bytes = f.read_bytes(hlen)
+                var hdr = String(unsafe_from_utf8=hdr_bytes)
+                var raw = f.read_bytes()
+                var rp = raw.unsafe_ptr()
+                var f32_keys: List[String] = [
+                    "workspace_entry.norm_a.weight",
+                    "workspace_entry.norm_s.weight",
+                    "mixer.15.norm.weight",
+                    "mixer.19.norm.weight",
+                    "mixer.23.norm.weight",
+                    "mixer.27.norm.weight",
+                ]
+                for p in range(1, 3):
+                    var ps = "pass." + String(p) + "."
+                    f32_keys.append(ps + "workspace_entry.gs_tanh")
+                    f32_keys.append(ps + "workspace_entry.gm")
+                    for ms in ["15", "19", "23", "27"]:
+                        f32_keys.append(ps + "mixer." + ms + ".gamma")
+                        f32_keys.append(ps + "mixer." + ms + ".one_plus_dkappa")
+                var hbf32 = self.ctx.enqueue_create_host_buffer[f32](26 * HCD)
+                var dst32 = hbf32.unsafe_ptr().unsafe_bitcast[UInt8]()
+                for slot in range(len(f32_keys)):
+                    var off = st_offsets(hdr, f32_keys[slot])
+                    var nb = off[1] - off[0]
+                    if nb != HCD * 4:
+                        raise Error("q4x: loop tensor " + f32_keys[slot] + " unexpected byte size " + String(nb))
+                    var doff = slot * HCD * 4
+                    for i in range(nb):
+                        dst32[doff + i] = rp[off[0] + i]
+                self.ctx.enqueue_copy(dst_buf=self.loop_f32, src_buf=hbf32)
+                var bf16_keys: List[String] = [
+                    "workspace_entry.entry_a_t",
+                    "workspace_entry.entry_b_t",
+                    "mixer.15.mix_a_t",
+                    "mixer.15.mix_b_t",
+                    "mixer.19.mix_a_t",
+                    "mixer.19.mix_b_t",
+                    "mixer.23.mix_a_t",
+                    "mixer.23.mix_b_t",
+                    "mixer.27.mix_a_t",
+                    "mixer.27.mix_b_t",
+                ]
+                var hbbf16 = self.ctx.enqueue_create_host_buffer[bf16](11534336)
+                var dst16 = hbbf16.unsafe_ptr().unsafe_bitcast[UInt8]()
+                var cur16 = 0
+                for k_i in range(len(bf16_keys)):
+                    var off = st_offsets(hdr, bf16_keys[k_i])
+                    var nb = off[1] - off[0]
+                    for i in range(nb):
+                        dst16[cur16 + i] = rp[off[0] + i]
+                    cur16 += nb
+                if cur16 != 11534336 * 2:
+                    raise Error("q4x: loop bf16 total byte mismatch " + String(cur16))
+                self.ctx.enqueue_copy(dst_buf=self.loop_bf16, src_buf=hbbf16)
                 self.ctx.synchronize()
-            print("q4x: loop adapter loaded", st_path, "depth", self.loop_depth)
+            print("q4x: loop adapter loaded", st_path, "depth", self.loop_depth, "pass_banks", 1 if self.loop_pass_banks else 0)
         self.slot = 0
         for il in range(NL):
             var q = "blk." + String(il) + "."
@@ -937,6 +1013,14 @@ struct Q4X:
         var dtap_rows = 8  # must match dflash SM
         self.dflash_taps = self.ctx.enqueue_create_buffer[f32](5 * dtap_rows * H if self.dflash_on else 64)
         self.dflash_tap_rows = dtap_rows
+        var use_loop_bufs = self.loop_loaded and self.loop_mix_on and self.loop_depth > 1
+        self.loop_anchor = self.ctx.enqueue_create_buffer[f32](self.cap * HCD if use_loop_bufs else 1)
+        self.loop_sprev = self.ctx.enqueue_create_buffer[f32](self.cap * HCD if use_loop_bufs else 1)
+        self.loop_cat = self.ctx.enqueue_create_buffer[f32](self.cap * 2 * HCD if use_loop_bufs else 1)
+        self.loop_mid = self.ctx.enqueue_create_buffer[f32](self.cap * 128 if use_loop_bufs else 1)
+        self.loop_delta = self.ctx.enqueue_create_buffer[f32](self.cap * HCD if use_loop_bufs else 1)
+        self.loop_rms_a = self.ctx.enqueue_create_buffer[f32](self.cap * HC if use_loop_bufs else 1)
+        self.loop_rms_ns = self.ctx.enqueue_create_buffer[f32](self.cap * HC if use_loop_bufs else 1)
         self.df = List[DFlash]()
         if self.dflash_on:
             if H != 2048 and H != 5120:
@@ -2525,6 +2609,11 @@ struct Q4X:
                 var tp0 = perf_counter_ns()
                 self.ple()
                 self.prof[7] += Int(perf_counter_ns() - tp0)
+            if il == 12 and self.loop_depth > 1 and self.loop_mix_on:
+                self.ctx.enqueue_copy(
+                    dst_buf=self.loop_anchor.create_sub_buffer[f32](0, T * HCD),
+                    src_buf=self.rb.create_sub_buffer[f32](0, T * HCD),
+                )
             self.run_layer(il)
             if self.dflash_on and (il == 19 or il == 23 or il == 27 or il == 31 or il == 35):
                 var tap_i = 0 if il == 19 else (1 if il == 23 else (2 if il == 27 else (3 if il == 31 else 4)))
@@ -2538,16 +2627,26 @@ struct Q4X:
                     src_buf=self.curb.create_sub_buffer[f32](src_row * H, n * H),
                 )
             if il == 27 and self.loop_depth > 1:
+                if self.loop_mix_on:
+                    self.ctx.enqueue_copy(
+                        dst_buf=self.loop_sprev.create_sub_buffer[f32](0, T * HCD),
+                        src_buf=self.rb.create_sub_buffer[f32](0, T * HCD),
+                    )
                 for p in range(1, self.loop_depth):
                     if self.loop_pass_banks:
                         self.cur_pass = p
                     if self.loop_mix_on:
-                        self.loop_mix(p * 10)  # workspace_entry
+                        self.loop_entry(p)
                     for jl in range(12, 28):
-                        self.run_layer(jl)
                         if self.loop_mix_on and (jl == 15 or jl == 19 or jl == 23 or jl == 27):
                             var m_idx = 0 if jl == 15 else 1 if jl == 19 else 2 if jl == 23 else 3
-                            self.loop_mix(p * 10 + 1 + m_idx)
+                            self.loop_mixer(p, m_idx)
+                        self.run_layer(jl)
+                    if self.loop_mix_on and p + 1 < self.loop_depth:
+                        self.ctx.enqueue_copy(
+                            dst_buf=self.loop_sprev.create_sub_buffer[f32](0, T * HCD),
+                            src_buf=self.rb.create_sub_buffer[f32](0, T * HCD),
+                        )
                 self.cur_pass = 0
         self.hc_mix("output_hc_", -1)
         self.dd("result_norm", -1, self.curb, 0, H, H)
@@ -2637,29 +2736,79 @@ struct Q4X:
             raise Error("q4x: fast path miss (Q4X_NOSYNC=1) at pos " + String(pos) + "; use bench-perfect warm or unset Q4X_NOSYNC")
         return Int(self.vidh.unsafe_ptr()[0])
 
-    def loop_mix(mut self, tensor_idx: Int) raises:
-        if not self.loop_mix_on or tensor_idx < 0 or tensor_idx >= 25:
+    def loop_entry(mut self, p: Int) raises:
+        if not self.loop_mix_on:
             return
-        if self.loop_mix_device:
-            self.ctx.enqueue_function[amar_q4x_loop_scale](
-                Self.da(self.rb, 0), Self.da(self.loop_buf, tensor_idx * HCD), Int32(HCD),
-                grid_dim=(HCD // 256, self.T), block_dim=256,
-            )
+        var pid = min(max(p, 1), 2)
+        var base_slot = 6 + (pid - 1) * 10
+        var T = self.T
+        # ns -> loop_cat[:, 0..HCD], na -> loop_cat[:, HCD..2*HCD]
+        self.ctx.enqueue_function[amar_q4x_loop_norm_rms](
+            Self.da(self.loop_sprev, 0), Self.da(self.loop_f32, 1 * HCD), Self.da(self.loop_cat, 0), Self.da(self.loop_rms_ns, 0), Self.da(self.loop_mid, 0),
+            Int32(HCD), Int32(2 * HCD), Int32(0),
+            grid_dim=(HC, T), block_dim=256,
+        )
+        self.ctx.enqueue_function[amar_q4x_loop_norm_rms](
+            Self.da(self.loop_anchor, 0), Self.da(self.loop_f32, 0), Self.da(self.loop_cat, 0), Self.da(self.loop_rms_a, 0), Self.da(self.loop_mid, 0),
+            Int32(HCD), Int32(2 * HCD), Int32(HCD),
+            grid_dim=(HC, T), block_dim=256,
+        )
+        var w_a = MutPointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(self.loop_bf16.unsafe_ptr()))
+        var w_b = MutPointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(self.loop_bf16.unsafe_ptr()) + 2097152 * 2)
+        self.ctx.enqueue_function[amar_q4x_loop_proj_a](
+            Self.da(self.loop_cat, 0), w_a, Self.da(self.loop_mid, 0), Int32(2 * HCD), Int32(128), Int32(2 * HCD),
+            grid_dim=(32, T), block_dim=128,
+        )
+        self.ctx.enqueue_function[amar_q4x_loop_proj_b](
+            Self.da(self.loop_mid, 0), w_b, Self.da(self.loop_delta, 0), Int32(128), Int32(HCD),
+            grid_dim=(HCD // 256, T), block_dim=256,
+        )
+        self.ctx.enqueue_function[amar_q4x_loop_blend_entry](
+            Self.da(self.loop_anchor, 0), Self.da(self.loop_cat, 0), Self.da(self.loop_delta, 0),
+            Self.da(self.loop_rms_a, 0), Self.da(self.loop_rms_ns, 0),
+            Self.da(self.loop_f32, base_slot * HCD), Self.da(self.loop_f32, (base_slot + 1) * HCD),
+            Self.da(self.rb, 0), Int32(2 * HCD),
+            grid_dim=(HC, T), block_dim=256,
+        )
+        self.loop_calls += 1
+        if self.loop_log and not self.loop_act_logged:
+            self.loop_act_logged = True
+            var ha = self.ctx.enqueue_create_host_buffer[f32](HC)
+            var hns = self.ctx.enqueue_create_host_buffer[f32](HC)
+            self.ctx.enqueue_copy(dst_buf=ha, src_buf=self.loop_rms_a.create_sub_buffer[f32](0, HC))
+            self.ctx.enqueue_copy(dst_buf=hns, src_buf=self.loop_rms_ns.create_sub_buffer[f32](0, HC))
+            self.ctx.synchronize()
+            print("q4x: loop_act pass", p, "anchor_rms0", ha[0], "sprev_rms0", hns[0], "depth", self.loop_depth)
+
+    def loop_mixer(mut self, p: Int, m_idx: Int) raises:
+        if not self.loop_mix_on or m_idx < 0 or m_idx >= 4:
             return
-        # Residual-preserving cross-pass scale on self.rb[0..HCD]
-        var n = self.T * HCD
-        var hb = self.ctx.enqueue_create_host_buffer[f32](n)
-        var wb = self.ctx.enqueue_create_host_buffer[f32](HCD)
-        self.ctx.enqueue_copy(dst_buf=hb, src_buf=self.rb.create_sub_buffer[f32](0, n))
-        self.ctx.enqueue_copy(dst_buf=wb, src_buf=self.loop_buf.create_sub_buffer[f32](tensor_idx * HCD, HCD))
-        self.ctx.synchronize()
-        var hp = hb.unsafe_ptr()
-        var wp = wb.unsafe_ptr()
-        for t in range(self.T):
-            var base = t * HCD
-            for i in range(HCD):
-                hp[base + i] = hp[base + i] * (Float32(1.0) + wp[i] * Float32(0.01))
-        self.ctx.enqueue_copy(dst_buf=self.rb.create_sub_buffer[f32](0, n), src_buf=hb)
+        var pid = min(max(p, 1), 2)
+        var base_slot = 6 + (pid - 1) * 10 + 2 + m_idx * 2
+        var T = self.T
+        self.ctx.enqueue_function[amar_q4x_loop_norm_rms](
+            Self.da(self.loop_sprev, 0), Self.da(self.loop_f32, (2 + m_idx) * HCD), Self.da(self.loop_cat, 0), Self.da(self.loop_rms_ns, 0), Self.da(self.loop_mid, 0),
+            Int32(HCD), Int32(HCD), Int32(0),
+            grid_dim=(HC, T), block_dim=256,
+        )
+        var bf_off = (3145728 + m_idx * 2097152) * 2
+        var w_a = MutPointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(self.loop_bf16.unsafe_ptr()) + bf_off)
+        var w_b = MutPointer[Scalar[bf16], MutAnyOrigin](unsafe_from_address=Int(self.loop_bf16.unsafe_ptr()) + bf_off + 1048576 * 2)
+        self.ctx.enqueue_function[amar_q4x_loop_proj_a](
+            Self.da(self.loop_cat, 0), w_a, Self.da(self.loop_mid, 0), Int32(HCD), Int32(128), Int32(HCD),
+            grid_dim=(32, T), block_dim=128,
+        )
+        self.ctx.enqueue_function[amar_q4x_loop_proj_b](
+            Self.da(self.loop_mid, 0), w_b, Self.da(self.loop_delta, 0), Int32(128), Int32(HCD),
+            grid_dim=(HCD // 256, T), block_dim=256,
+        )
+        self.ctx.enqueue_function[amar_q4x_loop_blend_mix](
+            Self.da(self.rb, 0), Self.da(self.loop_delta, 0),
+            Self.da(self.loop_f32, (base_slot + 1) * HCD), Self.da(self.loop_f32, base_slot * HCD),
+            Self.da(self.rb, 0),
+            grid_dim=(HC, T), block_dim=256,
+        )
+        self.loop_calls += 1
 
     def run_layer(mut self, il: Int) raises:
         var pre = "blk." + String(il) + "."
@@ -3911,6 +4060,7 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             print("dispatch", k, Float64(eng.dc[k]) / Float64(max(eng.dn, 1)))
     print("prof ffn ms/token router+group", Float64(eng.prof[4]) / 1e6 / nt, "fetch+upload", Float64(eng.prof[5]) / 1e6 / nt, "gemms", Float64(eng.prof[6]) / 1e6 / nt)
     print("prof ple host ms/token", Float64(eng.prof[7]) / 1e6 / nt, "prefetch", 1 if eng.ple_pf else 0)
+    print("loop_act depth", eng.loop_depth, "mix", 1 if eng.loop_mix_on else 0, "pass_banks", 1 if eng.loop_pass_banks else 0, "calls", eng.loop_calls)
     eng.page_report(len(eng.toks))
     if rid >= 0:
         print("{\"id\":" + String(rid) + ",\"done\":true,\"n\":" + String(len(gen)) + ",\"prefill_s\":" + String(Float64(t1 - t0) / 1e9) + ",\"decode_s\":" + String(dt) + ",\"tok_s\":" + String(Float64(len(gen) - 1) / dt if len(gen) > 1 else 0.0) + ",\"finish\":\"" + finish + "\"}")

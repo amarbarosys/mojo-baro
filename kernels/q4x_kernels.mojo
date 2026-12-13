@@ -884,6 +884,96 @@ def amar_q4x_loop_scale(res: FP, scale: FP, width: Int32):
     res[unsafe_offset=offset] = res[unsafe_offset=offset] * scale[unsafe_offset=i]
 
 
+def amar_q4x_loop_norm_rms(x: FP, w: FP, dst: FP, rms_out: FP, mid: FP, x_stride: Int32, out_stride: Int32, out_off: Int32):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var tid = Int(thread_idx.x)
+    if h == 0 and tid < 128:
+        mid[unsafe_offset=t * 128 + tid] = Float32(0)
+    var x_base = t * Int(x_stride) + h * Q4X_H
+    var w_base = h * Q4X_H
+    var o_base = t * Int(out_stride) + Int(out_off) + h * Q4X_H
+    var ss = Float32(0)
+    for k in range(0, Q4X_H, 256):
+        var v = x[unsafe_offset=x_base + k + tid]
+        ss += v * v
+    var rms = sqrt(q4x_bsum[256](ss) / Float32(Q4X_H) + Q4X_EPS)
+    if tid == 0:
+        rms_out[unsafe_offset=t * Q4X_HC + h] = rms
+    var inv = Float32(1.0) / rms
+    for k in range(0, Q4X_H, 256):
+        var i = k + tid
+        dst[unsafe_offset=o_base + i] = x[unsafe_offset=x_base + i] * inv * (Float32(1.0) + w[unsafe_offset=w_base + i])
+
+
+def amar_q4x_loop_proj_a(x: FP, w_t: BP, dst: FP, K: Int32, N: Int32, x_stride: Int32):
+    var n = Int(thread_idx.x)
+    var t = Int(block_idx.y)
+    var kb = Int(block_idx.x)
+    var k0 = (kb * Int(K)) // 32
+    var k1 = ((kb + 1) * Int(K)) // 32
+    var xb = t * Int(x_stride)
+    var acc = Float32(0)
+    for k in range(k0, k1):
+        acc += x[unsafe_offset=xb + k] * w_t[unsafe_offset=k * Int(N) + n].cast[f32]()
+    _ = Atomic.fetch_add(dst.unsafe_offset(t * Int(N) + n), acc)
+
+
+def amar_q4x_loop_proj_b(mid: FP, w_t: BP, dst: FP, K: Int32, N: Int32):
+    var n = Int(block_idx.x) * 256 + Int(thread_idx.x)
+    var t = Int(block_idx.y)
+    var mb = t * Int(K)
+    var acc = Float32(0)
+    for k in range(Int(K)):
+        acc += mid[unsafe_offset=mb + k] * w_t[unsafe_offset=k * Int(N) + n].cast[f32]()
+    dst[unsafe_offset=t * Int(N) + n] = acc
+
+
+def amar_q4x_loop_blend_entry(anchor: FP, ns: FP, delta: FP, rms_a: FP, rms_ns: FP, gs_tanh: FP, gm: FP, dst: FP, ns_stride: Int32):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var tid = Int(thread_idx.x)
+    var base = t * Q4X_HCD + h * Q4X_H
+    var nsb = t * Int(ns_stride) + h * Q4X_H
+    var wb = h * Q4X_H
+    var ss = Float32(0)
+    for k in range(0, Q4X_H, 256):
+        var d = delta[unsafe_offset=base + k + tid]
+        ss += d * d
+    var rms_d = sqrt(q4x_bsum[256](ss) / Float32(Q4X_H) + Q4X_EPS)
+    var ra = rms_a[unsafe_offset=t * Q4X_HC + h]
+    var rns = rms_ns[unsafe_offset=t * Q4X_HC + h]
+    var s_scale = ra / rns
+    var d_scale = ra / rms_d
+    for k in range(0, Q4X_H, 256):
+        var i = k + tid
+        var anc = anchor[unsafe_offset=base + i]
+        var s_hat = ns[unsafe_offset=nsb + i] * s_scale
+        var d_hat = delta[unsafe_offset=base + i] * d_scale
+        dst[unsafe_offset=base + i] = anc + gs_tanh[unsafe_offset=wb + i] * (s_hat - anc) + gm[unsafe_offset=wb + i] * d_hat
+
+
+def amar_q4x_loop_blend_mix(x: FP, delta: FP, opdk: FP, gamma: FP, dst: FP):
+    var h = Int(block_idx.x)
+    var t = Int(block_idx.y)
+    var tid = Int(thread_idx.x)
+    var base = t * Q4X_HCD + h * Q4X_H
+    var wb = h * Q4X_H
+    var ss_x = Float32(0)
+    var ss_d = Float32(0)
+    for k in range(0, Q4X_H, 256):
+        var xv = x[unsafe_offset=base + k + tid]
+        var dv = delta[unsafe_offset=base + k + tid]
+        ss_x += xv * xv
+        ss_d += dv * dv
+    var rms_x = sqrt(q4x_bsum[256](ss_x) / Float32(Q4X_H) + Q4X_EPS)
+    var rms_d = sqrt(q4x_bsum[256](ss_d) / Float32(Q4X_H) + Q4X_EPS)
+    var d_scale = rms_x / rms_d
+    for k in range(0, Q4X_H, 256):
+        var i = k + tid
+        dst[unsafe_offset=base + i] = opdk[unsafe_offset=wb + i] * x[unsafe_offset=base + i] + gamma[unsafe_offset=wb + i] * (delta[unsafe_offset=base + i] * d_scale)
+
+
 def amar_q4x_bcast(y: FP, yst: Int32, res: FP, rst: Int32):
     var i = Int(block_idx.x) * 256 + Int(thread_idx.x)
     var t = Int(block_idx.y)
