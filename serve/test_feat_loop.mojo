@@ -1,5 +1,5 @@
 from std.testing import assert_true, assert_equal
-from feat_loop import scan_loop, pop_best, Think, DraftStats, draft_propose, req_priority, think_arm_error, shaping_keys
+from feat_loop import scan_loop, pop_best, sort_priority, cont_line, prompt_len, Think, DraftStats, draft_propose, req_priority, think_arm_error, shaping_keys
 from suffix import SuffixIndex
 
 
@@ -54,6 +54,21 @@ def main() raises:
     assert_true("\"id\":3" in order[1] and "\"id\":4" in order[2], "same priority keeps arrival order")
     assert_true("\"id\":2" in order[3] and "\"id\":1" in order[4], "default 5 before 3")
     assert_equal(req_priority("{\"id\":1}"), 5)
+    var sq = List[String]()
+    sq.append("{\"id\":1,\"priority\":3}")
+    sq.append("{\"id\":2}")
+    sq.append("{\"id\":3,\"priority\":9}")
+    sq.append("{\"id\":4}")
+    sort_priority(sq)
+    assert_true("\"id\":3" in sq[0] and "\"id\":2" in sq[1] and "\"id\":4" in sq[2] and "\"id\":1" in sq[3], "stable sort by priority")
+    # parked sequence line: prompt grows, n shrinks, every other field kept (both key orders)
+    var l1 = "{\"id\":7,\"prompt\":[1,2,3],\"n\":100,\"stop\":[[9]],\"temperature\":0.8,\"seed\":5}"
+    var c1 = cont_line(l1, [1, 2, 3, 40, 41], 97)
+    assert_equal(c1, "{\"id\":7,\"prompt\":[1,2,3,40,41],\"n\":97,\"stop\":[[9]],\"temperature\":0.8,\"seed\":5}")
+    var l2 = "{\"id\":7,\"n\":100,\"prompt\":[1,2,3],\"seed\":5}"
+    assert_equal(cont_line(l2, [1, 2, 3, 40], 99), "{\"id\":7,\"n\":99,\"prompt\":[1,2,3,40],\"seed\":5}")
+    assert_equal(prompt_len(l1), 3)
+    assert_equal(cont_line("{\"id\":7}", [1], 1), "")
     # thinking span
     var t = Think()
     t.on = True

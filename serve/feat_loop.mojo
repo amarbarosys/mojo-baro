@@ -10,8 +10,9 @@ from registry import *
 from window import WindowBufs, WindowCfg, WindowState, step_window, tok_line
 from sample import SAMP_THREADS
 from fuse import amar_fuse_stats, FUSE_MAX
-from serve_proto import json_key, json_int, json_float, json_str, is_cancel_line
-from grammar_rt import reasoning_boundary_observe
+from serve_proto import json_key, json_int, json_float, json_str, is_cancel_line, json_value_span
+from grammar_rt import GrammarRuntime, compile_regex_matcher, reasoning_boundary_observe
+from grammar.automaton import Bitset
 from ngram import ngram_propose
 from suffix import SuffixIndex
 
@@ -183,6 +184,44 @@ def pop_best(mut pending: List[String]) -> String:
     return pending.pop(best)
 
 
+def sort_priority(mut pending: List[String]):
+    # Stable insertion sort, highest priority first; cancel lines outrank every request.
+    var out = List[String]()
+    var pr = List[Int]()
+    for i in range(len(pending)):
+        var p = 10 if is_cancel_line(pending[i])[0] else req_priority(pending[i])
+        var at = len(out)
+        while at > 0 and pr[at - 1] < p:
+            at -= 1
+        out.insert(at, pending[i])
+        pr.insert(at, p)
+    pending = out^
+
+
+def prompt_len(line: String) -> Int:
+    return len(_int_list(line, "prompt"))
+
+
+def cont_line(line: String, ids: List[Int], n: Int) -> String:
+    # The request line of a parked sequence: same fields, `prompt` = prompt + generated ids, `n` = what is left.
+    var pi = json_key(line, "prompt")
+    var ni = json_key(line, "n")
+    var pe = json_value_span(line, pi) if pi >= 0 else -1
+    var ne = json_value_span(line, ni) if ni >= 0 else -1
+    if pi < 0 or ni < 0 or pe < 0 or ne < 0:
+        return ""
+    var arr = String("[")
+    for i in range(len(ids)):
+        if i > 0:
+            arr += ","
+        arr += String(ids[i])
+    arr += "]"
+    var nv = String(n)
+    if pi < ni:
+        return String(line[byte=0:pi]) + arr + String(line[byte=pe:ni]) + nv + String(line[byte=ne:])
+    return String(line[byte=0:ni]) + nv + String(line[byte=ne:pi]) + arr + String(line[byte=pe:])
+
+
 struct Think(Copyable, Movable):
     var on: Bool
     var in_think: Bool
@@ -278,7 +317,7 @@ struct LoopRun(Copyable, Movable):
         return out^
 
 
-def loop_arm(lq: LoopReq, n_prompt: Int, has_grammar: Bool, reasoning: Bool) -> LoopRun:
+def loop_arm(lq: LoopReq, n_prompt: Int, has_grammar: Bool, reasoning: Bool) raises -> LoopRun:
     var lp = LoopRun()
     lp.seen = n_prompt - 1
     var jenv = getenv("BARO_JUMP_FORWARD", "1") == "1"
@@ -300,6 +339,26 @@ def loop_arm(lq: LoopReq, n_prompt: Int, has_grammar: Bool, reasoning: Bool) -> 
 def think_arm_error(lq: LoopReq) -> String:
     if lq.think_any() and (len(lq.think_end) == 0 or len(lq.think_close) == 0):
         return "think_budget / think_entropy need think_end and think_close token ids (the front sends them)"
+    return ""
+
+
+def regex_arm(mut st: WindowState, mut grt: Optional[GrammarRuntime], packdir: String, lq: LoopReq, reasoning: Bool, has_schema: Bool) raises -> String:
+    # The request's `regex` becomes the whole-reply matcher, armed like a response_format schema ("" = armed or absent).
+    if not lq.has_regex:
+        return ""
+    if has_schema:
+        return "regex: cannot be combined with response_format"
+    if not grt:
+        grt = Optional(GrammarRuntime(packdir))
+    if grt.value().vocab_size != VOCAB:
+        return "regex: grammar vocab_size " + String(grt.value().vocab_size) + " != engine VOCAB " + String(VOCAB) + " (stale pack?)"
+    try:
+        st.grammar = Optional(compile_regex_matcher(grt.value(), lq.regex))
+    except e:
+        var m = String(e)
+        return m if m.startswith("regex:") else "regex: " + m
+    st.grammar_pending_think = reasoning
+    st.grammar_mask = Bitset(VOCAB)
     return ""
 
 
