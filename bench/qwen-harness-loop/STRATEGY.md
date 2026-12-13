@@ -18,7 +18,8 @@ Default: **Mojo**. Python only as oracle/reference, never the primary loop.
 - Python files kept only as reference until Mojo replacement passes verify.
 - One GPU engine at a time; `gpu-wait` for GPU jobs; no `Q4X_NOSYNC=1` for quality; no `Q4X_PREFILL=1` with `Q4X_SPEC>0`.
 - Settings preflight required (health idle, tmax 16384, champion pack).
-- `Q4X_KV_QUANT=bf16` is **parity-fail** (diverges at idx 5 vs `f32`; keep `f32` default gated). Prioritize P3 (`stream: true` SSE + `TIMEOUT=10800` + `chunk_autotune`).
+- `Q4X_KV_QUANT=bf16` is **parity-fail** (diverges at idx5 vs `f32`; keep `f32` default gated). `q8_0` KV is **not implemented** (`serve/q4x.mojo` raises) — there is no quantized-KV path; longctx (262144, f32 only) is UNVERIFIED on 24GB, do not claim 256k until a >16k-token completion receipt exists (2026-12-13).
+- Duplicate loops (inventory 2026-12-13): runner/sleep_loop/qlora/MCP each exist as Python + Mojo. Delete the Python side only after its Mojo twin passes the same gate; until then Python is frozen reference, do not extend it.
 - Every mistake -> lesson + SINDEX + skill/rule update same turn.
 
 ## Status (2026-12-09)
