@@ -577,8 +577,8 @@ group = "speculation"
 kind = "env"
 type = "bool"
 default = "0"
-doc = "Prompt-lookup (ngram) speculation on MoE, greedy only; measured 0.76x ungated, 1.00x with BARO_NGRAM_MIN=5."
-models = ["qwen35moe"]
+doc = "Prompt-lookup (ngram) speculation, greedy only (MoE, and dense packs since the features lane); measured 0.76x ungated, 1.00x with BARO_NGRAM_MIN=5."
+models = ["qwen35", "qwen35moe"]
 group = "speculation"
 
 [settings.BARO_NGRAM_MIN]
@@ -2316,7 +2316,7 @@ group = "front"
 kind = "server-env"
 type = "path"
 default = ""
-doc = "Cross-encoder directory for /v1/rerank; unset = embedding cosine. Without it /v1/rerank scores by cosine similarity of the embedding sidecar (bge-small-en-v1.5)."
+doc = "Cross-encoder directory for /v1/rerank (not built yet: answers 501); unset = embedding cosine. Without it /v1/rerank scores by cosine similarity of the embedding sidecar (bge-small-en-v1.5)."
 models = ["all"]
 group = "front"
 
