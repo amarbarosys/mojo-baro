@@ -32,6 +32,11 @@ t .work/test_attn_gqa_moe "kernels/test_attn_gqa.mojo -I kernels -I serve -D BAR
 t .work/test_attn_gqa "kernels/test_attn_gqa.mojo -I kernels -I serve" -- ./.work/test_attn_gqa
 # q4x device kernels vs the f32 host math they replaced (serve/q4x.mojo)
 t .work/test_q4x_hostops "kernels/test_q4x_hostops.mojo -I kernels" -- ./.work/test_q4x_hostops
+# Q4K coalesced repack reader byte-equal to the plain reader over the original layout (two flag builds, DIGEST bits compare)
+./.venv/bin/mojo build kernels/test_q4x_coalesced_parity.mojo -I kernels --target-accelerator gfx1100 -o .work/test_q4x_coalesced_off || { echo "FAIL build coalesced-off: see above"; exit 1; }
+./.venv/bin/mojo build kernels/test_q4x_coalesced_parity.mojo -I kernels -D Q4X_GEMM_COALESCED=1 --target-accelerator gfx1100 -o .work/test_q4x_coalesced_on || { echo "FAIL build coalesced-on: see above"; exit 1; }
+diff <(./.work/test_q4x_coalesced_off | grep -oE "bits= 0x[0-9a-f]+" | sort -u) <(./.work/test_q4x_coalesced_on | grep -oE "bits= 0x[0-9a-f]+" | sort -u) > /dev/null || { echo "FAIL coalesced parity: DIGEST bits differ off vs on"; exit 1; }
+echo "PASS coalesced parity (DIGEST bits identical off/on)"
 # native K-quant GEMV of the spark engine (Q4_K / Q6_K / split QKV): device bytes vs the same-order host run
 t .work/test_gemv_kq "kernels/test_gemv_kq.mojo -I kernels -I tools" -- ./.work/test_gemv_kq
 t .work/test_gemv_kq_rows "kernels/test_gemv_kq_rows.mojo -I kernels -I tools" -- ./.work/test_gemv_kq_rows
