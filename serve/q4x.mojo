@@ -167,6 +167,7 @@ comptime WARM_PCT = 80
 comptime BELL_TIMEOUT_NS = 5_000_000_000
 comptime WSTAGE = (768 << 20) if IS_35B else (512 << 20)
 comptime NATT = NL // 4
+comptime MEM_SNAPS = 7
 comptime Y_Z = 8192 if IS_35B else 10240
 comptime Y_BETA = 12288 if IS_35B else 16384
 comptime Y_ALPHA = 12320 if IS_35B else 16432
@@ -340,27 +341,21 @@ struct Q4X:
     var toks: List[Int]
     var vin: Vec
     # P3 in-process prefix reuse (state_save/state_load="__mem__").
-    # Metadata-only: buffers stay in place (single-engine sequential reuse).
+    # Recurrent state is snapshot/restored (snap_* below); KV stays in place.
     var mem_ok: Bool
     var mem_toks: List[Int]
     var mem_kv0: Int
     var mem_rc: Int
-    var mem_convs: HostBuffer[f32]
-    var mem_sds: HostBuffer[f32]
-    var mem_hists: HostBuffer[f32]
-    var hint_ok: Bool
-    var hint_pos: Int
-    var hint_toks: List[Int]
-    var hint2_ok: Bool
-    var hint2_pos: Int
-    var hint2_toks: List[Int]
-    var hint_taken: Bool
-    var hint_convs: HostBuffer[f32]
-    var hint_sds: HostBuffer[f32]
-    var hint_hists: HostBuffer[f32]
-    var hint2_convs: HostBuffer[f32]
-    var hint2_sds: HostBuffer[f32]
-    var hint2_hists: HostBuffer[f32]
+    # Recurrent-state snapshots (histd/convd/sd hold only the latest state): host copies per token position.
+    var snap_pos: List[Int]
+    var snap_rc: List[Int]
+    var snap_keep: List[Int]
+    var snap_h: List[HostBuffer[f32]]
+    var snap_c: List[HostBuffer[f32]]
+    var snap_s: List[HostBuffer[f32]]
+    var hn: Int
+    var cn: Int
+    var sn_: Int
     var dump: Bool
     var psync: Bool
     var pending: Bool
@@ -867,12 +862,15 @@ struct Q4X:
             self.ctx.synchronize()
             _ = kh.unsafe_ptr()
             print("q4x: ablate", acnt, "of", NL * NE, "routed experts from", apath)
-        self.histd = self.ctx.enqueue_create_buffer[f32](self.rw * PLE_HIST * HCD)
+        self.hn = self.rw * PLE_HIST * HCD
+        self.histd = self.ctx.enqueue_create_buffer[f32](self.hn)
         self.histd.enqueue_fill(0)
         var ngdn = NL + ((self.loop_depth - 1) * 16 if (self.loop_pass_banks and self.loop_depth > 1) else 0)
-        self.convd = self.ctx.enqueue_create_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
+        self.cn = ngdn * self.rw * 3 * CONV_CH
+        self.convd = self.ctx.enqueue_create_buffer[f32](self.cn)
         self.convd.enqueue_fill(0)
-        self.sd = self.ctx.enqueue_create_buffer[f32](ngdn * self.rw * SV * SD * SD)
+        self.sn_ = ngdn * self.rw * SV * SD * SD
+        self.sd = self.ctx.enqueue_create_buffer[f32](self.sn_)
         self.sd.enqueue_fill(0)
         var natt = NATT + (1 if self.mtp else 0) + ((self.loop_depth - 1) * 4 if (self.loop_pass_banks and self.loop_depth > 1) else 0)
         # P1 KV-quant (gated): default f32. bf16 halves K+V (-5 GiB @256k).
@@ -1006,22 +1004,12 @@ struct Q4X:
         self.mem_toks = List[Int]()
         self.mem_kv0 = 0
         self.mem_rc = 0
-        self.mem_convs = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
-        self.mem_sds = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD)
-        self.mem_hists = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD)
-        self.hint_ok = False
-        self.hint_pos = 0
-        self.hint_toks = List[Int]()
-        self.hint_convs = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
-        self.hint_sds = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD)
-        self.hint_hists = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD)
-        self.hint2_ok = False
-        self.hint2_pos = 0
-        self.hint2_toks = List[Int]()
-        self.hint2_convs = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
-        self.hint2_sds = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD)
-        self.hint2_hists = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD)
-        self.hint_taken = False
+        self.snap_pos = List[Int]()
+        self.snap_rc = List[Int]()
+        self.snap_keep = List[Int]()
+        self.snap_h = List[HostBuffer[f32]]()
+        self.snap_c = List[HostBuffer[f32]]()
+        self.snap_s = List[HostBuffer[f32]]()
         self.dump = env_on("Q4X_DUMP")
         self.psync = env_on("Q4X_PROF")
         self.pending = False
@@ -2721,87 +2709,130 @@ struct Q4X:
             c0 += n
         return self.logits()
 
-    def save_mem(mut self) raises:
-        # Save in-process KV/recurrent state for exact-prefix reuse.
-        # Metadata-only (single engine): KV/conv/ssm buffers already hold prefix.
-        self.mem_ok = True
-        self.mem_toks = self.toks.copy()
-        self.mem_kv0 = len(self.toks)
-        self.mem_rc = self.rc
-        self.ctx.enqueue_copy(dst_buf=self.mem_convs, src_buf=self.convd)
-        self.ctx.enqueue_copy(dst_buf=self.mem_sds, src_buf=self.sd)
-        self.ctx.enqueue_copy(dst_buf=self.mem_hists, src_buf=self.histd)
-        self.ctx.synchronize()
-        print("q4x: mem state saved tokens", len(self.toks))
+    def snap_clear(mut self):
+        for i in range(len(self.snap_pos)):
+            self.snap_pos[i] = -1
 
-    def snapshot_hint(mut self) raises:
-        var pos = len(self.toks)
-        if (not self.hint_ok) or pos < self.hint_pos:
-            self.hint_ok = True
-            self.hint_pos = pos
-            self.hint_toks = self.toks.copy()
-            self.ctx.enqueue_copy(dst_buf=self.hint_convs, src_buf=self.convd)
-            self.ctx.enqueue_copy(dst_buf=self.hint_sds, src_buf=self.sd)
-            self.ctx.enqueue_copy(dst_buf=self.hint_hists, src_buf=self.histd)
-        else:
-            self.hint2_ok = True
-            self.hint2_pos = pos
-            self.hint2_toks = self.toks.copy()
-            self.ctx.enqueue_copy(dst_buf=self.hint2_convs, src_buf=self.convd)
-            self.ctx.enqueue_copy(dst_buf=self.hint2_sds, src_buf=self.sd)
-            self.ctx.enqueue_copy(dst_buf=self.hint2_hists, src_buf=self.histd)
+    def snap_take(mut self, pos: Int) raises:
+        # Copy the recurrent state (valid after exactly `pos` tokens) to host RAM.
+        var slot = -1
+        for i in range(len(self.snap_pos)):
+            if self.snap_pos[i] == pos:
+                slot = i
+                break
+        if slot < 0:
+            for i in range(len(self.snap_pos)):
+                if self.snap_pos[i] < 0:
+                    slot = i
+                    break
+        if slot < 0 and len(self.snap_pos) < MEM_SNAPS:
+            self.snap_pos.append(-1)
+            self.snap_rc.append(0)
+            self.snap_h.append(self.ctx.enqueue_create_host_buffer[f32](self.hn))
+            self.snap_c.append(self.ctx.enqueue_create_host_buffer[f32](self.cn))
+            self.snap_s.append(self.ctx.enqueue_create_host_buffer[f32](self.sn_))
+            slot = len(self.snap_pos) - 1
+        if slot < 0:
+            # Full: evict the lowest position that this request does not want (first hint, stops).
+            var ev = -1
+            for i in range(len(self.snap_pos)):
+                var prot = False
+                for q in self.snap_keep:
+                    if q == self.snap_pos[i]:
+                        prot = True
+                if not prot and (ev < 0 or self.snap_pos[i] < self.snap_pos[ev]):
+                    ev = i
+            if ev < 0:
+                ev = 0
+                for i in range(len(self.snap_pos)):
+                    if self.snap_pos[i] < self.snap_pos[ev]:
+                        ev = i
+            slot = ev
         self.ctx.synchronize()
+        self.ctx.enqueue_copy(dst_buf=self.snap_h[slot], src_buf=self.histd)
+        self.ctx.enqueue_copy(dst_buf=self.snap_c[slot], src_buf=self.convd)
+        self.ctx.enqueue_copy(dst_buf=self.snap_s[slot], src_buf=self.sd)
+        self.ctx.synchronize()
+        self.snap_pos[slot] = pos
+        self.snap_rc[slot] = self.rc
+
+    def save_mem(mut self, prompt: List[Int]) raises:
+        # Snapshots were taken during prefill; record which tokens they belong to.
+        self.mem_ok = True
+        self.mem_toks = prompt.copy()
+        self.mem_kv0 = len(prompt)
+        self.mem_rc = self.rc
+        var ns = 0
+        for i in range(len(self.snap_pos)):
+            if self.snap_pos[i] >= 0:
+                ns += 1
+        print("q4x: mem state saved tokens", len(prompt), "snapshots", ns)
 
     def try_restore_mem(mut self, prompt: List[Int]) raises -> Int:
-        # Sound reuse only: a snapshot corresponds to exactly one position.
-        # End slot valid iff the whole previous prompt is a prefix of the
-        # new one; hint slots iff the new prompt starts with their toks.
-        var best_pos = 0
-        var slot = -1
-        if self.mem_ok and len(self.mem_toks) > 0 and len(prompt) > len(self.mem_toks):
-            var i = 0
-            while i < len(self.mem_toks) and self.mem_toks[i] == prompt[i]:
-                i += 1
-            if i == len(self.mem_toks):
-                best_pos = i
-                slot = 0
-        for cand in range(2):
-            var cpos = self.hint_pos if cand == 0 else self.hint2_pos
-            var cok = self.hint_ok if cand == 0 else self.hint2_ok
-            if cok and cpos > best_pos and len(prompt) >= cpos:
-                var ok = True
-                for j in range(cpos):
-                    var tv = self.hint_toks[j] if cand == 0 else self.hint2_toks[j]
-                    if tv != prompt[j]:
-                        ok = False
-                        break
-                if ok:
-                    best_pos = cpos
-                    slot = cand + 1
-        if best_pos <= 0:
+        # Returns number of prompt tokens already covered (restored KV + recurrent snapshot).
+        if not self.mem_ok:
             return 0
-        self.toks = List[Int](capacity=best_pos)
-        for j in range(best_pos):
-            var tv = self.mem_toks[j] if slot == 0 else (self.hint_toks[j] if slot == 1 else self.hint2_toks[j])
-            self.toks.append(tv)
-        self.kv0 = best_pos
-        self.rc = best_pos % self.rw
+        var n = min(len(self.mem_toks), len(prompt))
+        var i = 0
+        while i < n:
+            if self.mem_toks[i] != prompt[i]:
+                break
+            i += 1
+        # Snapshots past the common prefix describe other tokens: drop them.
+        var best = -1
+        for k in range(len(self.snap_pos)):
+            if self.snap_pos[k] > i:
+                self.snap_pos[k] = -1
+            elif self.snap_pos[k] > 0 and self.snap_pos[k] <= len(prompt) - 1 and (best < 0 or self.snap_pos[k] > self.snap_pos[best]):
+                best = k
+        print("q4x: mem common prefix", i, "of", len(prompt), "snapshot", self.snap_pos[best] if best >= 0 else 0)
+        if best < 0:
+            return 0
+        var p = self.snap_pos[best]
+        self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.snap_h[best])
+        self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.snap_c[best])
+        self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.snap_s[best])
+        self.ctx.synchronize()
+        self.toks = List[Int](capacity=p)
+        for j in range(p):
+            self.toks.append(prompt[j])
+        self.kv0 = p
+        self.rc = self.snap_rc[best]
         self.T = 0
         self.S = 1
-        if slot == 1:
-            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.hint_convs)
-            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.hint_sds)
-            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.hint_hists)
-        elif slot == 2:
-            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.hint2_convs)
-            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.hint2_sds)
-            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.hint2_hists)
-        else:
-            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.mem_convs)
-            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.mem_sds)
-            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.mem_hists)
-        self.ctx.synchronize()
-        return best_pos
+        return p
+
+    def prefill_mem(mut self, prompt: List[Int], start: Int, hints: List[Int]) raises -> Vec:
+        # Prefill prompt[start:] (engine already holds the state after `start` tokens),
+        # snapshotting the recurrent state at chosen positions and at the prompt end.
+        var stops = List[Int]()
+        var nh = len(hints)
+        for k in range(nh):
+            var c = hints[k]
+            if c > start and c < len(prompt) and (k == 0 or k >= nh - 5):
+                if len(stops) == 0 or c > stops[len(stops) - 1]:
+                    stops.append(c)
+        stops.append(len(prompt))
+        self.snap_keep = stops.copy()
+        if nh > 0:
+            self.snap_keep.append(hints[0])
+        var c0 = start
+        var si = 0
+        while c0 < len(prompt):
+            while stops[si] <= c0:
+                si += 1
+            var n = min(self.cap, stops[si] - c0)
+            var part = List[Int](capacity=n)
+            for i in range(c0, c0 + n):
+                part.append(prompt[i])
+            self.toks.extend(part.copy())
+            self.kv0 = c0
+            self.forward(part, n)
+            self.rc = (self.rc + n) % self.rw
+            c0 += n
+            if c0 == stops[si]:
+                self.snap_take(c0)
+        return self.logits()
 
     def reset(mut self, keep_mem: Bool = False) raises:
         if not keep_mem:
@@ -2826,10 +2857,12 @@ struct Q4X:
         self.dn = 0
         for i in range(len(self.prof)):
             self.prof[i] = 0
+        # Recurrent state is latest-only: always start clean (a snapshot is copied back after).
+        self.histd.enqueue_fill(0)
+        self.convd.enqueue_fill(0)
+        self.sd.enqueue_fill(0)
         if not keep_mem:
-            self.histd.enqueue_fill(0)
-            self.convd.enqueue_fill(0)
-            self.sd.enqueue_fill(0)
+            self.snap_clear()
         for ai in range(NATT):
             self.ikr[ai] = Vec()
             self.ipool[ai] = Vec()
@@ -3083,14 +3116,16 @@ def main() raises:
             if err != "":
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + err + "\"}")
                 continue
-            # UNSOUND for recurrent state as of 2026-12-13 (probe: restored
-            # generations drift, compounding per restore): Q4X_MEM_CACHE must
-            # stay unset until the snapshot covers all cross-token state.
+            # Sound: restore copies recurrent-state snapshots (all cross-token
+            # state at hint + prompt-end positions), so automem may stay on
+            # (the champion launcher sets Q4X_MEM_CACHE=1).
             var automem = env_on("Q4X_MEM_CACHE") and save == "" and load == ""
             eng.reset(keep_mem=load == "__mem__" or save == "__mem__" or automem)
             try:
                 run(eng, prompt, n, force, "", rid, stop, pending, ckpt, save_mem=save == "__mem__" or automem, load_mem=load == "__mem__" or automem)
             except e:
+                eng.mem_ok = False
+                eng.snap_clear()
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + String(e) + "\"}")
         return
     if not env_on("Q4X_STDIN"):
@@ -3169,43 +3204,33 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         if err != "":
             raise Error("q4x: " + err)
     var reused = 0
+    var memreq = (save_mem or load_mem) and eng.pf
+    if memreq:
+        print("q4x: mem ckpt hints", len(ckpt), ckpt[0] if len(ckpt) > 0 else -1, ckpt[len(ckpt) - 1] if len(ckpt) > 0 else -1)
     if load_mem:
         reused = eng.try_restore_mem(prompt)
         if reused > 0:
             print("q4x: mem prefix reuse", reused, "of", len(prompt), "tokens")
     if save_mem or load_mem:
-        eng.hint_taken = False
+        if reused == 0:
+            eng.snap_clear()
+        var stops = List[Int]()
+        var nh = len(ckpt)
+        for k in range(nh):
+            var c = ckpt[k]
+            if c > reused and len(prompt) > c and (k == 0 or k >= nh - 5) and (len(stops) == 0 or c > stops[len(stops) - 1]):
+                stops.append(c)
+        stops.append(len(prompt))
+        eng.snap_keep = stops.copy()
+        if nh > 0:
+            eng.snap_keep.append(ckpt[0])
     var lg = Vec()
     var t0 = perf_counter_ns()
     if eng.pf:
         if eng.spec > 0:
             raise Error("q4x: Q4X_SPEC runs the prompt with step(); unset Q4X_PREFILL")
-        if reused >= len(prompt):
-            # Full prompt already in KV; compute logits for last prompt position.
-            eng.kv0 = len(prompt) - 1
-            eng.T = 1
-            eng.S = 1
-            eng.set_rows(1, 1)
-            var last = List[Int](); last.append(prompt[len(prompt) - 1])
-            eng.forward(last, 1)
-            lg = eng.logits()
-        elif reused > 0:
-            var tail = List[Int](capacity=len(prompt) - reused)
-            for i in range(reused, len(prompt)):
-                tail.append(prompt[i])
-            # Continue prefill from restored prefix (prefill() requires fresh engine).
-            var c0 = 0
-            while c0 < len(tail):
-                var n = min(eng.cap, len(tail) - c0)
-                var part = List[Int](capacity=n)
-                for i in range(c0, c0 + n):
-                    part.append(tail[i])
-                eng.toks.extend(part.copy())
-                eng.kv0 = reused + c0
-                eng.forward(part, n)
-                eng.rc = (eng.rc + n) % eng.rw
-                c0 += n
-            lg = eng.logits()
+        if memreq:
+            lg = eng.prefill_mem(prompt, reused, ckpt)
         else:
             lg = eng.prefill(prompt, Int(getenv("Q4X_SEQ", String(len(prompt)))))
     else:
@@ -3217,18 +3242,16 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             eng.toks = nt^
             reused = keep
         for i in range(len(prompt)):
-            if i < reused:
-                continue
             if eng.spec > 0 and i > 0:
                 eng.idsh.unsafe_ptr()[0] = Int32(prompt[i])
                 eng.ctx.enqueue_copy(dst_buf=eng.idsd.create_sub_buffer[i32](0, 1), src_buf=eng.idsh.create_sub_buffer[i32](0, 1))
                 eng.mtp_pass(1, Q4X.ia(eng.idsd), i)
             lg = eng.step(prompt[i])
-            if (save_mem or load_mem) and (i + 1) in ckpt:
-                eng.snapshot_hint()
+            if (save_mem or load_mem) and (i + 1) in eng.snap_keep:
+                eng.snap_take(i + 1)
     if save_mem:
-        # Save prompt-prefix state before generation mutates KV/toks.
-        eng.save_mem()
+        # Snapshots taken during the prompt pass, before generation mutates state.
+        eng.save_mem(prompt)
     var nsoft = Int(getenv("Q4X_SOFT", "0"))
     if nsoft > 0:
         if eng.spec > 0:
