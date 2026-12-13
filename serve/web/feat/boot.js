@@ -65,9 +65,11 @@ const ctx = { state, save, h, records, detok, serverUrl, app };
 const mods = [heatmap, confidence, steer, compare];
 
 function newRecord() {
-  return { toks: [], timings: null, usage: null, baro: null };
+  return { toks: [], text: "", think: "", timings: null, usage: null, baro: null, ready: false };
 }
 
+// The server holds streamed text back (tool-call detection, think split), so a chunk's text is not the text of its
+// token. Tokens are recorded by id; their text is resolved after the reply with POST /detokenize (ids, cached).
 function onChunk(e) {
   const { obj, bubble } = e.detail || {};
   if (!obj || !bubble) return;
@@ -79,15 +81,31 @@ function onChunk(e) {
   const ch = obj.choices && obj.choices[0];
   if (!ch) return;
   const d = ch.delta || ch.message || {};
+  if (typeof d.reasoning_content === "string") rec.think += d.reasoning_content;
+  if (typeof d.content === "string") rec.text += d.content;
   const lp = ch.logprobs && ch.logprobs.content && ch.logprobs.content[0];
-  const think = typeof d.reasoning_content === "string" && d.reasoning_content !== "";
-  const text = think ? d.reasoning_content : typeof d.content === "string" ? d.content : "";
-  if (text === "" && !lp) return;
-  rec.toks.push({ t: text, think, id: lp ? lp.id : null, lp: lp ? lp.logprob : null, top: lp && lp.top_logprobs ? lp.top_logprobs : [] });
-  if (lp && !think && text !== "" && !detokCache.has(lp.id)) detokCache.set(lp.id, text);
+  const id = lp ? lp.id : Array.isArray(ch.tokens) && ch.tokens.length === 1 ? ch.tokens[0] : null;
+  if (id !== null) rec.toks.push({ id, t: "", think: false, lp: lp ? lp.logprob : null, top: lp && lp.top_logprobs ? lp.top_logprobs : [] });
 }
 
-function onDone(e) {
+const MAX_DISTINCT = 4000;
+
+async function resolve(rec) {
+  if (rec.ready) return;
+  const ids = [...new Set(rec.toks.map((k) => k.id))].filter((i) => !detokCache.has(i));
+  if (ids.length <= MAX_DISTINCT) {
+    for (let i = 0; i < ids.length; i += 24) await Promise.all(ids.slice(i, i + 24).map(detok));
+  }
+  let cum = 0;
+  for (const k of rec.toks) {
+    k.t = detokCache.has(k.id) ? detokCache.get(k.id) : "";
+    k.think = cum < rec.think.length;
+    cum += k.t.length;
+  }
+  rec.ready = true;
+}
+
+async function onDone(e) {
   const { bubble, timings, usage } = e.detail || {};
   if (!bubble) return;
   const rec = records.get(bubble) || newRecord();
@@ -99,6 +117,7 @@ function onDone(e) {
   const orig = h("div", { class: "feat-orig" });
   while (bubble.firstChild) orig.append(bubble.firstChild);
   bubble.append(orig);
+  if (rec.toks.some((k) => k.lp !== null)) await resolve(rec);
   const parts = { bubble, rec, bar, orig };
   for (const m of [confidence, heatmap]) m.onDone(ctx, parts);
   if (bar.childElementCount) bubble.append(bar);
@@ -120,6 +139,7 @@ function buildPanel() {
   const closeBtn = h("button", { class: "feat-x", type: "button", "aria-label": "Close Lab", text: "×" });
   panel.append(h("div", { class: "feat-head" }, h("strong", { text: "Lab" }), h("span", { class: "feat-sub", text: "experimental" }), closeBtn), tabs, body);
   const sections = {};
+  const tabEls = {};
   const order = [
     ["heatmap", "Heatmap", heatmap],
     ["confidence", "Confidence", confidence],
@@ -132,7 +152,7 @@ function buildPanel() {
     for (const [k] of order) {
       const on = k === id;
       sections[k].hidden = !on;
-      const t = document.getElementById("feat-tab-" + k);
+      const t = tabEls[k];
       t.setAttribute("aria-selected", String(on));
       t.tabIndex = on ? 0 : -1;
       t.classList.toggle("on", on);
@@ -153,6 +173,7 @@ function buildPanel() {
         ev.preventDefault();
       }
     });
+    tabEls[id] = tab;
     tabs.append(tab);
     body.append(sec);
   }

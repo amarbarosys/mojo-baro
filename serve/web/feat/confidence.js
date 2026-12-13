@@ -26,7 +26,7 @@ export function mount(ctx, sec) {
 }
 
 export function stats(rec) {
-  const xs = rec.toks.filter((t) => !t.think && t.lp !== null && t.t !== "");
+  const xs = rec.toks.filter((t) => !t.think && t.lp !== null);
   if (!xs.length) return null;
   let sum = 0;
   let low = xs[0];

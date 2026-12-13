@@ -51,6 +51,8 @@ function tipEl(h) {
   if (!tip) {
     tip = h("div", { class: "feat-tip", role: "tooltip", id: "feat-tip", hidden: true });
     document.body.append(tip);
+    document.addEventListener("pointerdown", () => (tip.hidden = true), true);
+    window.addEventListener("scroll", () => (tip.hidden = true), true);
   }
   return tip;
 }
