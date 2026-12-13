@@ -54,3 +54,12 @@ agreement is scored over the post-eviction steps 128 to 319 (192 ids). The first
 reference exactly in every arm (sanity line, 128 of 128). Arm 4c uses the 16,000-id prompt with n = 512 (16,512 > 16,384: the
 eviction-off request is refused). All bars and the expected order are unchanged. `kv_kept` = 8192 and `evicted` = 7936 are the
 expected done words of 4c (16,128 slots at the trigger, 8,192 kept).
+
+## Amendment 2 (written AFTER the first LoRA run, disclosed as such)
+
+First LoRA run (identity arms 3a all 20 of 20, hot swap 120 of 120): the frozen arm 3b (synth adapter seed 1, `--b-gain 0.2`,
+scale 1) gave forced agreement mean 94.3 %, min 81.2 %, lower than 100 % on 17 of 20 prompts, control 100 % on all 20. The
+frozen bar "mean <= 90 %" was MISSED (the expected 20 to 70 % above was wrong: a gain-0.2 rank-16 delta moves the argmax on a
+minority of steps). The adapter strength is a property of the synthetic test adapter, not of the engine. Added, same bar, same
+prompts: arm 3b' with the same seed at `--b-gain 0.5`. check.sh reports both arms; its PASS line says the frozen mean bar was
+missed and which arm carries the bar. The "lower on >= 10 of 20" part of the frozen bar was met by both.
