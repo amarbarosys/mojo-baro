@@ -13,6 +13,7 @@ the oracle the kernel is checked against once it lands.
 """
 from bexp import exp, log
 from std.utils.numerics import nan
+from std.math import exp as mexp, log as mlog, sqrt as msqrt, pow as mpow
 
 comptime FMAX = Float32(3.4028234663852886e38)
 
@@ -301,4 +302,195 @@ def mask_logits(logits: List[Float32], words: List[UInt64]) -> List[Float32]:
         var w = i // 64
         var allowed = w < len(words) and ((words[w] >> UInt64(i % 64)) & 1) == 1
         out[i] = logits[i] if allowed else nan[DType.float32]()
+    return out^
+
+
+# ---- lane features: logit shaping oracles (item 1, 2), float64 textbook forms ------------------
+# Written from the definitions, not from kernels/logit_shape.mojo or serve/samplers.mojo: probabilities and
+# entropy in float64 with the std exp/log, orders by full sort, DRY by brute force over every earlier position.
+
+def add_ref(mut x: List[Float32], ids: List[Int32], vals: List[Float32], ban: Float32):
+    for i in range(len(ids)):
+        var t = Int(ids[i])
+        if t >= 0 and t < len(x):
+            if vals[i] <= ban:
+                x[t] = nan[DType.float32]()
+            else:
+                x[t] = x[t] + vals[i]
+
+
+def _max_valid(x: List[Float32]) -> Float32:
+    var m = -FMAX
+    for i in range(len(x)):
+        if is_valid(x[i]) and x[i] > m:
+            m = x[i]
+    return m
+
+
+def _softmax64(x: List[Float32], mut p: List[Float64]) -> Float64:
+    # p[i] = softmax at T = 1 over valid entries (0 elsewhere); returns logZ.
+    var mx = Float64(_max_valid(x))
+    var z: Float64 = 0
+    for i in range(len(x)):
+        if is_valid(x[i]):
+            z += mexp(Float64(x[i]) - mx)
+    var lz = mx + mlog(z)
+    for i in range(len(x)):
+        p.append(mexp(Float64(x[i]) - lz) if is_valid(x[i]) else Float64(0))
+    return lz
+
+
+def nsigma_ref(x: List[Float32], n: Float32) -> Tuple[List[Bool], Float64]:
+    var nv = 0
+    var s: Float64 = 0
+    for i in range(len(x)):
+        if is_valid(x[i]):
+            nv += 1
+            s += Float64(x[i])
+    var keep = List[Bool](length=len(x), fill=False)
+    if nv == 0:
+        return (keep^, Float64(0))
+    var mean = s / Float64(nv)
+    var q: Float64 = 0
+    for i in range(len(x)):
+        if is_valid(x[i]):
+            q += (Float64(x[i]) - mean) * (Float64(x[i]) - mean)
+    var sigma = msqrt(q / Float64(nv))
+    var thr = Float32(Float64(_max_valid(x)) - Float64(n) * sigma)
+    for i in range(len(x)):
+        keep[i] = is_valid(x[i]) and not (x[i] < thr)
+    return (keep^, sigma)
+
+
+def _sort_asc_stable(mut order: List[Int], values: List[Float64]):
+    var n = len(order)
+    var buf = List[Int](length=n, fill=0)
+    var width = 1
+    while width < n:
+        var i = 0
+        while i < n:
+            var mid = min(i + width, n)
+            var end = min(i + 2 * width, n)
+            var a = i
+            var b = mid
+            var k = i
+            while a < mid and b < end:
+                if values[order[a]] <= values[order[b]]:
+                    buf[k] = order[a]
+                    a += 1
+                else:
+                    buf[k] = order[b]
+                    b += 1
+                k += 1
+            while a < mid:
+                buf[k] = order[a]
+                a += 1
+                k += 1
+            while b < end:
+                buf[k] = order[b]
+                b += 1
+                k += 1
+            i += 2 * width
+        for j in range(n):
+            order[j] = buf[j]
+        width *= 2
+
+
+def typical_ref(x: List[Float32], typical_p: Float32) -> Tuple[List[Bool], Float64, Float64]:
+    # Keep set, logZ, H: smallest prefix of the order by |(-log p) - H| (ties by lower id) with mass >= typical_p.
+    var p = List[Float64]()
+    var lz = _softmax64(x, p)
+    var h: Float64 = 0
+    var key = List[Float64](length=len(x), fill=0)
+    var order = List[Int]()
+    for i in range(len(x)):
+        if is_valid(x[i]):
+            h -= p[i] * (Float64(x[i]) - lz)
+    for i in range(len(x)):
+        if is_valid(x[i]):
+            var d = (lz - Float64(x[i])) - h
+            key[i] = d if d >= 0 else -d
+            order.append(i)
+    _sort_asc_stable(order, key)
+    var keep = List[Bool](length=len(x), fill=False)
+    var cum: Float64 = 0
+    for j in range(len(order)):
+        keep[order[j]] = True
+        cum += p[order[j]]
+        if cum >= Float64(typical_p):
+            break
+    return (keep^, lz, h)
+
+
+def xtc_ref(x: List[Float32], prob: Float32, thr: Float32, seed: UInt64, counter: UInt64) -> Tuple[List[Bool], Bool]:
+    var keep = List[Bool](length=len(x), fill=False)
+    for i in range(len(x)):
+        keep[i] = is_valid(x[i])
+    var u = unif(rng_word(seed, counter, 0, 7, 0))
+    if not (prob > 0 and u < prob):
+        return (keep^, False)
+    var p = List[Float64]()
+    _ = _softmax64(x, p)
+    var nq = 0
+    var least = -1
+    for i in range(len(x)):
+        if is_valid(x[i]) and p[i] >= Float64(thr):
+            nq += 1
+            if least < 0 or x[i] < x[least]:
+                least = i
+    if nq < 2:
+        return (keep^, False)
+    for i in range(len(x)):
+        if is_valid(x[i]) and p[i] >= Float64(thr) and i != least:
+            keep[i] = False
+    return (keep^, True)
+
+
+def dyn_ref(x: List[Float32], temperature: Float32, dyn_range: Float32, exponent: Float32) -> Float64:
+    var p = List[Float64]()
+    var lz = _softmax64(x, p)
+    var nv = 0
+    var h: Float64 = 0
+    for i in range(len(x)):
+        if is_valid(x[i]):
+            nv += 1
+            h -= p[i] * (Float64(x[i]) - lz)
+    var ratio: Float64 = 0
+    if nv > 1:
+        ratio = h / mlog(Float64(nv))
+        ratio = min(max(ratio, Float64(0)), Float64(1))
+    var pw = mpow(ratio, Float64(exponent)) if ratio > 0 else Float64(0)
+    var t = Float64(temperature)
+    var tmin = max(Float64(0), t - Float64(dyn_range))
+    return max(tmin + (t + Float64(dyn_range) - tmin) * pw, Float64(0.001))
+
+
+def dry_pairs_ref(hist: List[Int], brk: List[Bool], multiplier: Float64, base: Float64, allowed: Int) -> Dict[Int, Float32]:
+    # Brute force: for every earlier position e the match length m(e) of the suffix ending at e against the
+    # suffix ending at the last token, capped by the number of tokens after the last breaker.
+    var out = Dict[Int, Float32]()
+    var n = len(hist)
+    if multiplier <= 0 or n <= allowed:
+        return out^
+    var limit = n
+    var j = n - 1
+    while j >= 0:
+        if brk[j]:
+            limit = n - 1 - j
+            break
+        j -= 1
+    var best = Dict[Int, Int]()
+    for e in range(n - 1):
+        var m = 0
+        while m < limit and e - m >= 0 and hist[e - m] == hist[n - 1 - m]:
+            m += 1
+        if m >= allowed:
+            var t = hist[e + 1]
+            if m > best.get(t, 0):
+                best[t] = m
+    for en in best.items():
+        var pen = multiplier * mpow(base, Float64(en.value - allowed))
+        if pen > 1.0e4:
+            pen = 1.0e4
+        out[en.key] = Float32(-pen)
     return out^

@@ -42,7 +42,16 @@ from elementwise import amar_rmsnorm_cast2, amar_quantize_q8_rows
 from grammar.automaton import Bitset
 from grammar.matcher import Matcher
 from grammar_rt import reasoning_boundary_observe
+from grammar.vocab import load_vocab
+from std.memory import ArcPointer
+from logit_shape import amar_logit_add, amar_logit_shape, ADD_THREADS
+from samplers import ShapeState, shape_active, shape_armed, dry_pairs, merge_pairs, token_has_breaker, SH_BIAS, SH_DRY, SH_SIGMA, SH_TYPICAL, SH_XTC, SH_DYN, DRY_CAP, BAN
 
+comptime shape_ids_layout = row_major[SAMP_CAP]()
+comptime shape_n_layout = row_major[1]()
+comptime shape_s_layout = row_major[8]()
+comptime logit_add_k = amar_logit_add[type_of(vm_layout), type_of(shape_ids_layout), type_of(shape_ids_layout), type_of(shape_n_layout)]
+comptime logit_shape_k = amar_logit_shape[type_of(vm_layout), type_of(shape_s_layout)]
 comptime rmsc2_k = amar_rmsnorm_cast2[type_of(xm_layout), type_of(h_layout), type_of(xm_layout), type_of(h2_layout)]
 from dattn import dattn_nsplit
 from mega import DATT_NLD, MEGA_G
@@ -1055,11 +1064,14 @@ struct WindowState(Copyable, Movable):
     var tool_re: String
     var tool_buf: List[UInt8]
     var grammar_tool: Bool
+    # Lane features items 1 and 2 (serve/samplers.mojo): stage bit mask of the request, DRY token mirror, lazily
+    # created device lists; cleared by reset() except the loaded vocab and the buffers.
+    var shape: ShapeState
 
     @staticmethod
     def fresh() -> WindowState:
         """The state a new request starts from; every caller builds it here, never field by field."""
-        return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False,)
+        return WindowState(pos=0, pos_prev=0, ring=0, n_drafted=0, n_accepted=0, n_spec_windows=0, n_dumped=0, tp=0, tq=0, pf_att=0, pf_ssm=0, pf_ffn=0, pf_head=0, pf_proc=0, pf_draft=0, fc=[0, 0, 0, 0, 0, 0], pc=[0, 0, 0, 0, 0, 0, 0, 0], ac=[0, 0, 0, 0, 0, 0], p3=[0, 0, 0, 0], pfx=[0, 0, 0, 0], grammar=None, grammar_mask=Bitset(1), grammar_pending_think=False, grammar_think_buf=List[UInt8](), grammar_stop=False, grammar_masked_draws=0, grammar_accepted=0, tool_re="", tool_buf=List[UInt8](), grammar_tool=False, shape=ShapeState(),)
 
     def reset(mut self, t0: Int):
         # per request; n_dumped spans requests (BARO_DUMP)
@@ -1082,6 +1094,7 @@ struct WindowState(Copyable, Movable):
         self.ac = [0, 0, 0, 0, 0, 0]
         self.p3 = [0, 0, 0, 0]
         self.pfx = [0, 0, 0, 0]
+        self.shape.reset()
 
 
 comptime moe_router_layout = row_major[N_EXP, H]()
@@ -1479,6 +1492,94 @@ def draft_draw(
     )
 
 
+def shape_step(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: WindowState) raises:
+    # One generated token, m == 1: merged bias + DRY list into the row, then the stage kernel (sigma, typical, XTC,
+    # dynatemp). Bias-only requests upload their list once per request; DRY re-reads the token tail (only the new
+    # tokens after the first step) and syncs once per token, like the penalty path.
+    var X = TileTensor(b.logits_d, vm_layout)
+    if not st.shape.ids_d:
+        st.shape.ids_d = ctx.enqueue_create_buffer[DType.int32](SAMP_CAP)
+        st.shape.vals_d = ctx.enqueue_create_buffer[DType.float32](SAMP_CAP)
+        st.shape.npair_d = ctx.enqueue_create_buffer[DType.int32](1)
+        st.shape.s_d = ctx.enqueue_create_buffer[DType.float32](8)
+        st.shape.ids_h = ctx.enqueue_create_host_buffer[DType.int32](SAMP_CAP)
+        st.shape.vals_h = ctx.enqueue_create_host_buffer[DType.float32](SAMP_CAP)
+        st.shape.npair_h = ctx.enqueue_create_host_buffer[DType.int32](1)
+        st.shape.tok_h = ctx.enqueue_create_host_buffer[DType.int32](DRY_CAP)
+        ctx.synchronize()
+    var armed = shape_armed(cfg.sample)
+    var dry_on = (armed & SH_DRY) != 0
+    var has_pairs = (armed & (SH_BIAS | SH_DRY)) != 0
+    if has_pairs and (dry_on or not st.shape.primed):
+        var dids = List[Int]()
+        var dvals = List[Float32]()
+        if dry_on:
+            var end = st.pos + 1
+            var from_pos = st.shape.hist_end
+            if from_pos <= 0 or from_pos > end or end - from_pos > DRY_CAP:
+                from_pos = max(0, end - DRY_CAP)
+                st.shape.hist = List[Int]()
+            var cnt = end - from_pos
+            if cnt > 0:
+                ctx.enqueue_copy(
+                    dst_buf=st.shape.tok_h.value().create_sub_buffer[DType.int32](0, cnt),
+                    src_buf=DeviceBuffer[DType.int32](ctx, b.toks_d.unsafe_ptr().unsafe_offset(from_pos), cnt, owning=False),
+                )
+                ctx.synchronize()
+                for i in range(cnt):
+                    st.shape.hist.append(Int(st.shape.tok_h.value()[i]))
+                st.shape.hist_end = end
+            if len(st.shape.hist) > DRY_CAP:
+                var tail = List[Int](capacity=DRY_CAP)
+                for i in range(len(st.shape.hist) - DRY_CAP, len(st.shape.hist)):
+                    tail.append(st.shape.hist[i])
+                st.shape.hist = tail^
+            var win = DRY_CAP if cfg.sample.dry_penalty_last_n < 0 else min(cfg.sample.dry_penalty_last_n, DRY_CAP)
+            var lo = max(0, len(st.shape.hist) - win)
+            var wh = List[Int](capacity=len(st.shape.hist) - lo)
+            var wb = List[Bool](capacity=len(st.shape.hist) - lo)
+            if len(cfg.sample.dry_breakers) > 0 and not st.shape.vocab:
+                st.shape.vocab = Optional(ArcPointer(load_vocab(getenv("BARO_PACK", ".work/engine-pack-q4"))))
+            for i in range(lo, len(st.shape.hist)):
+                var t = st.shape.hist[i]
+                wh.append(t)
+                var is_b = False
+                if len(cfg.sample.dry_breakers) > 0:
+                    if t in st.shape.brk:
+                        is_b = st.shape.brk[t]
+                    else:
+                        ref tbs = st.shape.vocab.value()[].token_bytes
+                        is_b = t < len(tbs) and token_has_breaker(tbs[t], cfg.sample.dry_breakers)
+                        st.shape.brk[t] = is_b
+                wb.append(is_b)
+            dry_pairs(wh, wb, cfg.sample, dids, dvals)
+        var ids = List[Int32]()
+        var vals = List[Float32]()
+        merge_pairs(cfg.sample, dids, dvals, SAMP_CAP, ids, vals)
+        for i in range(len(ids)):
+            st.shape.ids_h.value()[i] = ids[i]
+            st.shape.vals_h.value()[i] = vals[i]
+        st.shape.npair_h.value()[0] = Int32(len(ids))
+        ctx.enqueue_copy(dst_buf=st.shape.npair_d.value(), src_buf=st.shape.npair_h.value())
+        if len(ids) > 0:
+            ctx.enqueue_copy(dst_buf=st.shape.ids_d.value().create_sub_buffer[DType.int32](0, len(ids)), src_buf=st.shape.ids_h.value().create_sub_buffer[DType.int32](0, len(ids)))
+            ctx.enqueue_copy(dst_buf=st.shape.vals_d.value().create_sub_buffer[DType.float32](0, len(ids)), src_buf=st.shape.vals_h.value().create_sub_buffer[DType.float32](0, len(ids)))
+        st.shape.primed = True
+    if has_pairs:
+        ctx.enqueue_function[logit_add_k](
+            X, TileTensor(st.shape.ids_d.value(), shape_ids_layout), TileTensor(st.shape.vals_d.value(), shape_ids_layout), TileTensor(st.shape.npair_d.value(), shape_n_layout),
+            Int32(VOCAB), BAN, grid_dim=1, block_dim=ADD_THREADS,
+        )
+    if (armed & (SH_SIGMA | SH_TYPICAL | SH_XTC | SH_DYN)) != 0:
+        ctx.enqueue_function[logit_shape_k](
+            X, TileTensor(st.shape.s_d.value(), shape_s_layout), Int32(VOCAB),
+            Float32(cfg.sample.top_n_sigma), Float32(cfg.sample.typical_p), Float32(cfg.sample.xtc_probability), Float32(cfg.sample.xtc_threshold),
+            Float32(cfg.sample.dynatemp_range), Float32(cfg.sample.dynatemp_exponent), Float32(cfg.sample.temperature), cfg.sample.seed, UInt64(st.pos),
+            grid_dim=1, block_dim=SAMP_THREADS,
+        )
+    st.shape.ran |= armed
+
+
 def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: WindowState, ngram_n: Int = 0, graft_layer: Int = -1, graft_mean: Bool = False, graft_d: Optional[DeviceBuffer[f32]] = None) raises:
     var Xm = row_f32(ctx, b.x_d, 0, MROWS * H, xm_layout)
     var CurBm = TileTensor(b.curb_d, xm_layout)
@@ -1602,7 +1703,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
         var moe_w = 1
         var ssm_i = 0
         var att_i = 0
-        var plain_head = cfg.sample.embed == 0 and cfg.sample.hidden == 0 and cfg.sample.logits_topk <= 0 and cfg.sample.temperature <= 0 and cfg.sample.presence_penalty == 0 and cfg.sample.frequency_penalty == 0 and cfg.sample.top_logprobs <= 0 and not st.grammar.__bool__()
+        var plain_head = cfg.sample.embed == 0 and cfg.sample.hidden == 0 and cfg.sample.logits_topk <= 0 and cfg.sample.temperature <= 0 and cfg.sample.presence_penalty == 0 and cfg.sample.frequency_penalty == 0 and cfg.sample.top_logprobs <= 0 and not st.grammar.__bool__() and not shape_active(cfg.sample)
         var use_mega = cfg.mega and m == 1 and not win_spec and st.pos + 1 >= cfg.n_prompt
         comptime if IS_MOE:
             use_mega = use_mega and not b.steer_on  # the MoE persistent kernel has no steering epilogue
@@ -2466,6 +2567,11 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
                         ctx.enqueue_copy(dst_buf=b.topn_probs_h.create_sub_buffer[f32](0, NTOPLP), src_buf=DeviceBuffer[f32](ctx, b.topn_probs_d.unsafe_ptr(), NTOPLP, owning=False))
                         ctx.synchronize()
                     did_sample_lp = want_lp
+                # Lane features items 1 and 2: logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, in that
+                # order, on the penalized row and before the grammar mask and the fused sampler. Same scope as
+                # the penalties above.
+                if m == 1 and st.pos + 1 >= cfg.n_prompt and shape_active(cfg.sample):
+                    shape_step(ctx, b, cfg, st)
                 # JSON-enforcement item 1 (briefs/2026-09-16-json-enforcement-lane.md):
                 # m == 1, matching the penalties/logprobs scope above -- a
                 # grammar governs one generated token at a time, never the
