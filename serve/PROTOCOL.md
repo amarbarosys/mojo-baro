@@ -442,6 +442,86 @@ Every result is wrapped in `<tool_result tool="NAME" trust="untrusted">` with cl
 `agentkit::toolwire`, only for names in the request's `tools`. Streaming requests on those wires still get no
 `tool_calls` deltas outside agent mode (the streaming parser is unchanged); inside agent mode every turn is
 non-streaming and parsed.
+## Features lane: request fields, done words, routes (2026-12-02)
+
+Contract: `docs/design/features-lane.md` section 3. Every field below is a member of `SamplerFields` in
+`serve/src/main.rs` (one `sampling.<name>` setting each), validated by `feat::validate` (HTTP 400 naming the field),
+forwarded through `SampleParams` with `skip_serializing_if`, so a request that sets none of them produces the
+request line byte-for-byte as before.
+
+### Request fields forwarded to the engine line
+
+| HTTP field | Wire key and form | Range | Engine reading |
+|---|---|---|---|
+| `logit_bias` | `"logit_bias":[[id,bias],...]` (the OpenAI object `{"id":bias}` is converted) | <= 256 pairs, bias -100..100 | `parse_request` |
+| `typical_p`, `top_n_sigma`, `dynatemp_range`, `dynatemp_exponent` | same name | (0,1], >= 0, >= 0, > 0 | `parse_request` |
+| `dry_multiplier`, `dry_base`, `dry_allowed_length`, `dry_penalty_last_n`, `dry_sequence_breakers` | same name | >= 0, >= 1, >= 1, -1..4096, <= 16 strings of <= 16 bytes | `parse_request` |
+| `xtc_probability`, `xtc_threshold` | same name | 0..1, 0..0.5 | `parse_request` |
+| `psv_scale`, `psv_seed`, `fuse_mode` (4 = vote) | same name | >= 0, u64, 0..4 | `parse_request` |
+| `dola_layer`, `dola_alpha`, `dola_beta` | same name | -1.., >= 0, (0,1) | `parse_request` |
+| `regex` (alias `guided_regex`) | `"regex":"..."` | 1..4096 bytes, not with `response_format` | raw line |
+| `jump_forward`, `draft`, `priority` | same name (hints, never refused) | bool, `auto\|mtp\|ngram\|suffix\|off`, 0..9 | raw line |
+| `think_budget`, `think_entropy`, `think_entropy_run` | same name, plus front-computed `think_end`, `think_close` (ids of `</think>` and `</think>\n\n`) and `reasoning` | >= 0, >= 0, 1..1024 | raw line |
+| `lora` | `"lora":[["name",scale],...]` (the front accepts `"name"`, `["a","b"]`, `[{"name","scale"}]`) | 1..4 adapters, scale -4..4, names listed in `/props.lora` | raw line (spark) |
+
+`reasoning` is sent whenever a think field is set (before: only with a schema); it follows
+`chat_template_kwargs.enable_thinking`. `/props` carries `lora`, the adapter names of the engine's ready line.
+
+### Front-only fields (never forwarded)
+
+| Field | Range | Effect |
+|---|---|---|
+| `n` | 1..`BARO_MAX_N` | `n` choices: `n` engine requests with seeds `seed + i` (random base when `seed` is absent); `usage` is summed over the rows, each choice carries its `timings`; with `stream` the rows run to the end and the merged choices go out as one SSE burst, every chunk carrying its `index` |
+| `best_of` | n..`BARO_MAX_N` | generate `best_of`, keep the `n` with the best mean token logprob (`baro.best_of`); needs a single-session engine, else 400 `best_of_needs_single_session` |
+| `sc_n`, `sc_extract` | 0 or 2..`BARO_MAX_N`; `last_line`, `last_number`, `boxed`, `regex:<prefix>(<\d+\|.+\|\w+\|\S+\|[class]+>)<suffix>` | self-consistency: `sc_n` rows, the answer of each (`sc_extract` on the content after the think split) is voted, the reply is the first row with the winning answer plus `baro.self_consistency = {n, winner, agreement, rule, votes:[{answer,count}], answers}`; needs `temperature` > 0 |
+| `cascade`, `cascade_threshold`, `cascade_span` | bool; 0..1; 1..64 | token cascade over the `--cascade-engine` pair (default threshold 0.5, span 8); `timings.cascade = {small_tokens, big_tokens, switches, threshold, span}`; not with `response_format`, `regex` or `checkpoint`; a request without a cascade engine gets 400 |
+
+### Done words copied into `timings`
+
+`shape`, `dola`, `psv`, `draft_src`, `gforced`, `think_tokens`, `think_forced`, `preempted`, `lora`, `evicted`,
+`kv_kept`: `DoneStats.ext` holds exactly these keys when the engine's done line has them; `stats_json` copies them.
+
+### Energy in `timings` (item 18)
+
+`energy_src` (`amdgpu-hwmon` or `none`), `energy_j`, `j_per_token` (energy over completion tokens), `watts_avg`,
+`energy_shared` (most requests of this server in flight at once), `cpu_energy_j` (RAPL package, whole package, not
+divided). The board reading includes every other GPU job on the card, so with other jobs running the figure is the
+whole board divided by this server's requests in flight. An unreadable sensor gives `energy_src: "none"` and no
+number. `usage.prompt_tokens_details.cached_tokens` sits beside `usage.baro.cached_tokens`.
+
+### Routes
+
+| Route | Contract |
+|---|---|
+| `POST /v1/files` | multipart, `purpose=batch`, field `file` (<= 200 MB) -> `{id:"file-<16hex>",bytes,filename}` |
+| `GET /v1/files/{id}/content` | the stored file |
+| `POST /v1/batches` | `{input_file_id, endpoint, completion_window}` -> batch object (`status` validating, in_progress, completed, failed, cancelling, cancelled; `request_counts`; `output_file_id`; `error_file_id`) |
+| `GET /v1/batches`, `GET /v1/batches/{id}`, `POST /v1/batches/{id}/cancel` | list, read, cancel |
+| `POST /v1/batch` | raw JSONL body: upload + create in one call |
+| `POST /v1/rerank`, `POST /rerank` | `{model?, query, documents:[string\|{text}], top_n?, return_documents?}` -> `{model, results:[{index, relevance_score, document?}], usage}`; bge-small cosine mapped to [0,1]; 503 with the build hint when the embed sidecar is missing; 501 when `BARO_RERANK_MODEL` is set (cross-encoder not built) |
+
+Batch input line: `{"custom_id","method":"POST","url":"/v1/chat/completions"|"/v1/completions","body":{...}}`.
+Output line: `{"id","custom_id","response":{"status_code","request_id","body"},"error"}`. A line that is not a runnable
+request (not JSON, no `custom_id`, a `url` outside the two endpoints, a duplicate id) goes to the error file as
+`{"id","custom_id","response":null,"error":{"code","message"}}`. A batch runs `BARO_BATCH_CONC` requests in flight (default
+the engine's capacity), longest prompt first, each at `priority: 0`; a result line is appended only when the request is
+complete, and a restart resumes an unfinished batch from the `custom_id`s already written.
+
+### Environment (server)
+
+`BARO_DISK_CACHE` (0), `BARO_DISK_CACHE_MIN` (1024), `BARO_DISK_CACHE_TTL_S` (604800), `BARO_DISK_CACHE_EVERY_S` (60),
+`BARO_ENERGY` (1), `BARO_POWER_PATH` (auto), `BARO_POWER_MS` (100), `BARO_BATCH_DIR` (`$HOME/.cache/baro/batch`),
+`BARO_BATCH_CONC` (engine capacity), `BARO_RERANK_MODEL` (unset), `BARO_CORS_ORIGINS` (unset; also `--cors-origin`),
+`BARO_CASCADE_ENGINE` and `BARO_CASCADE_PACK` (unset; also `--cascade-engine`, `--cascade-pack`), `BARO_MAX_N` (8).
+With `BARO_DISK_CACHE=1` the checkpoint directory defaults to `$HOME/.cache/baro/prefix/<first 16 hex of the pack
+identity>/` (when `BARO_CKPT_DIR` is unset), the disk cap to 20 GiB (when `BARO_CKPT_DISK_BYTES` is unset) and the entry
+cap to 64 (when `BARO_CKPT_API` is unset).
+
+### Events of the web app (`serve/web/app.js`)
+
+`baro:request` (detail `{body}`, listeners may add request fields), `baro:chunk` (`{obj, bubble}` per SSE object),
+`baro:done` (`{bubble, text, timings, usage}`), and `window.baroApp = {settings, send}`; the Lab panels under
+`serve/web/feat/` use them.
 
 ## P3a speech input
 
