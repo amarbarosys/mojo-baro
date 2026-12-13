@@ -854,7 +854,7 @@ mod tests {
     async fn a_dropped_receiver_cancels_the_running_request() {
         let (e, log) = stub("slow", "a-m2-drop").await;
         let id = 7;
-        let mut rx = e.submit(id, vec![1], 400, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![]).unwrap();
+        let mut rx = e.submit(id, vec![1], 400, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![, None, None, None).unwrap();
         for _ in 0..2 {
             assert!(matches!(rx.recv().await, Some(Event::Tok { .. })));
         }
@@ -874,7 +874,7 @@ mod tests {
         let st = e.state();
         assert_eq!(st.word(), "dead");
         assert!(st.reason().unwrap_or("").contains("exit status: 3"), "{st:?}");
-        let r = e.submit(1, vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![]);
+        let r = e.submit(1, vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![, None, None, None);
         assert_eq!(r.unwrap_err(), "engine process has exited");
     }
 
