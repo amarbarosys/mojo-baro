@@ -1,0 +1,24 @@
+# Llama-3.1-8B-Instruct Q4_K_M on serve/spark.mojo (engine_kind spark), built by the X0 lane into
+# ~/.cache/baro/xfuse/llama31-8b (DONE file there names the commands and sha256 values). Numbers read 2026-12-02 from
+# the GGUF through gen-profile: H 4096, N_LAYERS 32, VOCAB 128256, comptime TMAX 16384; tokenizer.ggml.eos_token_id
+# 128009 (<|eot_id|>). Built with -D BARO_KVQ=int8. vram_gb is the estimate of docs/design/xfuse.md section 8 (int8 KV)
+# until the first load replaces it with the measured fdinfo value.
+[member]
+id = "llama31-8b"
+name = "Llama 3.1 8B Instruct"
+family = "llama"
+engine_kind = "spark"
+engine = "~/.cache/baro/xfuse/llama31-8b/engine"
+pack = "~/.cache/baro/xfuse/llama31-8b/pack"
+tokenizer = ""
+chat_template_file = ""
+source = "~/Models/llama-3.1-8b-instruct-gguf/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+hidden = 4096
+layers = 32
+vocab = 128256
+think = "none"
+soft_pad_id = -1
+vram_gb = 7.0
+
+[env]
+BARO_SPEC = "0"

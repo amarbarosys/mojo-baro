@@ -1,0 +1,26 @@
+# Ornith-1.5-9B Q4_K_M, the first speaker. Numbers read 2026-12-02: GGUF qwen35.block_count 33 minus
+# qwen35.nextn_predict_layers 1 = 32 trunk layers (pack index blk.0 .. blk.31, blk.32 = NextN), embedding_length
+# 4096, token_embd [4096, 248320], tokenizer.json added token <|image_pad|> = 248056 (serve/engine.mojo IMAGE_PAD).
+# vram_gb: pack-fit at tmax 16384 (8.90 GB); replaced by the measured fdinfo value at the first load.
+[member]
+id = "ornith15-9b"
+name = "Ornith 1.5 9B"
+family = "qwen35"
+engine_kind = "engine"
+engine = "~/.cache/baro/xfuse/ornith15-9b/engine"
+pack = "~/.cache/baro/ornith-1.5-9b/packs/kq"
+tokenizer = ""
+chat_template_file = ""
+source = "~/Models/ornith-1.5-9b-q4_K_M/Ornith-1.5-9B-Q4_K_M.gguf"
+hidden = 4096
+layers = 32
+vocab = 248320
+think = "tags"
+soft_pad_id = 248056
+vram_gb = 8.9
+
+# BARO_SPEC=0: a kq pack has no MTP draft ("kq pack: the MTP draft reads q4/q8 only", measured 2026-12-02), and
+# baro-serve exports BARO_SPEC=1 to every child by default. BARO_TMAX pins the window to the 16K floor.
+[env]
+BARO_SPEC = "0"
+BARO_TMAX = "16384"

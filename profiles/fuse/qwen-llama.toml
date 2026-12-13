@@ -1,0 +1,16 @@
+# The first pair, text channel only (X0): Llama thinks first, its words reach the speaker as a notes block.
+[fuse]
+name = "qwen-llama"
+description = "Ornith-1.5-9B writes; Llama-3.1-8B thinks first."
+speaker = "ornith15-9b"
+channel = "text"
+share = "all"
+max_member_tokens = 16000
+max_soft_rows = 2048
+prefix_wrap = "bare"
+
+[[member]]
+id = "llama31-8b"
+weight = 1.0
+resident = true
+system = ""
