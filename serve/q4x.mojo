@@ -345,6 +345,22 @@ struct Q4X:
     var mem_toks: List[Int]
     var mem_kv0: Int
     var mem_rc: Int
+    var mem_convs: HostBuffer[f32]
+    var mem_sds: HostBuffer[f32]
+    var mem_hists: HostBuffer[f32]
+    var hint_ok: Bool
+    var hint_pos: Int
+    var hint_toks: List[Int]
+    var hint2_ok: Bool
+    var hint2_pos: Int
+    var hint2_toks: List[Int]
+    var hint_taken: Bool
+    var hint_convs: HostBuffer[f32]
+    var hint_sds: HostBuffer[f32]
+    var hint_hists: HostBuffer[f32]
+    var hint2_convs: HostBuffer[f32]
+    var hint2_sds: HostBuffer[f32]
+    var hint2_hists: HostBuffer[f32]
     var dump: Bool
     var psync: Bool
     var pending: Bool
@@ -990,6 +1006,23 @@ struct Q4X:
         self.mem_toks = List[Int]()
         self.mem_kv0 = 0
         self.mem_rc = 0
+        var mem_sm = SMAX if self.pf else 1
+        self.mem_convs = self.ctx.enqueue_create_host_buffer[f32](mem_sm * 3 * CONV_CH)
+        self.mem_sds = self.ctx.enqueue_create_host_buffer[f32](mem_sm * SV * SD * SD)
+        self.mem_hists = self.ctx.enqueue_create_host_buffer[f32](mem_sm * PLE_HIST * HCD)
+        self.hint_ok = False
+        self.hint_pos = 0
+        self.hint_toks = List[Int]()
+        self.hint_convs = self.ctx.enqueue_create_host_buffer[f32](mem_sm * 3 * CONV_CH)
+        self.hint_sds = self.ctx.enqueue_create_host_buffer[f32](mem_sm * SV * SD * SD)
+        self.hint_hists = self.ctx.enqueue_create_host_buffer[f32](mem_sm * PLE_HIST * HCD)
+        self.hint2_ok = False
+        self.hint2_pos = 0
+        self.hint2_toks = List[Int]()
+        self.hint2_convs = self.ctx.enqueue_create_host_buffer[f32](mem_sm * 3 * CONV_CH)
+        self.hint2_sds = self.ctx.enqueue_create_host_buffer[f32](mem_sm * SV * SD * SD)
+        self.hint2_hists = self.ctx.enqueue_create_host_buffer[f32](mem_sm * PLE_HIST * HCD)
+        self.hint_taken = False
         self.dump = env_on("Q4X_DUMP")
         self.psync = env_on("Q4X_PROF")
         self.pending = False
@@ -2696,29 +2729,81 @@ struct Q4X:
         self.mem_toks = self.toks.copy()
         self.mem_kv0 = len(self.toks)
         self.mem_rc = self.rc
+        self.ctx.enqueue_copy(dst_buf=self.mem_convs, src_buf=self.convs)
+        self.ctx.enqueue_copy(dst_buf=self.mem_sds, src_buf=self.sds)
+        self.ctx.enqueue_copy(dst_buf=self.mem_hists, src_buf=self.hists)
+        self.ctx.synchronize()
         print("q4x: mem state saved tokens", len(self.toks))
 
+    def snapshot_hint(mut self) raises:
+        var pos = len(self.toks)
+        if (not self.hint_ok) or pos < self.hint_pos:
+            self.hint_ok = True
+            self.hint_pos = pos
+            self.hint_toks = self.toks.copy()
+            self.ctx.enqueue_copy(dst_buf=self.hint_convs, src_buf=self.convs)
+            self.ctx.enqueue_copy(dst_buf=self.hint_sds, src_buf=self.sds)
+            self.ctx.enqueue_copy(dst_buf=self.hint_hists, src_buf=self.hists)
+        else:
+            self.hint2_ok = True
+            self.hint2_pos = pos
+            self.hint2_toks = self.toks.copy()
+            self.ctx.enqueue_copy(dst_buf=self.hint2_convs, src_buf=self.convs)
+            self.ctx.enqueue_copy(dst_buf=self.hint2_sds, src_buf=self.sds)
+            self.ctx.enqueue_copy(dst_buf=self.hint2_hists, src_buf=self.hists)
+        self.ctx.synchronize()
+
     def try_restore_mem(mut self, prompt: List[Int]) raises -> Int:
-        # Returns number of prompt tokens already covered by saved state.
-        if not self.mem_ok:
+        # Sound reuse only: a snapshot corresponds to exactly one position.
+        # End slot valid iff the whole previous prompt is a prefix of the
+        # new one; hint slots iff the new prompt starts with their toks.
+        var best_pos = 0
+        var slot = -1
+        if self.mem_ok and len(self.mem_toks) > 0 and len(prompt) >= len(self.mem_toks):
+            var i = 0
+            while i < len(self.mem_toks) and self.mem_toks[i] == prompt[i]:
+                i += 1
+            if i == len(self.mem_toks):
+                best_pos = i
+                slot = 0
+        for cand in range(2):
+            var cpos = self.hint_pos if cand == 0 else self.hint2_pos
+            var cok = self.hint_ok if cand == 0 else self.hint2_ok
+            if cok and cpos > best_pos and len(prompt) >= cpos:
+                var ok = True
+                for j in range(cpos):
+                    var tv = self.hint_toks[j] if cand == 0 else self.hint2_toks[j]
+                    if tv != prompt[j]:
+                        ok = False
+                        break
+                if ok:
+                    best_pos = cpos
+                    slot = cand + 1
+        print("q4x: try_restore best", best_pos, "slot", slot)
+        if best_pos <= 0:
             return 0
-        var n = min(len(self.mem_toks), len(prompt))
-        var i = 0
-        while i < n:
-            if self.mem_toks[i] != prompt[i]:
-                break
-            i += 1
-        if i <= 0:
-            return 0
-        # Restore metadata only; buffers remain as saved.
-        self.toks = List[Int](capacity=i)
-        for j in range(i):
-            self.toks.append(self.mem_toks[j])
-        self.kv0 = i
-        self.rc = i % self.rw
+        self.toks = List[Int](capacity=best_pos)
+        for j in range(best_pos):
+            var tv = self.mem_toks[j] if slot == 0 else (self.hint_toks[j] if slot == 1 else self.hint2_toks[j])
+            self.toks.append(tv)
+        self.kv0 = best_pos
+        self.rc = best_pos % self.rw
         self.T = 0
         self.S = 1
-        return i
+        if slot == 1:
+            self.ctx.enqueue_copy(dst_buf=self.convs, src_buf=self.hint_convs)
+            self.ctx.enqueue_copy(dst_buf=self.sds, src_buf=self.hint_sds)
+            self.ctx.enqueue_copy(dst_buf=self.hists, src_buf=self.hint_hists)
+        elif slot == 2:
+            self.ctx.enqueue_copy(dst_buf=self.convs, src_buf=self.hint2_convs)
+            self.ctx.enqueue_copy(dst_buf=self.sds, src_buf=self.hint2_sds)
+            self.ctx.enqueue_copy(dst_buf=self.hists, src_buf=self.hint2_hists)
+        else:
+            self.ctx.enqueue_copy(dst_buf=self.convs, src_buf=self.mem_convs)
+            self.ctx.enqueue_copy(dst_buf=self.sds, src_buf=self.mem_sds)
+            self.ctx.enqueue_copy(dst_buf=self.hists, src_buf=self.mem_hists)
+        self.ctx.synchronize()
+        return best_pos
 
     def reset(mut self, keep_mem: Bool = False) raises:
         if not keep_mem:
@@ -3000,9 +3085,13 @@ def main() raises:
             if err != "":
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + err + "\"}")
                 continue
-            eng.reset(keep_mem=load == "__mem__" or save == "__mem__")
+            # UNSOUND for recurrent state as of 2026-12-13 (probe: restored
+            # generations drift, compounding per restore): Q4X_MEM_CACHE must
+            # stay unset until the snapshot covers all cross-token state.
+            var automem = env_on("Q4X_MEM_CACHE") and save == "" and load == ""
+            eng.reset(keep_mem=load == "__mem__" or save == "__mem__" or automem)
             try:
-                run(eng, prompt, n, force, "", rid, stop, pending, save_mem=save == "__mem__", load_mem=load == "__mem__")
+                run(eng, prompt, n, force, "", rid, stop, pending, ckpt, save_mem=save == "__mem__" or automem, load_mem=load == "__mem__" or automem)
             except e:
                 print("{\"id\":" + String(rid) + ",\"error\":\"" + String(e) + "\"}")
         return
@@ -3010,7 +3099,7 @@ def main() raises:
         var prompt = List[Int]()
         for i in range(3, len(a)):
             prompt.append(Int(a[i]))
-        run(eng, prompt, Int(a[2]), force, "", -1, nostop, nostr)
+        run(eng, prompt, Int(a[2]), force, "", -1, nostop, nostr, List[Int]())
         return
     if eng.spec > 0:
         raise Error("q4x: Q4X_STDIN runs without Q4X_SPEC")
@@ -3047,7 +3136,7 @@ def main() raises:
         eng.reset()
         var h0 = eng.hidn
         var a0 = eng.attn
-        run(eng, prompt, Int(f[1]), line_force, String(f[0]), -1, nostop, nostr)
+        run(eng, prompt, Int(f[1]), line_force, String(f[0]), -1, nostop, nostr, List[Int]())
         idx.write(String(f[0]), " ", eng.hidn - h0, " ", eng.attn - a0, "\n")
     idx.close()
 
@@ -3065,7 +3154,7 @@ def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
     return False
 
 
-def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], save_mem: Bool = False, load_mem: Bool = False) raises:
+def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: String, rid: Int, stop: List[List[Int]], mut pending: List[String], ckpt: List[Int], save_mem: Bool = False, load_mem: Bool = False) raises:
     if eng.loop_pass_banks and eng.loop_depth > 1 and (save_mem or load_mem):
         raise Error("q4x: Q4X_LOOP_PASS_BANKS=1 does not support __mem__ prefix reuse yet")
     if getenv("Q4X_FORCE_LOGP", "0") == "1":
@@ -3086,6 +3175,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         reused = eng.try_restore_mem(prompt)
         if reused > 0:
             print("q4x: mem prefix reuse", reused, "of", len(prompt), "tokens")
+    if save_mem or load_mem:
+        eng.hint_taken = False
     var lg = Vec()
     var t0 = perf_counter_ns()
     if eng.pf:
@@ -3120,6 +3211,13 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         else:
             lg = eng.prefill(prompt, Int(getenv("Q4X_SEQ", String(len(prompt)))))
     else:
+        if reused >= len(prompt) and len(prompt) > 0:
+            var keep = len(prompt) - 1
+            var nt = List[Int](capacity=keep)
+            for j in range(keep):
+                nt.append(prompt[j])
+            eng.toks = nt^
+            reused = keep
         for i in range(len(prompt)):
             if i < reused:
                 continue
@@ -3128,6 +3226,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 eng.ctx.enqueue_copy(dst_buf=eng.idsd.create_sub_buffer[i32](0, 1), src_buf=eng.idsh.create_sub_buffer[i32](0, 1))
                 eng.mtp_pass(1, Q4X.ia(eng.idsd), i)
             lg = eng.step(prompt[i])
+            if (save_mem or load_mem) and (i + 1) in ckpt:
+                eng.snapshot_hint()
     if save_mem:
         # Save prompt-prefix state before generation mutates KV/toks.
         eng.save_mem()
