@@ -233,7 +233,12 @@ def qwen35_shape(kv, infos, arch):
 def spark_fields(kv, infos, arch):
     """Mirrors tools/gen-profile.mojo's own field computation exactly, so the
     id changes precisely when a re-run of gen-profile would emit a different
-    profile.mojo. No mojo toolchain needed: same arithmetic, pure Python."""
+    profile.mojo. No mojo toolchain needed: same arithmetic, pure Python.
+
+    rope.scaling.* is deliberately NOT a field here: serve/spark.mojo reads the YaRN factor and the original
+    context at run time (yarn_params: BARO_YARN_FACTOR, else the source GGUF's keys), so any factor is accepted
+    for the spark family and one engine binary serves every factor. (The qwen35 family, qwen35_shape above, bakes
+    its yarn x4 into the build and still refuses other factors.)"""
     h = int(akv(kv, arch, "embedding_length", 0) or 0)
     ffn = int(akv(kv, arch, "feed_forward_length", 0) or 0)
     n_layers = int(akv(kv, arch, "block_count", 0) or 0)

@@ -12,16 +12,19 @@ comptime f32 = DType.float32
 comptime P32 = Pointer[Float32, MutAnyOrigin]
 
 
-def amar_rope_micro[HD_: Int, NROT: Int, NEOX: Bool, FF: Bool](X: P32, T: Int32, nh: Int32, freq_base: Float32, ff: P32):
+def amar_rope_micro[HD_: Int, NROT: Int, NEOX: Bool, FF: Bool, YARN: Bool = False](X: P32, T: Int32, nh: Int32, freq_base: Float32, ff: P32):
     """Rotary embedding of rows [R, nh, HD_] with position t = r mod T (amar_rope_plain with a per-sequence restart)."""
     var h = Int(block_idx.x)
     var r = Int(block_idx.y)
     var j = Int(thread_idx.x)
     var theta = Float32(r % Int(T)) * exp(Float32(-2 * j) / Float32(NROT) * log(freq_base))
-    comptime if FF:
+    comptime if FF or YARN:
         theta = theta / ff[j]
     var c = cos(theta)
     var s = sin(theta)
+    comptime if YARN:
+        c = c * ff[NROT // 2]
+        s = s * ff[NROT // 2]
     var p = X + (r * Int(nh) + h) * HD_
     comptime if NEOX:
         var x0 = p[j]

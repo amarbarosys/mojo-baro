@@ -15,9 +15,9 @@ from elementwise import amar_rmsnorm_cast, amar_rmsnorm_cast_steer, amar_scale_o
 from matmul_skinny import ROW_WAVES, ROW_THREADS
 from tokenizer import Tokenizer
 from minja import render_chat
-from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS
+from sample import amar_sample_row, amar_sample_row_masked, amar_topn_probs, SAMP_THREADS, SAMP_CAP
 from wire import err_line
-from serve_proto import is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field, parse_tool_grammar_field
+from serve_proto import SampleParams, is_cancel_line, idle_cancel_note, read_line, parse_request, default_sample_params, json_key, json_int, json_str, json_float, parse_schema_field, parse_reasoning_field, parse_tool_grammar_field
 from semantic_latent import SemanticInput, load_semantic_input, DirectionalPins
 from latent_mlp import LatentMLPAdapter
 from grammar_rt import GrammarRuntime, compile_schema_matcher, reasoning_boundary_observe, compile_llama_tool_matcher, tool_trigger_feed, tool_fill_mask, tool_accept
@@ -40,6 +40,13 @@ from profile import (
 )
 from gguf_reader import GGUFModel
 from reflex import Reflex
+from spark_feat import amar_rope_qkv_p, amar_attn_score_logits, amar_attn_score, amar_kv_gather, amar_kv_scatter, SCORE_BLOCK
+from lora import LoraPack, lora_apply, lora_sites, lora_has_gu, parse_lora_req, lora_parse_env, LK_Q, LK_K, LK_V, LK_O, LK_UP, LK_DOWN, LK_GATE, LORA_MAX
+from logit_shape import amar_logit_add, amar_logit_shape, ADD_THREADS
+from samplers import ShapeState, shape_active, shape_armed, shape_word, dry_pairs, merge_pairs, token_has_breaker, SH_BIAS, SH_DRY, SH_SIGMA, SH_TYPICAL, SH_XTC, SH_DYN, DRY_CAP, BAN
+from grammar.vocab import load_vocab
+from std.memory import ArcPointer
+from kv_evict import evict_policy, evict_name, evict_budget, evict_trigger, evict_select, EV_OFF
 
 
 def ablate_project(ctx: DeviceContext, x_d: DeviceBuffer[f32], h: HostBuffer[f32], mut prev: List[Float32], lam: Float32, v: Pointer[Float32, _]) raises:
@@ -187,9 +194,10 @@ comptime sv_l = row_major[N_LAYERS * H]()
 comptime k_rms_s = amar_rmsnorm_cast[type_of(px2_l), type_of(h_l), type_of(px2_l), ADT]
 comptime k_emb_s = amar_embed_lookup_f32[type_of(emb_l), type_of(px2_l), type_of(toks_l)]
 comptime k_rms_p_steer = amar_rmsnorm_cast_steer[type_of(px_l), type_of(h_l), type_of(px_l), type_of(sv_l), ADT]
-comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
+comptime YARN_ON = get_defined_int["BARO_YARN", 1]() == 1  # -D BARO_YARN=0 compiles the YaRN table and poff paths out
+comptime k_rope_full_p = amar_rope_plain[NROT_FULL, type_of(pq_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS, YARN=YARN_ON]
 comptime k_rope_swa_p = amar_rope_plain[NROT_SWA, type_of(pq_l), NEOX=ROPE_NEOX]
-comptime k_kv_full_p = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
+comptime k_kv_full_p = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS, YARN=YARN_ON]
 comptime k_kv_swa_p = amar_rope_kv_append[NROT_SWA, N_LAYERS, type_of(cache_l), type_of(pkv_l), HD, NKVH, NEOX=ROPE_NEOX]
 comptime k_att_p = amar_attn_decode_swa_gated[type_of(pq_l), type_of(cache_l), type_of(pg_l), type_of(pq_l), N_LAYERS, HD, NQH, NKVH, HAS_GATE=HAS_GATE, ODT=ADT]
 
@@ -198,12 +206,12 @@ comptime k_rms = amar_rmsnorm_cast[type_of(x_l), type_of(h_l), type_of(xb_l), AD
 comptime k_rms_steer = amar_rmsnorm_cast_steer[type_of(x_l), type_of(h_l), type_of(xb_l), type_of(sv_l), ADT]
 comptime k_rms_f32 = amar_rmsnorm[type_of(x_l), type_of(h_l), type_of(hf_l)]
 comptime k_bias = amar_bias_add[type_of(qkv1_l), type_of(qkv1_l)]
-comptime k_rope_full = amar_rope_plain[NROT_FULL, type_of(q_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS]
+comptime k_rope_full = amar_rope_plain[NROT_FULL, type_of(q_l), NEOX=ROPE_NEOX, FF=ROPE_FREQS, YARN=YARN_ON]
 comptime k_rope_swa = amar_rope_plain[NROT_SWA, type_of(q_l), NEOX=ROPE_NEOX]
-comptime k_kv_full = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
+comptime k_kv_full = amar_rope_kv_append[NROT_FULL, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS, YARN=YARN_ON]
 comptime k_kv_swa = amar_rope_kv_append[NROT_SWA, N_LAYERS, type_of(cache_l), type_of(kv_l), HD, NKVH, NEOX=ROPE_NEOX]
-comptime k_rqkv_full = amar_rope_qkv[NROT_FULL, N_LAYERS, type_of(q_l), type_of(cache_l), type_of(kv_l), HD, NQH, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS]
-comptime k_rqkv_swa = amar_rope_qkv[NROT_SWA, N_LAYERS, type_of(q_l), type_of(cache_l), type_of(kv_l), HD, NQH, NKVH, NEOX=ROPE_NEOX]
+comptime k_rqkv_full = amar_rope_qkv_p[NROT_FULL, N_LAYERS, type_of(q_l), type_of(cache_l), type_of(kv_l), HD, NQH, NKVH, NEOX=ROPE_NEOX, FF=ROPE_FREQS, YARN=YARN_ON]
+comptime k_rqkv_swa = amar_rope_qkv_p[NROT_SWA, N_LAYERS, type_of(q_l), type_of(cache_l), type_of(kv_l), HD, NQH, NKVH, NEOX=ROPE_NEOX]
 comptime k_att = amar_attn_decode_swa_gated[type_of(q_l), type_of(cache_l), type_of(gate_l), type_of(aob2_l), N_LAYERS, HD, NQH, NKVH, HAS_GATE=HAS_GATE, ODT=ADT]
 comptime k_att_sp = amar_attn_split_part[type_of(q_l), type_of(cache_l), N_LAYERS, HD, NQH, NKVH]
 comptime k_att_mg = amar_attn_split_merge[type_of(gate_l), type_of(aob2_l), HD, HAS_GATE=HAS_GATE, ODT=ADT]
@@ -222,6 +230,11 @@ comptime samp_o_l = row_major[1]()
 comptime k_sample = amar_sample_row[type_of(samp_x_l), type_of(samp_o_l), type_of(samp_o_l)]
 comptime k_sample_masked = amar_sample_row_masked[type_of(samp_x_l), type_of(samp_o_l), type_of(samp_o_l)]
 comptime k_tokcp = amar_tok_copy[type_of(samp_o_l), type_of(toks_l)]
+comptime shape_ids_l = row_major[SAMP_CAP]()
+comptime shape_n_l = row_major[1]()
+comptime shape_s_l = row_major[8]()
+comptime k_logit_add = amar_logit_add[type_of(samp_x_l), type_of(shape_ids_l), type_of(shape_ids_l), type_of(shape_n_l)]
+comptime k_logit_shape = amar_logit_shape[type_of(samp_x_l), type_of(shape_s_l)]
 comptime NTOPLP = 20
 comptime topn_l = row_major[1, NTOPLP]()
 comptime k_topn = amar_topn_probs[type_of(samp_x_l), type_of(topn_l), type_of(topn_l)]
@@ -446,6 +459,185 @@ def rope_ff(wbuf: DeviceBuffer[DType.uint8], off: List[Int]) -> P:
     return P(unsafe_from_address=Int(wbuf.unsafe_ptr()))
 
 
+def yarn_table(ctx: DeviceContext, ffp: P, factor: Float64, orig_ctx: Int) raises -> DeviceBuffer[f32]:
+    """f32[NROT_FULL // 2 + 1] for the full-rope kernels: per pair the rope_freqs divisor (1.0 when the profile has none)
+    divided by the YaRN blend of llama.cpp's rope_yarn (ggml-cpu/ops.cpp: ramp between the correction dims for beta_fast 32
+    and beta_slow 1, freq_scale 1 / factor, ext_factor 1), then the magnitude 1 + 0.1 ln(factor) in the last slot."""
+    comptime NP = NROT_FULL // 2
+    var tab = ctx.enqueue_create_host_buffer[f32](NP + 1)
+    for j in range(NP):
+        tab[j] = 1.0
+    comptime if ROPE_FREQS:
+        var ffh = ctx.enqueue_create_host_buffer[f32](NP)
+        ctx.enqueue_copy(dst_buf=ffh, src_buf=DeviceBuffer[f32](ctx, ffp, NP, owning=False))
+        ctx.synchronize()
+        for j in range(NP):
+            tab[j] = ffh[j]
+    tab[NP] = 1.0
+    if factor != 1.0:
+        var base = Float64(BASE_FULL)
+        var two_pi = 6.283185307179586
+        var lo = Float64(0)
+        var hi = Float64(NROT_FULL - 1)
+        var d0 = Float64(NROT_FULL) * log(Float64(orig_ctx) / (32.0 * two_pi)) / (2.0 * log(base))
+        var d1 = Float64(NROT_FULL) * log(Float64(orig_ctx) / (1.0 * two_pi)) / (2.0 * log(base))
+        lo = max(0.0, Float64(Int(d0)) if d0 >= 0 else Float64(Int(d0) - 1))
+        var c1 = Float64(Int(d1)) if Float64(Int(d1)) >= d1 else Float64(Int(d1) + 1)
+        hi = min(Float64(NROT_FULL - 1), c1)
+        var fs = 1.0 / factor
+        for j in range(NP):
+            var y = (Float64(j) - lo) / max(0.001, hi - lo)
+            var ramp = 1.0 - min(1.0, max(0.0, y))
+            var m = fs * (1.0 - ramp) + ramp
+            tab[j] = Float32(Float64(tab[j]) / m)
+        tab[NP] = Float32(1.0 + 0.1 * log(factor))
+    var d = ctx.enqueue_create_buffer[f32](NP + 1)
+    ctx.enqueue_copy(dst_buf=d, src_buf=tab)
+    ctx.synchronize()
+    return d^
+
+
+def yarn_params(packdir: String, mut factor: Float64, mut orig: Int) raises:
+    """YaRN factor and original context: BARO_YARN_FACTOR / BARO_YARN_ORIG_CTX, else the rope.scaling.* keys of the GGUF the
+    pack was built from (tokenizer-meta.json source_gguf), else factor 1.0 (plain rope, today's behaviour)."""
+    factor = 1.0
+    orig = 0
+    var ef = getenv("BARO_YARN_FACTOR", "")
+    var eo = getenv("BARO_YARN_ORIG_CTX", "")
+    var g_factor: Float64 = 1.0
+    var g_orig = 0
+    try:
+        var meta = open(packdir + "/tokenizer-meta.json", "r").read()
+        var i = json_key(meta, "source_gguf")
+        var sp = String("")
+        if i >= 0 and json_str(meta, i, sp):
+            var g = GGUFModel(sp)
+            var g_ctx = g.akv_int("context_length", 0)
+            if g.strings.get(g.arch + ".rope.scaling.type", "") == "yarn":
+                g_factor = g.akv_float("rope.scaling.factor", 1.0)
+                g_orig = g.akv_int("rope.scaling.original_context_length", g_ctx)
+    except:
+        pass
+    if ef != "":
+        factor = Float64(ef)
+        orig = Int(eo) if eo != "" else g_orig
+        if orig <= 0:
+            raise Error("BARO_YARN_FACTOR needs BARO_YARN_ORIG_CTX (the pack's source GGUF declares none)")
+    elif g_factor != 1.0:
+        factor = g_factor
+        orig = Int(eo) if eo != "" else g_orig
+    if factor < 1.0:
+        raise Error("YaRN factor " + String(factor) + " < 1: only context extension is supported")
+    if factor != 1.0 and (SWA_WIN > 0 or orig <= 0):
+        raise Error("YaRN needs a full-attention profile and an original context (SWA_WIN " + String(SWA_WIN) + ", orig " + String(orig) + ")")
+
+
+def spark_refusals(line: String) -> String:
+    """A request key of the features lane that this engine does not implement is refused by name (never silently ignored)."""
+    var keys: List[String] = [
+        "psv_scale", "psv_seed", "dola_layer", "dola_alpha", "dola_beta", "regex", "think_budget", "think_entropy", "think_entropy_run",
+    ]
+    var b = line.as_bytes()
+    for k in keys:
+        var i = json_key(line, k)
+        if i < 0 or i >= len(b) or b[i] == 110:
+            continue
+        var v = 0
+        if k == "dola_layer" and json_int(line, i, v) and v == -1:
+            continue
+        return k + " is not implemented by the spark engine (serve/spark.mojo); the dense engine serve/engine.mojo has dola, none of the regex, think or psv keys run here"
+    return String("")
+
+
+def shape_step(
+    ctx: DeviceContext, mut shp: ShapeState, sm: SampleParams, toks_d: DeviceBuffer[DType.int32], logits_d: DeviceBuffer[f32], pos: Int, tpos: Int, packdir: String,
+) raises:
+    """Logit shaping of the row that predicts slot pos + 1 (serve/window.mojo shape_step for one row): the merged logit_bias and DRY
+    list is added to the row, then the stage kernel (top_n_sigma, typical_p, XTC, dynatemp). DRY reads the token slots 0..pos."""
+    var X = TileTensor(logits_d, samp_x_l)
+    if not shp.ids_d:
+        shp.ids_d = ctx.enqueue_create_buffer[DType.int32](SAMP_CAP)
+        shp.vals_d = ctx.enqueue_create_buffer[DType.float32](SAMP_CAP)
+        shp.npair_d = ctx.enqueue_create_buffer[DType.int32](1)
+        shp.s_d = ctx.enqueue_create_buffer[DType.float32](8)
+        shp.ids_h = ctx.enqueue_create_host_buffer[DType.int32](SAMP_CAP)
+        shp.vals_h = ctx.enqueue_create_host_buffer[DType.float32](SAMP_CAP)
+        shp.npair_h = ctx.enqueue_create_host_buffer[DType.int32](1)
+        shp.tok_h = ctx.enqueue_create_host_buffer[DType.int32](DRY_CAP)
+        ctx.synchronize()
+    var armed = shape_armed(sm)
+    var dry_on = (armed & SH_DRY) != 0
+    var has_pairs = (armed & (SH_BIAS | SH_DRY)) != 0
+    if has_pairs and (dry_on or not shp.primed):
+        var dids = List[Int]()
+        var dvals = List[Float32]()
+        if dry_on:
+            var end = pos + 1
+            var from_pos = shp.hist_end
+            if from_pos <= 0 or from_pos > end or end - from_pos > DRY_CAP:
+                from_pos = max(0, end - DRY_CAP)
+                shp.hist = List[Int]()
+            var cnt = end - from_pos
+            if cnt > 0:
+                ctx.enqueue_copy(
+                    dst_buf=shp.tok_h.value().create_sub_buffer[DType.int32](0, cnt),
+                    src_buf=DeviceBuffer[DType.int32](ctx, toks_d.unsafe_ptr().unsafe_offset(from_pos), cnt, owning=False),
+                )
+                ctx.synchronize()
+                for i in range(cnt):
+                    shp.hist.append(Int(shp.tok_h.value()[i]))
+                shp.hist_end = end
+            if len(shp.hist) > DRY_CAP:
+                var tail = List[Int](capacity=DRY_CAP)
+                for i in range(len(shp.hist) - DRY_CAP, len(shp.hist)):
+                    tail.append(shp.hist[i])
+                shp.hist = tail^
+            var win = DRY_CAP if sm.dry_penalty_last_n < 0 else min(sm.dry_penalty_last_n, DRY_CAP)
+            var lo = max(0, len(shp.hist) - win)
+            var wh = List[Int](capacity=len(shp.hist) - lo)
+            var wb = List[Bool](capacity=len(shp.hist) - lo)
+            if len(sm.dry_breakers) > 0 and not shp.vocab:
+                shp.vocab = Optional(ArcPointer(load_vocab(packdir)))
+            for i in range(lo, len(shp.hist)):
+                var t = shp.hist[i]
+                wh.append(t)
+                var is_b = False
+                if len(sm.dry_breakers) > 0:
+                    if t in shp.brk:
+                        is_b = shp.brk[t]
+                    else:
+                        ref tbs = shp.vocab.value()[].token_bytes
+                        is_b = t < len(tbs) and token_has_breaker(tbs[t], sm.dry_breakers)
+                        shp.brk[t] = is_b
+                wb.append(is_b)
+            dry_pairs(wh, wb, sm, dids, dvals)
+        var ids = List[Int32]()
+        var vals = List[Float32]()
+        merge_pairs(sm, dids, dvals, SAMP_CAP, ids, vals)
+        for i in range(len(ids)):
+            shp.ids_h.value()[i] = ids[i]
+            shp.vals_h.value()[i] = vals[i]
+        shp.npair_h.value()[0] = Int32(len(ids))
+        ctx.enqueue_copy(dst_buf=shp.npair_d.value(), src_buf=shp.npair_h.value())
+        if len(ids) > 0:
+            ctx.enqueue_copy(dst_buf=shp.ids_d.value().create_sub_buffer[DType.int32](0, len(ids)), src_buf=shp.ids_h.value().create_sub_buffer[DType.int32](0, len(ids)))
+            ctx.enqueue_copy(dst_buf=shp.vals_d.value().create_sub_buffer[DType.float32](0, len(ids)), src_buf=shp.vals_h.value().create_sub_buffer[DType.float32](0, len(ids)))
+        shp.primed = True
+    if has_pairs:
+        ctx.enqueue_function[k_logit_add](
+            X, TileTensor(shp.ids_d.value(), shape_ids_l), TileTensor(shp.vals_d.value(), shape_ids_l), TileTensor(shp.npair_d.value(), shape_n_l),
+            Int32(VOCAB), BAN, grid_dim=1, block_dim=ADD_THREADS,
+        )
+    if (armed & (SH_SIGMA | SH_TYPICAL | SH_XTC | SH_DYN)) != 0:
+        ctx.enqueue_function[k_logit_shape](
+            X, TileTensor(shp.s_d.value(), shape_s_l), Int32(VOCAB),
+            Float32(sm.top_n_sigma), Float32(sm.typical_p), Float32(sm.xtc_probability), Float32(sm.xtc_threshold),
+            Float32(sm.dynatemp_range), Float32(sm.dynatemp_exponent), Float32(sm.temperature), sm.seed, UInt64(tpos),
+            grid_dim=1, block_dim=SAMP_THREADS,
+        )
+    shp.ran |= armed
+
+
 def qk_norm(ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], e: Int, q: Int, k: Int, rows: Int) raises:
     """qwen3: RMS-norm each q and k head (rows tokens) in place after the QKV split, before rope. No-op elsewhere."""
     comptime if QK_NORM and not QKN_MUTANT:
@@ -471,7 +663,7 @@ def prefill_rows(
     Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], Kc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin],
     Vc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin], tab: Int, n: Int, arena: DeviceBuffer[DType.uint8],
     steer: Bool, SV: TileTensor[f32, type_of(sv_l), MutAnyOrigin],
-    hid_layer: Int, hid_from: Int, hid_h: HostBuffer[f32], mut hid_rows: List[Float32],
+    hid_layer: Int, hid_from: Int, hid_h: HostBuffer[f32], mut hid_rows: List[Float32], ffy: P,
 ) raises:
     """Rows 0..n-1 of the prompt through every layer, PT rows at a time; leaves their K/V in the cache (decode then starts at n).
     hid_layer >= 0 (xfuse .bhid tap): the residual rows after that layer for positions >= hid_from are appended to hid_rows."""
@@ -494,7 +686,7 @@ def prefill_rows(
     var Vp = pf_t32(ctx, vp, pkv_l)
     var Gp = pf_t32(ctx, gp, pg_l)
     var tp = MutPointer[Scalar[DType.int32], MutAnyOrigin](unsafe_from_address=tab)
-    var ffp = rope_ff(wbuf, off)
+    var ffp = ffy
     var Aop = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PT * QDIM, owning=False), pq_l)
     var c0 = 0
     while c0 < n:
@@ -542,7 +734,7 @@ def prefill_rows(
 
 def slens_pass[MG: Int](
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
-    Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], arena: DeviceBuffer[DType.uint8], R: Int, T: Int, l_start: Int, cap_layer: Int, cap_addr: Int,
+    Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], arena: DeviceBuffer[DType.uint8], R: Int, T: Int, l_start: Int, cap_layer: Int, cap_addr: Int, ffy: P,
 ) raises:
     """Layers l_start.. on R = B * T rows of the arena (B micro-sequences of T tokens, no KV cache). l_start == 0 embeds Toks[0:R]
     first. cap_layer >= 0 copies the first T rows after that layer to cap_addr (the base residual a steer is added to)."""
@@ -561,7 +753,7 @@ def slens_pass[MG: Int](
     var wsc = x16 + PTS * PF_K * 2
     var Xp = pf_t32(ctx, xp, px2_l)
     var Xbp = TileTensor(DeviceBuffer[ADT](ctx, Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), PTS * H, owning=False), px2_l)
-    var ffp = rope_ff(wbuf, off)
+    var ffp = ffy
     var aop = Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp)
     if l_start == 0:
         ctx.enqueue_function[k_emb_s](Emb, Xp, Toks, Int32(0), Int32(H), grid_dim=(ceildiv(H, 256), R), block_dim=256)
@@ -573,8 +765,8 @@ def slens_pass[MG: Int](
         ctx.enqueue_function[pf_qkv_split[QKV_BIAS]](P(unsafe_from_address=tmp), bias, P(unsafe_from_address=qp), P(unsafe_from_address=kp),
             P(unsafe_from_address=vp), Int32(QDIM), Int32(KVDIM), Int32(R), grid_dim=ceildiv(R * QKV, 256), block_dim=256)
         qk_norm(ctx, wbuf, off, e, qp, kp, R)
-        ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=qp), Int32(T), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, R), block_dim=NROT_FULL // 2)
-        ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS]](P(unsafe_from_address=kp), Int32(T), Int32(NKVH), BASE_FULL, ffp, grid_dim=(NKVH, R), block_dim=NROT_FULL // 2)
+        ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS, YARN_ON]](P(unsafe_from_address=qp), Int32(T), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, R), block_dim=NROT_FULL // 2)
+        ctx.enqueue_function[amar_rope_micro[HD, NROT_FULL, ROPE_NEOX, ROPE_FREQS, YARN_ON]](P(unsafe_from_address=kp), Int32(T), Int32(NKVH), BASE_FULL, ffp, grid_dim=(NKVH, R), block_dim=NROT_FULL // 2)
         ctx.enqueue_function[amar_attn_micro[HD, NQH, NKVH, ADT]](P(unsafe_from_address=qp), P(unsafe_from_address=kp), P(unsafe_from_address=vp), aop,
             Int32(T), ATTN_SCALE, grid_dim=(NQH, R), block_dim=HD)
         pf_linear[H, QDIM, MG](ctx, wbuf, off, kq, e + OFF_O, xbp, R, tmp, x16, wsc)
@@ -701,7 +893,7 @@ def parse_ctxs(line: String, mut out: List[List[Int]]) -> Bool:
 def slens_op(
     ctx: DeviceContext, wbuf: DeviceBuffer[DType.uint8], off: List[Int], kq: List[Int], Emb: TileTensor[f32, type_of(emb_l), MutAnyOrigin],
     Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], toks_h: HostBuffer[DType.int32], toks_d: DeviceBuffer[DType.int32],
-    line: String, id: Int,
+    line: String, id: Int, ffy: P,
 ) raises:
     """{"op":"slens","id":N,"layer":L,"bank":PATH,"row0":a,"rows":m,"scale":s,"k":K,"prompts":[[ids],..]}: for bank rows a..a+m-1
     (steering vectors added after layer L at every position of each prompt) print one line per unit with the top-K up / down
@@ -759,7 +951,7 @@ def slens_op(
             toks_h[t] = Int32(ctxs[c][t])
         ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
         xc.append(ctx.enqueue_create_buffer[f32](T * H))
-        slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, T, T, 0, layer, Int(xc[c].unsafe_ptr()))
+        slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, T, T, 0, layer, Int(xc[c].unsafe_ptr()), ffy)
         slens_head(ctx, wbuf, off, kq, sar, lg, lg_h, 1, T)
         var p = lg_h.unsafe_ptr()
         var m = p[0]
@@ -797,9 +989,9 @@ def slens_op(
             ctx.enqueue_function[amar_micro_init](P(unsafe_from_address=Int(sar.unsafe_ptr())), P(unsafe_from_address=Int(xc[c].unsafe_ptr())),
                 P(unsafe_from_address=Int(bank_d.unsafe_ptr())), Float32(scale), Int32(T), Int32(H), Int32(R * H), grid_dim=ceildiv(R * H, 256), block_dim=256)
             if R <= 128:
-                slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0)
+                slens_pass[128](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0, ffy)
             else:
-                slens_pass[PTS](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0)
+                slens_pass[PTS](ctx, wbuf, off, kq, Emb, Toks, sar, R, T, layer + 1, -1, 0, ffy)
             slens_head(ctx, wbuf, off, kq, sar, lg, lg_h, B, T)
             var lgp = lg_h.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
             var accp = acc.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
@@ -1305,6 +1497,15 @@ def main() raises:
     var dump_dir = getenv("BARO_DUMP_LOGITS_DIR", "")
     var OutNorm = wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l)
     var ffp = rope_ff(wbuf, off)
+    var yarn_f: Float64 = 1.0
+    var yarn_orig = 0
+    yarn_params(packdir, yarn_f, yarn_orig)
+    comptime if not YARN_ON:
+        if yarn_f != 1.0:
+            raise Error("YaRN factor " + String(yarn_f) + " requested but this engine was built with -D BARO_YARN=0")
+    var yarn_a_d = yarn_table(ctx, ffp, yarn_f, yarn_orig)
+    var yarn_b_d = yarn_table(ctx, rope_ff(wbuf_b, off_b), yarn_f, yarn_orig) if twins else ctx.enqueue_create_buffer[f32](1)
+    var ffy = P(unsafe_from_address=Int(yarn_a_d.unsafe_ptr())) if YARN_ON else ffp
     # BARO_SP_MEGA=1: greedy one-shot decode steps run in one persistent kernel (kernels/spark_mega.mojo), BARO_SP_MEGA_N
     # tokens per launch (0 = all that fit below the split-attention length). q8 packs without bias, gate or SWA only.
     var sm_on = False
@@ -1319,7 +1520,7 @@ def main() raises:
     var sm_ami_d = ctx.enqueue_create_buffer[DType.int32](SM_G)
     comptime if SM_OK:
         comptime assert SM_LS == LSTRIDE and OFF_O == 2
-        sm_on = getenv("BARO_SP_MEGA", "0") == "1"
+        sm_on = getenv("BARO_SP_MEGA", "0") == "1" and yarn_f == 1.0  # the megakernel rotates with the pack's own table, no YaRN
         for i in range(len(off)):
             sm_off_h[i] = Int64(off[i])
             if kq[3 * i] != 0:
@@ -1330,13 +1531,52 @@ def main() raises:
         ctx.enqueue_copy(dst_buf=sm_ctr_d, src_buf=sm_ctr_h)
         ctx.synchronize()
     print("BARO_SP_MEGA:", 1 if sm_on else 0, " grid:", SM_G, " tokens per launch:", sm_n)
+    var lora_packs = List[LoraPack]()
+    var lora_names = List[String]()
+    var lora_env = getenv("BARO_LORA", "")
+    if lora_env != "":
+        for kv in lora_parse_env(lora_env):
+            lora_packs.append(LoraPack(ctx, kv[0], kv[1], N_LAYERS))
+            lora_packs[len(lora_packs) - 1].check_dims(H, QDIM, KVDIM, FFN)
+            lora_names.append(kv[0])
+            print("lora:", kv[0], " rank", lora_packs[len(lora_packs) - 1].rank, " alpha", lora_packs[len(lora_packs) - 1].alpha, " targets", len(lora_packs[len(lora_packs) - 1].kind), " bytes", lora_packs[len(lora_packs) - 1].bytes)
+    var p_u_d = ctx.enqueue_create_buffer[f32](FFN if len(lora_packs) > 0 else 1)
+    var ev_pol = evict_policy(getenv("BARO_KV_EVICT", "off"))
+    var ev_on = ev_pol != EV_OFF
+    var ev_sink = atol(getenv("BARO_KV_SINK", "4"))
+    var ev_win = atol(getenv("BARO_KV_EVICT_WINDOW", "32"))
+    var ev_keep = Float64(getenv("BARO_KV_EVICT_KEEP", "0.5"))
+    var ev_budget = evict_budget(TMAX, ev_keep, ev_sink)
+    var ev_trig = evict_trigger(TMAX)
+    if ev_on:
+        comptime if KVQ != "f32":
+            raise Error("BARO_KV_EVICT needs the f32 KV engine (built with BARO_KVQ=" + KVQ + ")")
+        if not serve or SWA_WIN > 0 or not rope_fuse or ev_sink < 0 or ev_win < 1 or ev_keep <= 0.0 or ev_keep >= 1.0:
+            raise Error("BARO_KV_EVICT needs BARO_SERVE=1, a full-attention profile, BARO_ROPE_FUSE=1, BARO_KV_SINK >= 0, BARO_KV_EVICT_WINDOW >= 1 and 0 < BARO_KV_EVICT_KEEP < 1")
+    var ev_w = ctx.enqueue_create_buffer[f32](NQH * TMAX if ev_on else 1)
+    var ev_sums = ctx.enqueue_create_buffer[f32](NQH if ev_on else 1)
+    var ev_score = ctx.enqueue_create_buffer[f32](TMAX if ev_on else 1)
+    var ev_score_h = ctx.enqueue_create_host_buffer[f32](TMAX if ev_on else 1)
+    var ev_keep_d = ctx.enqueue_create_buffer[DType.int32](TMAX if ev_on else 1)
+    var ev_keep_h = ctx.enqueue_create_host_buffer[DType.int32](TMAX if ev_on else 1)
+    var ev_scratch = ctx.enqueue_create_buffer[KVT](2 * NKVH * ev_budget * HD if ev_on else 1)
+    var ready_extra = String("")
+    if yarn_f != 1.0:
+        ready_extra += ",\"yarn\":" + String(yarn_f)
+    if len(lora_names) > 0:
+        ready_extra += ",\"lora\":["
+        for ln in range(len(lora_names)):
+            ready_extra += ("," if ln > 0 else "") + "\"" + lora_names[ln] + "\""
+        ready_extra += "]"
+    if ev_on:
+        ready_extra += ",\"kv_evict\":\"" + evict_name(ev_pol) + "\",\"kv_sink\":" + String(ev_sink) + ",\"kv_evict_keep\":" + String(ev_budget) + ",\"kv_evict_window\":" + String(ev_win)
     var grt: Optional[GrammarRuntime] = None
     var tg_proto: Optional[Matcher] = None
     var tg_proto_raw = String("")
     var rx = Reflex(ctx)  # serve/reflex.mojo: BARO_PROBE, per-request probe / reflex fields, BARO_RECORD_DIR
 
     if serve:
-        print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"" + packdir + "\",\"twins\":" + String(2 if twins else 1) + ",\"pack_b\":\"" + (packdir_b if twins else String("")) + "\"}")
+        print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":0,\"pack\":\"" + packdir + "\",\"twins\":" + String(2 if twins else 1) + ",\"pack_b\":\"" + (packdir_b if twins else String("")) + "\"" + ready_extra + "}")
 
     # No cancel support this milestone (M4, briefs/2026-09-15-wiring-lane.md):
     # spark has no draft head and no spec decode, so a request always runs to
@@ -1344,6 +1584,7 @@ def main() raises:
     # never streams past this engine's own doneness. A future round wanting
     # cancel reuses serve_proto.cancel_pending exactly as engine.mojo does.
     var req_id = 0
+    var shp = ShapeState()
     while True:
         var prompt: List[Int]
         var gen_n = atol(getenv("BARO_GEN", "64"))
@@ -1354,6 +1595,12 @@ def main() raises:
         # mode; one-shot stays the default (temperature 0, greedy), matching
         # today's behaviour exactly.
         var sample = default_sample_params()
+        shp.reset()
+        var lora_ids = List[Int]()
+        var lora_sc = List[Float32]()
+        var poff = 0
+        var ev_total = 0
+        var ev_kept = 0
         var grammar: Optional[Matcher] = None
         var grammar_pending_think = False
         var grammar_think_buf = List[UInt8]()
@@ -1398,7 +1645,7 @@ def main() raises:
                 if oi >= 0:
                     _ = json_int(line_in.value(), oi, oid)
                 try:
-                    slens_op(ctx, wbuf, off, kq, Emb, Toks, toks_h, toks_d, line_in.value(), oid)
+                    slens_op(ctx, wbuf, off, kq, Emb, Toks, toks_h, toks_d, line_in.value(), oid, ffy)
                     print("{\"id\":" + String(oid) + ",\"done\":true}")
                 except e:
                     print(err_line(oid, String(e)))
@@ -1531,7 +1778,7 @@ def main() raises:
                 perr = "empty prompt"
             if perr == "" and req_n < 1:
                 perr = "n must be >= 1"
-            if perr == "" and len(prompt) + req_n > TMAX:
+            if perr == "" and ((len(prompt) + req_n > TMAX and not ev_on) or len(prompt) + 2 > TMAX):
                 perr = "prompt+n exceeds TMAX " + String(TMAX)
             if perr == "":
                 perr = parse_hid(ln, hid_on, hid_layer, hid_file, hid_from)
@@ -1589,6 +1836,10 @@ def main() raises:
                 perr = "embed is not wired for this engine (spark); only the dense engine (serve/engine.mojo) emits it"
             if perr == "" and sample.hidden == 1:
                 perr = "hidden is not wired for this engine (spark); use the dense engine (serve/engine.mojo)"
+            if perr == "":
+                perr = spark_refusals(line_in.value())
+            if perr == "":
+                perr = parse_lora_req(line_in.value(), lora_names, lora_ids, lora_sc)
             var schema_raw = parse_schema_field(line_in.value()) if perr == "" else String("")
             if perr == "" and schema_raw != "":
                 if not grt:
@@ -1640,6 +1891,8 @@ def main() raises:
                 perr = "reflex does not combine with response_format, a semantic binding or kv_keep yet"
             if perr == "" and rx.mode != 0 and (hid_layer >= 0 or len(emb_paths) > 0):
                 perr = "reflex does not combine with hidden_layer or embeds (a rewind would repeat positions)"
+            if perr == "" and ev_on and (rx.mode != 0 or semantic_input.active or len(gain_l) > 0 or kv_keep > 0 or imp_loaded or ablate or cap_dir != ""):
+                perr = "BARO_KV_EVICT does not combine with reflex, a semantic binding, gain, kv_keep, implants, ablate or capture"
             if perr != "":
                 print(err_line(req_id, perr))
                 continue
@@ -1696,6 +1949,7 @@ def main() raises:
         Emb = wf(ctx, wbuf, off[0], VOCAB * H, emb_l)
         OutNorm = wf(ctx, wbuf, off[1 + LSTRIDE * N_LAYERS], H, h_l)
         ffp = rope_ff(wbuf, off)
+        ffy = P(unsafe_from_address=Int((yarn_a_d if eng == 0 else yarn_b_d).unsafe_ptr())) if YARN_ON else ffp
         if kv_keep > 0 and kv_from != eng:
             var kn = ceildiv(kv_keep, KVPAGE) * (KVPOOL // TPAGES)
             ctx.enqueue_copy(dst_buf=DeviceBuffer[KVT](ctx, kc_d.unsafe_ptr(), kn, owning=False),
@@ -1705,7 +1959,7 @@ def main() raises:
         var n_sem = semantic_input.positions if semantic_input.active else 0
         var n_prompt = len(prompt) + n_sem
         var n_total = n_prompt + gen_n
-        if n_total > TMAX:
+        if n_total > TMAX and not ev_on:
             raise Error("prompt + gen exceeds TMAX")
         print("prompt tokens:", n_prompt, "( sem:", n_sem, "text:", len(prompt), ") gen:", gen_n)
 
@@ -1717,6 +1971,10 @@ def main() raises:
             else:
                 toks_h[i] = Int32(0)
         ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
+        if ev_on:
+            for i in range(TMAX):
+                ev_score_h[i] = 0
+            ctx.enqueue_copy(dst_buf=ev_score, src_buf=ev_score_h)
         comptime if TRACE_SUM:
             for i in range(trace_n):
                 trace_h[i] = 0
@@ -1733,17 +1991,17 @@ def main() raises:
         var modin_n = 0
         if kv_keep > 0:
             start = kv_keep
-        elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0 and len(emb_paths) == 0:
+        elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0 and len(emb_paths) == 0 and len(lora_ids) == 0:  # a LoRA request prefills token by token: the batched GEMMs have no delta path
             # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
-            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV, hid_layer, hid_from, hid_h, hid_rows)
+            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV, hid_layer, hid_from, hid_h, hid_rows, ffy)
             start = n_prompt - 2
             hid_pf = len(hid_rows) // H
         rx.begin()
         var pos = start - 1
-        while pos + 1 < n_total - 1:  # a while, not a range: the reflex rewinds by setting pos back
+        while pos + poff + 1 < n_total - 1:  # a while, not a range: the reflex rewinds by setting pos back
             pos += 1
-            if pos == n_prompt - 1:
+            if pos + poff == n_prompt - 1:
                 ctx.synchronize()
                 t_gen_start = perf_counter_ns()
                 print("prefill_s:", Float64(t_gen_start - t_pf_start) / 1e9, " prefill rows:", n_prompt - 1, " chunk: 0")
@@ -1803,6 +2061,10 @@ def main() raises:
                 else:
                     ctx.enqueue_function[k_rms](X, AttnNorm, Xb, Int32(H), NORM_EPS, grid_dim=1, block_dim=256)
                 gemv[0, S=QKV_S](ctx, Xb, wbuf, off, kq, e + 1, QKV, H, q_qkv, s_qkv, Qkv1, Dummy) # split-K: QKV is narrow
+                if len(lora_ids) > 0:
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_Q, Int(xb_d.unsafe_ptr()), Int(qkv_d.unsafe_ptr()))
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_K, Int(xb_d.unsafe_ptr()), Int(qkv_d.unsafe_ptr()) + QDIM * 4)
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_V, Int(xb_d.unsafe_ptr()), Int(qkv_d.unsafe_ptr()) + (QDIM + KVDIM) * 4)
                 comptime if QKV_BIAS:
                     var QkvBias = wf(ctx, wbuf, off[e + OFF_QKV_BIAS], QKV, qkv1_l)
                     ctx.enqueue_function[k_bias](Qkv1, QkvBias, Int32(QKV), grid_dim=ceildiv(QKV, 256), block_dim=256)
@@ -1811,19 +2073,25 @@ def main() raises:
                     ctx.enqueue_function[amar_trace_sum](qkv_d.unsafe_ptr(), trace_d.unsafe_ptr(), Int32(QKV), Int32(pos * TRACE_STRIDE + 3 * i), grid_dim=1, block_dim=1)
                 if swa:
                     if rope_fuse:
-                        ctx.enqueue_function[k_rqkv_swa](Q, Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_SWA, Int32(i), ffp, grid_dim=NQH + 2 * NKVH, block_dim=HD)
+                        ctx.enqueue_function[k_rqkv_swa](Q, Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_SWA, Int32(i), ffp, Int32(poff), grid_dim=NQH + 2 * NKVH, block_dim=HD)
                     else:
                         ctx.enqueue_function[k_rope_swa](Q, Int32(pos), Int32(NQH), BASE_SWA, ffp, grid_dim=(NQH, 1), block_dim=NROT_SWA // 2)
                         ctx.enqueue_function[k_kv_swa](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_SWA, Int32(i), ffp, grid_dim=(NKVH, 2), block_dim=HD)
                 else:
                     if rope_fuse:
-                        ctx.enqueue_function[k_rqkv_full](Q, Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), ffp, grid_dim=NQH + 2 * NKVH, block_dim=HD)
+                        ctx.enqueue_function[k_rqkv_full](Q, Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), ffy, Int32(poff), grid_dim=NQH + 2 * NKVH, block_dim=HD)
                     else:
-                        ctx.enqueue_function[k_rope_full](Q, Int32(pos), Int32(NQH), BASE_FULL, ffp, grid_dim=(NQH, 1), block_dim=NROT_FULL // 2)
-                        ctx.enqueue_function[k_kv_full](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), ffp, grid_dim=(NKVH, 2), block_dim=HD)
+                        ctx.enqueue_function[k_rope_full](Q, Int32(pos), Int32(NQH), BASE_FULL, ffy, grid_dim=(NQH, 1), block_dim=NROT_FULL // 2)
+                        ctx.enqueue_function[k_kv_full](Kc, Vc, K, V, kvtab_d.unsafe_ptr(), Int32(pos), BASE_FULL, Int32(i), ffy, grid_dim=(NKVH, 2), block_dim=HD)
                 comptime if HAS_GATE:
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_GATE, NQH, H, q_gate, s_gate, Gate, Dummy)
                 var win = SWA_WIN if swa else 0
+                if ev_on and pos + 1 + ev_win > ev_trig and pos + 1 <= ev_trig:
+                    var kcp = Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(kc_d.unsafe_ptr()))
+                    ctx.enqueue_function[amar_attn_score_logits[N_LAYERS, HD, NQH, NKVH]](P(unsafe_from_address=Int(qkv_d.unsafe_ptr())), kcp, kvtab_d.unsafe_ptr(),
+                        P(unsafe_from_address=Int(ev_w.unsafe_ptr())), P(unsafe_from_address=Int(ev_sums.unsafe_ptr())), Int32(pos + 1), Int32(TMAX), ATTN_SCALE, Int32(i), grid_dim=NQH, block_dim=SCORE_BLOCK)
+                    ctx.enqueue_function[amar_attn_score[NQH]](P(unsafe_from_address=Int(ev_w.unsafe_ptr())), P(unsafe_from_address=Int(ev_sums.unsafe_ptr())),
+                        P(unsafe_from_address=Int(ev_score.unsafe_ptr())), Int32(pos + 1), Int32(TMAX), grid_dim=ceildiv(pos + 1, SCORE_BLOCK), block_dim=SCORE_BLOCK)
                 if att_split and pos + 1 >= att_split_min:
                     var span = att_span_len(pos + 1, win)
                     var ns = ceildiv(min(pos + 1, win) if win > 0 else pos + 1, span)
@@ -1834,6 +2102,8 @@ def main() raises:
                 if modin and pos >= n_prompt - 1:
                     ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN), aob_d)
                 gemv[1, S=O_S](ctx, AoB, wbuf, off, kq, e + OFF_O, H, QDIM, q_o, s_o, X1, Dummy)
+                if len(lora_ids) > 0:
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_O, Int(aob_d.unsafe_ptr()), Int(x_d.unsafe_ptr()))
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_s * abl_lam[2 * i], abl_lam + 2 * N_LAYERS + i * H)
                 comptime if TRACE_SUM:
@@ -1852,7 +2122,15 @@ def main() raises:
                         o[j] = Scalar[DType.float16](max(min(imp_x[j], 65504.0), -65504.0))
                     with open(cap_dir + "/L" + String(i) + ".f16", "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=o.unsafe_ptr().bitcast[UInt8](), length=H * 2))
-                if not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
+                if len(lora_ids) > 0 and lora_has_gu(lora_packs, lora_ids, lora_sc, i):
+                    var U1 = TileTensor(p_u_d, ffn1_l)
+                    gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_GATE, Int(xb_d.unsafe_ptr()), Int(p_g_d.unsafe_ptr()))
+                    gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, U1, Dummy)
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_UP, Int(xb_d.unsafe_ptr()), Int(p_u_d.unsafe_ptr()))
+                    ctx.enqueue_function[pf_act_mul[ACTIVATION_GELU, ADT]](P(unsafe_from_address=Int(p_g_d.unsafe_ptr())), P(unsafe_from_address=Int(p_u_d.unsafe_ptr())),
+                        Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=Int(fgb_d.unsafe_ptr())), Int32(FFN), grid_dim=ceildiv(FFN, 256), block_dim=256)
+                elif not gateup(ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, e + OFF_FFN_UP, FFN, H, Fgb1):
                     gemv[0](ctx, Xb, wbuf, off, kq, e + OFF_FFN_GATE, FFN, H, q_ffn, s_ffn, G1, Dummy)
                     gemv[2 if ACTIVATION_GELU else 3](ctx, Xb, wbuf, off, kq, e + OFF_FFN_UP, FFN, H, q_ffn, s_ffn, G1, Fgb1)
                 comptime if ADT == f32:
@@ -1865,6 +2143,8 @@ def main() raises:
                 if modin and pos >= n_prompt - 1:
                     ctx.enqueue_copy(modin_h.unsafe_ptr() + i * (QDIM + FFN) + QDIM, fgb_d)
                 gemv[1, S=DOWN_S](ctx, Fgb, wbuf, off, kq, e + OFF_DOWN, H, FFN, q_down, s_down, X1, Dummy)
+                if len(lora_ids) > 0:
+                    lora_sites[ADT](ctx, lora_packs, lora_ids, lora_sc, i, LK_DOWN, Int(fgb_d.unsafe_ptr()), Int(x_d.unsafe_ptr()))
                 if ablate:
                     ablate_project(ctx, x_d, abl_h, abl_prev, abl_s * abl_lam[2 * i + 1], abl_lam + 2 * N_LAYERS + i * H)
                 if imp_here and imp.delta(imp.set_of[ihl], imp_x, imp_lo, imp_klim, imp_scale, imp_dl):
@@ -1900,7 +2180,7 @@ def main() raises:
                     f.write_bytes(Span[UInt8](unsafe_ptr=ti.unsafe_ptr().bitcast[UInt8](), length=4))
                 with open(cap_dir + "/req.i32", "a") as f:
                     f.write_bytes(Span[UInt8](unsafe_ptr=ti.unsafe_ptr().unsafe_offset(1).bitcast[UInt8](), length=4))
-            if pos >= n_prompt - 1:
+            if pos + poff >= n_prompt - 1:
                 if steer_now:
                     ctx.enqueue_function[k_rms_steer](X, OutNorm, Xb, Int32(H), NORM_EPS, SV, Int32((N_LAYERS - 1) * H), grid_dim=1, block_dim=256)
                 else:
@@ -1953,8 +2233,10 @@ def main() raises:
                     )
                     ctx.enqueue_copy(dst_buf=topn_ids_h, src_buf=topn_ids_d)
                     ctx.enqueue_copy(dst_buf=topn_probs_h, src_buf=topn_probs_d)
-                var tg_here = tg_hit and pos + 1 >= n_prompt
-                var grammar_here = (grammar.__bool__() and pos + 1 >= n_prompt and not grammar_pending_think) or tg_here
+                if pos + poff + 1 >= n_prompt and shape_active(sample):
+                    shape_step(ctx, shp, sample, toks_d, logits_d, pos, pos + poff, packdir)
+                var tg_here = tg_hit and pos + poff + 1 >= n_prompt
+                var grammar_here = (grammar.__bool__() and pos + poff + 1 >= n_prompt and not grammar_pending_think) or tg_here
                 if grammar_here:
                     if tg_here:
                         tool_fill_mask(tgm.value(), grammar_mask)
@@ -1967,20 +2249,20 @@ def main() raises:
                     grammar_masked_draws += 1
                     ctx.enqueue_function[k_sample_masked](
                         LogitsSample, Stok, Sprob, Int32(VOCAB), Float32(sample.temperature), Int32(sample.top_k),
-                        Float32(sample.top_p), Float32(sample.min_p), sample.seed, UInt64(pos),
+                        Float32(sample.top_p), Float32(sample.min_p), sample.seed, UInt64(pos + poff),
                         gmask_d.unsafe_ptr(), Int32((VOCAB + 63) // 64), grid_dim=1, block_dim=SAMP_THREADS,
                     )
                     ctx.enqueue_function[k_tokcp](Stok, Toks, Int32(0), Int32(pos + 1), Int32(1), grid_dim=1, block_dim=32)
                 elif sample.temperature > 0:
                     ctx.enqueue_function[k_sample](
                         LogitsSample, Stok, Sprob, Int32(VOCAB), Float32(sample.temperature), Int32(sample.top_k),
-                        Float32(sample.top_p), Float32(sample.min_p), sample.seed, UInt64(pos),
+                        Float32(sample.top_p), Float32(sample.min_p), sample.seed, UInt64(pos + poff),
                         grid_dim=1, block_dim=SAMP_THREADS,
                     )
                     ctx.enqueue_function[k_tokcp](Stok, Toks, Int32(0), Int32(pos + 1), Int32(1), grid_dim=1, block_dim=32)
                 else:
                     ctx.enqueue_function[k_argmax](Logits1, Amv, Ami, Int32(VOCAB), grid_dim=AM_NB, block_dim=256)
-                    var fi = pos + 1 - n_prompt
+                    var fi = pos + poff + 1 - n_prompt
                     var forced = Int32(force[fi]) if fi < len(force) else Int32(-1)
                     ctx.enqueue_function[k_argmax_final](Amv, Ami, Toks, Pred, Int32(pos + 1), forced, grid_dim=1, block_dim=32)
                 if serve:
@@ -2079,6 +2361,43 @@ def main() raises:
                     if grammar_stop:
                         finish = "stop"
                         break
+            if ev_on and pos + 1 >= ev_trig and pos + poff + 1 < n_total - 1:
+                var ev_n = pos + 1
+                var t_ev = perf_counter_ns()
+                ctx.enqueue_copy(dst_buf=ev_score_h, src_buf=ev_score)
+                ctx.synchronize()
+                var ev_sc = List[Float32](length=ev_n, fill=0)
+                for q in range(ev_n):
+                    ev_sc[q] = ev_score_h[q]
+                var kp = evict_select(ev_sc, ev_n, ev_budget, ev_sink, ev_pol, UInt64(req_id) * 1000003 + UInt64(ev_total) + 1)
+                var nk = len(kp)
+                if nk < ev_n:
+                    for q in range(nk):
+                        ev_keep_h[q] = Int32(kp[q])
+                    ctx.enqueue_copy(dst_buf=ev_keep_d, src_buf=ev_keep_h)
+                    var ev_kcp = Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(kc_d.unsafe_ptr()))
+                    var ev_vcp = Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(vc_d.unsafe_ptr()))
+                    var ev_scp = Pointer[Scalar[KVT], MutAnyOrigin](unsafe_from_address=Int(ev_scratch.unsafe_ptr()))
+                    var ev_kp = Pointer[Int32, MutAnyOrigin](unsafe_from_address=Int(ev_keep_d.unsafe_ptr()))
+                    for li in range(N_LAYERS):
+                        ctx.enqueue_function[amar_kv_gather[N_LAYERS, HD, NKVH]](ev_kcp, ev_vcp, kvtab_d.unsafe_ptr(), ev_kp, ev_scp, Int32(nk), Int32(li), grid_dim=(NKVH, 2, nk), block_dim=HD)
+                        ctx.enqueue_function[amar_kv_scatter[N_LAYERS, HD, NKVH]](ev_kcp, ev_vcp, kvtab_d.unsafe_ptr(), ev_scp, Int32(nk), Int32(li), grid_dim=(NKVH, 2, nk), block_dim=HD)
+                    ctx.enqueue_copy(dst_buf=toks_h, src_buf=toks_d)
+                    ctx.synchronize()
+                    var ev_pend = toks_h[ev_n]
+                    for q in range(nk):
+                        toks_h[q] = toks_h[kp[q]]
+                    toks_h[nk] = ev_pend
+                    ctx.enqueue_copy(dst_buf=toks_d, src_buf=toks_h)
+                    for q in range(TMAX):
+                        ev_score_h[q] = 0
+                    ctx.enqueue_copy(dst_buf=ev_score, src_buf=ev_score_h)
+                    ctx.synchronize()
+                    poff += ev_n - nk
+                    ev_total += ev_n - nk
+                    ev_kept = nk
+                    pos = nk - 1
+                    print("kv evict:", evict_name(ev_pol), " rows", ev_n, "->", nk, " dropped total", ev_total, " in", Float64(perf_counter_ns() - t_ev) / 1e6, "ms")
         ctx.synchronize()
         var dt = Float64(perf_counter_ns() - t_gen_start) / 1e9
         var n_gen = len(generated_ids) if serve else gen_n
@@ -2116,7 +2435,7 @@ def main() raises:
         ctx.enqueue_copy(dst_buf=toks_h, src_buf=toks_d)
         ctx.synchronize()
         var s = String("")
-        for i in range(n_prompt, n_prompt + n_gen):
+        for i in range(n_prompt, n_prompt + n_gen if poff == 0 else n_prompt):
             s += String(Int(toks_h[i])) + " "
         print("generated:", s)
         comptime if TRACE_SUM:
@@ -2126,7 +2445,7 @@ def main() raises:
                 with open(trace_dir + "/trace-" + String(req_id) + ".bin", "w") as f:
                     f.write_bytes(Span[UInt8](unsafe_ptr=trace_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=(n_prompt + n_gen - 1) * TRACE_STRIDE * 4))
                 print("trace sums:", trace_dir + "/trace-" + String(req_id) + ".bin", " positions", n_prompt + n_gen - 1, " stride", TRACE_STRIDE)
-        if len(force) > 0:
+        if len(force) > 0 and poff == 0:
             ctx.enqueue_copy(dst_buf=toks_h, src_buf=pred_d)
             ctx.synchronize()
             var ps = String("")
@@ -2165,11 +2484,17 @@ def main() raises:
                     print(err_line(req_id, "hidden_file: " + String(e)))
         if serve:
             var tok_s = Float64(n_gen - 1) / dt if n_gen > 1 else 0.0
+            var lora_done = String("")
+            for la in range(len(lora_ids)):
+                lora_done += ("+" if la > 0 else "") + lora_names[lora_ids[la]]
+            lora_done = String(",\"lora\":\"") + lora_done + "\"" if len(lora_ids) > 0 else String("")
+            var shape_done = String(",\"shape\":\"") + shape_word(shp.ran) + "\"" if shp.ran != 0 else String("")
+            var ev_done = String(",\"evicted\":") + String(ev_total) + ",\"kv_kept\":" + String(ev_kept) if ev_on else String("")
             print(
                 "{\"id\":" + String(req_id) + ",\"done\":true,\"n\":" + String(n_gen)
                 + ",\"prefill_s\":" + String(Float64(t_gen_start - t_pf_start) / 1e9)
                 + ",\"decode_s\":" + String(dt) + ",\"tok_s\":" + String(tok_s)
-                + ",\"finish\":\"" + finish + "\"" + rx.done_field() + "}"
+                + ",\"finish\":\"" + finish + "\"" + lora_done + ev_done + shape_done + rx.done_field() + "}"
             )
         else:
             break
