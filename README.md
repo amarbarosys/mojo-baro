@@ -1,8 +1,9 @@
 # mojo-baro
 
-An LLM inference engine written in [Mojo](https://www.modular.com/mojo), end to end:
-every GPU kernel, the decode loop, prefill, speculative verify, and the Mojo front
-are Mojo code. There is no Python and no vendor kernel library at run time. The
+An LLM inference engine: every GPU kernel, the decode loop, prefill and
+speculative verify are hand-written [Mojo](https://www.modular.com/mojo) in
+`kernels/` and `serve/`; the HTTP front (`baro-serve`) is Rust. No Python and
+no vendor kernel library at run time. The
 engine is tuned first for consumer AMD cards (RX 7900 XTX, gfx1100 / RDNA3, 24 GB),
 where the vendor libraries are not tuned, and it is extending slowly outward:
 an NVIDIA sm_86 (CUDA) build now compiles, and a Vulkan backend is next.
@@ -19,8 +20,7 @@ Mojo 1.2.0 (2026-10-29); [GUIDE.md](GUIDE.md#results) dates every row.
 
 | run | result | parity |
 |---|---|---|
-| Qwen4-35B-A3B q4x champion, speculative decode k=3 | **179.76 tok/s** | 256/256 greedy ids, `bench/q4x-35b-check.sh` |
-| GSQ-RCO IQ3_XXS (mixed IQ quants), speculative decode | **172.09 tok/s** (105.3 greedy) | 256/256 ids (2026-12-11) |
+| Qwen4-35B-A3B q4x champion (GSQ-RCO IQ3_XXS), speculative decode | **172.0 tok/s** (104.2 greedy, 104.9 prefill) | 256/256 greedy ids, `bench/q4x-35b-check.sh` |
 | Qwythos-9B q4, MTP speculative decode k=2 (default) | **168.88 tok/s**, 1.09x its own plain build | ids identical 20/20 |
 | Qwythos-9B Q4_0, plain decode vs llama.cpp, same job | **148.89 vs 111.34 tok/s (1.34x)**, faster on 20/20 prompts | same GGUF, greedy, no speculation either side |
 
@@ -66,8 +66,7 @@ feature statuses and failed features: [GUIDE.md](GUIDE.md#what-runs) and
 
 | model | quant | engine | decode |
 |---|---|---|---|
-| Qwen4-35B-A3B (BARO build, looped) | Q4_K_M | `q4x` | 179.76 tok/s speculative, 256/256 parity |
-| GSQ-RCO Qwen4-35B-A3B | mixed IQ3_XXS | `q4x` | 105.3 greedy, 172.09 speculative tok/s |
+| Qwen4-35B-A3B (BARO build, looped) | Q4_K_M | `q4x` | champion configuration (loop adapter, spec k=2/3 arms); GSQ-RCO IQ3_XXS arm: 104.2 greedy, 172.0 speculative tok/s, 256/256 parity |
 | Qwythos-9B (reference model) | Q4_0, BF16 | `qwen35` | 148.89 plain, 168.88 MTP k=2 tok/s |
 | Ornith-1.5-9B | Q4_K_M native K pack | `qwen35` | 99.53 tok/s, prefill ahead of llama.cpp at 16k |
 | Qwen3.8-27B (nerkyor) | q4 | `qwen35` | 86.0 tok/s MTP k=2 |
@@ -80,6 +79,30 @@ feature statuses and failed features: [GUIDE.md](GUIDE.md#what-runs) and
 
 Vision (MoE models) encodes images on the CPU via a libmtmd sidecar:
 [docs/vision.md](docs/vision.md). No model weights ship with this repo.
+
+## Capabilities
+
+Everything below is in the tree today; the "state" column is the honest one
+(verified = gate or check named; in progress = compiles, not a serving path).
+
+| area | capability | state |
+|---|---|---|
+| APIs | OpenAI `/v1/*` (chat, completions, streaming SSE), Anthropic `/v1/messages`, Ollama `/api/*`, one port; `/v1/models`, `/health` with live engine limits | verified (daily use) |
+| Embeddings | `/v1/embeddings` (bge-small via embed sidecar) | endpoint ships; build the sidecar with `embed/build.sh` |
+| Web UI | browser page at `/` with a settings gear that applies changes with restart | verified |
+| Settings | ~374 typed settings (`docs/settings.toml` is the catalogue), hot/restart split, browser + API access | verified |
+| Prefix reuse | in-process KV/SSM prefix cache: repeat system prompt + prefix skips prefill, byte-identical output (champion launcher default) | verified (5/5 byte-identical probes) |
+| Disk checkpoints | `BARO_DISK_CACHE=1`: role-boundary checkpoints persisted under `~/.cache/baro/prefix/`, resumable across server restarts, identity-keyed (pack+tokenizer+runtime) | verified (create → restart → resume, 834/835 cached) |
+| State API | `/v1/state` export/import and `/v1/checkpoints` for the dense/spark engines (round-trip verified); `q4x` returns a clean 400 (file state export is not wired there) | verified where present |
+| Hidden states | `hidden_layer` + `hidden_file` request fields dump per-token hidden rows (`.bhid`) from any engine | verified (bit-identical repeat dumps) |
+| Steering / capture | `BARO_STEER_SERVE`, `BARO_CAPTURE_DIR` activation capture, latent fields (`latent_resume`, `logits_topk`) in the request protocol | in tree, bench-gated |
+| Brain-net tool | `BARO_NEURONS=1` adds a server-side `brain_ask` tool over the local notes vault (notes corpus default) | verified |
+| Agent profiles | `profiles/agent/` dispatch profiles (web tools, MCP) used by the local Qwen agent loop; MCP server in `tools/` | in tree, daily use |
+| Latent channel | xfuse member→speaker hidden-state transfer between engines on one card | gate PASS (`bench/xfuse/x0-check.sh`, cpu+gpu) |
+| Latents OS | `latentos/` actor sandbox (sealed capabilities, SCM_RIGHTS, identity) | test suite PASS (5/5) |
+| Speculation | MTP draft heads (k=2/k=3), DFlash, FR-Spec; sampling composes with speculation on-device | verified (agreement gates per run) |
+| KV & memory | f32 exact or int8 KV (`BARO_KVQ`), expert tiering to host RAM, coalesced Q4K GEMM reader (`Q4X_GEMM_COALESCED`, byte-parity gated) | verified |
+| Backends | gfx1100 (7900 XTX) primary; NVIDIA sm_86 build compiles (not yet a serving path); CPU engine correct-and-slow; phone OpenCL; RDNA4 emulated bit-exact | see "Other backends" |
 
 ## Quick start
 
@@ -140,7 +163,7 @@ model verifies them in one pass, and only accepted tokens advance: output is
 identical to plain greedy decode, gated by teacher-forced agreement on every
 timed run. On Qwythos-9B that is 168.88 tok/s against 154.80 for the earlier
 launch window and 148.89 plain; on the Qwen4-35B q4x champion it is the
-179.76 tok/s configuration. Sampling runs on the device inside the decode loop
+172.0 tok/s GSQ-RCO configuration. Sampling runs on the device inside the decode loop
 and composes with speculation. Protocol: [bench/mtp-protocol.md](bench/mtp-protocol.md).
 
 ## Settings
