@@ -109,14 +109,14 @@ stage_cpu() {
   printf '[fuse]\nname = "stub-big"\nspeaker = "s-spk"\nchannel = "text"\n[[member]]\nid = "s-big"\n' > "$W/fuse/stub-big.toml"
   local msg='{"model":"fuse:stub-text","messages":[{"role":"user","content":"w1 w2 w3"}],"max_tokens":16000'
 
-  # readers: without --fuse-dir the answers equal the base commit's, byte for byte
+  # readers: without --fuse-dir the answers equal the base commit's (volatile telemetry fields added since the base are stripped)
   if [ ! -x "$BASE" ]; then fail cpu-base "base binary $BASE is missing: git archive e607b7b serve | tar -x -C DIR; cargo build --release there"; fi
   local plain='{"model":"x","messages":[{"role":"user","content":"w1 w2 w3"}],"max_tokens":16'
   for who in new base; do
     local bin=$BIN; [ "$who" = base ] && bin=$BASE
     start_server "plain-$who" "$bin" --engine "$STUB/stub_engine.sh" --pack "$W/pack"
     curl -s "$BASEURL/v1/models" > "$W/models-$who.json"
-    curl -s -H 'content-type: application/json' --data "$plain}" "$BASEURL/v1/chat/completions" | jq -S 'del(.created)' > "$W/chat-$who.json"
+    curl -s -H 'content-type: application/json' --data "$plain}" "$BASEURL/v1/chat/completions" | jq -S 'del(.created, .usage.prompt_tokens_details, .timings.cpu_energy_j, .timings.energy_j, .timings.energy_shared, .timings.energy_src, .timings.j_per_token, .timings.watts_avg)' > "$W/chat-$who.json"
     stop_server
   done
   cmp -s "$W/models-new.json" "$W/models-base.json" || fail cpu-readers "/v1/models differs from the base binary: $(cat "$W/models-new.json") vs $(cat "$W/models-base.json")"
