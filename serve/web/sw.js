@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "baro-shell-v6";  // v6: Fuse panel + Settings/Agent shell; a new name drops the cached older shell
+const CACHE = "baro-shell-v7";  // v7: Fuse panel + Settings/Agent + baro:request/chunk/done events; a new name drops the cached older shell
 const DATA = "/web/settings-data.json";  // network-first: a new server binary must not show an old settings list
 const SHELL = [
   "/",

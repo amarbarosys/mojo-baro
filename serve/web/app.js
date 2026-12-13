@@ -262,18 +262,23 @@ async function sendMessage(userText) {
   const fuseModel = activeFuseModel();
   let fuseDom = null;
   const outEl = () => (fuseDom ? fuseDom.speaker : assistantBubble);
+  let timings = null;
+  let usage = null;
 
   try {
-    const resp = await fetch(new URL("/v1/chat/completions", settings.serverUrl), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify(fuseModel ? fuseBody(userText, fuseModel) : {
+    const reqBody = fuseModel ? fuseBody(userText, fuseModel) : {
         messages: buildMessages(userText),
         stream: true,
         ...BaroSettings.requestBody(),
         ...(window.baroAgent ? window.baroAgent.requestFields() : {}),
-      }),
+      };
+    // Lab panels (serve/web/feat/) listen here and may add fields to the request before it is sent.
+    document.dispatchEvent(new CustomEvent("baro:request", { detail: { body: reqBody } }));
+    const resp = await fetch(new URL("/v1/chat/completions", settings.serverUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify(reqBody),
     });
 
     if (!resp.ok || !resp.body) {
@@ -319,6 +324,9 @@ async function sendMessage(userText) {
             if (isMember) fuseDom.member(obj.fuse); else fuseDom.meta(obj.fuse);
           }
         }
+        if (obj.timings) timings = obj.timings;
+        if (obj.usage) usage = obj.usage;
+        document.dispatchEvent(new CustomEvent("baro:chunk", { detail: { obj, bubble: assistantBubble } }));
         const delta = obj.choices && obj.choices[0] && obj.choices[0].delta;
         // the <think> steps arrive as reasoning_content; show them dimmed above the answer, not as an empty bubble
         const dt = delta && typeof delta.reasoning_content === "string" ? delta.reasoning_content : "";
@@ -346,9 +354,13 @@ async function sendMessage(userText) {
     setBusy(false);
   }
 
+  document.dispatchEvent(new CustomEvent("baro:done", { detail: { bubble: assistantBubble, text, timings, usage } }));
   conversation.push({ role: "assistant", content: text });
   saveJSON(LS_CONV, conversation);
 }
+
+// The one handle the Lab panels get on the app (serve/web/feat/boot.js).
+window.baroApp = { get settings() { return settings; }, send: sendMessage };
 
 async function stopGeneration() {
   if (!pendingAbort) return;
