@@ -86,6 +86,10 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [lanes/2026-12-02-features-gui-docs-report.md](lanes/2026-12-02-features-gui-docs-report.md): features lane GUI/docs report: Lab panel browser check receipts.
 - [lanes/2026-12-02-features-loop-report.md](lanes/2026-12-02-features-loop-report.md): features lane loop report: T2 features in the dense engine, done-check results.
 - [lanes/2026-12-02-features-sample-report.md](lanes/2026-12-02-features-sample-report.md): features lane sample report: logit shaping checks, cost table, open items.
+- [lanes/2026-12-02-xfuse-t1-report.md](lanes/2026-12-02-xfuse-t1-report.md): xfuse T1 report: coordinator and bridge trainer with real-engine receipts.
+- [lanes/2026-12-02-xfuse-t2-report.md](lanes/2026-12-02-xfuse-t2-report.md): xfuse T2 report.
+- [lanes/2026-12-02-xfuse-t4-report.md](lanes/2026-12-02-xfuse-t4-report.md): xfuse T4 report.
+- [lanes/2026-12-02-xfuse-t5-report.md](lanes/2026-12-02-xfuse-t5-report.md): xfuse T5 report and smoke receipt.
 
 - [2026-12-08-port-q4x-host-merge.md](2026-12-08-port-q4x-host-merge.md): port/q4x-host merge conflict resolution report.
 
