@@ -4,12 +4,18 @@
   xdata spans PROMPTS.txt MEMBER.gguf SPEAKER.gguf OUT_DIR
                                            per prompt k: pk.mids (member ids, add_special), pk.sids (speaker ids, no special),
                                            pk.spans (docs/design/xfuse.md 6.4, offsets from prefix decodes)
+  xdata show SPANS MIDS SIDS MEMBER.gguf SPEAKER.gguf [N]
+                                           first N speaker tokens beside the member row and token the alignment picks
+  xdata freq DATA_DIR                      most frequent target token among train rows and among val rows (share)
 
 Text of an item = its worked answer before '####', calculator spans <<...>> dropped, lines joined by one space.
 Build: mojo build miniagi/xfuse/xdata.mojo -I miniagi/xfuse -I serve -I . -o .work/xfuse/xdata
 """
 from std.sys import argv, exit
 from tokenizer import Tokenizer
+from std.collections import Dict
+from xio import read_spans, read_all, u32_at
+from xalign import align
 from grammar.json_value import parse_json_bytes
 
 
@@ -124,6 +130,66 @@ def spans(a: List[String]) raises:
     print("ok spans", k, "prompts ->", a[5])
 
 
+def parse_ids(path: String) raises -> List[Int]:
+    var out = List[Int]()
+    with open(path, "r") as f:
+        for p in f.read().split(" "):
+            var t = String(String(p).strip())
+            if t.byte_length() > 0:
+                out.append(Int(t))
+    return out^
+
+
+def piece(tok: Tokenizer, id: Int) -> String:
+    var one = List[Int]()
+    one.append(id)
+    return "[" + tok.decode(one, keep_special=True, strip_space=False) + "]"
+
+
+def show(a: List[String]) raises:
+    var sp = read_spans(a[2])
+    var mids = parse_ids(a[3])
+    var sids = parse_ids(a[4])
+    var mt = Tokenizer(a[5])
+    var st = Tokenizer(a[6])
+    var al = align(sp[0], sp[1])
+    var n = Int(a[7]) if len(a) > 7 else 12
+    print("speaker token | member row | member token")
+    for j in range(min(n, len(al))):
+        print("  ", j, piece(st, sids[j]), "|", al[j], "|", piece(mt, mids[al[j]]))
+    print("  member rows", len(mids), "speaker tokens", len(sids))
+
+
+def freq(a: List[String]) raises:
+    var tb = read_all(a[2] + "/tgt.i32")
+    var splits = List[String]()
+    var lens = List[Int]()
+    with open(a[2] + "/items.tsv", "r") as f:
+        for line in f.read().split("\n"):
+            var x = String(line).split("\t")
+            if len(x) >= 3:
+                splits.append(String(x[1]))
+                lens.append(Int(String(x[2])))
+    for want in ["train", "val"]:
+        var cnt = Dict[Int, Int]()
+        var tot = 0
+        var pos = 0
+        for i in range(len(splits)):
+            for _ in range(lens[i]):
+                if splits[i] == want:
+                    var k = u32_at(tb, 4 * pos)
+                    cnt[k] = cnt.get(k, 0) + 1
+                    tot += 1
+                pos += 1
+        var best = -1
+        var bc = 0
+        for e in cnt.items():
+            if e.value > bc:
+                bc = e.value
+                best = e.key
+        print("freq", want, "rows", tot, "top_token", best, "count", bc, "share", Float64(bc) / Float64(max(tot, 1)))
+
+
 def main() raises:
     var a = List[String]()
     for x in argv():
@@ -133,6 +199,10 @@ def main() raises:
             texts(a)
         elif len(a) == 6 and a[1] == "spans":
             spans(a)
+        elif len(a) >= 7 and a[1] == "show":
+            show(a)
+        elif len(a) == 3 and a[1] == "freq":
+            freq(a)
         else:
             print("usage: xdata texts GSM8K_JSONL OUT_DIR N | spans PROMPTS.txt MEMBER.gguf SPEAKER.gguf OUT_DIR")
             exit(2)

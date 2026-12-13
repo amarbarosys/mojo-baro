@@ -14,7 +14,7 @@ from std.sys import argv, exit
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv, cos, sqrt, tanh
 from std.time import perf_counter_ns
-from std.os import makedirs
+from std.os import makedirs, listdir
 from std.collections import Dict
 from std.builtin.sort import sort
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
@@ -46,6 +46,31 @@ def vram_used() -> Int:
     for k in range(4):
         best = max(best, sysval("/sys/class/drm/card" + String(k) + "/device/mem_info_vram_used"))
     return best
+
+
+def own_vram_mb() -> Int:
+    var seen = Dict[String, Int]()
+    try:
+        for name in listdir("/proc/self/fdinfo"):
+            var cid = String()
+            var kib = 0
+            try:
+                for line in read_text("/proc/self/fdinfo/" + String(name)).split("\n"):
+                    var l = String(line)
+                    if l.startswith("drm-client-id:"):
+                        cid = String(String(l[byte=14 : l.byte_length()]).strip())
+                    elif l.startswith("drm-memory-vram:"):
+                        kib = Int(String(String(l[byte=16 : l.byte_length()]).strip()).split(" ")[0])
+            except:
+                continue
+            if cid != "" and kib > 0:
+                seen[cid] = kib
+    except:
+        return -1
+    var tot = 0
+    for e in seen.items():
+        tot += e.value
+    return tot >> 10
 
 
 def rss_peak() raises -> Int:
@@ -671,6 +696,7 @@ def train(a: Args) raises:
     else:
         net.init_params(ctx, seed, ginit)
     var vram_peak = vram_used()
+    var own_peak = own_vram_mb()
     var first_val = 0.0
     var last_val = 0.0
     var tr_last = Stats()
@@ -681,7 +707,9 @@ def train(a: Args) raises:
         var v0 = evaluate(ctx, net, d, vpool.dst, vpool.src)
         var s0 = evaluate(ctx, net, d, vsep.dst, vsep.src)
         first_val = v0.mean_ce()
-        print("step 0 lr 0 train_loss nan train_ce nan train_top1 nan val_loss", fmt(v0.mean_ce() + Float64(net.lam) * (1 - v0.mean_cos())), "val_ce", fmt(v0.mean_ce()), "val_top1", fmt(v0.mean_top1()),
+        var pb0 = pick_batch(tpool, seed, 0, b)
+        var t00 = evaluate(ctx, net, d, pb0[0], pb0[1])
+        print("step 0 lr 0 train_loss", fmt(t00.mean_ce() + Float64(net.lam) * (1 - t00.mean_cos())), "train_ce", fmt(t00.mean_ce()), "train_top1", fmt(t00.mean_top1()), "val_loss", fmt(v0.mean_ce() + Float64(net.lam) * (1 - v0.mean_cos())), "val_ce", fmt(v0.mean_ce()), "val_top1", fmt(v0.mean_top1()),
               "val_cos", fmt(v0.mean_cos()), "sep", fmt(s0.mean_ce() - v0.mean_ce()), "tanh_g", fmt(0.0), "gnorm nan clip nan ms_step nan")
     for step in range(step0, steps):
         var t0 = perf_counter_ns()
@@ -716,15 +744,17 @@ def train(a: Args) raises:
                   "sep", fmt(s.mean_ce() - v.mean_ce()), "tanh_g", fmt(thv), "gnorm", fmt(Float64(gn[0])), "clip", fmt(Float64(gn[1])),
                   "ms_step", fmt(Float64(train_ns) / 1e6 / Float64(done - step0)))
             vram_peak = max(vram_peak, vram_used())
+            own_peak = max(own_peak, own_vram_mb())
         if ckpt > 0 and (step + 1) % ckpt == 0 and not last:
             save_ckpt(ctx, net, d, step + 1, seed, nu, tau, out)
     ctx.synchronize()
     save_ckpt(ctx, net, d, done, seed, nu, tau, out)
     vram_peak = max(vram_peak, vram_used())
+    own_peak = max(own_peak, own_vram_mb())
     var sec = Float64(train_ns) / 1e9
     var ran = max(done - step0, 1)
     print("RESULT steps", done, "ran", done - step0, "train_sec", fmt(sec), "ms_per_step", fmt(sec * 1000 / Float64(ran)), "rows_per_s", fmt(Float64(ran * b) / max(sec, 1e-9)),
-          "val_ce_first", fmt(first_val), "val_ce_last", fmt(last_val), "vram_base_MB", base >> 20, "vram_peak_MB", vram_peak >> 20, "vram_delta_MB", (vram_peak - base) >> 20,
+          "val_ce_first", fmt(first_val), "val_ce_last", fmt(last_val), "vram_own_peak_MB", own_peak, "vram_card_peak_MB", vram_peak >> 20,
           "rss_peak_MB", rss_peak() >> 10, "wall_sec", fmt(Float64(perf_counter_ns() - tw) / 1e9))
     _ = (net.p.b, net.g.b, net.eh.b)
 
