@@ -113,6 +113,7 @@ pub async fn turn(State(app): State<Shared>, Json(r): Json<TurnReq>) -> Result<R
         state_prefix: true,
         base_pos: c.pos,
         embeds: vec![],
+        hidden_layer: None, hidden_file: None, hidden_from: None,
         sample: r.sampler.to_sample_params(None),
         schema: None,
         reasoning: None,

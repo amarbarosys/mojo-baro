@@ -139,6 +139,7 @@ pub async fn embeddings(State(app): State<Shared>, Json(r): Json<EmbeddingsReq>)
             state_prefix: false,
             base_pos: 0,
             embeds: vec![],
+            hidden_layer: None, hidden_file: None, hidden_from: None,
             sample: protocol::SampleParams::default(),
             schema: None,
             reasoning: None,

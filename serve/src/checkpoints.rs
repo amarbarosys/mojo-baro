@@ -652,6 +652,7 @@ async fn create_from_tokens_full(
         schema: None,
         reasoning: None,
         embed: None,
+        hidden_layer: None, hidden_file: None, hidden_from: None,
     };
     let n_prompt = g.prompt.len();
     let (req_id, rx) = check_and_submit(app, &g)?;
@@ -761,6 +762,7 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None, hidden_file: None, hidden_from: None,
         };
         let n_prompt = c.pos + g.prompt.len();
         let (req_id, rx) = check_and_submit(&app, &g)?;

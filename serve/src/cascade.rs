@@ -44,7 +44,7 @@ fn leg(g: &Gen, extra: &[u32], n: u32, sample: protocol::SampleParams) -> Gen {
     prompt.extend_from_slice(extra);
     Gen {
         prompt, n, spec: g.spec, stream: true, stop: g.stop.clone(), ckpt: g.ckpt.clone(), state: (None, None), state_prefix: false, base_pos: 0,
-        embeds: g.embeds.clone(), sample, schema: None, reasoning: g.reasoning, embed: None,
+        embeds: g.embeds.clone(), hidden_layer: g.hidden_layer, hidden_file: g.hidden_file.clone(), hidden_from: g.hidden_from, sample, schema: None, reasoning: g.reasoning, embed: None,
     }
 }
 
@@ -117,7 +117,7 @@ pub fn start(app: &Shared, g: &Gen, threshold: f64, span: u32) -> Result<(u64, m
                 Some(x) => x,
                 None => {
                     let gs = Gen { prompt: g_prompt.clone(), n: (n_total - acc.len()) as u32, spec, stream: true, stop: stop.clone(), ckpt: g_ckpt.clone(), state: (None, None), state_prefix: false, base_pos: 0,
-                                   embeds: g_embeds.clone(), sample: protocol::SampleParams { top_logprobs: Some(1), ..sample.clone() }, schema: None, reasoning, embed: None };
+                                   embeds: g_embeds.clone(), hidden_layer: None, hidden_file: None, hidden_from: None, sample: protocol::SampleParams { top_logprobs: Some(1), ..sample.clone() }, schema: None, reasoning, embed: None };
                     let gs = leg(&gs, &acc, gs.n, gs.sample.clone());
                     match check_and_submit(&app, &gs) {
                         Ok(x) => x,
@@ -143,7 +143,7 @@ pub fn start(app: &Shared, g: &Gen, threshold: f64, span: u32) -> Result<(u64, m
             }
             let mut bsample = sample.clone();
             bsample.top_logprobs = if client_lp { sample.top_logprobs } else { None };
-            let (bid, brx) = match big.submit(prompt, n_big, spec, stop.clone(), g_ckpt.clone(), bsample, None, reasoning, (None, None), false, None, g_embeds.clone()) {
+            let (bid, brx) = match big.submit(prompt, n_big, spec, stop.clone(), g_ckpt.clone(), bsample, None, reasoning, (None, None), false, None, g_embeds.clone(), None, None, None) {
                 Ok(x) => x,
                 Err(e) => break Err(e),
             };

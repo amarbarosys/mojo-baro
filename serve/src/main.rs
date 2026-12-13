@@ -743,6 +743,9 @@ struct Gen {
     base_pos: usize,
     /// Vision: `.bemb` files for the prompt's image runs (`vision.rs`).
     embeds: Vec<String>,
+    hidden_layer: Option<u32>,
+    hidden_file: Option<String>,
+    hidden_from: Option<u32>,
     /// C3 control block (parsed here, not yet acted on by the engine).
     sample: protocol::SampleParams,
     /// JSON-enforcement item 1: `response_format.json_schema.schema`,
@@ -845,7 +848,7 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     app.engine
         .submit(
             g.prompt.clone(), n, g.spec, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
-            g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(),
+            g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(), g.hidden_layer, g.hidden_file.clone(), g.hidden_from,
         )
         .map_err(|e| ApiError::Plain(if e.starts_with("queue full") { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::SERVICE_UNAVAILABLE }, e))
 }
@@ -891,6 +894,7 @@ async fn warm(app: &Shared, tools: Option<&Value>, save: Option<String>) {
         stop: compute_stop(app, None),
         ckpt,
         state: (save.clone(), None),
+        hidden_layer: None, hidden_file: None, hidden_from: None,
         state_prefix: false,
         base_pos: 0,
         embeds: vec![],
@@ -1364,6 +1368,13 @@ struct CompletionReq {
     /// Baro extension: emit one post-final-norm hidden row per generated token.
     #[serde(default)]
     hidden: bool,
+    /// xfuse: layer-L residual rows to a .bhid file (hidden_file needs hidden_layer).
+    #[serde(default)]
+    hidden_layer: Option<u32>,
+    #[serde(default)]
+    hidden_file: Option<String>,
+    #[serde(default)]
+    hidden_from: Option<u32>,
     /// Baro extension: emit raw pre-penalty logits for the top K ids.
     #[serde(default)]
     logits_topk: Option<u32>,
@@ -1470,6 +1481,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
     };
     let g = Gen {
         prompt: prompt_ids(&app, &r.prompt)?,
+        hidden_layer: r.hidden_layer, hidden_file: r.hidden_file.clone(), hidden_from: r.hidden_from,
         n: r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(&app, r.spec),
         stream: r.stream,
@@ -1574,6 +1586,7 @@ async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<Resp
         let g = Gen {
             prompt: prompt.clone(),
             n: b.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+            hidden_layer: None, hidden_file: None, hidden_from: None,
             spec: spec_default(&app, b.spec),
             stream: false,
             stop: compute_stop(&app, b.stop),
@@ -1668,6 +1681,13 @@ struct ChatReq {
     /// Baro extension: emit one post-final-norm hidden row per generated token.
     #[serde(default)]
     hidden: bool,
+    /// xfuse: layer-L residual rows to a .bhid file (hidden_file needs hidden_layer).
+    #[serde(default)]
+    hidden_layer: Option<u32>,
+    #[serde(default)]
+    hidden_file: Option<String>,
+    #[serde(default)]
+    hidden_from: Option<u32>,
     /// Baro extension: emit raw pre-penalty logits for the top K ids.
     #[serde(default)]
     logits_topk: Option<u32>,
@@ -2443,6 +2463,9 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         schema,
         reasoning,
         embed: None,
+        hidden_layer: r.hidden_layer,
+        hidden_file: r.hidden_file.clone(),
+        hidden_from: r.hidden_from,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
     let (req_id, rx) = if r.sampler.cascade == Some(true) {
@@ -2873,7 +2896,7 @@ mod sse_tests {
 
     fn gen_for(prompt: usize, n: u32) -> Gen {
         Gen { prompt: vec![1; prompt], n, spec: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
-              base_pos: 0, embeds: vec![], sample: Default::default(), schema: None, reasoning: None, embed: None }
+              base_pos: 0, embeds: vec![], hidden_layer: None, hidden_file: None, hidden_from: None, sample: Default::default(), schema: None, reasoning: None, embed: None }
     }
 
     async fn stub_app() -> Shared {

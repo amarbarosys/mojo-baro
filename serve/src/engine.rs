@@ -279,13 +279,14 @@ impl Engine {
         &self, id: u64, prompt: Vec<u32>, n: u32, spec: bool, stop: Vec<Vec<u32>>, ckpt: Vec<u32>, sample: SampleParams,
         schema: Option<serde_json::Value>, reasoning: Option<bool>,
         state: (Option<String>, Option<String>), state_prefix: bool, embed: Option<bool>, embeds: Vec<String>,
+        hidden_layer: Option<u32>, hidden_file: Option<String>, hidden_from: Option<u32>,
     ) -> Result<mpsc::UnboundedReceiver<Event>, String> {
         if !self.alive() {
             return Err("engine process has exited".into());
         }
         let (out, rx) = mpsc::unbounded_channel();
         let job = Job {
-            req: Request { id, prompt, n, spec, stop, ckpt, state_save: state.0, state_load: state.1, state_prefix, sample, schema, reasoning, embed, embeds, latent_fork: None, latent_resume: None, ipc: Default::default(), hidden_layer: None, hidden_file: None, hidden_from: None, embeds_pad: None },
+            req: Request { id, prompt, n, spec, stop, ckpt, state_save: state.0, state_load: state.1, state_prefix, sample, schema, reasoning, embed, embeds, latent_fork: None, latent_resume: None, ipc: Default::default(), hidden_layer, hidden_file, hidden_from, embeds_pad: None },
             out,
         };
         self.queued.fetch_add(1, Ordering::SeqCst);
@@ -463,6 +464,7 @@ impl EnginePool {
         &self, prompt: Vec<u32>, n: u32, spec: bool, stop: Vec<Vec<u32>>, ckpt: Vec<u32>, sample: SampleParams,
         schema: Option<serde_json::Value>, reasoning: Option<bool>,
         state: (Option<String>, Option<String>), state_prefix: bool, embed: Option<bool>, embeds: Vec<String>,
+        hidden_layer: Option<u32>, hidden_file: Option<String>, hidden_from: Option<u32>,
     ) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
         if self.engines.is_empty() {
             return Err("no engine loaded (--audio-only)".into());
@@ -477,7 +479,7 @@ impl EnginePool {
         }
         let Some((best, _)) = pick else { return Err("engine process has exited".into()) };
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let rx = self.engines[best].submit(id, prompt, n, spec, stop, ckpt, sample, schema, reasoning, state, state_prefix, embed, embeds)?;
+        let rx = self.engines[best].submit(id, prompt, n, spec, stop, ckpt, sample, schema, reasoning, state, state_prefix, embed, embeds, hidden_layer, hidden_file, hidden_from)?;
         Ok((id, rx))
     }
 
@@ -824,7 +826,7 @@ mod tests {
     }
 
     fn submit(p: &EnginePool) -> Result<(u64, mpsc::UnboundedReceiver<Event>), String> {
-        p.submit(vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![])
+        p.submit(vec![1], 1, false, vec![], vec![], SampleParams::default(), None, None, (None, None), false, None, vec![], None, None, None)
     }
 
     /// A-M1: a dead engine drains to queue depth 0, so it used to win the least-queued pick and every
