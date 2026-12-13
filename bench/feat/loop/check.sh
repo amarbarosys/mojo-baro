@@ -271,15 +271,18 @@ elif cmd == 'draft': print(cmp_draft(*args))
 elif cmd == 'doctor': doctor(*args)
 PYEOF
 
-# gwrun LABEL VRAM TIMEOUT ENGINE REQFILE OUTFILE "ENV K=V ..."  one engine process, request file on stdin, env inside the job
-gwrun() {
-  gpu-wait run --shared --vram "$2" --mem 14 --timeout "$3" --cwd "$ROOT" --label "$1" -- \
-    bash -c "env BARO_SERVE=1 BARO_TMAX=16384 $7 $4 < $5 > $6 2> $6.err"
+# All engine runs of the selected stages go into ONE gpu-wait job (one queue wait, one engine process at a time inside it,
+# env and stdin inside the job). addrun LABEL ENGINE REQFILE OUTFILE "ENV K=V ..." appends one run; runjob executes the job.
+JOB=$OUT/check-job.sh
+echo "#!/usr/bin/env bash" > "$JOB"
+echo "cd $ROOT" >> "$JOB"
+addrun() {
+  echo "env BARO_SERVE=1 BARO_TMAX=16384 $5 $2 < $3 > $4 2> $4.err" >> "$JOB"
 }
 lib() { "$PY" "$OUT/lib.py" "$@"; }
-verdict() { # verdict NAME RESULT_LINE PASS_WORDS
+verdict() { # verdict NAME RESULT_LINE
   local r=$2
-  case "$r" in PASS*) pass "$1 ${r#PASS }$3";; VOID*) unver "$1 ${r}";; *) fail "$1 ${r#FAIL }";; esac
+  case "$r" in PASS*) pass "$1 ${r#PASS }";; VOID*) unver "$1 ${r}";; *) fail "$1 ${r#FAIL }";; esac
 }
 
 if stage selftest; then
@@ -293,6 +296,41 @@ if stage selftest; then
   fi
 fi
 
+NRUNS=0
+if stage inert; then
+  lib inert_reqs "$OUT/inert.jsonl"
+  addrun inert-base "$BASE" "$OUT/inert.jsonl" "$OUT/inert-base.out" ""
+  addrun inert-dense "$ENG" "$OUT/inert.jsonl" "$OUT/inert-dense.out" ""
+  NRUNS=$((NRUNS + 2))
+fi
+if stage regex; then
+  lib regex_reqs "$OUT/regex.jsonl"
+  addrun regex "$ENG" "$OUT/regex.jsonl" "$OUT/regex.out" ""
+  NRUNS=$((NRUNS + 1))
+fi
+if stage jump; then
+  lib jump_reqs "$OUT/jump.jsonl"
+  addrun jump "$ENG" "$OUT/jump.jsonl" "$OUT/jump.out" ""
+  NRUNS=$((NRUNS + 1))
+fi
+if stage think; then
+  lib think_reqs "$OUT/think.jsonl"
+  addrun think "$ENG" "$OUT/think.jsonl" "$OUT/think.out" ""
+  NRUNS=$((NRUNS + 1))
+fi
+if stage draft; then
+  lib ref_reqs "$OUT/ref.jsonl"
+  addrun draft-ref "$ENG" "$OUT/ref.jsonl" "$OUT/ref.out" "BARO_SPEC=0"
+  echo "$PY $OUT/lib.py draft_reqs $OUT/ref.out $OUT/draft.jsonl" >> "$JOB"
+  addrun draft "$ENG" "$OUT/draft.jsonl" "$OUT/draft.out" "BARO_SPEC=0 BARO_NGRAM=1 BARO_SUFFIX=1"
+  NRUNS=$((NRUNS + 2))
+fi
+if [ "$NRUNS" -gt 0 ]; then
+  say "check.sh: $NRUNS engine runs in one gpu-wait job ($JOB)"
+  gpu-wait run --shared --vram 16 --mem 14 --timeout 7200 --cwd "$ROOT" --label loop-check -- bash "$JOB"
+  cp "$OUT"/*.out "$RC/" 2>/dev/null
+fi
+
 if stage unit; then
   ok=1
   for t in test_suffix test_forced test_feat_loop; do
@@ -301,50 +339,26 @@ if stage unit; then
   done
   [ $ok = 1 ] && pass "unit test_suffix, test_forced and test_feat_loop print PASS" || fail "unit tests"
 fi
-
 if stage inert; then
-  lib inert_reqs "$OUT/inert.jsonl"
-  gwrun loop-inert-base 10 900 "$BASE" "$OUT/inert.jsonl" "$OUT/inert-base.out" ""
-  gwrun loop-inert-dense 10 900 "$ENG" "$OUT/inert.jsonl" "$OUT/inert-dense.out" ""
-  cp "$OUT/inert-base.out" "$OUT/inert-dense.out" "$RC/" 2>/dev/null
   r=$(lib inert "$OUT/inert-base.out" "$OUT/inert-dense.out")
   case "$r" in PASS) pass "inert 20/20 ids and path equal to base 652dcfd";; VOID*) unver "inert $r";; *) fail "inert ${r#FAIL }";; esac
 fi
-
 if stage regex; then
-  lib regex_reqs "$OUT/regex.jsonl"
-  gwrun loop-regex 10 900 "$ENG" "$OUT/regex.jsonl" "$OUT/regex.out" ""
-  cp "$OUT/regex.out" "$RC/" 2>/dev/null
   r=$(lib regex "$OUT/regex.out")
   case "$r" in PASS) pass "regex 10/10 replies fullmatch, impossible pattern -> named error";; VOID*) unver "regex $r";; *) fail "regex ${r#FAIL }";; esac
 fi
-
 if stage jump; then
-  lib jump_reqs "$OUT/jump.jsonl"
-  gwrun loop-jump 10 1800 "$ENG" "$OUT/jump.jsonl" "$OUT/jump.out" ""
-  cp "$OUT/jump.out" "$RC/" 2>/dev/null
   r=$(lib jump "$OUT/jump.out" "$RC/jump-summary.txt")
-  verdict "jump_forward agreement >= prereg bar, control run shown, gforced > 0:" "$r" ""
+  verdict "jump_forward agreement >= prereg bar, control run shown, gforced > 0:" "$r"
 fi
-
 if stage think; then
-  lib think_reqs "$OUT/think.jsonl"
-  gwrun loop-think 10 1800 "$ENG" "$OUT/think.jsonl" "$OUT/think.out" ""
-  cp "$OUT/think.out" "$RC/" 2>/dev/null
   r=$(lib think "$OUT/think.out")
-  verdict "think_budget" "$r" ""
+  verdict "think_budget" "$r"
 fi
-
 if stage draft; then
-  lib ref_reqs "$OUT/ref.jsonl"
-  gwrun loop-draft-ref 10 900 "$ENG" "$OUT/ref.jsonl" "$OUT/ref.out" "BARO_SPEC=0"
-  lib draft_reqs "$OUT/ref.out" "$OUT/draft.jsonl"
-  gwrun loop-draft 10 1800 "$ENG" "$OUT/draft.jsonl" "$OUT/draft.out" "BARO_SPEC=0 BARO_NGRAM=1 BARO_SUFFIX=1"
-  cp "$OUT/ref.out" "$OUT/draft.out" "$RC/" 2>/dev/null
   r=$(lib draft "$OUT/draft.out" "$RC/draft-summary.txt")
-  verdict "draft ngram and suffix forced agreement >= control:" "$r" ""
+  verdict "draft ngram and suffix forced agreement >= control:" "$r"
 fi
-
 if stage preempt; then
   bash "$ROOT/bench/feat/loop/preempt.sh" "$OUT" "$RC" "$SEQS" "$KQ" && pass "preempt ids equal with and without burst at T=0 and T=0.8, preempted >= 1" || fail "preempt (see $OUT/preempt.log)"
 fi

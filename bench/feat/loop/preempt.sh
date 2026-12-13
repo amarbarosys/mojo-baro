@@ -21,20 +21,24 @@ open(sys.argv[2] + '.L', 'w').write(json.dumps(L, separators=(',', ':')) + '\n')
 open(sys.argv[2] + '.B', 'w').write(''.join(json.dumps(b, separators=(',', ':')) + '\n' for b in B))
 PYEOF
 }
-run() { # run LABEL TEMP BURST(0|1) PREEMPT(0|1)
+JOB=$OUT/preempt-job.sh
+echo "#!/usr/bin/env bash" > "$JOB"
+echo "cd $ROOT" >> "$JOB"
+addrun() { # addrun LABEL TEMP BURST(0|1) PREEMPT(0|1): one engine process per run, all runs in ONE gpu-wait job
   local label=$1 temp=$2 burst=$3 pre=$4 f=$OUT/preempt-$1
   mk "$temp" "$f"
   local feed="cat $f.L"
   [ "$burst" = 1 ] && feed="cat $f.L; sleep 1.5; cat $f.B"
-  gpu-wait run --shared --vram 14 --mem 16 --timeout 900 --cwd "$ROOT" --label "loop-preempt-$label" -- bash -c \
-    "( $feed ) | env BARO_SERVE=1 BARO_TMAX=16384 BARO_PACK=$KQ BARO_SEQS=3 BARO_KV_SHARE=1 BARO_KV_POOL=2 BARO_SPEC=0 BARO_PREEMPT=$pre $ENGINE 2> $f.out.err | while IFS= read -r l; do echo \"\$(date +%s.%N) \$l\"; done > $f.out"
-  echo "ran $label temp=$temp burst=$burst preempt=$pre -> $(grep -c '"tok"' "$f.out") tok lines" >> "$LOG"
+  echo "( $feed ) | env BARO_SERVE=1 BARO_TMAX=16384 BARO_PACK=$KQ BARO_SEQS=3 BARO_KV_SHARE=1 BARO_KV_POOL=2 BARO_SPEC=0 BARO_PREEMPT=$pre $ENGINE 2> $f.out.err | while IFS= read -r l; do echo \"\$(date +%s.%N) \$l\"; done > $f.out" >> "$JOB"
 }
-run t0-alone 0 0 1
-run t0-burst 0 1 1
-run t0-burst-nopre 0 1 0
-run t8-alone 0.8 0 1
-run t8-burst 0.8 1 1
+addrun t0-alone 0 0 1
+addrun t0-burst 0 1 1
+addrun t0-burst-nopre 0 1 0
+addrun t8-alone 0.8 0 1
+addrun t8-burst 0.8 1 1
+chmod +x "$JOB"
+gpu-wait run --shared --vram 16 --mem 16 --timeout 2400 --cwd "$ROOT" --label loop-preempt -- bash "$JOB"
+for n in t0-alone t0-burst t0-burst-nopre t8-alone t8-burst; do echo "ran $n -> $(grep -c '"tok"' "$OUT/preempt-$n.out" 2>/dev/null) tok lines" >> "$LOG"; done
 "$PY" - "$OUT" "$RC" <<'PYEOF' | tee -a "$LOG"
 import json, re, sys
 out, rc = sys.argv[1], sys.argv[2]

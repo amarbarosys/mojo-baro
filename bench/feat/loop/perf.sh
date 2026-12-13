@@ -47,7 +47,7 @@ JOB=$OUT/job.sh
 } > "$JOB"
 chmod +x "$JOB"
 echo "perf $PACKNAME: arms $ARMS, $ROUNDS rounds, one gpu-wait job"
-gpu-wait run --timed --vram 10 --mem 14 --timeout 5400 --cwd "$ROOT" --label "loop-perf-$PACKNAME" -- bash "$JOB"
+gpu-wait run --timed --vram 16 --mem 14 --timeout 5400 --cwd "$ROOT" --label "loop-perf-$PACKNAME" -- bash "$JOB"
 "$PY" - "$OUT" "$RC/perf-$PACKNAME.txt" "$ARMS" "$ROUNDS" "$PACKNAME" <<'PYEOF' | tee "$OUT/perf.table"
 import json, statistics, sys
 out, rc, arms, rounds, pack = sys.argv[1], sys.argv[2], sys.argv[3].split(), int(sys.argv[4]), sys.argv[5]
