@@ -44,3 +44,13 @@ Arm identity is read from the engine's ready line (`yarn`, `lora`, `kv_evict`, `
 and the done line (`lora`, `evicted`, `kv_kept`), never from the command line (P1). Fail words are read on every run. The
 lane engine and the base engine run in the same job where a ratio is taken. `gpu-wait` carries no env: every knob is passed as
 `env K=V` inside the queued command. Deviations from this file are written in the report with the reason.
+
+## Amendment 1 (written before any run, same day)
+
+Arm 4b and 4c as frozen above put the eviction trigger (16,128 slots) 228 generated tokens after a 15,900-id prompt, beyond the
+192-id reference continuation, so no arm would evict inside the scored span. Corrected before any run: the prompts are the first
+16,000 ids of the same three documents (trigger after 128 generated tokens), the reference continuation is 320 ids, and the
+agreement is scored over the post-eviction steps 128 to 319 (192 ids). The first 128 steps, before any eviction, must equal the
+reference exactly in every arm (sanity line, 128 of 128). Arm 4c uses the 16,000-id prompt with n = 512 (16,512 > 16,384: the
+eviction-off request is refused). All bars and the expected order are unchanged. `kv_kept` = 8192 and `evicted` = 7936 are the
+expected done words of 4c (16,128 slots at the trigger, 8,192 kept).
