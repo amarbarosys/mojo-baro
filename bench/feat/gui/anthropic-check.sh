@@ -30,6 +30,8 @@ echo "$FRONT" > "$OUT/front.pid"
 trap 'kill $FRONT 2>/dev/null || true; wait $FRONT 2>/dev/null || true' EXIT
 for i in $(seq 1 600); do
   curl -sf -m 2 "$U/health" > /dev/null 2>&1 && break
+  h=$(curl -s -m 2 "$U/health" 2>/dev/null || true)
+  case "$h" in *engine_dead*) echo "FAIL start: the engine died (out of VRAM while other jobs held the card?), see $OUT/front.out"; exit 1;; esac
   kill -0 "$FRONT" 2>/dev/null || { echo "FAIL start: baro-front exited, see $OUT/front.out"; exit 1; }
   sleep 1
 done

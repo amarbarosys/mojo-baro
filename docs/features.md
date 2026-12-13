@@ -125,7 +125,7 @@ the engine as checkpoint hints (`ckpt`), so the next request with the same prefi
 `cache_read_input_tokens` (what the engine restored), `cache_creation_input_tokens` (the part of the last breakpoint it had to
 prefill) and `input_tokens` (the rest). On the OpenAI shape, `usage.prompt_tokens_details.cached_tokens` sits beside `usage.baro`.
 A streamed reply carries the full usage in `message_delta`; `message_start` still shows the whole prompt as `input_tokens`,
-because the engine reports what it restored only when it is done. Anthropic's top-level `cache_control` shortcut is not read.
+because the engine reports what it restored only when it is done. The engine restores the last checkpoint at or before a breakpoint, so a few tokens after it (16 in the check) still count as creation on the second call. Anthropic's top-level `cache_control` shortcut is not read.
 
 ```sh
 BODY='{"max_tokens":200,"system":[{"type":"text","text":"You answer in one sentence.","cache_control":{"type":"ephemeral"}}],

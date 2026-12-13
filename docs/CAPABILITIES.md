@@ -1165,11 +1165,12 @@ part was written, and their settings entries may be pruned by the integrator.
 - **CORS allowlist** (`BARO_CORS_ORIGINS`, `--cors-origin`): CLAIMED (`fb7445a`); exact origins only, never `*`.
 - **PSV, DoLa, gemma4 sampling**: CLAIMED, in HEAD (`d5bfd7f`, `79e8f0e`, `df147c6`); quality bars are in the sample lane report.
 - **YaRN and KV eviction on spark, multi-LoRA**: not landed at the time of writing (files untracked in the lane tree).
-- **Anthropic prompt caching** (`cache_control`, `cache_read_input_tokens`, `cache_creation_input_tokens`, OpenAI `prompt_tokens_details.cached_tokens`):
-  see the verified line below the table of checks in the T5 report; the unit cases are in `serve/front/test_anthropic.mojo`
-  with oracle rows in `serve/front/testdata/anthropic-oracle.jsonl`.
-- **Lab panel of the web GUI** (heatmap, confidence badge, compare, steering presets): see the T5 report for the browser checks and screenshots
-  (`exchange/receipts/features/gui/`). Heatmap and confidence need logprobs, which the `--parallel` engine refuses.
+- **Anthropic prompt caching** (`cache_control`, `cache_read_input_tokens`, `cache_creation_input_tokens`, OpenAI `prompt_tokens_details.cached_tokens`): WORKS.
+  Check: `bench/feat/gui/anthropic-check.sh`, two real `POST /v1/messages` to baro-front with a real engine; the second call read 3072 tokens, equal to the engine's own
+  done-line `cached` (`exchange/receipts/features/gui/anthropic-check.txt`); unit and socket cases in `serve/front/test_anthropic.mojo` (171 checks).
+- **Lab panel of the web GUI** (heatmap, confidence badge, compare, steering presets): WORKS. Looked at in a browser against a real engine, screenshots in
+  `exchange/receipts/features/gui/`; heatmap and confidence need logprobs, which the `--parallel` engine refuses. The effect of a steer on the engine is unverified
+  (the request body carries it; the engine ran without `BARO_STEER_SERVE`).
 
 ## Known gaps in this document
 

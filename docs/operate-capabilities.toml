@@ -584,9 +584,9 @@ name = "Anthropic prompt caching on /v1/messages (cache_control, cache usage fie
 enable = "POST /v1/messages to baro-front with cache_control {type: ephemeral} on tools, system blocks or message blocks (at most four); usage reports cache_read_input_tokens, cache_creation_input_tokens, input_tokens; the OpenAI shape reports usage.prompt_tokens_details.cached_tokens"
 default = "on whenever a request carries cache_control; the cache usage fields are always present (zero when nothing was restored)"
 best = "Put the breakpoint on the last block of the stable prefix (system or tools). The engine restores the longest checkpoint at or before the breakpoint; message_start still shows the whole prompt as input_tokens, the full usage is in message_delta."
-status = "PARTIAL"
+status = "WORKS"
 gui = "MISSING"
-check = "serve/front/test_anthropic.mojo (171 checks, six oracle rows computed apart from the code) and bench/feat/gui/anthropic-check.sh (two real POSTs to baro-front with a real engine)"
+check = "bench/feat/gui/anthropic-check.sh: two real POSTs to baro-front with a real engine, call 2 cache_read_input_tokens 3072 equals the engine done line cached; serve/front/test_anthropic.mojo (171 checks)"
 source = "docs/features.md; serve/front/test_anthropic.mojo"
 settings = ["BARO_CKPT_DIR"]
 
