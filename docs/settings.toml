@@ -2271,6 +2271,21 @@ summary = "Spark flight recorder folder: the last 64 positions are written as lo
 help = """Spark flight recorder: on a fire, cap hit or grammar dead end, the last 64 positions (probe-layer residual, score, top-1 logprob, tokens) as loopcap records rec.f32 + rec.lab + rec.tsv. Needs a probe."""
 
 [[setting]]
+key = "BARO_HID"
+group = "engine"
+label = "BARO_HID"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "spark", "gemma4"]
+sources = ["serve/PROTOCOL.md", "serve/engine.mojo", "serve/gemma4.mojo", "serve/harness.mojo", "serve/spark.mojo"]
+summary = "Allow serve requests to save residual rows from a selected layer."
+help = """Set to 1 to enable hidden_layer requests that save residual rows to the .bhid path in hidden_file. hidden_from selects the first row. The dense Qwen3.5 engine cannot combine this with BARO_CAPTURE."""
+
+[[setting]]
 key = "BARO_CAPTURE"
 group = "engine"
 label = "BARO_CAPTURE"

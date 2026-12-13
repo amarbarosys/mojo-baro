@@ -46,320 +46,253 @@ measured the row says so.
 
 ## 2. Every setting
 
-308 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+241 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
 | setting | kind | default | restart | status | best standard | in GUI? | check |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sampling.temperature` | request | `0.0` | no | stable | Device sampling: see section 1 | yes (control): web Chat request tab; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `sampling.top_p` | request | unset | no | stable | Device sampling: see section 1 | yes (control): web Chat request tab; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `sampling.top_k` | request | unset | no | stable | Device sampling: see section 1 | yes (control): web Chat request tab; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `sampling.min_p` | request | unset | no | stable | Device sampling: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `sampling.seed` | request | unset | no | stable | Device sampling: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `sampling.presence_penalty` | request | unset | no | experimental | presence_penalty / frequency_penalty: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | none: the field changes nothing |
-| `sampling.frequency_penalty` | request | unset | no | experimental | presence_penalty / frequency_penalty: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | none: the field changes nothing |
-| `sampling.max_tokens` | request | `16000` | no | stable | Chat completions (OpenAI shape): see section 1 | yes (control): web Chat request tab; face Sampling tab | response `timings` (tok/s, decode path, fail word); GET /health |
-| `chat_template_kwargs.enable_thinking` | request | `true` | no | stable | Thinking mode: see section 1 | yes (control): web Chat request tab; face Sampling tab | response text contains the thinking block |
-| `BARO_DEFAULT_TOP_K` | server-env | unset | yes | stable | Device sampling: see section 1 | yes (control): web Chat request tab; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `BARO_DEFAULT_TOP_P` | server-env | unset | yes | stable | Device sampling: see section 1 | yes (control): web Chat request tab; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `BARO_DEFAULT_MIN_P` | server-env | unset | yes | stable | Device sampling: see section 1 | yes (control): web Chat request tab; face Sampling tab | same seed twice gives the same ids; `timings.path` |
-| `BARO_EMU_GFX12_ROWS` | build | `false` | yes | experimental | RDNA4 (gfx1200, gfx1201): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
-| `BARO_CPU` | build | `false` | yes | stable | CPU engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `bench/check-cpu-engine.sh` |
-| `BARO_SEQ_CAP` | build | `4` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
-| `BARO_KQ_D` | build | `2` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DOT_UNROLL` | build | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SLOTS` | build | `9` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
-| `BARO_KVQ` | build | `f32` | yes | stable | int8 KV cache: see section 1 | yes (control): web Engine tab; face Engine tab | no endpoint shows the KV type (README.md:315 says /props does; serve/src/main.rs:506-519 returns only n_ctx and model): compare `pack-fit PACK --tmax N` and the memory used |
-| `BARO_MOE_G` | build | `96` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TRACE_SUM` | build | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_IMP_MUTANT` | build | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_ACT_BF16` | build | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_QKV_S` | build | `4` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_QKN_MUTANT` | build | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_O_S` | build | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_DOWN_S` | build | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_HEAD_S` | build | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SERVE` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TMAX` | env | `32768` | yes | stable | Context window: see section 1 | yes (control): web Engine tab; face Engine tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
-| `BARO_TUNE` | env | `true` | yes | stable | Per-shape prefill tile table: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `bench/tile-tune-protocol.md` |
-| `BARO_PROMPT` | env | `<pack>/prompt-tokens.txt` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CHAT` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_GEN` | env | `64` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PROMPT_TEXT` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_ROPE_FUSE` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PREFILL_ROWS` | env | `true` | yes | stable | Batched prefill: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | time to first token on a long prompt |
-| `BARO_MEGA` | env | `true` | yes | stable | Persistent megakernel: see section 1 | yes (control): web Engine tab; face Engine tab | tok/s of the same prompt with BARO_MEGA=0 and 1; `timings.path` |
-| `BARO_MEGA_WIN` | env | `false` | yes | stable | Persistent megakernel: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | tok/s of the same prompt with BARO_MEGA=0 and 1; `timings.path` |
-| `BARO_PREFILL` | env | `true` | yes | stable | Batched prefill: see section 1 | yes (control): web Engine tab; face Engine tab | time to first token on a long prompt |
-| `BARO_PF_ATT` | env | `exact` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PF_SSM` | env | `exact` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PF_OVERLAP` | env | `true` | yes | stable | Expert tier (MoE in host RAM): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
-| `BARO_PREFILL_C` | env | `1024` | yes | stable | Batched prefill: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | time to first token on a long prompt |
-| `MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT` | external | `2` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PF_MIN_TIER` | env | `96` | yes | stable | Expert tier (MoE in host RAM): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
-| `BARO_ATT_SPLIT` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_ATT_SPLIT_T` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DOT` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_KVTAB` | env | `identity` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SPEC` | env | `true` | yes | stable | Speculative decoding (MTP draft head): see section 1 | yes (control): web Engine tab; face Engine tab | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
-| `BARO_SPEC_K` | env | `2` | yes | stable | Speculative decoding (MTP draft head): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
-| `BARO_SPEC_DBG` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_FR` | env | `true` | yes | stable | Speculative decoding (MTP draft head): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
-| `BARO_NGRAM` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_NGRAM_MIN` | env | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER` | env | unset | yes | stable | Expert tier (MoE in host RAM): see section 1 | yes (control): web Engine tab; face Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
-| `BARO_TIER_PINNED` | env | `true` | yes | stable | Expert tier (MoE in host RAM): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
-| `BARO_TIER_MMAP` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_ZC` | env | `true` | yes | stable | Expert tier (MoE in host RAM): see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
-| `BARO_TIER_CPU` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_BELL` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_BELL_LAG` | env | `4` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_BYTES` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_CPU_MAX` | env | `8` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MOE_DOT` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_HOT` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_HOTCAP` | env | `128` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_STAMP` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TIER_PIN_FILE` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CKPT` | env | `8` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_KV_SHARE` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEQS` | env | `1` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Engine tab; face Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
-| `BARO_KV_POOL` | env | `0` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
-| `BARO_CKPT_END` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEQS_PF` | env | `all` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEQS_RESERVE` | env | `512` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEQS_ROWS` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_ROWS_BATCH` | env | `true` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_ROWS_WMMA_MIN` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `sampling.fuse_group` | request | unset | no | experimental | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `sampling.fuse_k` | request | unset | no | experimental | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `sampling.fuse_w` | request | unset | no | experimental | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `sampling.fuse_mode` | request | unset | no | experimental | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `sampling.fuse_alpha` | request | unset | no | experimental | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `BARO_ROWS_GEMV` | env | `true` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEQS_TIME` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PAIR_TRACE` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PF_GEMM` | env | `wmma` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_STATE_KV7` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_STATE_SAVE` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_STATE_LOAD` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_STATE_INT8` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_LATENT_SOCK` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_EMBD_HOST` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SHIM_LIB` | env | `libamarbaro_shim.so` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_MANIFEST` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_INPUT` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_POSITIONS` | env | `8` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_BINDING_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_RECEIVER_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_SENDER_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_RECEIVER_RUNTIME_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_SCOPE_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_SOURCE_LAYER` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_INJECTION_SITE` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_TASK_DOMAIN` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_SCOPE_REVISION` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_AUTHORITY_EPOCH` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_SENDER_RUNTIME_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_SENDER_TOKENIZER_SHA256` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_NORMALIZATION_ID` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_ADAPTER_VERSION` | env | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_ADAPTER_DIR` | env | unset | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_NOW_S` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PROFILE` | env | `0` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_FFN` | build | `12288` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Engine tab, advanced; face Engine tab | - |
-| `BARO_NANPROBE` | env | `0` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_VRAM_LOG` | env | `0` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_GTT_WARN_BYTES` | env | `1073741824` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_GTT_REFUSE` | env | `0` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_FORCE` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MARGIN` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP4` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP_DIR` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP_LAYER` | env | `0` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP_LOGITS` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP_LOGITS_DIR` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TRACE_SUM_DIR` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MOE_ARMS` | env | `8` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MOE_BENCH` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MOE_LAYER` | env | `3` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PREFIX_TOKENS` | env | `bench/prefill-prompts/p8192.tokens` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_REPLAY_M` | env | `4` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_DUMP` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_RECEIVER_TOKENIZER_SHA256` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SEMANTIC_DUMP_APPEND` | env | `false` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CERT` | env | unset | yes | bench-only (internal) | Per-token Freivalds certificate: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | cert lines on the engine's stderr; `bench/check-certificate.sh` |
-| `BARO_SHARED_EXP` | build | `false` | yes | stable | CPU and GPU bit-identical math: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `bench/check-shared-math.sh` |
-| `BARO_ABLATE` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP_LAYERS` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_STEER` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_STEER_SERVE` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DUMP_MODIN` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PROBE` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_REFLEX` | env | `off` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_REFLEX_K` | env | `8` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_REFLEX_M` | env | `2` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_REFLEX_W` | env | `32` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_REFLEX_F` | env | `3` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_RECORD_DIR` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CAPTURE` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CAPTURE_LAYERS` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TEST_FAILWORD` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CAPTURE_FIELDS` | env | `xyr` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CAPTURE_MODEL` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_IMPLANTS` | env | unset | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MODEL` | build | `qwen35` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_IMG_CAP` | build | `4096` | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_H` | build | unset | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_N_LAYERS` | build | unset | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_ATT_EVERY` | build | `4` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_NQH` | build | `16` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_NKVH` | build | unset | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_HD` | build | `256` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_NROT` | build | `64` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_N_EXP` | build | `256` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_TOPK` | build | `8` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_E_FFN` | build | `512` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_SH_FFN` | build | `512` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_SSM_NH_K` | build | `16` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_SSM_NH_V` | build | `32` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_SSM_STATE` | build | `128` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_VOCAB` | build | `248320` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_PACK` | env | `.work/engine-pack-q4` | yes | stable | Context window: see section 1 | yes (shown, read-only: chosen by the launcher): web Model tab; face Model tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
-| `BARO_GGUF` | env | unset | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_TURBO` | build | `true` | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_TURBO_Q8` | build | `false` | yes | experimental | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_TURBO_DOT2` | build | `true` | yes | experimental | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_WIN_LDS` | build | `true` | yes | experimental | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_WIN_DCH` | build | `3` | yes | experimental | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_DRAFT_Q4` | env | `false` | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_DRAFT_CACHE_ONLY` | env | `false` | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_WEIGHTS_EXPORT` | env | unset | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_WEIGHTS_IMPORT` | env | unset | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_YARN` | build | `1` | yes | stable | none recorded | yes (shown, read-only: taken from the model file): web Model tab, advanced; face Model tab | - |
-| `BARO_EXPERTS` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_CACHE` | shell | `~/.cache/baro` | yes | stable | none recorded | yes (control): web Model tab; face Model tab | - |
-| `BARO_HOST` | shell | `127.0.0.1` | yes | stable | none recorded | yes (control): web Server tab; face Front tab | - |
-| `BARO_MODELS` | shell | `~/Models` | no | stable | none recorded | yes (control): web Model tab; face Model tab | - |
-| `BARO_TARGET_ACCELERATOR` | shell | `gfx1100` | yes | stable | RDNA4 (gfx1200, gfx1201): see section 1 | yes (control): web Model tab, advanced; face Model tab | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
-| `BARO_POOL` | server-env | `1` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Server tab; face Front tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
-| `BARO_RUNTIME` | server-env | unset | yes | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_LOG_RENDER` | server-env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_CKPT_API` | server-env | `8` | yes | stable | Checkpoints, fork and state files: see section 1 | yes (control): web Server tab, advanced; face Front tab | export then import then compare the answer to a full re-prefill |
-| `BARO_CKPT_DIR` | server-env | `.work/checkpoints` | yes | stable | Checkpoints, fork and state files: see section 1 | yes (control): web Server tab, advanced; face Front tab | export then import then compare the answer to a full re-prefill |
-| `BARO_STATE_HMAC_KEY` | server-env | unset | yes | stable | Checkpoints, fork and state files: see section 1 | yes (control): web Server tab, advanced; face Front tab | export then import then compare the answer to a full re-prefill |
-| `BARO_CKPT_DISK_BYTES` | server-env | `0` | yes | stable | Checkpoints, fork and state files: see section 1 | yes (control): web Server tab, advanced; face Front tab | export then import then compare the answer to a full re-prefill |
-| `BARO_BRAIN_ASK` | server-env | `$HOME/iTools/bin/brain-ask` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | yes (control): web Server tab, advanced; face Front tab | retrieval line in the server log |
-| `BARO_NEURONS` | server-env | `true` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | yes (control): web Server tab, advanced; face Front tab | retrieval line in the server log |
-| `BARO_MCP_URL` | env | `http://127.0.0.1:8080` | no | stable | none recorded | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_MCP_REPO` | env | empty | no | stable | none recorded | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_NEURONS_INBOX` | server-env | `$HOME/Brain/mojo/mojo-baro/checked-answers.md` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | yes (control): web Server tab, advanced; face Front tab | retrieval line in the server log |
-| `BARO_NEURONS_NET` | server-env | `text` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | yes (control): web Server tab, advanced; face Front tab | retrieval line in the server log |
-| `BARO_WIRE_PACK` | server-env | `.work/ailab/pack-kq` | yes | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_DETOK_N` | server-env | `256` | yes | bench-only (internal) | internal, no standard | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_PARSE_N` | server-env | `1` | yes | bench-only (internal) | internal, no standard | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_SSE_N` | server-env | `64` | yes | bench-only (internal) | internal, no standard | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_WHISPER_BIN` | server-env | `~/Models/whisper.cpp/build/bin/whisper-server` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_MODEL` | server-env | `~/Models/whisper/ggml-large-v3-turbo-q5_0.bin` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_LANGUAGE` | server-env | `en` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_BEAM` | server-env | `5` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_THREADS` | server-env | `8` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_PORT` | server-env | `8090` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_IDLE_SECS` | server-env | `300` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_WHISPER_NO_GPU` | server-env | `false` | yes | experimental | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_GPU_WAIT` | server-env | `~/.local/bin/gpu-wait` | yes | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_TTS_BIN` | server-env | `~/Projects/ai-models/tts-local/scripts/tts-piper` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_TTS_VOICE` | server-env | `en_US-lessac-medium` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_TTS_OUT_DIR` | server-env | `.work/baro-tts` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_TTS_TIMEOUT_SECS` | server-env | `120` | yes | stable | Speech out and speech in: see section 1 | yes (control): web Server tab, advanced; face Front tab | POST a short text, play the file |
-| `BARO_ROUTER_MDNS_HOST` | server-env | unset | yes | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_ROUTER_ENGINES` | server-env | unset | yes | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_ROUTER_ADMIN_TOKEN` | server-env | unset | yes | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_ROUTER_NODE_ID` | server-env | `local` | yes | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_ROUTER_ADVERTISE_IP` | server-env | `127.0.0.1` | yes | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_MTMD_EMBED` | server-env | unset | yes | stable | Image input (mmproj sidecar): see section 1 | yes (control): web Server tab, advanced; face Front tab | none recorded |
-| `BARO_MMPROJ` | server-env | unset | yes | stable | Image input (mmproj sidecar): see section 1 | yes (control): web Server tab, advanced; face Front tab | none recorded |
-| `BARO_TEXT_GGUF` | server-env | unset | yes | stable | Image input (mmproj sidecar): see section 1 | yes (control): web Server tab, advanced; face Front tab | none recorded |
-| `BARO_IMAGE_MAX_TOKENS` | server-env | `576` | yes | stable | Image input (mmproj sidecar): see section 1 | yes (control): web Server tab, advanced; face Front tab | none recorded |
-| `BARO_VISION_DIR` | server-env | `.work/vision/cache` | yes | stable | Image input (mmproj sidecar): see section 1 | yes (control): web Server tab, advanced; face Front tab | none recorded |
-| `BARO_THREADS` | env | unset | yes | stable | CPU engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `bench/check-cpu-engine.sh` |
-| `BARO_TOOL_ARGS` | env | unset | no | bench-only (internal) | internal, no standard | yes (shown, read-only: chosen by the launcher): web Tools tab, advanced; face Front tab | - |
-| `BARO_ANTHROPIC_PILOT_ADMITTED` | shell | `false` | no | bench-only (internal) | internal, no standard | yes (shown, read-only: chosen by the launcher): web Tools tab, advanced; face Front tab | - |
-| `BARO_ANTHROPIC_SERVE_ADMITTED` | shell | `false` | no | bench-only (internal) | internal, no standard | yes (shown, read-only: chosen by the launcher): web Tools tab, advanced; face Front tab | - |
-| `BARO_BUILD_FLAGS` | shell | empty | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_CHAT_TEMPLATE_FILE` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_DEVICES` | shell | `0,1` | no | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_EMBED_DIR` | shell | `~/.cache/baro/embed` | no | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_MTP_STATS` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_MULTI_WORK` | shell | unset | no | experimental | Several engines behind one port: see section 1 | yes (control): web Server tab, advanced; face Front tab | each node's /health; router /health |
-| `BARO_PACK_TOOL` | shell | `tools/engine-pack.mojo` | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_REBAKE_REF` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_RUN_ENV` | shell | `BARO_MEGA=0 BARO_SPEC=0` | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_TUNE_TABLE` | shell | unset | no | bench-only (internal) | internal, no standard | yes (control): web Tools tab, advanced; face Front tab | - |
-| `BARO_SETTINGS_FILE` | server-env | unset | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
-| `BARO_SETTINGS_WRITE` | server-env | unset | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
-| `BARO_RELAUNCH` | server-env | unset | no | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
-| `BARO_WEB_DIR` | server-env | unset | yes | experimental | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
-| `BARO_EXTRA_DFLAGS` | shell | empty | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SERVE_ARGS_JSON` | shell | empty | yes | stable | none recorded | yes (shown, read-only: chosen by the launcher): web Server tab, advanced; face Front tab | - |
-| `BARO_APPLY_TIMEOUT_S` | shell | `900` | no | stable | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `request.stop` | request | unset | no | stable | Chat completions (OpenAI shape): see section 1 | yes (control): web Chat request tab; face Sampling tab | response `timings` (tok/s, decode path, fail word); GET /health |
-| `request.spec` | request | unset | no | stable | Speculative decoding (MTP draft head): see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
-| `request.hidden` | request | unset | no | stable | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `request.logprobs` | request | unset | no | stable | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `request.top_logprobs` | request | unset | no | stable | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `request.logits_topk` | request | unset | no | stable | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `request.checkpoint` | request | unset | no | stable | Checkpoints, fork and state files: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | export then import then compare the answer to a full re-prefill |
-| `request.response_format` | request | unset | no | stable | Structured output (JSON schema): see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | parse the answer with the schema; grammar gate `grammar/` |
-| `request.tools` | request | unset | no | stable | Tool calls: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | response `tool_calls` shape |
-| `request.tool_choice` | request | unset | no | stable | Tool calls: see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | response `tool_calls` shape |
-| `request.neurons` | request | unset | no | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | yes (control): web Chat request tab, advanced; face Sampling tab | retrieval line in the server log |
-| `request.steer` | request | unset | no | stable | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `request.capture` | request | unset | no | stable | none recorded | yes (control): web Chat request tab, advanced; face Sampling tab | - |
-| `BARO_EMBED_MAX_TOKENS` | server-env | `512` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | yes (control): web Server tab, advanced; face Front tab | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
-| `BARO_EMBED_BIN` | server-env | `~/.cache/baro/embed/serve_embed` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | yes (control): web Server tab, advanced; face Front tab | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
-| `BARO_EMBED_MODEL` | server-env | `~/Models/bge-small-en-v1.5` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | yes (control): web Server tab, advanced; face Front tab | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
-| `BARO_EMBED_NORM` | server-env | `~/.cache/baro/embed/norm.tsv` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | yes (control): web Server tab, advanced; face Front tab | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
-| `BARO_SUMPROBE` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_POISON` | env | empty | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PG_FROM` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PG_TO` | env | `1000000` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_MEGA_PROF` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PACK_Q4_AUTO` | shell | `true` | yes | stable | none recorded | yes (control): web Model tab, advanced; face Model tab | - |
-| `BARO_KV_ROUTE` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CTX_MAX` | env | `0` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TMAX_HEADROOM_GB` | env | `1.5` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DFLASH_PACK` | env | `.work/dflash2/draft-pack` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DF_DOT` | env | `true` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DF_DEBUG` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DF_PROF` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_DF_SHIFT` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_FEWROW` | build | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_FW_PLANES` | build | `3` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_LOG_PROMPTS` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_CUDART_LIB` | env | `libcudart.so` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_MEGA` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_MEGA_N` | env | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SP_BYTES` | env | unset | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_TRACE_FGB` | env | `false` | yes | bench-only (internal) | internal, no standard | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_SM_MUTANT` | build | `0` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_BRAIN_DIR` | server-env | `~/Brain/baro-agent` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_CRAWL4AI` | env | `http://127.0.0.1:11235` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_CRAWL4AI_TOKEN` | env | unset | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_TWINS` | env | `1` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_PACK_B` | env | empty | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
-| `BARO_AGENT` | server-env | empty | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_AGENT_PROFILES` | server-env | `./profiles/agent` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_AGENT_HOST` | server-env | `false` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_AGENT_DIR` | env | `$HOME/.cache/baro/agent` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_AGENT_MAX_STEPS` | server-env | `24` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_AGENT_MAX_SECONDS` | server-env | `900` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_REPO` | server-env | empty | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_AGENT_BROWSER` | shell | `/opt/vivaldi/vivaldi-bin` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_CUA_LAUNCH` | shell | `/home/mario/Projects/hardware/VMs/launch-cua-linux.sh` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
-| `BARO_DEVTOOLS_MCP` | shell | `/home/mario/Projects/tools/amarbaro-devtools/mcp_server.py` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `sampling.temperature` | request | `0.0` | no | stable | Device sampling: see section 1 | Sampling tab | same seed twice gives the same ids; `timings.path` |
+| `sampling.top_p` | request | unset | no | stable | Device sampling: see section 1 | Sampling tab | same seed twice gives the same ids; `timings.path` |
+| `sampling.top_k` | request | unset | no | stable | Device sampling: see section 1 | Sampling tab | same seed twice gives the same ids; `timings.path` |
+| `sampling.min_p` | request | unset | no | stable | Device sampling: see section 1 | Sampling tab, Advanced toggle | same seed twice gives the same ids; `timings.path` |
+| `sampling.seed` | request | unset | no | stable | Device sampling: see section 1 | Sampling tab, Advanced toggle | same seed twice gives the same ids; `timings.path` |
+| `sampling.presence_penalty` | request | unset | no | experimental | presence_penalty / frequency_penalty: see section 1 | Sampling tab, Advanced toggle | none: the field changes nothing |
+| `sampling.frequency_penalty` | request | unset | no | experimental | presence_penalty / frequency_penalty: see section 1 | Sampling tab, Advanced toggle | none: the field changes nothing |
+| `sampling.max_tokens` | request | `16000` | no | stable | Chat completions (OpenAI shape): see section 1 | Sampling tab | response `timings` (tok/s, decode path, fail word); GET /health |
+| `chat_template_kwargs.enable_thinking` | request | `true` | no | stable | Thinking mode: see section 1 | Sampling tab | response text contains the thinking block |
+| `BARO_DEFAULT_TOP_K` | server-env | unset | yes | stable | Device sampling: see section 1 | Sampling tab | same seed twice gives the same ids; `timings.path` |
+| `BARO_DEFAULT_TOP_P` | server-env | unset | yes | stable | Device sampling: see section 1 | Sampling tab | same seed twice gives the same ids; `timings.path` |
+| `BARO_DEFAULT_MIN_P` | server-env | unset | yes | stable | Device sampling: see section 1 | Sampling tab | same seed twice gives the same ids; `timings.path` |
+| `BARO_EMU_GFX12_ROWS` | build | `false` | yes | experimental | RDNA4 (gfx1200, gfx1201): see section 1 | Engine tab, Advanced toggle | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
+| `BARO_CPU` | build | `false` | yes | stable | CPU engine: see section 1 | Engine tab, Advanced toggle | `bench/check-cpu-engine.sh` |
+| `BARO_SEQ_CAP` | build | `4` | yes | stable | Many sessions on one engine: see section 1 | Engine tab, Advanced toggle | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
+| `BARO_KQ_D` | build | `2` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DOT_UNROLL` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SLOTS` | build | `9` | yes | stable | Many sessions on one engine: see section 1 | Engine tab, Advanced toggle | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
+| `BARO_KVQ` | build | `f32` | yes | stable | int8 KV cache: see section 1 | Engine tab | no endpoint shows the KV type (README.md:315 says /props does; serve/src/main.rs:506-519 returns only n_ctx and model): compare `pack-fit PACK --tmax N` and the memory used |
+| `BARO_MOE_G` | build | `96` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TRACE_SUM` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_IMP_MUTANT` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ACT_BF16` | build | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_QKV_S` | build | `4` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_QKN_MUTANT` | build | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_O_S` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_DOWN_S` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_HEAD_S` | build | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SERVE` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TMAX` | env | `16384` | yes | stable | Context window: see section 1 | Engine tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
+| `BARO_TUNE` | env | `true` | yes | stable | Per-shape prefill tile table: see section 1 | Engine tab, Advanced toggle | `bench/tile-tune-protocol.md` |
+| `BARO_PROMPT` | env | `<pack>/prompt-tokens.txt` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CHAT` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_GEN` | env | `64` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PROMPT_TEXT` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ROPE_FUSE` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PREFILL_ROWS` | env | `true` | yes | stable | Batched prefill: see section 1 | Engine tab, Advanced toggle | time to first token on a long prompt |
+| `BARO_MEGA` | env | `true` | yes | stable | Persistent megakernel: see section 1 | Engine tab | tok/s of the same prompt with BARO_MEGA=0 and 1; `timings.path` |
+| `BARO_MEGA_WIN` | env | `false` | yes | stable | Persistent megakernel: see section 1 | Engine tab, Advanced toggle | tok/s of the same prompt with BARO_MEGA=0 and 1; `timings.path` |
+| `BARO_PREFILL` | env | `true` | yes | stable | Batched prefill: see section 1 | Engine tab | time to first token on a long prompt |
+| `BARO_PF_ATT` | env | `exact` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PF_SSM` | env | `exact` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PF_OVERLAP` | env | `true` | yes | stable | Expert tier (MoE in host RAM): see section 1 | Engine tab, Advanced toggle | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
+| `BARO_PREFILL_C` | env | `1024` | yes | stable | Batched prefill: see section 1 | Engine tab, Advanced toggle | time to first token on a long prompt |
+| `MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT` | external | `2` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PF_MIN_TIER` | env | `96` | yes | stable | Expert tier (MoE in host RAM): see section 1 | Engine tab, Advanced toggle | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
+| `BARO_ATT_SPLIT` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ATT_SPLIT_T` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DOT` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_KVTAB` | env | `identity` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_SPEC` | env | `true` | yes | stable | Speculative decoding (MTP draft head): see section 1 | Engine tab | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
+| `BARO_SPEC_K` | env | `2` | yes | stable | Speculative decoding (MTP draft head): see section 1 | Engine tab, Advanced toggle | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
+| `BARO_SPEC_DBG` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_FR` | env | `true` | yes | stable | Speculative decoding (MTP draft head): see section 1 | Engine tab, Advanced toggle | engine log `BARO_FR: True k 62080` (tools/fr-serve-check.sh); GET /health `limits.spec_k`; `timings.path` and tok/s with BARO_SPEC=0 vs 1, same prompt, 20-prompt median |
+| `BARO_NGRAM` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_NGRAM_MIN` | env | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER` | env | unset | yes | stable | Expert tier (MoE in host RAM): see section 1 | Engine tab | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
+| `BARO_TIER_PINNED` | env | `true` | yes | stable | Expert tier (MoE in host RAM): see section 1 | Engine tab, Advanced toggle | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
+| `BARO_TIER_MMAP` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_ZC` | env | `true` | yes | stable | Expert tier (MoE in host RAM): see section 1 | Engine tab, Advanced toggle | `pack-fit PACK --tmax N --tier CAP --used-gb X`; GET /health `limits.tier`; tok/s |
+| `BARO_TIER_CPU` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_BELL` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_BELL_LAG` | env | `4` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_BYTES` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_CPU_MAX` | env | `8` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_MOE_DOT` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_HOT` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_HOTCAP` | env | `128` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TIER_STAMP` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_TIER_PIN_FILE` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CKPT` | env | `8` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_KV_SHARE` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEQS` | env | `1` | yes | stable | Many sessions on one engine: see section 1 | Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
+| `BARO_KV_POOL` | env | `0` | yes | stable | Many sessions on one engine: see section 1 | Engine tab, Advanced toggle | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
+| `BARO_CKPT_END` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEQS_PF` | env | `all` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEQS_RESERVE` | env | `512` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEQS_ROWS` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ROWS_BATCH` | env | `true` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ROWS_WMMA_MIN` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `sampling.fuse_group` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_k` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_w` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_mode` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `sampling.fuse_alpha` | request | unset | no | experimental | none recorded | Sampling tab, Advanced toggle | - |
+| `BARO_ROWS_GEMV` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEQS_TIME` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PAIR_TRACE` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PF_GEMM` | env | `wmma` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_STATE_KV7` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_STATE_SAVE` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_STATE_LOAD` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_STATE_INT8` | env | `true` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_LATENT_SOCK` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_EMBD_HOST` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SHIM_LIB` | env | `libamarbaro_shim.so` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_MANIFEST` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_INPUT` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_POSITIONS` | env | `8` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_BINDING_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_RECEIVER_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_SENDER_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_RECEIVER_RUNTIME_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_SCOPE_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_SOURCE_LAYER` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_INJECTION_SITE` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_TASK_DOMAIN` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_SCOPE_REVISION` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_AUTHORITY_EPOCH` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_SENDER_RUNTIME_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_SENDER_TOKENIZER_SHA256` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_NORMALIZATION_ID` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_ADAPTER_VERSION` | env | `1` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_ADAPTER_DIR` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_NOW_S` | env | `0` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PROFILE` | env | `0` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_FFN` | build | `12288` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_NANPROBE` | env | `0` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_VRAM_LOG` | env | `0` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_GTT_WARN_BYTES` | env | `1073741824` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_GTT_REFUSE` | env | `0` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_FORCE` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_MARGIN` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_DUMP` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_DUMP4` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_DIR` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_LAYER` | env | `0` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_LOGITS` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_LOGITS_DIR` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_TRACE_SUM_DIR` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_MOE_ARMS` | env | `8` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_MOE_BENCH` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_MOE_LAYER` | env | `3` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_PREFIX_TOKENS` | env | `bench/prefill-prompts/p8192.tokens` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_REPLAY_M` | env | `4` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_DUMP` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_RECEIVER_TOKENIZER_SHA256` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_SEMANTIC_DUMP_APPEND` | env | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CERT` | env | unset | yes | bench-only (internal) | Per-token Freivalds certificate: see section 1 | Engine tab, Advanced toggle | cert lines on the engine's stderr; `bench/check-certificate.sh` |
+| `BARO_SHARED_EXP` | build | `false` | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_ABLATE` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_LAYERS` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_STEER` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_STEER_SERVE` | env | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DUMP_MODIN` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PROBE` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX` | env | `off` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_K` | env | `8` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_M` | env | `2` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_W` | env | `32` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_REFLEX_F` | env | `3` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_RECORD_DIR` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_HID` | env | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CAPTURE` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CAPTURE_LAYERS` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TEST_FAILWORD` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CAPTURE_FIELDS` | env | `xyr` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CAPTURE_MODEL` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_IMPLANTS` | env | unset | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_MODEL` | build | `qwen35` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_IMG_CAP` | build | `4096` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_H` | build | `2048` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_N_LAYERS` | build | `40` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_ATT_EVERY` | build | `4` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_NQH` | build | `16` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_NKVH` | build | `2` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_HD` | build | `256` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_NROT` | build | `64` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_N_EXP` | build | `256` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TOPK` | build | `8` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_E_FFN` | build | `512` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_SH_FFN` | build | `512` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_SSM_NH_K` | build | `16` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_SSM_NH_V` | build | `32` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_SSM_STATE` | build | `128` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_VOCAB` | build | `248320` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_PACK` | env | `.work/moe-w1/pack` | yes | stable | Context window: see section 1 | Model tab | GET /health `limits.tmax` (and /props `default_generation_settings.n_ctx`); `pack-fit` |
+| `BARO_GGUF` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO` | build | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO_Q8` | build | `false` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_TURBO_DOT2` | build | `true` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_WIN_LDS` | build | `true` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_WIN_DCH` | build | `3` | yes | experimental | none recorded | Model tab, Advanced toggle | - |
+| `BARO_DRAFT_Q4` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_DRAFT_CACHE_ONLY` | env | `false` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_WEIGHTS_EXPORT` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_WEIGHTS_IMPORT` | env | unset | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_YARN` | build | `1` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_EXPERTS` | env | unset | yes | bench-only (internal) | internal, no standard | Model tab, Advanced toggle | - |
+| `BARO_CACHE` | shell | `~/.cache/baro` | yes | stable | none recorded | Model tab | - |
+| `BARO_HOST` | shell | `127.0.0.1` | yes | stable | none recorded | Model tab | - |
+| `BARO_MODELS` | shell | `~/Models` | no | stable | none recorded | Model tab | - |
+| `BARO_TARGET_ACCELERATOR` | shell | `gfx1100` | yes | stable | RDNA4 (gfx1200, gfx1201): see section 1 | Model tab, Advanced toggle | `bench/rdna4-selftest.sh` (PASS wmma-gfx 256/256 on gfx1100) |
+| `BARO_POOL` | server-env | `1` | yes | stable | Many sessions on one engine: see section 1 | Front tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
+| `BARO_RUNTIME` | server-env | unset | yes | stable | none recorded | Front tab, Advanced toggle | - |
+| `BARO_LOG_RENDER` | server-env | `false` | yes | bench-only (internal) | internal, no standard | Front tab, Advanced toggle | - |
+| `BARO_CKPT_API` | server-env | `8` | yes | stable | Checkpoints, fork and state files: see section 1 | Front tab, Advanced toggle | export then import then compare the answer to a full re-prefill |
+| `BARO_CKPT_DIR` | server-env | `.work/checkpoints` | yes | stable | Checkpoints, fork and state files: see section 1 | Front tab, Advanced toggle | export then import then compare the answer to a full re-prefill |
+| `BARO_STATE_HMAC_KEY` | server-env | unset | yes | stable | Checkpoints, fork and state files: see section 1 | Front tab, Advanced toggle | export then import then compare the answer to a full re-prefill |
+| `BARO_CKPT_DISK_BYTES` | server-env | `0` | yes | stable | Checkpoints, fork and state files: see section 1 | Front tab, Advanced toggle | export then import then compare the answer to a full re-prefill |
+| `BARO_BRAIN_ASK` | server-env | `$HOME/iTools/bin/brain-ask` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
+| `BARO_NEURONS` | server-env | `true` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
+| `BARO_MCP_URL` | env | `http://127.0.0.1:8080` | no | stable | none recorded | MISSING | - |
+| `BARO_MCP_REPO` | env | empty | no | stable | none recorded | MISSING | - |
+| `BARO_NEURONS_INBOX` | server-env | `$HOME/Brain/mojo/mojo-baro/checked-answers.md` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
+| `BARO_NEURONS_NET` | server-env | `text` | yes | stable | Checked-answer retrieval (BARO_NEURONS): see section 1 | Front tab, Advanced toggle | retrieval line in the server log |
+| `BARO_WIRE_PACK` | server-env | `.work/ailab/pack-kq` | yes | stable | none recorded | Front tab, Advanced toggle | - |
+| `BARO_DETOK_N` | server-env | `256` | yes | bench-only (internal) | internal, no standard | Front tab, Advanced toggle | - |
+| `BARO_PARSE_N` | server-env | `1` | yes | bench-only (internal) | internal, no standard | Front tab, Advanced toggle | - |
+| `BARO_SSE_N` | server-env | `64` | yes | bench-only (internal) | internal, no standard | Front tab, Advanced toggle | - |
+| `BARO_EMBED_MAX_TOKENS` | server-env | `512` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
+| `BARO_EMBED_BIN` | server-env | `~/.cache/baro/embed/serve_embed` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
+| `BARO_EMBED_MODEL` | server-env | `~/Models/bge-small-en-v1.5` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
+| `BARO_EMBED_NORM` | server-env | `~/.cache/baro/embed/norm.tsv` | yes | stable | Embeddings (bge-small-en-v1.5, CPU): see section 1 | Front tab, Advanced toggle | `bench/embed-gate.sh` (30 texts against ONNX, cosine >= 0.9999) |
+| `BARO_SUMPROBE` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_POISON` | env | empty | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PG_FROM` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PG_TO` | env | `1000000` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_MEGA_PROF` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PACK_Q4_AUTO` | shell | `true` | yes | stable | none recorded | Model tab, Advanced toggle | - |
+| `BARO_KV_ROUTE` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_CTX_MAX` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_TMAX_HEADROOM_GB` | env | unset | yes | stable | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DFLASH_PACK` | env | `.work/dflash2/draft-pack` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DF_DOT` | env | `true` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DF_PROF` | env | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_DF_SHIFT` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_FEWROW` | build | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_FW_PLANES` | build | `3` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_LOG_PROMPTS` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_CUDART_LIB` | env | `libcudart.so` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_MEGA` | env | `false` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_MEGA_N` | env | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_SP_BYTES` | env | unset | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_TRACE_FGB` | env | `false` | yes | bench-only (internal) | internal, no standard | Engine tab, Advanced toggle | - |
+| `BARO_SM_MUTANT` | build | `0` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_BRAIN_DIR` | server-env | `~/Brain/baro-agent` | yes | experimental | none recorded | Front tab, Advanced toggle | - |
+| `BARO_CRAWL4AI` | server-env | `http://127.0.0.1:11235` | yes | experimental | none recorded | Front tab, Advanced toggle | - |
+| `BARO_CRAWL4AI_TOKEN` | server-env | unset | yes | experimental | none recorded | Front tab, Advanced toggle | - |
+| `BARO_TWINS` | env | `1` | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
+| `BARO_PACK_B` | env | empty | yes | experimental | none recorded | Engine tab, Advanced toggle | - |
 
 ## 3. Command-line flags
 
@@ -386,21 +319,54 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 ## 4. Gaps
 
-### In the GUI, by kind
-
-| table | yes (control) | yes (shown, read-only) | rows |
-| --- | --- | --- | --- |
-| settings | 280 | 28 | 308 |
-| capabilities | 24 | 10 | 34 |
-| flags | 7 | 11 | 18 |
-
-### Read by the code, not in `docs/settings.toml` (0)
+### Read by the code, not in `docs/settings.toml` (41)
 
 Found by the scan described at the top of `tools/operate-audit.mojo` (production directories). `tools/settings-check` covers `serve/*.mojo`, `kernels/`,
 `tools/*.mojo`, `serve/src/*.rs` and `tools/baro`, but not `serve/src/bin/`, `face/`, `cpu/`, `embed/` or other shell scripts.
 
 | name | read at |
 | --- | --- |
+| `BARO_ANTHROPIC_PILOT_ADMITTED` | serve/pilot_anthropic.sh:12 |
+| `BARO_ANTHROPIC_SERVE_ADMITTED` | serve/serve_anthropic.sh:9 |
+| `BARO_BUILD_FLAGS` | tools/bake.sh:68 |
+| `BARO_CHAT_TEMPLATE_FILE` | tools/test_server.sh:37 |
+| `BARO_DEVICES` | tools/baro-multi-serve:17 |
+| `BARO_EMBED_DIR` | embed/build.sh:2 |
+| `BARO_FUSE_RUN_DIR` | serve/src/fuse.rs:698 |
+| `BARO_FUSE_USER_DIR` | serve/src/fuse.rs:697 |
+| `BARO_GPU_WAIT` | serve/src/audio.rs:97 |
+| `BARO_IMAGE_MAX_TOKENS` | serve/src/vision.rs:32 |
+| `BARO_KVG` | tools/state_diff.mojo:14 |
+| `BARO_MMPROJ` | serve/src/vision.rs:30 |
+| `BARO_MTMD_EMBED` | serve/src/vision.rs:29 |
+| `BARO_MTP_STATS` | tools/bake.sh:66 |
+| `BARO_MULTI_WORK` | tools/baro-multi-serve:29 |
+| `BARO_PACK_TOOL` | tools/bake.sh:74 |
+| `BARO_REBAKE_REF` | tools/baro-rebake.sh:61 |
+| `BARO_ROUTER_ADMIN_TOKEN` | serve/src/bin/router.rs:987 |
+| `BARO_ROUTER_ADVERTISE_IP` | serve/src/bin/router.rs:1225 |
+| `BARO_ROUTER_ENGINES` | serve/src/bin/router.rs:376 |
+| `BARO_ROUTER_MDNS_HOST` | serve/src/bin/router.rs:295 |
+| `BARO_ROUTER_NODE_ID` | serve/src/bin/router.rs:1143 |
+| `BARO_RUN_ENV` | tools/bake.sh:75 |
+| `BARO_TEXT_GGUF` | serve/src/vision.rs:31 |
+| `BARO_THREADS` | cpu/engine_cpu.mojo:324 |
+| `BARO_TOOL_ARGS` | tools/baro-chat.mojo:10 |
+| `BARO_TTS_BIN` | serve/src/audio.rs:98 |
+| `BARO_TTS_OUT_DIR` | serve/src/audio.rs:100 |
+| `BARO_TTS_TIMEOUT_SECS` | serve/src/audio.rs:101 |
+| `BARO_TTS_VOICE` | serve/src/audio.rs:99 |
+| `BARO_TUNE_TABLE` | tools/bake.sh:58 |
+| `BARO_VISION_DIR` | serve/src/vision.rs:33 |
+| `BARO_WHISPER_BEAM` | serve/src/audio.rs:92 |
+| `BARO_WHISPER_BIN` | serve/src/audio.rs:89 |
+| `BARO_WHISPER_IDLE_SECS` | serve/src/audio.rs:95 |
+| `BARO_WHISPER_LANGUAGE` | serve/src/audio.rs:91 |
+| `BARO_WHISPER_MODEL` | serve/src/audio.rs:90 |
+| `BARO_WHISPER_NO_GPU` | serve/src/audio.rs:96 |
+| `BARO_WHISPER_PORT` | serve/src/audio.rs:94 |
+| `BARO_WHISPER_THREADS` | serve/src/audio.rs:93 |
+| `BARO_XBRIDGE` | serve/src/fuse.rs:699 |
 
 ### Documented, not read by the scanned code (0)
 

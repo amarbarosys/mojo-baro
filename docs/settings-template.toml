@@ -1512,6 +1512,14 @@ doc = "Spark flight recorder: on a fire, cap hit or grammar dead end, the last 6
 models = ["all"]
 group = "research"
 
+[settings.BARO_HID]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Set to 1 to allow serve requests to save layer residual rows in a .bhid file. The dense Qwen3.5 engine cannot combine this with BARO_CAPTURE."
+models = ["qwen35", "spark", "gemma4"]
+group = "research"
+
 [settings.BARO_CAPTURE]
 kind = "env"
 type = "path"
