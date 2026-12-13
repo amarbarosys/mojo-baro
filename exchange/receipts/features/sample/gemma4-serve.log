@@ -1,0 +1,8 @@
+health {"status":"ok","engine_state":"idle","engines":[{"state":"idle","depth":0,"reason":null}],"queue":0,"pool":[0],"tokenizer":true,"limits":{"tmax":16384,"mrows":1,"kmax":0,"spec_k":0,"seqs":null,"tier":null},"capacity":1,"pack":"gemma4"}
+PASS A1 temperature 0 twice: same text (106 bytes): My name is Forge. 17*23=391.<turn|><turn|><turn|><turn|><turn|><turn|><turn|><turn|><turn|><turn|><turn|> 
+PASS B1 same seed twice: same text
+PASS B2 seeds 11 and 12 differ
+PASS A2 temperature 0 over HTTP: 32 ids equal the one-shot BARO_GEN path
+PASS C refusals: 23/23 keys answered by name
+PASS gemma4-serve
+rc=0
