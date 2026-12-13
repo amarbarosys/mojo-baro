@@ -233,6 +233,25 @@ def vsum(x: Vec) -> Float64:
     return s
 
 
+struct FullPromptSlot(Copyable, Movable):
+    var toks: List[Int]
+    var convs: List[Float32]
+    var sds: List[Float32]
+    var hists: List[Float32]
+    var k: List[Float32]
+    var v: List[Float32]
+    var lg: List[Float32]
+
+    def __init__(out self):
+        self.toks = List[Int]()
+        self.convs = List[Float32]()
+        self.sds = List[Float32]()
+        self.hists = List[Float32]()
+        self.k = List[Float32]()
+        self.v = List[Float32]()
+        self.lg = List[Float32]()
+
+
 struct Q4X:
     var ix: ShardIndex
     var ctx: DeviceContext
@@ -357,6 +376,14 @@ struct Q4X:
     var snap_h: List[HostBuffer[f32]]
     var snap_c: List[HostBuffer[f32]]
     var snap_s: List[HostBuffer[f32]]
+    var full_mem_on: Bool
+    var full_dirty: Bool
+    var full_slots: List[FullPromptSlot]
+    var full_ngdn: Int
+    var kv_stage: HostBuffer[f32]
+    var full_stage_c: HostBuffer[f32]
+    var full_stage_s: HostBuffer[f32]
+    var full_stage_h: HostBuffer[f32]
     var hn: Int
     var cn: Int
     var sn_: Int
@@ -1030,6 +1057,14 @@ struct Q4X:
         self.snap_h = List[HostBuffer[f32]]()
         self.snap_c = List[HostBuffer[f32]]()
         self.snap_s = List[HostBuffer[f32]]()
+        self.full_ngdn = ngdn
+        self.full_slots = List[FullPromptSlot]()
+        self.full_dirty = False
+        self.full_mem_on = (getenv("Q4X_SLEEP_CKPT", "") != "" or env_on("Q4X_MEM_FULL")) and self.kvq == 0
+        self.kv_stage = self.ctx.enqueue_create_host_buffer[f32](2048 * NKV * HD if self.full_mem_on else 1)
+        self.full_stage_c = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH if self.full_mem_on else 1)
+        self.full_stage_s = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD if self.full_mem_on else 1)
+        self.full_stage_h = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD if self.full_mem_on else 1)
         self.dump = env_on("Q4X_DUMP")
         self.psync = env_on("Q4X_PROF")
         self.pending = False
@@ -2875,6 +2910,222 @@ struct Q4X:
                 ns += 1
         print("q4x: mem state saved tokens", len(prompt), "snapshots", ns)
 
+    def try_restore_full(mut self, prompt: List[Int], mut lg: Vec) raises -> Bool:
+        if not self.full_mem_on or len(prompt) == 0 or len(prompt) > 2048:
+            return False
+        for si in range(len(self.full_slots)):
+            if len(self.full_slots[si].toks) != len(prompt):
+                continue
+            var matched = True
+            for j in range(len(prompt)):
+                if self.full_slots[si].toks[j] != prompt[j]:
+                    matched = False
+                    break
+            if not matched:
+                continue
+            var lp = len(prompt)
+            self.toks = prompt.copy()
+            self.kv0 = lp
+            self.rc = lp % self.rw
+            self.T = 1
+            self.S = 1
+            var cp = self.full_stage_c.unsafe_ptr()
+            for j in range(len(self.full_slots[si].convs)):
+                cp[j] = self.full_slots[si].convs[j]
+            var sp = self.full_stage_s.unsafe_ptr()
+            for j in range(len(self.full_slots[si].sds)):
+                sp[j] = self.full_slots[si].sds[j]
+            var hp = self.full_stage_h.unsafe_ptr()
+            for j in range(len(self.full_slots[si].hists)):
+                hp[j] = self.full_slots[si].hists[j]
+            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.full_stage_c)
+            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.full_stage_s)
+            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.full_stage_h)
+            var row_elems = lp * NKV * HD
+            var stp = self.kv_stage.unsafe_ptr()
+            for ia in range(NATT):
+                var base = ia * row_elems
+                for j in range(row_elems):
+                    stp[j] = self.full_slots[si].k[base + j]
+                self.ctx.enqueue_copy(
+                    dst_buf=self.kcd.create_sub_buffer[f32](ia * self.kvmax * NKV * HD, row_elems),
+                    src_buf=self.kv_stage.create_sub_buffer[f32](0, row_elems),
+                )
+                self.ctx.synchronize()
+                for j in range(row_elems):
+                    stp[j] = self.full_slots[si].v[base + j]
+                self.ctx.enqueue_copy(
+                    dst_buf=self.vcd.create_sub_buffer[f32](ia * self.kvmax * NKV * HD, row_elems),
+                    src_buf=self.kv_stage.create_sub_buffer[f32](0, row_elems),
+                )
+                self.ctx.synchronize()
+            lg = self.full_slots[si].lg.copy()
+            return True
+        return False
+
+    def save_full(mut self, prompt: List[Int], lg: Vec) raises:
+        if not self.full_mem_on or len(prompt) == 0 or len(prompt) > 2048 or len(lg) != VOCAB:
+            return
+        for si in range(len(self.full_slots)):
+            if len(self.full_slots[si].toks) == len(prompt):
+                var same = True
+                for j in range(len(prompt)):
+                    if self.full_slots[si].toks[j] != prompt[j]:
+                        same = False
+                        break
+                if same:
+                    return
+        var slot = FullPromptSlot()
+        slot.toks = prompt.copy()
+        var nc = self.full_ngdn * self.rw * 3 * CONV_CH
+        var ns = self.full_ngdn * self.rw * SV * SD * SD
+        var nh = self.rw * PLE_HIST * HCD
+        self.ctx.enqueue_copy(dst_buf=self.full_stage_c, src_buf=self.convd)
+        self.ctx.enqueue_copy(dst_buf=self.full_stage_s, src_buf=self.sd)
+        self.ctx.enqueue_copy(dst_buf=self.full_stage_h, src_buf=self.histd)
+        self.ctx.synchronize()
+        slot.convs = List[Float32](length=nc, fill=Float32(0))
+        slot.sds = List[Float32](length=ns, fill=Float32(0))
+        slot.hists = List[Float32](length=nh, fill=Float32(0))
+        var cp = self.full_stage_c.unsafe_ptr()
+        for j in range(nc):
+            slot.convs[j] = cp[j]
+        var sp = self.full_stage_s.unsafe_ptr()
+        for j in range(ns):
+            slot.sds[j] = sp[j]
+        var hp = self.full_stage_h.unsafe_ptr()
+        for j in range(nh):
+            slot.hists[j] = hp[j]
+        var lp = len(prompt)
+        var row_elems = lp * NKV * HD
+        slot.k = List[Float32](length=NATT * row_elems, fill=Float32(0))
+        slot.v = List[Float32](length=NATT * row_elems, fill=Float32(0))
+        var stp = self.kv_stage.unsafe_ptr()
+        for ia in range(NATT):
+            self.ctx.enqueue_copy(
+                dst_buf=self.kv_stage.create_sub_buffer[f32](0, row_elems),
+                src_buf=self.kcd.create_sub_buffer[f32](ia * self.kvmax * NKV * HD, row_elems),
+            )
+            self.ctx.synchronize()
+            var base = ia * row_elems
+            for j in range(row_elems):
+                slot.k[base + j] = stp[j]
+            self.ctx.enqueue_copy(
+                dst_buf=self.kv_stage.create_sub_buffer[f32](0, row_elems),
+                src_buf=self.vcd.create_sub_buffer[f32](ia * self.kvmax * NKV * HD, row_elems),
+            )
+            self.ctx.synchronize()
+            for j in range(row_elems):
+                slot.v[base + j] = stp[j]
+        slot.lg = lg.copy()
+        if len(self.full_slots) >= 8:
+            _ = self.full_slots.pop(0)
+        self.full_slots.append(slot^)
+        self.full_dirty = True
+
+    def save_full_ckpt(mut self, path: String) raises:
+        var nc = self.full_ngdn * self.rw * 3 * CONV_CH
+        var ns = self.full_ngdn * self.rw * SV * SD * SD
+        var nh = self.rw * PLE_HIST * HCD
+        var tmp = path + ".tmp"
+        var f = open(tmp, "w")
+        var hdr = List[Int64](length=7, fill=0)
+        hdr[0] = Int64(0x51345843)
+        hdr[1] = Int64(1)
+        hdr[2] = Int64(self.full_ngdn)
+        hdr[3] = Int64(NATT)
+        hdr[4] = Int64(self.rw)
+        hdr[5] = Int64(VOCAB)
+        hdr[6] = Int64(len(self.full_slots))
+        f.write_bytes(Span[UInt8](unsafe_ptr=hdr.unsafe_ptr().bitcast[UInt8](), length=7 * 8))
+        for si in range(len(self.full_slots)):
+            var lp = len(self.full_slots[si].toks)
+            var tlen = List[Int64](length=1, fill=Int64(lp))
+            f.write_bytes(Span[UInt8](unsafe_ptr=tlen.unsafe_ptr().bitcast[UInt8](), length=8))
+            var t64 = List[Int64](length=lp, fill=0)
+            for j in range(lp):
+                t64[j] = Int64(self.full_slots[si].toks[j])
+            f.write_bytes(Span[UInt8](unsafe_ptr=t64.unsafe_ptr().bitcast[UInt8](), length=lp * 8))
+            f.write_bytes(Span[UInt8](unsafe_ptr=self.full_slots[si].convs.unsafe_ptr().bitcast[UInt8](), length=nc * 4))
+            f.write_bytes(Span[UInt8](unsafe_ptr=self.full_slots[si].sds.unsafe_ptr().bitcast[UInt8](), length=ns * 4))
+            f.write_bytes(Span[UInt8](unsafe_ptr=self.full_slots[si].hists.unsafe_ptr().bitcast[UInt8](), length=nh * 4))
+            var klen = NATT * lp * NKV * HD
+            f.write_bytes(Span[UInt8](unsafe_ptr=self.full_slots[si].k.unsafe_ptr().bitcast[UInt8](), length=klen * 4))
+            f.write_bytes(Span[UInt8](unsafe_ptr=self.full_slots[si].v.unsafe_ptr().bitcast[UInt8](), length=klen * 4))
+            f.write_bytes(Span[UInt8](unsafe_ptr=self.full_slots[si].lg.unsafe_ptr().bitcast[UInt8](), length=VOCAB * 4))
+        f.close()
+        var tmp_z = tmp + "\0"
+        var dst_z = path + "\0"
+        _ = external_call["rename", Int32](tmp_z.as_bytes().unsafe_ptr(), dst_z.as_bytes().unsafe_ptr())
+        self.full_dirty = False
+        print("q4x: saved full ckpt", len(self.full_slots), "slots ->", path)
+
+    def load_full_ckpt(mut self, path: String) raises:
+        if not exists(path):
+            return
+        var f = open(path, "r")
+        var raw = f.read_bytes()
+        f.close()
+        if len(raw) < 7 * 8:
+            return
+        var p = raw.unsafe_ptr()
+        var hdr = p.bitcast[Int64]()
+        if hdr[0] != Int64(0x51345843) or hdr[1] != Int64(1) or Int(hdr[2]) != self.full_ngdn or Int(hdr[3]) != NATT or Int(hdr[4]) != self.rw or Int(hdr[5]) != VOCAB:
+            print("q4x: ignoring stale full ckpt", path)
+            return
+        var count = Int(hdr[6])
+        var off = 7 * 8
+        var nc = self.full_ngdn * self.rw * 3 * CONV_CH
+        var ns = self.full_ngdn * self.rw * SV * SD * SD
+        var nh = self.rw * PLE_HIST * HCD
+        for _ in range(count):
+            if off + 8 > len(raw):
+                break
+            var lp = Int((p + off).bitcast[Int64]()[0])
+            off += 8
+            var klen = NATT * lp * NKV * HD
+            var need = lp * 8 + (nc + ns + nh + 2 * klen + VOCAB) * 4
+            if lp <= 0 or lp > 2048 or off + need > len(raw):
+                break
+            var slot = FullPromptSlot()
+            slot.toks = List[Int](capacity=lp)
+            var tp = (p + off).bitcast[Int64]()
+            for j in range(lp):
+                slot.toks.append(Int(tp[j]))
+            off += lp * 8
+            slot.convs = List[Float32](length=nc, fill=Float32(0))
+            var fp = (p + off).bitcast[Float32]()
+            for j in range(nc):
+                slot.convs[j] = fp[j]
+            off += nc * 4
+            slot.sds = List[Float32](length=ns, fill=Float32(0))
+            fp = (p + off).bitcast[Float32]()
+            for j in range(ns):
+                slot.sds[j] = fp[j]
+            off += ns * 4
+            slot.hists = List[Float32](length=nh, fill=Float32(0))
+            fp = (p + off).bitcast[Float32]()
+            for j in range(nh):
+                slot.hists[j] = fp[j]
+            off += nh * 4
+            slot.k = List[Float32](length=klen, fill=Float32(0))
+            fp = (p + off).bitcast[Float32]()
+            for j in range(klen):
+                slot.k[j] = fp[j]
+            off += klen * 4
+            slot.v = List[Float32](length=klen, fill=Float32(0))
+            fp = (p + off).bitcast[Float32]()
+            for j in range(klen):
+                slot.v[j] = fp[j]
+            off += klen * 4
+            slot.lg = List[Float32](length=VOCAB, fill=Float32(0))
+            fp = (p + off).bitcast[Float32]()
+            for j in range(VOCAB):
+                slot.lg[j] = fp[j]
+            off += VOCAB * 4
+            self.full_slots.append(slot^)
+        print("q4x: loaded full ckpt", len(self.full_slots), "slots <-", path)
+
     def try_restore_mem(mut self, prompt: List[Int]) raises -> Int:
         # Returns number of prompt tokens already covered (restored KV + recurrent snapshot).
         if not self.mem_ok:
@@ -3295,6 +3546,9 @@ def main() raises:
     var idx = open(getenv("Q4X_INDEX", "/dev/null"), "w")
     var sdir = getenv("Q4X_SOFT_OUT", "")
     var vdef = getenv("Q4X_VEC", "")
+    var ckpt_path = getenv("Q4X_SLEEP_CKPT", "")
+    if eng.full_mem_on and ckpt_path != "":
+        eng.load_full_ckpt(ckpt_path)
     while True:
         var line = read_line(0)
         if not line:
@@ -3322,12 +3576,22 @@ def main() raises:
             prompt.append(Int(f[i]))
         if sdir != "":
             _ = setenv("Q4X_SOFT_OUT", sdir + "/" + String(f[0]))
-        eng.reset()
+        var use_mem = env_on("Q4X_MEM_CACHE") and eng.pf and not env_on("Q4X_VEC")
+        var stdin_ckpt = List[Int]()
+        var ckpt_s = getenv("Q4X_MEM_CKPT", "")
+        if use_mem and ckpt_s != "":
+            for cs in ckpt_s.split(","):
+                var cv = Int(cs)
+                if cv > 0:
+                    stdin_ckpt.append(cv)
+        eng.reset(keep_mem=use_mem)
         var h0 = eng.hidn
         var a0 = eng.attn
-        run(eng, prompt, Int(f[1]), line_force, String(f[0]), -1, nostop, nostr, List[Int]())
+        run(eng, prompt, Int(f[1]), line_force, String(f[0]), -1, nostop, nostr, stdin_ckpt, save_mem=use_mem, load_mem=use_mem)
         idx.write(String(f[0]), " ", eng.hidn - h0, " ", eng.attn - a0, "\n")
     idx.close()
+    if eng.full_mem_on and ckpt_path != "" and eng.full_dirty:
+        eng.save_full_ckpt(ckpt_path)
 
 
 def stopped(gen: List[Int], stop: List[List[Int]]) -> Bool:
@@ -3367,11 +3631,18 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     var memreq = (save_mem or load_mem) and use_pf and not has_img
     if memreq:
         print("q4x: mem ckpt hints", len(ckpt), ckpt[0] if len(ckpt) > 0 else -1, ckpt[len(ckpt) - 1] if len(ckpt) > 0 else -1)
-    if load_mem and not has_img:
+    var lg = Vec()
+    var full_hit = False
+    if load_mem and not has_img and eng.full_mem_on:
+        full_hit = eng.try_restore_full(prompt, lg)
+        if full_hit:
+            reused = len(prompt)
+            print("q4x: mem prefix reuse", reused, "of", len(prompt), "tokens")
+    if (not full_hit) and load_mem and not has_img:
         reused = eng.try_restore_mem(prompt)
         if reused > 0:
             print("q4x: mem prefix reuse", reused, "of", len(prompt), "tokens")
-    if save_mem or load_mem:
+    if (not full_hit) and (save_mem or load_mem):
         if reused == 0:
             eng.snap_clear()
         var stops = List[Int]()
@@ -3384,9 +3655,10 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
         eng.snap_keep = stops.copy()
         if nh > 0:
             eng.snap_keep.append(ckpt[0])
-    var lg = Vec()
     var t0 = perf_counter_ns()
-    if has_img:
+    if full_hit:
+        pass
+    elif has_img:
         eng.stage_vision(prompt, embeds)
         for i in range(len(prompt)):
             var im = eng.imgmap[i]
@@ -3421,6 +3693,8 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
     if save_mem and not has_img:
         # Snapshots taken during the prompt pass, before generation mutates state.
         eng.save_mem(prompt)
+        if eng.full_mem_on and not full_hit:
+            eng.save_full(prompt, lg)
     var nsoft = Int(getenv("Q4X_SOFT", "0"))
     if nsoft != 0:
         if spec_eff != 0 or has_img:
