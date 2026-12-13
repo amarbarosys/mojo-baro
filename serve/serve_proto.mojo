@@ -215,10 +215,208 @@ struct SampleParams(Copyable, Movable):
     var fuse_w: Float64
     var fuse_mode: Int
     var fuse_alpha: Float64
+    # Lane features (docs/design/features-lane.md 3.1), T1 shaping: every field keeps its "off" default when the
+    # wire key is absent, so an old request line behaves as before. Order of stages: bias, DRY, top_n_sigma,
+    # typical_p, XTC, dynatemp, then the existing sampler.
+    var logit_bias_ids: List[Int]
+    var logit_bias_vals: List[Float64]
+    var typical_p: Float64
+    var top_n_sigma: Float64
+    var dynatemp_range: Float64
+    var dynatemp_exponent: Float64
+    var dry_multiplier: Float64
+    var dry_base: Float64
+    var dry_allowed_length: Int
+    var dry_penalty_last_n: Int
+    var dry_breakers: List[String]
+    var xtc_probability: Float64
+    var xtc_threshold: Float64
+    # PSV: member bias x[i] += psv_scale * z(psv_seed, i) before the fuse combine. DoLa: dola_layer < 0 = off.
+    var psv_scale: Float64
+    var psv_seed: UInt64
+    var dola_layer: Int
+    var dola_alpha: Float64
+    var dola_beta: Float64
 
 
 def default_sample_params() -> SampleParams:
-    return SampleParams(temperature=0, top_p=1.0, top_k=0, min_p=0, seed=0, presence_penalty=0, frequency_penalty=0, top_logprobs=0, embed=0, hidden=0, logits_topk=0, fuse_group=0, fuse_k=0, fuse_w=1.0, fuse_mode=0, fuse_alpha=0.5)
+    var breakers = List[String]()
+    breakers.append(String("\n"))
+    breakers.append(String(":"))
+    breakers.append(String("\""))
+    breakers.append(String("*"))
+    return SampleParams(temperature=0, top_p=1.0, top_k=0, min_p=0, seed=0, presence_penalty=0, frequency_penalty=0, top_logprobs=0, embed=0, hidden=0, logits_topk=0, fuse_group=0, fuse_k=0, fuse_w=1.0, fuse_mode=0, fuse_alpha=0.5, logit_bias_ids=List[Int](), logit_bias_vals=List[Float64](), typical_p=1.0, top_n_sigma=0, dynatemp_range=0, dynatemp_exponent=1.0, dry_multiplier=0, dry_base=1.75, dry_allowed_length=2, dry_penalty_last_n=-1, dry_breakers=breakers^, xtc_probability=0, xtc_threshold=0.1, psv_scale=0, psv_seed=0, dola_layer=-1, dola_alpha=1.0, dola_beta=0.1)
+
+
+def _json_str_esc(line: String, mut i: Int, mut v: String) -> Bool:
+    # JSON string at i with the standard escapes (\n \t \r \b \f \/ \\ \" and \uXXXX below 0x80 or as UTF-8);
+    # json_str drops every backslash and would turn "\n" into "n". False when not a string or unterminated.
+    var b = line.as_bytes()
+    if i >= len(b) or b[i] != 34:
+        return False
+    i += 1
+    var out = List[UInt8]()
+    while i < len(b) and b[i] != 34:
+        if b[i] == 92 and i + 1 < len(b):
+            i += 1
+            var c = b[i]
+            if c == 110:
+                out.append(10)
+            elif c == 116:
+                out.append(9)
+            elif c == 114:
+                out.append(13)
+            elif c == 98:
+                out.append(8)
+            elif c == 102:
+                out.append(12)
+            elif c == 117 and i + 4 < len(b):
+                var cp = 0
+                for k in range(1, 5):
+                    var h = Int(b[i + k])
+                    var d = h - 48 if h <= 57 else (h - 87 if h >= 97 else h - 55)
+                    cp = cp * 16 + d
+                i += 4
+                if cp < 0x80:
+                    out.append(UInt8(cp))
+                elif cp < 0x800:
+                    out.append(UInt8(0xC0 | (cp >> 6)))
+                    out.append(UInt8(0x80 | (cp & 0x3F)))
+                else:
+                    out.append(UInt8(0xE0 | (cp >> 12)))
+                    out.append(UInt8(0x80 | ((cp >> 6) & 0x3F)))
+                    out.append(UInt8(0x80 | (cp & 0x3F)))
+            else:
+                out.append(c)
+        else:
+            out.append(b[i])
+        i += 1
+    if i >= len(b):
+        return False
+    i += 1
+    v = String(unsafe_from_utf8=Span(out))
+    return True
+
+
+def _skip_ws(b: Span[UInt8, _], mut i: Int):
+    while i < len(b) and (b[i] == 32 or b[i] == 9):
+        i += 1
+
+
+def _parse_shape_fields(line: String, mut sample: SampleParams) -> String:
+    # Lane features item 1, 2, 9, 10 wire keys. Returns "" or the error text naming the key.
+    var b = line.as_bytes()
+    var fi = json_key(line, "logit_bias")
+    if fi >= 0:
+        if fi >= len(b) or b[fi] != 91:
+            return "logit_bias must be an array of [id,bias] pairs"
+        fi += 1
+        var ids = List[Int]()
+        var vals = List[Float64]()
+        while True:
+            while fi < len(b) and (b[fi] == 32 or b[fi] == 44):
+                fi += 1
+            if fi >= len(b):
+                return "unterminated logit_bias array"
+            if b[fi] == 93:
+                break
+            if b[fi] != 91:
+                return "logit_bias entries must be [id,bias] pairs"
+            fi += 1
+            _skip_ws(b, fi)
+            var tid = 0
+            if not json_int(line, fi, tid) or tid < 0:
+                return "logit_bias token id must be a non-negative integer"
+            _skip_ws(b, fi)
+            if fi >= len(b) or b[fi] != 44:
+                return "logit_bias entries must be [id,bias] pairs"
+            fi += 1
+            _skip_ws(b, fi)
+            var bv: Float64 = 0
+            if not json_float(line, fi, bv) or bv < -100.0 or bv > 100.0:
+                return "logit_bias bias must be a number from -100 to 100"
+            _skip_ws(b, fi)
+            if fi >= len(b) or b[fi] != 93:
+                return "logit_bias entries must be [id,bias] pairs"
+            fi += 1
+            if len(ids) >= 256:
+                return "logit_bias holds at most 256 pairs"
+            ids.append(tid)
+            vals.append(bv)
+        sample.logit_bias_ids = ids^
+        sample.logit_bias_vals = vals^
+    fi = json_key(line, "typical_p")
+    if fi >= 0 and (not json_float(line, fi, sample.typical_p) or sample.typical_p <= 0 or sample.typical_p > 1.0):
+        return "typical_p must be a number in (0, 1]"
+    fi = json_key(line, "top_n_sigma")
+    if fi >= 0 and (not json_float(line, fi, sample.top_n_sigma) or sample.top_n_sigma < 0):
+        return "top_n_sigma must be a number >= 0"
+    fi = json_key(line, "dynatemp_range")
+    if fi >= 0 and (not json_float(line, fi, sample.dynatemp_range) or sample.dynatemp_range < 0):
+        return "dynatemp_range must be a number >= 0"
+    fi = json_key(line, "dynatemp_exponent")
+    if fi >= 0 and (not json_float(line, fi, sample.dynatemp_exponent) or sample.dynatemp_exponent <= 0):
+        return "dynatemp_exponent must be a number > 0"
+    fi = json_key(line, "dry_multiplier")
+    if fi >= 0 and (not json_float(line, fi, sample.dry_multiplier) or sample.dry_multiplier < 0):
+        return "dry_multiplier must be a number >= 0"
+    fi = json_key(line, "dry_base")
+    if fi >= 0 and (not json_float(line, fi, sample.dry_base) or sample.dry_base < 1.0):
+        return "dry_base must be a number >= 1"
+    fi = json_key(line, "dry_allowed_length")
+    if fi >= 0 and (not json_int(line, fi, sample.dry_allowed_length) or sample.dry_allowed_length < 1):
+        return "dry_allowed_length must be an integer >= 1"
+    fi = json_key(line, "dry_penalty_last_n")
+    if fi >= 0:
+        if not json_int(line, fi, sample.dry_penalty_last_n) or sample.dry_penalty_last_n < -1:
+            return "dry_penalty_last_n must be an integer >= -1"
+        if sample.dry_penalty_last_n > 4096:
+            sample.dry_penalty_last_n = 4096
+    fi = json_key(line, "dry_sequence_breakers")
+    if fi >= 0:
+        if fi >= len(b) or b[fi] != 91:
+            return "dry_sequence_breakers must be an array of strings"
+        fi += 1
+        var br = List[String]()
+        while True:
+            while fi < len(b) and (b[fi] == 32 or b[fi] == 44):
+                fi += 1
+            if fi >= len(b):
+                return "unterminated dry_sequence_breakers array"
+            if b[fi] == 93:
+                break
+            var sv = String("")
+            if not _json_str_esc(line, fi, sv) or sv.byte_length() > 16:
+                return "dry_sequence_breakers entries must be strings of at most 16 bytes"
+            if len(br) >= 16:
+                return "dry_sequence_breakers holds at most 16 strings"
+            br.append(sv^)
+        sample.dry_breakers = br^
+    fi = json_key(line, "xtc_probability")
+    if fi >= 0 and (not json_float(line, fi, sample.xtc_probability) or sample.xtc_probability < 0 or sample.xtc_probability > 1.0):
+        return "xtc_probability must be a number from 0 to 1"
+    fi = json_key(line, "xtc_threshold")
+    if fi >= 0 and (not json_float(line, fi, sample.xtc_threshold) or sample.xtc_threshold < 0 or sample.xtc_threshold > 0.5):
+        return "xtc_threshold must be a number from 0 to 0.5"
+    fi = json_key(line, "psv_scale")
+    if fi >= 0 and (not json_float(line, fi, sample.psv_scale) or sample.psv_scale < 0):
+        return "psv_scale must be a number >= 0"
+    fi = json_key(line, "psv_seed")
+    if fi >= 0:
+        var sd = 0
+        if not json_int(line, fi, sd) or sd < 0:
+            return "psv_seed must be a non-negative integer"
+        sample.psv_seed = UInt64(sd)
+    fi = json_key(line, "dola_layer")
+    if fi >= 0 and (not json_int(line, fi, sample.dola_layer) or sample.dola_layer < -1):
+        return "dola_layer must be an integer >= -1"
+    fi = json_key(line, "dola_alpha")
+    if fi >= 0 and (not json_float(line, fi, sample.dola_alpha) or sample.dola_alpha < 0):
+        return "dola_alpha must be a number >= 0"
+    fi = json_key(line, "dola_beta")
+    if fi >= 0 and (not json_float(line, fi, sample.dola_beta) or sample.dola_beta <= 0 or sample.dola_beta >= 1.0):
+        return "dola_beta must be a number in (0, 1)"
+    return ""
 
 
 def parse_request(
@@ -447,12 +645,12 @@ def parse_request(
         if fi >= 0 and not json_float(line, fi, sample.fuse_w):
             return "fuse_w must be a number"
         fi = json_key(line, "fuse_mode")
-        if fi >= 0 and (not json_int(line, fi, sample.fuse_mode) or sample.fuse_mode < 0 or sample.fuse_mode > 3):
-            return "fuse_mode must be 0, 1, 2 or 3"
+        if fi >= 0 and (not json_int(line, fi, sample.fuse_mode) or sample.fuse_mode < 0 or sample.fuse_mode > 4):
+            return "fuse_mode must be 0, 1, 2, 3 or 4"
         fi = json_key(line, "fuse_alpha")
         if fi >= 0 and not json_float(line, fi, sample.fuse_alpha):
             return "fuse_alpha must be a number"
-    return ""
+    return _parse_shape_fields(line, sample)
 
 
 def json_value_span(line: String, start: Int) -> Int:

@@ -1539,7 +1539,7 @@ def step_window(ctx: DeviceContext, mut b: WindowBufs, cfg: WindowCfg, mut st: W
             win_spec = True
             st.n_drafted += ngram_n
             st.n_spec_windows += 1
-        if cfg.spec and MEGA_ALLOWED and not (st.pos + 1 < cfg.n_prompt):
+        if cfg.spec and MEGA_ALLOWED and ngram_n == 0 and not (st.pos + 1 < cfg.n_prompt):
             # process: tokens st.pos_prev+1..pos through the draft head with the
             # trunk's h rows (row r = h(st.pos_prev + r)); last row = draft step 0.
             var nproc = st.pos - st.pos_prev
