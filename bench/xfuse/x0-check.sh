@@ -193,6 +193,7 @@ stage_gpu_inner() {
   need jq; need curl
   [ -x "$BIN" ] || fail gpu-build "$BIN is missing"
   mkdir -p "$W/gpu" "$REC"
+  exec > >(tee "$W/gpu/inner.log") 2>&1
   local run=$W/gpu/run; rm -rf "$run"; mkdir -p "$run"
   BARO_FUSE_USER_DIR=$W/gpu/user BARO_FUSE_RUN_DIR=$run start_server gpu "$BIN" --fuse-only --fuse-dir "$ROOT/profiles/fuse"
   ok gpu-ready "baro-serve --fuse-only printed ready on port $PORT"
@@ -230,16 +231,20 @@ stage_gpu_inner() {
   call GET /v1/fuse/status
   cp "$W/resp.json" "$REC/x0-gpu-status.json"
   expect gpu-status 200 '.loaded == "qwen-llama1b" and (.engines | length == 2) and all(.engines[]; .tmax >= 16384 and .vram_mb > 0 and .state == "idle")'
-  local used_sys status_used card
-  card=$(for c in /sys/class/drm/card[0-9]*; do [ -r "$c/device/mem_info_vram_total" ] && echo "$(cat "$c/device/mem_info_vram_total") $c"; done | sort -n | tail -1 | cut -d' ' -f2)
-  used_sys=$(( $(cat "$card/device/mem_info_vram_used") / 1048576 ))
+  # The card is shared with other jobs: sysfs is read before and after the status call, and the status value must
+  # fall between the two (within 64 MiB), not equal one later read.
+  local card sys0 sys1 lo hi status_used sum
+  card=$(for c in /sys/class/drm/card[0-9]*; do if [ -r "$c/device/mem_info_vram_total" ]; then echo "$(cat "$c/device/mem_info_vram_total") $c"; fi; done | sort -n | tail -1 | cut -d' ' -f2)
+  sys0=$(( $(cat "$card/device/mem_info_vram_used") / 1048576 ))
+  call GET /v1/fuse/status
+  sys1=$(( $(cat "$card/device/mem_info_vram_used") / 1048576 ))
+  cp "$W/resp.json" "$REC/x0-gpu-status.json"
+  lo=$sys0; hi=$sys1; [ "$lo" -gt "$hi" ] && { lo=$sys1; hi=$sys0; }
   status_used=$(jq '.vram.used_mb' "$W/resp.json")
-  local d=$(( used_sys - status_used )); [ "$d" -lt 0 ] && d=$(( -d ))
-  [ "$d" -le 512 ] || fail gpu-status "status used_mb $status_used differs from sysfs $used_sys by $d MiB"
-  local sum
+  { [ "$status_used" -ge $(( lo - 64 )) ] && [ "$status_used" -le $(( hi + 64 )) ]; } || fail gpu-status "status used_mb $status_used is outside the sysfs readings $sys0 .. $sys1 MiB"
   sum=$(jq '[.engines[].vram_mb] | add' "$W/resp.json")
-  [ "$sum" -le "$used_sys" ] || fail gpu-status "engine vram_mb sum $sum exceeds the card's used $used_sys MiB"
-  ok gpu-status "status vram.used_mb $status_used vs sysfs $used_sys MiB (diff $d), engines hold $sum MiB, gtt $(jq '.engines[0].gtt_mb' "$W/resp.json") MiB"
+  [ "$sum" -le "$hi" ] || fail gpu-status "engine vram_mb sum $sum exceeds the card's used $hi MiB"
+  ok gpu-status "status vram.used_mb $status_used within sysfs $sys0 .. $sys1 MiB, engines hold $sum MiB, gtt $(jq '.engines[0].gtt_mb' "$W/resp.json") MiB"
   call POST /v1/chat/completions "$(jq -c '.stream = false' <<< "$body")"
   expect gpu-chat 200 '.fuse.members[0].text | length > 0'
   jq -c '{fuse: .fuse | del(.members[0].text, .members[0].think), usage: .usage}' "$W/resp.json" > "$REC/x0-gpu-nonstream.json"
