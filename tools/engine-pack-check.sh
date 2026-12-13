@@ -39,7 +39,7 @@ for seed in 7 11 12; do
   run "trunk-$seed-q8-draft" "$w/trunk$seed.gguf" --q8 --q4-draft
   run "trunk-$seed-bf16" "$w/trunk$seed.gguf"
 done
-for kind in dense-llama dense-qwen2 dense-bf16; do
+for kind in dense-llama dense-qwen2 dense-qwen3 dense-bf16; do
   for seed in 7 8; do
     ./.venv/bin/python3 tools/engine-pack-fixture.py "$w/$kind$seed.gguf" "$kind" "$seed" > /dev/null
     run "$kind-$seed" "$w/$kind$seed.gguf" --dense

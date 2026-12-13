@@ -5,7 +5,7 @@ blocks with finite f16 scales, some all-zero rows for d = 0), with F16 and F32 2
 
 Usage: tools/engine-pack-fixture.py OUT.gguf KIND [SEED]
   KIND  trunk (qwen35 engine order + blk.32 head) | dense-llama (tied, split Q/K/V; layer 1 Q4_K/Q4_K/Q6_K, the fused-QKV split) |
-        dense-qwen2 (bias, attn_gate, untied, one fused attn_qkv layer) | dense-bf16 | moe (qwen35moe)
+        dense-qwen2 (bias, attn_gate, untied, one fused attn_qkv layer) | dense-qwen3 (attn_q_norm/attn_k_norm, tied) | dense-bf16 | moe (qwen35moe)
 """
 import os
 import sys
@@ -120,6 +120,9 @@ def dense(f, kind, seed):
         f.f32(b + "ffn_norm.weight", NE0)
         for n in ("ffn_gate.weight", "ffn_up.weight", "ffn_down.weight"):
             f.mat(b + n, 2, qt())
+        if kind == "dense-qwen3":
+            f.f32(b + "attn_q_norm.weight", 64)
+            f.f32(b + "attn_k_norm.weight", 64)
     f.f32("output_norm.weight", NE0)
     if kind == "dense-qwen2":
         f.mat("output.weight", 8, Q.Q6_K)
@@ -144,8 +147,8 @@ def moe(f, seed):
 def main():
     out, kind = sys.argv[1], sys.argv[2]
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 7
-    arch = {"trunk": "qwen35", "dense-llama": "llama", "dense-qwen2": "qwen2", "dense-bf16": "granite",
-            "moe": "qwen35moe"}[kind]
+    arch = {"trunk": "qwen35", "dense-llama": "llama", "dense-qwen2": "qwen2", "dense-qwen3": "qwen3",
+            "dense-bf16": "granite", "moe": "qwen35moe"}[kind]
     f = Fix(out, arch, seed)
     if kind == "trunk":
         trunk(f, seed)

@@ -1353,6 +1353,9 @@ def main() raises:
     var off = List[Int]()
     var kq = List[Int]()
     var wbuf_a = load_pack(ctx, packdir, off, kq)
+    var expect_entries = (3 if ROPE_FREQS else 2) + LSTRIDE * N_LAYERS
+    if len(off) != expect_entries and len(off) != expect_entries + 1:
+        raise Error("spark: pack index count " + String(len(off)) + " != expected " + String(expect_entries) + " (LSTRIDE=" + String(LSTRIDE) + ", N_LAYERS=" + String(N_LAYERS) + ", QK_NORM=" + String(QK_NORM) + "); rebuild pack with --rebuild")
     # BARO_TWINS=2: a second model in this process with its own copy of the pack (BARO_PACK_B, default BARO_PACK) and
     # its own KV pool; a request picks it with "engine": 1. wbuf / kc_d / vc_d are non-owning views re-bound per request.
     var twins = getenv("BARO_TWINS", "1") == "2"

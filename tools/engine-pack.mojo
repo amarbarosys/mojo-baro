@@ -475,6 +475,7 @@ def pack_dense(idx: ShardIndex, mut o: Out) raises -> String:
         raise Error("--dense: no " + arch + ".block_count")
     var has_bias = "blk.0.attn_q.bias" in idx.t
     var has_gate = "blk.0.attn_gate.weight" in idx.t
+    var has_qkn = "blk.0.attn_q_norm.weight" in idx.t
     var tied = "output.weight" not in idx.t
     var lines = String()
     var off = o.n
@@ -504,6 +505,11 @@ def pack_dense(idx: ShardIndex, mut o: Out) raises -> String:
         lines += line(b + "ffn_norm.weight", "f32", off, ne)
         for p in ["ffn_gate.weight", "ffn_up.weight", "ffn_down.weight"]:
             emit_mat(o, b + p, [idx[b + p]], lines)
+        if has_qkn:
+            for p in ["attn_q_norm.weight", "attn_k_norm.weight"]:
+                off = o.n
+                ne = emit_f32(o, [idx[b + p]])
+                lines += line(b + p, "f32", off, ne)
     off = o.n
     ne = emit_f32(o, [idx["output_norm.weight"]])
     lines += line("output_norm.weight", "f32", off, ne)
