@@ -24,6 +24,36 @@ for pid in $(pgrep -f "qwen_ask\.py" 2>/dev/null); do
   fi
 done
 
+# Lane-stall warn: herdr agents blocked over 10 min, once per episode.
+if command -v herdr > /dev/null 2>&1; then
+  herdr agent list 2>/dev/null | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+    for a in d["result"]["agents"]:
+        if a.get("agent_status") == "blocked":
+            print(a.get("pane_id",""))
+except Exception:
+    pass' > "$STATE_DIR/blocked_now" || true
+  for pane in $(cat "$STATE_DIR/blocked_now"); do
+    [ -z "$pane" ] && continue
+    since_file="$STATE_DIR/blocked_since_$pane"
+    if [ ! -f "$since_file" ]; then
+      echo "$Now" > "$since_file"
+    else
+      blocked_age=$(( Now - $(cat "$since_file") ))
+      if [ "$blocked_age" -gt 600 ] && [ ! -f "$since_file.warned" ]; then
+        echo "$(date -Is) WARN lane pane $pane blocked ${blocked_age}s (needs coordinator/user input)" >> "$STATE_DIR/warn.log"
+        touch "$since_file.warned"
+      fi
+    fi
+  done
+  for f in "$STATE_DIR"/blocked_since_*; do
+    [ -e "$f" ] || continue
+    p="${f##*blocked_since_}"
+    grep -qx "$p" "$STATE_DIR/blocked_now" || rm -f "$f" "$f.warned"
+  done
+fi
+
 resp="$(curl -s -m 3 "$HEALTH_URL" 2>/dev/null || true)"
 state="$(printf %s "$resp" | python3 -c 'import json,sys
 try:
@@ -43,7 +73,7 @@ if [ -n "$state" ]; then
       fi
     fi
   else
-    rm -f "$STATE_DIR/first_busy"
+    rm -f "$STATE_DIR/first_busy" "$STATE_DIR/relaunch_warned"
   fi
   exit 0
 fi
@@ -65,6 +95,14 @@ if [ "$demand" = "0" ]; then
   exit 0
 fi
 
+# Failed-relaunch warn: relaunched 3-15 min ago and still down.
+if [ -f "$STATE_DIR/last_relaunch" ]; then
+  rel_age=$(( Now - $(cat "$STATE_DIR/last_relaunch") ))
+  if [ "$rel_age" -gt 180 ] && [ "$rel_age" -lt 900 ] && [ ! -f "$STATE_DIR/relaunch_warned" ]; then
+    echo "$(date -Is) WARN relaunch ${rel_age}s ago did not restore serve (demand present)" >> "$STATE_DIR/warn.log"
+    touch "$STATE_DIR/relaunch_warned"
+  fi
+fi
 # Cooldown: do not relaunch more than once per 10 min (failed starts loop guard).
 if [ -f "$STATE_DIR/last_relaunch" ]; then
   last_rel=$(( Now - $(cat "$STATE_DIR/last_relaunch") ))
