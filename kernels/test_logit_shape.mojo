@@ -20,6 +20,7 @@ penalty): each must be rejected, else the checker is void and the test fails.
 
 Build: ./.venv/bin/mojo build kernels/test_logit_shape.mojo -I kernels -I serve -I . -o .work/feat/sample/test_logit_shape
 """
+from std.math import tanh
 from std.os import listdir, getenv
 from std.sys import has_accelerator, exit
 
@@ -29,7 +30,7 @@ from std.utils.numerics import nan
 
 from registry import *
 from sample import SAMP_THREADS, SAMP_CAP
-from logit_shape import amar_logit_add, amar_logit_shape, ADD_THREADS
+from logit_shape import amar_logit_add, amar_logit_shape, amar_logit_softcap, ADD_THREADS
 from sample_ref import add_ref, nsigma_ref, typical_ref, xtc_ref, dyn_ref, dry_pairs_ref, is_valid
 from samplers import dry_pairs, merge_pairs, z_array, token_has_breaker, shape_word, SH_BIAS, SH_DRY, SH_TYPICAL
 from serve_proto import default_sample_params
@@ -111,6 +112,30 @@ def run_shape(
     var out = download(ctx, xd, VOCAB)
     var s = download(ctx, sd, 8)
     return (out^, s^)
+
+
+def softcap_check(ctx: DeviceContext, mut fails: Int) raises:
+    var row = synthetic_row(1234)
+    row[0] = -60.0
+    row[1] = 60.0
+    row[2] = 0.0
+    row[3] = nan[DType.float32]()
+    var xd = upload(ctx, row)
+    ctx.enqueue_function[amar_logit_softcap[type_of(x_l)]](
+        TileTensor(xd, x_l), Int32(VOCAB), Float32(30), grid_dim=(VOCAB + 255) // 256, block_dim=256,
+    )
+    var result = download(ctx, xd, VOCAB)
+    for i in range(VOCAB):
+        if not is_valid(row[i]):
+            if is_valid(result[i]):
+                print("FAIL: softcap made an invalid logit valid at", i)
+                fails += 1
+            continue
+        var expected = 30.0 * tanh(Float64(row[i]) / 30.0)
+        if not is_valid(result[i]) or not abs_ok(Float64(result[i]), expected, 1e-5):
+            print("FAIL: softcap at", i, "expected", expected, "got", result[i])
+            fails += 1
+            return
 
 
 def keep_diff(res: List[Float32], keep: List[Bool]) -> Int:
@@ -487,6 +512,7 @@ def main() raises:
     for r in range(len(rows)):
         row_checks(ctx, names[r], rows[r], fails, removed, fired, not_fired)
     add_checks(ctx, rows[0], fails)
+    softcap_check(ctx, fails)
     dry_checks(fails)
     if removed == 0:
         print("FAIL: top_n_sigma removed no token on any row: the stage is inert")

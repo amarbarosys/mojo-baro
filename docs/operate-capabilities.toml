@@ -598,7 +598,7 @@ default = "all off (a request that sets none produces the same engine request li
 best = "Use on a single-session dense or MoE engine. A shaped request leaves the folded head and runs without speculation; the stage order differs from llama.cpp (typical_p and XTC run before top_p). Cost per token: unmeasured here."
 status = "PARTIAL"
 gui = "MISSING (listed as advanced settings on the settings page)"
-check = "kernels/test_logit_shape (device against float64 oracles on real rows) and the done word timings.shape; see the sample lane report"
+check = "kernels/test_logit_shape.mojo (device against float64 oracles on real rows) and the shape timing field in the done message; see the sample lane report"
 source = "docs/features.md; serve/PROTOCOL.md"
 settings = ["sampling.logit_bias", "sampling.typical_p", "sampling.top_n_sigma", "sampling.dynatemp_range", "sampling.dynatemp_exponent", "sampling.dry_multiplier", "sampling.dry_base", "sampling.dry_allowed_length", "sampling.dry_penalty_last_n", "sampling.dry_sequence_breakers", "sampling.xtc_probability", "sampling.xtc_threshold"]
 

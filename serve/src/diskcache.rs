@@ -14,8 +14,8 @@ pub fn enabled() -> bool {
     std::env::var("BARO_DISK_CACHE").as_deref() == Ok("1")
 }
 
-fn knob(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+fn knob(value: Result<String, std::env::VarError>, default: u64) -> u64 {
+    value.ok().and_then(|s| s.parse().ok()).unwrap_or(default)
 }
 
 /// `$HOME/.cache/baro/prefix/<first 16 hex of the pack identity>`.
@@ -67,20 +67,20 @@ fn is_prefix(short: &[u32], long: &[u32]) -> bool {
 pub fn after_submit(app: &Shared, full_prompt: &[u32], boundaries: &[u32]) {
     let Some(&b) = boundaries.last() else { return };
     let len = b as usize + 1;
-    if !enabled() || len > full_prompt.len() || (len as u64) < knob("BARO_DISK_CACHE_MIN", 1024) {
+    if !enabled() || len > full_prompt.len() || (len as u64) < knob(std::env::var("BARO_DISK_CACHE_MIN"), 1024) {
         return;
     }
     let tokens = full_prompt[..len].to_vec();
     if app.ckpts.get(&Registry::id_for(&tokens), now()).is_some() {
         return;
     }
-    let every = knob("BARO_DISK_CACHE_EVERY_S", 60);
+    let every = knob(std::env::var("BARO_DISK_CACHE_EVERY_S"), 60);
     let t = now();
     let last = LAST_SAVE.load(Ordering::SeqCst);
     if last != 0 && t.saturating_sub(last) < every || LAST_SAVE.compare_exchange(last, t, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return;
     }
-    let (app, ttl) = (app.clone(), knob("BARO_DISK_CACHE_TTL_S", 604800));
+    let (app, ttl) = (app.clone(), knob(std::env::var("BARO_DISK_CACHE_TTL_S"), 604800));
     tokio::spawn(async move {
         let mut done = checkpoints::create_from_tokens(&app, tokens.clone(), Some(ttl), false).await;
         if matches!(&done, Err(ApiError::Plain(StatusCode::INSUFFICIENT_STORAGE, _))) {

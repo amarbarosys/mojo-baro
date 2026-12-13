@@ -1,21 +1,3 @@
-"""Logit shaping stages that run before the fused sampler (lane features items 1 and 2).
-
-amar_logit_add: X[id] += val for a merged sparse list (logit_bias and DRY penalties); val <= ban writes the
-sampler's invalid value (NaN, kernels/sample.mojo is_valid).
-
-amar_logit_shape: one workgroup per row, stages in this order: top_n_sigma, typical_p, XTC, dynatemp.
-  sigma    mean and population sigma over valid entries in float64; remove x < max - n * sigma (threshold
-           rounded to float32).
-  typical  p at T = 1 from fixed-point masses (sample.fixed_mass); the key |x - c| with c = logZ - H = E_p[x]
-           is the typical-set key |(-log p) - H|; the kept set is the smallest prefix of the order (key
-           ascending, ties by lower id) whose mass reaches pmass_target(typical_p). Four 8-bit radix passes on
-           the float32 key bits, then one id-ordered pass over the tie group.
-  XTC      one uniform from Philox stream 7 (row 0, counter); fires when u < xtc_probability and at least two
-           valid tokens have p >= xtc_threshold; removes all of them except the lowest logit (lowest id on ties).
-  dynatemp Td = Tmin + (Tmax - Tmin) * (H / log(nvalid))^exponent, floor 0.001; valid entries scaled by T / Td.
-S = [max, logZ, H, sigma, nvalid, Td, xtc_fired, 0]; logZ and H are those of the typical stage (0 when it did
-not run), nvalid is the count after XTC, Td is 0 when dynatemp did not run.
-"""
 from max.gpu import block_idx, block_dim, thread_idx, lane_id, WARP_SIZE
 from max.gpu.primitives import warp
 from max.gpu.memory import AddressSpace
