@@ -808,7 +808,9 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     if g.base_pos > 0 && !g.state_prefix {
         return Err(bad("base_pos needs state_prefix"));
     }
-    if g.state.0.is_some() && g.state.1.is_some() {
+    // The in-process prefix cache is the one pair the engine takes together: both exactly "__mem__".
+    let mem_pair = g.state.0.as_deref() == Some("__mem__") && g.state.1.as_deref() == Some("__mem__");
+    if g.state.0.is_some() && g.state.1.is_some() && !mem_pair {
         return Err(bad("state_save and state_load in one request"));
     }
     if g.embed.is_some() && (g.n != 1 || g.spec) {
@@ -1671,6 +1673,11 @@ struct ChatReq {
     checkpoint: bool,
     #[serde(default)]
     checkpoint_id: Option<String>,
+    /// Baro extension (opt-in): reuse the engine's in-process prompt cache
+    /// (`state_save`/`state_load` = "__mem__", full prompt). Ignored with
+    /// `checkpoint` / `checkpoint_id`.
+    #[serde(default)]
+    cache_prompt: bool,
     #[serde(default)]
     logprobs: Option<bool>,
     /// OpenAI: how many top logprobs per token (0-20); meaningful only with
@@ -2432,6 +2439,8 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
         base_pos = c.pos;
+    } else if r.cache_prompt {
+        state = (Some("__mem__".into()), Some("__mem__".into()));
     } else if let Some((c, l)) = (r.sampler.cascade != Some(true)).then(|| app.ckpts.find_longest_prefix(&full_prompt, now())).flatten().and_then(|c| app.ckpts.lease(&c.id, now())) {
         if c.identity.pack == app.identity.pack && c.tokens.len() > 16 && full_prompt.len() > c.pos {
             _lease = Some(l);
@@ -2928,6 +2937,15 @@ mod sse_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn the_mem_state_pair_is_allowed() {
+        let app = stub_app().await;
+        let mut g = gen_for(4, 4);
+        g.state = (Some("__mem__".into()), Some("__mem__".into()));
+        assert!(check_and_submit(&app, &g).is_ok());
+        app.engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_request_built_from_contradicting_fields_is_a_named_400() {
         let app = stub_app().await;
         let msg = |g: Gen| match check_and_submit(&app, &g) {
@@ -2939,6 +2957,12 @@ mod sse_tests {
         assert!(msg(g).contains("state_prefix needs a state_load"));
         let mut g = gen_for(4, 4);
         g.state = (Some("a".into()), Some("b".into()));
+        assert!(msg(g).contains("state_save and state_load"));
+        let mut g = gen_for(4, 4);
+        g.state = (Some("__mem__".into()), Some("b".into()));
+        assert!(msg(g).contains("state_save and state_load"));
+        let mut g = gen_for(4, 4);
+        g.state = (Some("a".into()), Some("__mem__".into()));
         assert!(msg(g).contains("state_save and state_load"));
         let mut g = gen_for(4, 4);
         g.embed = Some(true);

@@ -16,7 +16,11 @@ Resources used by the q4x engine/agent loop. Paths default to local cache/model 
 - Canonical serve: `bench/qwen-harness-loop/serve_champion.sh` (enforces loop adapter, no prefill+spec, no `Q4X_NOSYNC=1` for quality runs).
 - Parity gate (256 IDs): `bench/q4x-35b-check.sh OUT ENGINE MODEL WARM [MIN_TOK_S [REFERENCE_IDS]]` (uses `gpu-wait`).
 - Long context: `Q4X_TMAX>=16384`, longctx `Q4X_PREFILL=1 Q4X_CHUNK=8192 Q4X_SPEC=0`; no prefill+spec.
-- Prefix reuse: `state_save/state_load/state_prefix="__mem__"` (metadata-only, same shape/session).
+- Prefix reuse: `state_save`/`state_load` = `"__mem__"` (needs `Q4X_PREFILL=1`; not with `Q4X_LOOP_PASS_BANKS=1`).
+  KV is reused in place; the recurrent state (conv/SSM/PLE history) holds only the latest position, so prefill
+  copies it to host RAM at the first and last 5 role-boundary hints and at the prompt end (`MEM_SNAPS` = 7 slots),
+  and a later prompt restarts from the longest snapshot inside its common prefix. Over HTTP: chat `"cache_prompt": true`
+  (ignored with `checkpoint`/`checkpoint_id`; other engines answer it with their state_save/state_load error).
 
 ## Agent harness
 - Code-agent loop: `bench/qwen-harness-loop/code_agent_loop.py`
