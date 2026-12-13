@@ -251,6 +251,11 @@ pub struct ReadyData {
     /// Wire seam: the expert-tier mode word and the number of concurrent sequences; absent on an older engine.
     pub tier: Option<String>,
     pub seqs: Option<u32>,
+    pub loop_on: Option<u32>,
+    pub loop_depth: Option<u32>,
+    pub prefill: Option<u32>,
+    pub kv_quant: Option<String>,
+    pub warm: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -379,6 +384,15 @@ pub fn parse_line(line: &str) -> EngineMsg {
                 .to_string(),
                 tier: v.get("tier").and_then(Value::as_str).map(str::to_string),
                 seqs: get_u32(&v, "seqs"),
+                loop_on: get_u32(&v, "loop"),
+                loop_depth: get_u32(&v, "loop_depth"),
+                prefill: get_u32(&v, "prefill"),
+                kv_quant: v
+                    .get("kv_quant")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| v.get("kv").and_then(Value::as_str).map(str::to_string)),
+                warm: v.get("warm").and_then(Value::as_str).map(str::to_string),
             }));
         }
         return EngineMsg::Log(raw.to_string());
@@ -744,6 +758,11 @@ mod tests {
                 kv: "f32".into(),
                 tier: None,
                 seqs: None,
+                loop_on: None,
+                loop_depth: None,
+                prefill: None,
+                kv_quant: None,
+                warm: None,
             }))
         );
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"int8\",\"pack\":\"p\"}") else {

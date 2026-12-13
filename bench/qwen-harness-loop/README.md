@@ -22,7 +22,12 @@ QWEN_HEALTH=http://127.0.0.1:8092/health \
 python3 bench/qwen-harness-loop/sleep_loop.py
 ```
 
-Required settings (enforced): `Q4X_TMAX=16384`, `Q4X_WARM=q4_40_bench.warm`, `Q4X_WARM_PCT=95`, `Q4X_DEVARG=1`, `Q4X_PLE_PREFETCH=1`, no `Q4X_NOSYNC=1`, no `Q4X_PREFILL=1`+`Q4X_SPEC>0`, one gpu-wait engine, pack=`Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf`.
+Required settings (enforced, verbatim from `qwen4_champion.env` profile `serve-shortctx`): `Q4X_TMAX=16384 Q4X_PREFILL=0 Q4X_CHUNK=0 Q4X_SPEC=2 Q4X_SPEC_P=0.7 Q4X_NOSYNC=0 Q4X_WARM=/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm Q4X_WARM_PCT=95 Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_MEGA=1 Q4X_KV_QUANT=f32 Q4X_LOOP_DIR=/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter Q4X_LOOP_MIX=1 Q4X_LOOP_DEPTH=1`, one gpu-wait engine, pack=`Qwen4-35B-A3B-BARO.gguf` under `/home/mario/Models/Qwen4-35B-A3B-BARO/`. The `bench` profile (`Q4X_SPEC=3 Q4X_NOSYNC=1`, same `Q4X_TMAX=16384`) is for the parity gate with the 0-miss bench warm only, never for quality/serve.
+
+## Quality path honesty
+- Raw `/v1/completions` results are **INVALID for quality**: no chat template, no `enable_thinking=false`, not comparable with chat-path scores.
+- lm-eval / GSM8K full quality runs are **BLOCKED greedy-only**: `serve/q4x.mojo` rejects sampling/penalties/logprobs ("q4x serves greedy tokens only"), so lm-eval `local-completions` sampling requests fail; only greedy-compatible chat-path checks run.
+- Chat completions (`/v1/chat/completions`, `chat_template_kwargs.enable_thinking=false`, `temperature=0`) is the **only quality path**. Cross-path comparisons (raw vs chat, sampled harness vs greedy engine) are void.
 
 ## Files
 - `cases.jsonl` - eval/work cases (prompt + expected claim/evidence)

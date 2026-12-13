@@ -530,6 +530,8 @@ async fn health(State(app): State<Shared>) -> (StatusCode, Json<Value>) {
         "tokenizer": app.text.is_some(),
         "limits": {"tmax": app.engine.limits.tmax, "mrows": app.engine.limits.mrows,
                    "kmax": app.engine.limits.kmax, "spec_k": app.engine.limits.spec_k,
+                   "loop": app.engine.limits.loop_on, "loop_depth": app.engine.limits.loop_depth,
+                   "prefill": app.engine.limits.prefill, "kv_quant": app.engine.limits.kv_quant, "warm": app.engine.limits.warm,
                    "seqs": app.engine.limits.seqs, "tier": app.engine.limits.tier},
         // Requests that decode at once across the pool: engines x the sequences each reports (1 on an older engine).
         "capacity": app.engine.pool_size() as u32 * app.engine.limits.seqs.unwrap_or(1),

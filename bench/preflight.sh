@@ -4,7 +4,8 @@
 #   bench/preflight.sh --check  exit 1 unless .work/preflight.ok matches the current tree (gate scripts call this)
 # Checks: tools/ci-checks.sh (docs, py/sh syntax, census, every bench/*.mojo builds), every run-tests.sh test
 # binary builds, dense and MoE engines build (tools/build-many.sh: parallel, cached on an all-Mojo
-# per-build import-closure key; the engines stay at .work/preflight/engine-{dense,moe} for lanes), baro-serve builds and its unit tests pass.
+# per-build import-closure key; the engines stay at .work/preflight/engine-{dense,moe} for lanes), the q4x
+# engine builds (-D Q4X_35B=1, .work/preflight/q4x-dev), baro-serve builds and its unit tests pass.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 accel=${BARO_TARGET_ACCELERATOR:-gfx1100}
@@ -37,6 +38,7 @@ export S="$PWD/.work/shim-build"
   echo "./.venv/bin/mojo build --target-accelerator gfx1201 serve/engine.mojo -I . -I kernels -o .work/preflight/engine-dense-gfx1201"
   echo "./.venv/bin/mojo build --target-accelerator $accel serve/engine.mojo -I . -I kernels -D BARO_MODEL=qwen35moe -o .work/preflight/engine-moe"
   echo "./.venv/bin/mojo build --target-accelerator $accel serve/engine.mojo -I . -I kernels -D BARO_MODEL=qwen35moe -D BARO_KVQ=f32 -o .work/preflight/engine-moe-f32"
+  echo "./.venv/bin/mojo build serve/q4x.mojo -I . -I kernels -I tools -D Q4X_35B=1 -o .work/preflight/q4x-dev"
 } | tools/build-many.sh preflight > .work/preflight/build.log 2>&1 || fail builds .work/preflight/build.log
 tail -1 .work/preflight/build.log
 step baro-serve
