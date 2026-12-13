@@ -471,8 +471,10 @@ def prefill_rows(
     Toks: TileTensor[DType.int32, type_of(toks_l), MutAnyOrigin], Kc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin],
     Vc: TileTensor[KVT, type_of(cache_l), MutAnyOrigin], tab: Int, n: Int, arena: DeviceBuffer[DType.uint8],
     steer: Bool, SV: TileTensor[f32, type_of(sv_l), MutAnyOrigin],
+    hid_layer: Int, hid_from: Int, hid_h: HostBuffer[f32], mut hid_rows: List[Float32],
 ) raises:
-    """Rows 0..n-1 of the prompt through every layer, PT rows at a time; leaves their K/V in the cache (decode then starts at n)."""
+    """Rows 0..n-1 of the prompt through every layer, PT rows at a time; leaves their K/V in the cache (decode then starts at n).
+    hid_layer >= 0 (xfuse .bhid tap): the residual rows after that layer for positions >= hid_from are appended to hid_rows."""
     comptime A = 4 if ADT == f32 else 2
     var b = Int(arena.unsafe_ptr())
     var xp = b
@@ -529,6 +531,12 @@ def prefill_rows(
                 Pointer[Scalar[ADT], MutAnyOrigin](unsafe_from_address=xbp), Int32(T * FFN), grid_dim=ceildiv(T * FFN, 256), block_dim=256)
             pf_linear[H, FFN](ctx, wbuf, off, kq, e + OFF_DOWN, xbp, T, tmp, x16, wsc)
             ctx.enqueue_function[pf_add](P(unsafe_from_address=tmp), P(unsafe_from_address=xp), Int32(T * H), grid_dim=ceildiv(T * H, 256), block_dim=256)
+            if i == hid_layer and c0 + T > hid_from:
+                ctx.enqueue_copy(dst_buf=hid_h.create_sub_buffer[f32](0, T * H), src_buf=DeviceBuffer[f32](ctx, P(unsafe_from_address=xp), T * H, owning=False))
+                ctx.synchronize()
+                for r in range(max(0, hid_from - c0), T):
+                    for j in range(H):
+                        hid_rows.append(hid_h[r * H + j])
         c0 += T
 
 
@@ -898,6 +906,152 @@ def save_kv_state(ctx: DeviceContext, kc_d: DeviceBuffer[KVT], vc_d: DeviceBuffe
         print("state saved:", path, " pos", pos, " kv pages", ceildiv(pos, KVPAGE), " format BAROST01 (kv only)")
 
 
+@always_inline
+def le32(b: List[UInt8], o: Int) -> Int:
+    return Int(b[o]) | (Int(b[o + 1]) << 8) | (Int(b[o + 2]) << 16) | (Int(b[o + 3]) << 24)
+
+
+def put32(mut o: List[UInt8], v: Int):
+    for b in range(4):
+        o.append(UInt8((v >> (8 * b)) & 0xFF))
+
+
+def parse_hid(line: String, enabled: Bool, mut layer: Int, mut file: String, mut from_pos: Int) -> String:
+    """xfuse spec 4.1: hidden_layer / hidden_file / hidden_from. "" when absent or valid, else the error text; layer stays -1 on an error."""
+    layer = -1
+    file = String("")
+    from_pos = 0
+    var kl = json_key(line, "hidden_layer")
+    var kf = json_key(line, "hidden_file")
+    var ko = json_key(line, "hidden_from")
+    if kl < 0:
+        if kf >= 0 or ko >= 0:
+            return "hidden_file / hidden_from need hidden_layer"
+        return ""
+    if not enabled:
+        return "hidden_layer needs the engine started with BARO_HID=1"
+    var l = 0
+    if not json_int(line, kl, l):
+        return "hidden_layer must be an integer"
+    if l < 0 or l >= N_LAYERS:
+        return "hidden_layer " + String(l) + " is out of range 0.." + String(N_LAYERS - 1)
+    var f = String("")
+    if kf < 0 or not json_str(line, kf, f) or f.byte_length() == 0:
+        return "hidden_file (an absolute path) is required with hidden_layer"
+    var fb = f.as_bytes()
+    if fb[0] != 47:
+        return "hidden_file must be an absolute path: " + f
+    for i in range(len(fb)):
+        if fb[i] == 34 or fb[i] == 92 or fb[i] < 32:
+            return "hidden_file must not hold quotes, backslashes or control characters"
+    var o = 0
+    if ko >= 0 and (not json_int(line, ko, o) or o < 0):
+        return "hidden_from must be a non-negative integer"
+    layer = l
+    file = f
+    from_pos = o
+    return ""
+
+
+def parse_soft_paths(line: String, mut paths: List[String]) -> String:
+    """\"embeds\":[\"/abs/a.bemb\",..] into paths (the field engine.mojo's parse_embeds reads)."""
+    var i = json_key(line, "embeds")
+    if i < 0:
+        return ""
+    var b = line.as_bytes()
+    if i >= len(b) or b[i] != 91:
+        return "embeds must be an array of file paths"
+    i += 1
+    while True:
+        while i < len(b) and (b[i] == 32 or b[i] == 44):
+            i += 1
+        if i >= len(b):
+            return "unterminated embeds array"
+        if b[i] == 93:
+            break
+        var path = String("")
+        if not json_str(line, i, path):
+            return "embeds must be an array of file paths"
+        i += 1
+        paths.append(path)
+    return ""
+
+
+def stage_soft(prompt: List[Int], pad: Int, paths: List[String], mut rows: List[Float32], mut smap: List[Int]) raises -> String:
+    """xfuse spec 5 on spark: each run of `pad` ids in the prompt takes the next .bemb. rows = every file's f32 rows in order, smap[p] =
+    row index of prompt position p or -1. n_tok must equal the run length, n_embd H, n_pos n_tok and row j sits at (j, j, j): spark has 1-D rope only."""
+    var n = len(prompt)
+    smap = List[Int](length=n, fill=-1)
+    rows = List[Float32]()
+    var i = 0
+    var k = 0
+    while i < n:
+        if prompt[i] != pad:
+            i += 1
+            continue
+        var run = 0
+        while i + run < n and prompt[i + run] == pad:
+            run += 1
+        if k >= len(paths):
+            return "prompt has more embeds_pad runs than embeds (" + String(len(paths)) + ")"
+        var buf: List[UInt8]
+        with open(paths[k], "r") as f:
+            buf = f.read_bytes()
+        if len(buf) < 20 or buf[0] != 66 or buf[1] != 69 or buf[2] != 77 or buf[3] != 66:
+            return "not a BEMB file: " + paths[k]
+        if le32(buf, 4) != 1:
+            return "BEMB version " + String(le32(buf, 4)) + " is not 1: " + paths[k]
+        var n_tok = le32(buf, 8)
+        var n_embd = le32(buf, 12)
+        var n_pos = le32(buf, 16)
+        if n_embd != H:
+            return "embeds width " + String(n_embd) + " != H " + String(H) + ": " + paths[k]
+        if n_tok != run:
+            return "embeds file " + String(k) + " has " + String(n_tok) + " rows but the embeds_pad run has " + String(run)
+        if n_pos != n_tok:
+            return "embeds n_pos " + String(n_pos) + " != n_tok " + String(n_tok) + " (spark has 1-D rope only): " + paths[k]
+        var hdr = 20 + 12 * n_tok
+        if len(buf) != hdr + 4 * n_tok * H:
+            return "embeds file size mismatch: " + paths[k]
+        for j in range(n_tok):
+            if le32(buf, 20 + 12 * j) != j or le32(buf, 24 + 12 * j) != j or le32(buf, 28 + 12 * j) != j:
+                return "embeds row " + String(j) + " is not at rope position (j, j, j): " + paths[k]
+        var o = len(rows)
+        rows.resize(o + n_tok * H, Float32(0))
+        var src = (buf.unsafe_ptr() + hdr).unsafe_bitcast[Float32]()
+        var dst = rows.unsafe_ptr()
+        for j in range(n_tok * H):
+            dst[o + j] = src[j]
+        _ = len(buf)
+        for j in range(n_tok):
+            smap[i + j] = o // H + j
+        i += run
+        k += 1
+    if k != len(paths):
+        return "embeds has " + String(len(paths)) + " files but the prompt has " + String(k) + " embeds_pad runs"
+    return ""
+
+
+def write_bhid(path: String, layer: Int, pos0: Int, n_prompt: Int, flags: Int, toks: List[Int], rows: List[Float32], n: Int) raises:
+    """xfuse spec 4.3: .bhid = 32-byte header, i32 token ids, f32 rows; written to path.tmp and renamed."""
+    var head = List[UInt8]()
+    head.append(66)
+    head.append(72)
+    head.append(73)
+    head.append(68)
+    for v in [1, n, H, layer, pos0, n_prompt, flags]:
+        put32(head, v)
+    for r in range(n):
+        put32(head, toks[r])
+    var tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write_bytes(Span(head))
+        f.write_bytes(Span[UInt8](unsafe_ptr=rows.unsafe_ptr().bitcast[UInt8](), length=n * H * 4))
+    var b = path
+    if external_call["rename", Int32](tmp.as_c_string_slice().unsafe_ptr(), b.as_c_string_slice().unsafe_ptr()) != 0:
+        raise Error("cannot rename " + tmp + " to " + path)
+
+
 def main() raises:
     comptime if KVQ != "f32" and KVQ != "int8":
         raise Error("the spark profile supports f32 or int8 KV; built with unsupported BARO_KVQ=" + KVQ)
@@ -931,6 +1085,9 @@ def main() raises:
     var dump_logits_path = getenv("BARO_DUMP_LOGITS", "")
     var dump_layers_path = getenv("BARO_DUMP_LAYERS", "")
     var dump_layers = dump_layers_path != ""
+    # BARO_HID=1: serve requests may carry hidden_layer / hidden_file / hidden_from (xfuse spec 4: layer-L residual rows to a .bhid file)
+    var hid_on = getenv("BARO_HID", "0") == "1"
+    var hid_h = ctx.enqueue_create_host_buffer[f32](PT * H if hid_on else 1)
     # BARO_ABLATE file: f32 lambda[2 * N_LAYERS] (attn, ffn per layer), then v[N_LAYERS * H].
     var ablate_path = getenv("BARO_ABLATE", "")
     var ablate = ablate_path != ""
@@ -1216,6 +1373,15 @@ def main() raises:
         var eng = 0
         var kv_from = -1
         var kv_keep = 0
+        var hid_layer = -1
+        var hid_file = String("")
+        var hid_from = 0
+        var hid_rows = List[Float32]()
+        var hid_pf = 0
+        var emb_pad = -1
+        var emb_paths = List[String]()
+        var soft_rows = List[Float32]()
+        var soft_map = List[Int]()
         if serve:
             var line_in = read_line(0)
             if not line_in:
@@ -1367,6 +1533,42 @@ def main() raises:
                 perr = "n must be >= 1"
             if perr == "" and len(prompt) + req_n > TMAX:
                 perr = "prompt+n exceeds TMAX " + String(TMAX)
+            if perr == "":
+                perr = parse_hid(ln, hid_on, hid_layer, hid_file, hid_from)
+            if perr == "" and hid_layer >= 0:
+                if kv_keep > 0:
+                    perr = "hidden_layer does not combine with kv_keep (the rows below kv_keep are not computed)"
+                elif semantic_input.active:
+                    perr = "hidden_layer does not combine with a semantic binding"
+                elif json_key(ln, "embeds") >= 0:
+                    perr = "hidden_layer does not combine with embeds in v1"
+                elif hid_from > len(prompt) + req_n - 2:
+                    perr = "hidden_from " + String(hid_from) + " is past the last row " + String(len(prompt) + req_n - 2)
+                else:
+                    try:
+                        with open(hid_file + ".tmp", "w") as hf:
+                            pass
+                    except e:
+                        perr = "hidden_file is not writable: " + String(e)
+            var emb_k = json_key(ln, "embeds")
+            var emb_pk = json_key(ln, "embeds_pad")
+            if perr == "" and (emb_k >= 0 or emb_pk >= 0):
+                if emb_k < 0:
+                    perr = "embeds_pad needs embeds"
+                elif emb_pk < 0 or not json_int(ln, emb_pk, emb_pad) or emb_pad < 0 or emb_pad >= VOCAB:
+                    emb_pad = -1
+                    perr = "embeds needs embeds_pad, the token id of the soft run (0 <= id < " + String(VOCAB) + ")"
+                elif semantic_input.active:
+                    perr = "embeds does not combine with a semantic binding"
+                elif kv_keep > 0:
+                    perr = "embeds does not combine with kv_keep"
+                else:
+                    perr = parse_soft_paths(ln, emb_paths)
+                    if perr == "":
+                        try:
+                            perr = stage_soft(prompt, emb_pad, emb_paths, soft_rows, soft_map)
+                        except e:
+                            perr = "embeds: " + String(e)
             if perr == "" and semantic_input.active and len(prompt) < semantic_input.positions:
                 perr = "semantic binding needs at least " + String(semantic_input.positions) + " prompt positions"
             if perr == "" and semantic_input.active and semantic_input.consumed > 0:
@@ -1436,6 +1638,8 @@ def main() raises:
                 perr = rx.request(ctx, line_in.value())
             if perr == "" and rx.mode != 0 and (grammar.__bool__() or semantic_input.active or kv_keep > 0):
                 perr = "reflex does not combine with response_format, a semantic binding or kv_keep yet"
+            if perr == "" and rx.mode != 0 and (hid_layer >= 0 or len(emb_paths) > 0):
+                perr = "reflex does not combine with hidden_layer or embeds (a rewind would repeat positions)"
             if perr != "":
                 print(err_line(req_id, perr))
                 continue
@@ -1529,11 +1733,12 @@ def main() raises:
         var modin_n = 0
         if kv_keep > 0:
             start = kv_keep
-        elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0:
+        elif n_prompt > 3 and not semantic_input.active and pf_on and len(gain_l) == 0 and len(emb_paths) == 0:
             # the last prompt row stays token-by-token: it launches the decode kernels once outside the decode timer
             # (first launches after a batched prefill cost ~5 ms, measured 2026-10-26)
-            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV)
+            prefill_rows(ctx, wbuf, off, kq, Emb, Toks, Kc, Vc, Int(kvtab_d.unsafe_ptr()), n_prompt - 2, pf_arena, steer_now, SV, hid_layer, hid_from, hid_h, hid_rows)
             start = n_prompt - 2
+            hid_pf = len(hid_rows) // H
         rx.begin()
         var pos = start - 1
         while pos + 1 < n_total - 1:  # a while, not a range: the reflex rewinds by setting pos back
@@ -1571,6 +1776,14 @@ def main() raises:
                 )
                 ctx.synchronize()
                 semantic_input.mark_consumed()
+            elif pos < len(soft_map) and soft_map[pos] >= 0:
+                for j in range(H):
+                    semantic_hidden_h[j] = soft_rows[soft_map[pos] * H + j]
+                ctx.enqueue_copy(
+                    dst_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False),
+                    src_buf=semantic_hidden_h,
+                )
+                ctx.synchronize()
             else:
                 ctx.enqueue_function[k_emb](Emb, X, Toks, Int32(pos), Int32(H), grid_dim=(ceildiv(H, 256), 1), block_dim=256)
             for i in range(N_LAYERS):
@@ -1669,6 +1882,11 @@ def main() raises:
                     ctx.synchronize()
                     with open(dump_layers_path, "a") as f:
                         f.write_bytes(Span[UInt8](unsafe_ptr=semantic_hidden_h.unsafe_ptr().unsafe_bitcast[UInt8](), length=H * 4))
+                if i == hid_layer and pos >= hid_from:
+                    ctx.enqueue_copy(dst_buf=hid_h.create_sub_buffer[f32](0, H), src_buf=DeviceBuffer[f32](ctx, x_d.unsafe_ptr(), H, owning=False))
+                    ctx.synchronize()
+                    for j in range(H):
+                        hid_rows.append(hid_h[j])
             if modin and pos >= n_prompt - 1:
                 ctx.synchronize()
                 for j in range(N_LAYERS * (QDIM + FFN)):
@@ -1931,6 +2149,20 @@ def main() raises:
                   "" if grammar_masked_draws == grammar_accepted else " MISMATCH: masked draws != accepted")
         if sp_state_save != "":
             save_kv_state(ctx, kc_d, vc_d, sp_state_save, prompt, n_prompt - 1)
+        if serve and hid_layer >= 0:
+            var hid_want = max(0, n_prompt + n_gen - 1 - hid_from)
+            if len(hid_rows) // H < hid_want:
+                print(err_line(req_id, "hidden dump lost rows: " + String(len(hid_rows) // H) + " of " + String(hid_want)))
+            else:
+                try:
+                    var hid_tok = List[Int]()
+                    for r in range(hid_want):
+                        var hp = hid_from + r
+                        hid_tok.append(prompt[hp] if hp < n_prompt else generated_ids[hp - n_prompt])
+                    write_bhid(hid_file, hid_layer, hid_from, n_prompt, 1 if hid_pf > 0 else 0, hid_tok, hid_rows, hid_want)
+                    print("{\"id\":" + String(req_id) + ",\"hid\":{\"rows\":" + String(hid_want) + ",\"layer\":" + String(hid_layer) + ",\"file\":\"" + hid_file + "\"}}")
+                except e:
+                    print(err_line(req_id, "hidden_file: " + String(e)))
         if serve:
             var tok_s = Float64(n_gen - 1) / dt if n_gen > 1 else 0.0
             print(
