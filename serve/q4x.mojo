@@ -1006,22 +1006,21 @@ struct Q4X:
         self.mem_toks = List[Int]()
         self.mem_kv0 = 0
         self.mem_rc = 0
-        var mem_sm = SMAX if self.pf else 1
-        self.mem_convs = self.ctx.enqueue_create_host_buffer[f32](mem_sm * 3 * CONV_CH)
-        self.mem_sds = self.ctx.enqueue_create_host_buffer[f32](mem_sm * SV * SD * SD)
-        self.mem_hists = self.ctx.enqueue_create_host_buffer[f32](mem_sm * PLE_HIST * HCD)
+        self.mem_convs = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
+        self.mem_sds = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD)
+        self.mem_hists = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD)
         self.hint_ok = False
         self.hint_pos = 0
         self.hint_toks = List[Int]()
-        self.hint_convs = self.ctx.enqueue_create_host_buffer[f32](mem_sm * 3 * CONV_CH)
-        self.hint_sds = self.ctx.enqueue_create_host_buffer[f32](mem_sm * SV * SD * SD)
-        self.hint_hists = self.ctx.enqueue_create_host_buffer[f32](mem_sm * PLE_HIST * HCD)
+        self.hint_convs = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
+        self.hint_sds = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD)
+        self.hint_hists = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD)
         self.hint2_ok = False
         self.hint2_pos = 0
         self.hint2_toks = List[Int]()
-        self.hint2_convs = self.ctx.enqueue_create_host_buffer[f32](mem_sm * 3 * CONV_CH)
-        self.hint2_sds = self.ctx.enqueue_create_host_buffer[f32](mem_sm * SV * SD * SD)
-        self.hint2_hists = self.ctx.enqueue_create_host_buffer[f32](mem_sm * PLE_HIST * HCD)
+        self.hint2_convs = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * 3 * CONV_CH)
+        self.hint2_sds = self.ctx.enqueue_create_host_buffer[f32](ngdn * self.rw * SV * SD * SD)
+        self.hint2_hists = self.ctx.enqueue_create_host_buffer[f32](self.rw * PLE_HIST * HCD)
         self.hint_taken = False
         self.dump = env_on("Q4X_DUMP")
         self.psync = env_on("Q4X_PROF")
@@ -2729,9 +2728,9 @@ struct Q4X:
         self.mem_toks = self.toks.copy()
         self.mem_kv0 = len(self.toks)
         self.mem_rc = self.rc
-        self.ctx.enqueue_copy(dst_buf=self.mem_convs, src_buf=self.convs)
-        self.ctx.enqueue_copy(dst_buf=self.mem_sds, src_buf=self.sds)
-        self.ctx.enqueue_copy(dst_buf=self.mem_hists, src_buf=self.hists)
+        self.ctx.enqueue_copy(dst_buf=self.mem_convs, src_buf=self.convd)
+        self.ctx.enqueue_copy(dst_buf=self.mem_sds, src_buf=self.sd)
+        self.ctx.enqueue_copy(dst_buf=self.mem_hists, src_buf=self.histd)
         self.ctx.synchronize()
         print("q4x: mem state saved tokens", len(self.toks))
 
@@ -2741,16 +2740,16 @@ struct Q4X:
             self.hint_ok = True
             self.hint_pos = pos
             self.hint_toks = self.toks.copy()
-            self.ctx.enqueue_copy(dst_buf=self.hint_convs, src_buf=self.convs)
-            self.ctx.enqueue_copy(dst_buf=self.hint_sds, src_buf=self.sds)
-            self.ctx.enqueue_copy(dst_buf=self.hint_hists, src_buf=self.hists)
+            self.ctx.enqueue_copy(dst_buf=self.hint_convs, src_buf=self.convd)
+            self.ctx.enqueue_copy(dst_buf=self.hint_sds, src_buf=self.sd)
+            self.ctx.enqueue_copy(dst_buf=self.hint_hists, src_buf=self.histd)
         else:
             self.hint2_ok = True
             self.hint2_pos = pos
             self.hint2_toks = self.toks.copy()
-            self.ctx.enqueue_copy(dst_buf=self.hint2_convs, src_buf=self.convs)
-            self.ctx.enqueue_copy(dst_buf=self.hint2_sds, src_buf=self.sds)
-            self.ctx.enqueue_copy(dst_buf=self.hint2_hists, src_buf=self.hists)
+            self.ctx.enqueue_copy(dst_buf=self.hint2_convs, src_buf=self.convd)
+            self.ctx.enqueue_copy(dst_buf=self.hint2_sds, src_buf=self.sd)
+            self.ctx.enqueue_copy(dst_buf=self.hint2_hists, src_buf=self.histd)
         self.ctx.synchronize()
 
     def try_restore_mem(mut self, prompt: List[Int]) raises -> Int:
@@ -2759,7 +2758,7 @@ struct Q4X:
         # new one; hint slots iff the new prompt starts with their toks.
         var best_pos = 0
         var slot = -1
-        if self.mem_ok and len(self.mem_toks) > 0 and len(prompt) >= len(self.mem_toks):
+        if self.mem_ok and len(self.mem_toks) > 0 and len(prompt) > len(self.mem_toks):
             var i = 0
             while i < len(self.mem_toks) and self.mem_toks[i] == prompt[i]:
                 i += 1
@@ -2779,7 +2778,6 @@ struct Q4X:
                 if ok:
                     best_pos = cpos
                     slot = cand + 1
-        print("q4x: try_restore best", best_pos, "slot", slot)
         if best_pos <= 0:
             return 0
         self.toks = List[Int](capacity=best_pos)
@@ -2791,17 +2789,17 @@ struct Q4X:
         self.T = 0
         self.S = 1
         if slot == 1:
-            self.ctx.enqueue_copy(dst_buf=self.convs, src_buf=self.hint_convs)
-            self.ctx.enqueue_copy(dst_buf=self.sds, src_buf=self.hint_sds)
-            self.ctx.enqueue_copy(dst_buf=self.hists, src_buf=self.hint_hists)
+            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.hint_convs)
+            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.hint_sds)
+            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.hint_hists)
         elif slot == 2:
-            self.ctx.enqueue_copy(dst_buf=self.convs, src_buf=self.hint2_convs)
-            self.ctx.enqueue_copy(dst_buf=self.sds, src_buf=self.hint2_sds)
-            self.ctx.enqueue_copy(dst_buf=self.hists, src_buf=self.hint2_hists)
+            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.hint2_convs)
+            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.hint2_sds)
+            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.hint2_hists)
         else:
-            self.ctx.enqueue_copy(dst_buf=self.convs, src_buf=self.mem_convs)
-            self.ctx.enqueue_copy(dst_buf=self.sds, src_buf=self.mem_sds)
-            self.ctx.enqueue_copy(dst_buf=self.hists, src_buf=self.mem_hists)
+            self.ctx.enqueue_copy(dst_buf=self.convd, src_buf=self.mem_convs)
+            self.ctx.enqueue_copy(dst_buf=self.sd, src_buf=self.mem_sds)
+            self.ctx.enqueue_copy(dst_buf=self.histd, src_buf=self.mem_hists)
         self.ctx.synchronize()
         return best_pos
 
