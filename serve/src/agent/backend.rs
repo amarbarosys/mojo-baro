@@ -38,6 +38,21 @@ impl ChatBackend for RealBackend {
     async fn chat(&self, mut body: Value) -> Result<Value, String> {
         body["stream"] = json!(false);
         body["neurons"] = json!(false);
+        if std::env::var("Q4X_MEM_CACHE").ok().as_deref() == Some("1") {
+            if body.get("state_save").is_none() {
+                body["state_save"] = json!("__mem__");
+            }
+            if body.get("state_load").is_none() {
+                body["state_load"] = json!("__mem__");
+            }
+        }
+        if body["chat_template_kwargs"].get("enable_thinking") != Some(&json!(true)) {
+            if let Some(o) = body["chat_template_kwargs"].as_object_mut() {
+                o.insert("enable_thinking".to_string(), json!(false));
+            } else {
+                body["chat_template_kwargs"] = json!({"enable_thinking": false});
+            }
+        }
         let mut clamped: Option<u64> = None;
         loop {
             let r = serde_json::from_value::<ChatReq>(body.clone()).map_err(|e| e.to_string())?;

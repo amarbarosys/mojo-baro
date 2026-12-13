@@ -2344,8 +2344,23 @@ async fn render_chat(t: &Text, r: &ChatReq) -> Result<(String, Vec<ChatMessage>,
         }
     }
     let (tools, force) = resolve_tool_choice(r.tools.clone(), r.tool_choice.as_ref(), t.tool_wire_xml())?;
+    let kwargs_owned;
+    let kwargs_ref = if !embeds.is_empty()
+        && r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")).is_none()
+    {
+        let mut o = r
+            .chat_template_kwargs
+            .clone()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        o.insert("enable_thinking".to_string(), json!(false));
+        kwargs_owned = Some(Value::Object(o));
+        kwargs_owned.as_ref()
+    } else {
+        r.chat_template_kwargs.as_ref()
+    };
     let mut rendered = t
-        .apply_chat_template(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref())
+        .apply_chat_template(&msgs, tools.as_ref(), kwargs_ref)
         .map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     rendered.push_str(&force);
     Ok((rendered, msgs, tools, force, embeds))
@@ -2395,7 +2410,22 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     } else {
         eprintln!("chat_template render: {} chars", rendered.len());
     }
-    let ckpt = t.role_boundaries(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref());
+    let kwargs_owned2;
+    let kwargs_ref2 = if !embeds.is_empty()
+        && r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")).is_none()
+    {
+        let mut o = r
+            .chat_template_kwargs
+            .clone()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        o.insert("enable_thinking".to_string(), json!(false));
+        kwargs_owned2 = Some(Value::Object(o));
+        kwargs_owned2.as_ref()
+    } else {
+        r.chat_template_kwargs.as_ref()
+    };
+    let ckpt = t.role_boundaries(&msgs, tools.as_ref(), kwargs_ref2);
     let boundaries = if diskcache::enabled() && !r.checkpoint && r.checkpoint_id.is_none() { ckpt.clone() } else { Vec::new() };
     let full_prompt = t.encode(&rendered, true).map_err(bad)?;
     // Item 8: continue from a checkpoint (prefix check, suffix on the line)
@@ -2455,7 +2485,10 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     let n_full = full_prompt.len();
     feat::validate(&app, &r.sampler, &feat::Ctx { response_format: r.response_format.is_some(), checkpoint: r.checkpoint || r.checkpoint_id.is_some(), hidden: r.hidden, logits_topk: r.logits_topk.unwrap_or(0) > 0 })?;
     let (mut sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
-    let thinking_on = !matches!(r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")), Some(Value::Bool(false)));
+    let thinking_on = match r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")) {
+        Some(Value::Bool(v)) => *v,
+        _ => embeds.is_empty(),
+    };
     let reasoning = feat::think_setup(t, &r.sampler, &mut sample, reasoning, thinking_on)?;
     let g = Gen {
         prompt,

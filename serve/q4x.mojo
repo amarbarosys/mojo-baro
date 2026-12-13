@@ -74,6 +74,7 @@ usage: q4x FIRST_SHARD N_GEN TOK...      env Q4X_DUMP=1 prints block sums
 from std.sys import argv, get_defined_int
 from std.builtin.sort import sort
 from std.os import getenv, setenv
+from latent_mlp import LatentMLPAdapter
 from std.os.path import exists
 from std.math import sqrt, exp, log, cos, sin
 from std.ffi import external_call
@@ -108,6 +109,7 @@ from q4x_kernels import (
 from std.sys import get_defined_int
 
 comptime IS_35B = get_defined_int["Q4X_35B", 0]() != 0
+comptime IMG_CAP = get_defined_int["BARO_IMG_CAP", 4096]()
 
 
 def env_on(name: String) -> Bool:
@@ -2672,6 +2674,8 @@ struct Q4X:
                 raise Error("q4x vision: embeds width " + String(n_embd) + " != H " + String(H) + ": " + embeds[k])
             if n_tok != run:
                 raise Error("q4x vision: image " + String(k) + " has " + String(n_tok) + " tokens but the prompt run has " + String(run))
+            if rows + n_tok > IMG_CAP:
+                raise Error("q4x vision: image tokens exceed IMG_CAP " + String(IMG_CAP))
             var hdr = 20 + 12 * n_tok
             if len(buf) != hdr + 4 * n_tok * H:
                 raise Error("q4x vision: embeds file size mismatch: " + embeds[k])
@@ -2703,6 +2707,13 @@ struct Q4X:
             i += 1
         self.ctx.enqueue_copy(dst_buf=self.pos3d.create_sub_buffer[i32](0, 3 * self.kvmax), src_buf=self.pos3h.create_sub_buffer[i32](0, 3 * self.kvmax))
         self.ctx.synchronize()
+        var adapter_dir = getenv("BARO_SEMANTIC_ADAPTER_DIR", "")
+        if adapter_dir != "" and rows > 0:
+            var adapter = LatentMLPAdapter(adapter_dir, H, 256, H)
+            var scratch_rank = List[Float32](unsafe_uninit_length=256)
+            for r in range(rows):
+                adapter.forward_in_place(self.imgrows[r], scratch_rank)
+            print("vision: applied semantic latent MLP adapter (rank 256) in-place on", rows, "image rows")
         self.vis_on = True
         print("vision: images", len(embeds), " image tokens", rows, " text positions end at", p_end, " mrope on, spec off, prefix checkpoints off")
 
