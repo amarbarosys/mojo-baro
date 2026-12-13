@@ -39,7 +39,7 @@ PROMPTS = []
 import glob
 for f in sorted(glob.glob('bench/mtp-prompts/p*.tokens')):
     PROMPTS.append([int(x) for x in open(f).read().split()])
-SCHEMAS = ['01_simple_required', '03_nested_object', '04_array_of_objects', '05_enum_strings']
+SCHEMAS = ['02_optional_params', '16_deep_nesting', '19_all_types_object', '32_tool_call_full']
 PATTERNS = [r'[0-9]{3}-[0-9]{4}', r'(red|green|blue) (cat|dog)', r'[A-Z][a-z]{2,6}', r'\d{4}-\d{2}-\d{2}', r'(yes|no|maybe)',
             r'[a-f0-9]{8}', r'https?://[a-z]{3,8}\.(com|org)', r'[+-]?[0-9]{1,3}\.[0-9]{2}', r'(true|false)', r'[a-z]{3}@[a-z]{3}\.net']
 QTXT = ("<|im_start|>user\nA train leaves at 3 pm at 60 km/h and another leaves at 4 pm at 80 km/h on the same track in the "
