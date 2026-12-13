@@ -2172,8 +2172,13 @@ fn tool_calls_response_json(calls: &[ToolCall]) -> Value {
 /// Top brain-ask text for a query (BARO_NEURONS_NET, default text), capped; empty on failure or after 3 s.
 async fn neuron_hits(query: &str) -> String {
     const CAP: usize = 1500;
-    let net = std::env::var("BARO_NEURONS_NET").unwrap_or_else(|_| "text".into());
-    let cmd = tokio::process::Command::new(std::env::var("BARO_BRAIN_ASK").unwrap_or_else(|_| format!("{}/iTools/bin/brain-ask", std::env::var("HOME").unwrap_or_default()))).args(["--net", &net, query]).kill_on_drop(true).output();
+    let mut cmd = tokio::process::Command::new(std::env::var("BARO_BRAIN_ASK").unwrap_or_else(|_| format!("{}/iTools/bin/brain-ask", std::env::var("HOME").unwrap_or_default())));
+    if let Ok(net) = std::env::var("BARO_NEURONS_NET") {
+        if !net.is_empty() {
+            cmd.arg("--net").arg(net);
+        }
+    }
+    let cmd = cmd.arg(query).kill_on_drop(true).output();
     let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(3), cmd).await else {
         return String::new();
     };
