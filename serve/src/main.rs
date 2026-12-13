@@ -12,6 +12,9 @@
 
 mod agent;
 mod audio;
+mod cascade;
+mod energy;
+mod feat;
 mod tool;
 mod brain;
 mod checkpoints;
@@ -577,6 +580,7 @@ async fn props(State(app): State<Shared>) -> Json<Value> {
             "n_predict": -1,
             "model": app.model,
         },
+        "lora": app.engine.limits.lora,
         "chat_template_caps": {
             "supports_tools": true,
             "supports_tool_calls": true,
@@ -758,7 +762,7 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     if g.embed.is_some() && (g.n != 1 || g.spec) {
         return Err(bad("embed needs n = 1 and spec = false"));
     }
-    if g.reasoning.is_some() && g.schema.is_none() {
+    if g.reasoning.is_some() && g.schema.is_none() && !feat::think_active(&g.sample) {
         return Err(bad("reasoning is only read with a schema"));
     }
     // The engine exits on an oversized request: the whole length (restored positions + this prompt + n) is guarded here, once.
@@ -962,6 +966,10 @@ fn stats_json(s: &protocol::DoneStats) -> Value {
             v[k] = x;
         }
     }
+    // Features lane (design 3.3): the engine features' done words ride in `timings` unchanged.
+    for (k, x) in &s.ext {
+        v[k.as_str()] = x.clone();
+    }
     // The grammar let a token through that the matcher rejects: say so next to the numbers.
     if s.grejected.is_some_and(|n| n > 0) {
         v["warnings"] = json!(["grammar_rejected_tokens"]);
@@ -974,6 +982,7 @@ fn stats_json(s: &protocol::DoneStats) -> Value {
 /// `baro.prefill_rows` = prompt rows actually replayed.
 fn usage_json(n_prompt: usize, n_completion: usize, stats: &Value) -> Value {
     json!({"prompt_tokens": n_prompt, "completion_tokens": n_completion, "total_tokens": n_prompt + n_completion,
+           "prompt_tokens_details": {"cached_tokens": stats.get("cached").and_then(Value::as_u64).unwrap_or(0)},
            "baro": {"cached_tokens": stats.get("cached").cloned().unwrap_or(Value::Null),
                     "prefill_rows": stats.get("prefill_rows").cloned().unwrap_or(Value::Null)}})
 }
@@ -984,6 +993,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
     let mut text_out = String::new();
     let mut stats = Value::Null;
     let mut terminal = false;
+    let mut ticket = energy::begin();
     while let Some(ev) = rx.recv().await {
         match ev {
             Event::Tok { tok, logprob, top_logprobs } => {
@@ -1008,6 +1018,9 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
                     return Err(ApiError::Typed(StatusCode::BAD_GATEWAY, "engine_invalid_tokens", invalid_tokens_msg(f)));
                 }
                 stats = stats_json(&s);
+                if let Some(t) = ticket.take() {
+                    stats.as_object_mut().map(|m| m.extend(energy::end(t, acc.tokens.len())));
+                }
                 terminal = true;
                 break;
             }
@@ -1041,6 +1054,7 @@ fn sse_stream(
     mut chunk: impl FnMut(&App, ChunkKind) -> Value + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let mut acc = Acc::new();
+    let mut ticket = energy::begin();
     let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (ended_in, ended_tail) = (ended.clone(), ended);
     let body = tokio_stream::wrappers::UnboundedReceiverStream::new(rx)
@@ -1064,7 +1078,11 @@ fn sse_stream(
                 Event::Done(s) => {
                     ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     let reason = acc.finish_reason(s.finish.as_deref());
-                    chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: std::mem::take(&mut acc.tokens) })
+                    let mut stats = stats_json(&s);
+                    if let Some(t) = ticket.take() {
+                        stats.as_object_mut().map(|m| m.extend(energy::end(t, acc.tokens.len())));
+                    }
+                    chunk(&app, ChunkKind::Finish { reason, stats, tokens: std::mem::take(&mut acc.tokens) })
                 }
                 Event::Error(e) => {
                     ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1178,6 +1196,71 @@ struct SamplerFields {
     fuse_mode: Option<u32>,
     #[serde(default)]
     fuse_alpha: Option<f64>,
+    // Features lane (docs/design/features-lane.md 3.1): one member per line, one `sampling.<name>` setting each.
+    #[serde(default)]
+    logit_bias: Option<Value>,
+    #[serde(default)]
+    typical_p: Option<f64>,
+    #[serde(default)]
+    top_n_sigma: Option<f64>,
+    #[serde(default)]
+    dynatemp_range: Option<f64>,
+    #[serde(default)]
+    dynatemp_exponent: Option<f64>,
+    #[serde(default)]
+    dry_multiplier: Option<f64>,
+    #[serde(default)]
+    dry_base: Option<f64>,
+    #[serde(default)]
+    dry_allowed_length: Option<i64>,
+    #[serde(default)]
+    dry_penalty_last_n: Option<i64>,
+    #[serde(default)]
+    dry_sequence_breakers: Option<Vec<String>>,
+    #[serde(default)]
+    xtc_probability: Option<f64>,
+    #[serde(default)]
+    xtc_threshold: Option<f64>,
+    #[serde(default)]
+    psv_scale: Option<f64>,
+    #[serde(default)]
+    psv_seed: Option<u64>,
+    #[serde(default)]
+    dola_layer: Option<i64>,
+    #[serde(default)]
+    dola_alpha: Option<f64>,
+    #[serde(default)]
+    dola_beta: Option<f64>,
+    #[serde(default, alias = "guided_regex")]
+    regex: Option<String>,
+    #[serde(default)]
+    jump_forward: Option<bool>,
+    #[serde(default)]
+    draft: Option<String>,
+    #[serde(default)]
+    think_budget: Option<i64>,
+    #[serde(default)]
+    think_entropy: Option<f64>,
+    #[serde(default)]
+    think_entropy_run: Option<i64>,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    lora: Option<Value>,
+    #[serde(default)]
+    n: Option<i64>,
+    #[serde(default)]
+    best_of: Option<i64>,
+    #[serde(default)]
+    sc_n: Option<i64>,
+    #[serde(default)]
+    sc_extract: Option<String>,
+    #[serde(default)]
+    cascade: Option<bool>,
+    #[serde(default)]
+    cascade_threshold: Option<f64>,
+    #[serde(default)]
+    cascade_span: Option<i64>,
 }
 
 impl SamplerFields {
@@ -1187,7 +1270,7 @@ impl SamplerFields {
     /// same JSON key, so each request struct parses its own and resolves it
     /// to the wire's single `top_logprobs: u32` (0 = off) before calling this.
     fn to_sample_params(&self, top_logprobs: Option<u32>) -> protocol::SampleParams {
-        protocol::SampleParams {
+        let mut p = protocol::SampleParams {
             temperature: self.temperature,
             // BARO_DEFAULT_*: a server-side default for a field the request leaves out, as
             // llama-server's --top-p/--top-k/--min-p (0.95 / 40 / 0.05); unset = untruncated.
@@ -1204,7 +1287,9 @@ impl SamplerFields {
             fuse_mode: self.fuse_mode,
             fuse_alpha: self.fuse_alpha,
             ..Default::default()
-        }
+        };
+        feat::forward(self, &mut p);
+        p
     }
 }
 
@@ -1328,7 +1413,12 @@ fn latent_sample(mut sample: protocol::SampleParams, hidden: bool, logits_topk: 
 }
 
 async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) -> Result<Response, ApiError> {
-    let (sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(r.logprobs), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    feat::validate(&app, &r.sampler, &feat::Ctx { response_format: false, checkpoint: false, hidden: r.hidden, logits_topk: r.logits_topk.unwrap_or(0) > 0 })?;
+    let (mut sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(r.logprobs), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    let reasoning = match app.text.as_ref() {
+        Some(t) => feat::think_setup(t, &r.sampler, &mut sample, None, true)?,
+        None => None,
+    };
     let g = Gen {
         prompt: prompt_ids(&app, &r.prompt)?,
         n: r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
@@ -1342,7 +1432,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         embeds: vec![],
         sample,
         schema: None,
-        reasoning: None,
+        reasoning,
         embed: None,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
@@ -2276,7 +2366,10 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         }
     }
     let n_full = full_prompt.len();
-    let (sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    feat::validate(&app, &r.sampler, &feat::Ctx { response_format: r.response_format.is_some(), checkpoint: r.checkpoint || r.checkpoint_id.is_some(), hidden: r.hidden, logits_topk: r.logits_topk.unwrap_or(0) > 0 })?;
+    let (mut sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    let thinking_on = !matches!(r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")), Some(Value::Bool(false)));
+    let reasoning = feat::think_setup(t, &r.sampler, &mut sample, reasoning, thinking_on)?;
     let g = Gen {
         prompt,
         n: r.max_completion_tokens.or(r.max_tokens).unwrap_or(DEFAULT_MAX_TOKENS),
@@ -2896,5 +2989,43 @@ mod steer_tests {
         r.sample.capture = Some("c".into());
         let l = r.line();
         assert!(l.contains("\"gain\":\"16:7:0\"") && l.contains("\"capture\":\"c\"") && !plain.contains("gain"));
+    }
+}
+
+#[cfg(test)]
+mod feat_wire_tests {
+    use super::*;
+
+    /// Every forwarded key of design table 3.1 reaches the engine line in its wire form; front-only fields never do.
+    #[test]
+    fn request_line_carries_every_forwarded_key_and_absent_fields_change_nothing() {
+        let body = json!({
+            "logit_bias": {"15": -100, "7": 2.5}, "typical_p": 0.9, "top_n_sigma": 1.5, "dynatemp_range": 0.5, "dynatemp_exponent": 2.0,
+            "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": 512, "dry_sequence_breakers": ["\n", ":"],
+            "xtc_probability": 0.5, "xtc_threshold": 0.1, "psv_scale": 0.3, "psv_seed": 9, "fuse_mode": 4,
+            "dola_layer": 12, "dola_alpha": 1.0, "dola_beta": 0.1, "guided_regex": "[0-9]+", "jump_forward": true, "draft": "ngram",
+            "think_budget": 100, "think_entropy": 0.4, "think_entropy_run": 24, "priority": 3, "lora": ["a", ["b", 0.5]],
+            "n": 2, "best_of": 3, "sc_n": 4, "sc_extract": "boxed", "cascade": true, "cascade_threshold": 0.5, "cascade_span": 8
+        });
+        let f: SamplerFields = serde_json::from_value(body).unwrap();
+        let mut r = protocol::Request { id: 1, prompt: vec![1], n: 1, ..Default::default() };
+        let plain = r.line();
+        r.sample = f.to_sample_params(None);
+        let l = r.line();
+        for k in [
+            "\"logit_bias\":[[15,-100.0],[7,2.5]]", "\"typical_p\":0.9", "\"top_n_sigma\":1.5", "\"dynatemp_range\":0.5", "\"dynatemp_exponent\":2.0",
+            "\"dry_multiplier\":0.8", "\"dry_base\":1.75", "\"dry_allowed_length\":2", "\"dry_penalty_last_n\":512", "\"dry_sequence_breakers\":[\"\\n\",\":\"]",
+            "\"xtc_probability\":0.5", "\"xtc_threshold\":0.1", "\"psv_scale\":0.3", "\"psv_seed\":9", "\"fuse_mode\":4",
+            "\"dola_layer\":12", "\"dola_alpha\":1.0", "\"dola_beta\":0.1", "\"regex\":\"[0-9]+\"", "\"jump_forward\":true", "\"draft\":\"ngram\"",
+            "\"think_budget\":100", "\"think_entropy\":0.4", "\"think_entropy_run\":24", "\"priority\":3", "\"lora\":[[\"a\",1.0],[\"b\",0.5]]",
+        ] {
+            assert!(l.contains(k), "missing {k} in {l}");
+        }
+        for k in ["best_of", "sc_n", "sc_extract", "cascade", "\"n\":2"] {
+            assert!(!l.contains(k), "front-only field {k} was forwarded: {l}");
+        }
+        let none: SamplerFields = serde_json::from_value(json!({})).unwrap();
+        r.sample = none.to_sample_params(None);
+        assert_eq!(r.line(), plain);
     }
 }

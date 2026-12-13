@@ -68,6 +68,61 @@ pub struct SampleParams {
     pub fuse_mode: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fuse_alpha: Option<f64>,
+    /// Features lane (docs/design/features-lane.md 3.1): wire keys the engines parse; each absent = byte-identical line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logit_bias: Option<Vec<(i64, f64)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_n_sigma: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynatemp_range: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynatemp_exponent: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_multiplier: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_base: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_allowed_length: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_penalty_last_n: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dry_sequence_breakers: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xtc_probability: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub xtc_threshold: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub psv_scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub psv_seed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dola_layer: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dola_alpha: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dola_beta: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump_forward: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_budget: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_end: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_close: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_entropy: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think_entropy_run: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora: Option<Vec<(String, f64)>>,
 }
 
 /// T3b (AMDHQ 06-experiments `## T3b`): HIP IPC checkpoint handoff. `ipc_export`,
@@ -247,6 +302,8 @@ pub struct DoneStats {
     pub captured: Option<u64>,
     /// Where a checkpoint fork's state came from: "hot" or "file".
     pub load_tier: Option<String>,
+    /// Features lane (design 3.3): the done-line words of the engine features, copied to `timings` verbatim.
+    pub ext: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -264,6 +321,8 @@ pub struct ReadyData {
     /// Wire seam: the expert-tier mode word and the number of concurrent sequences; absent on an older engine.
     pub tier: Option<String>,
     pub seqs: Option<u32>,
+    /// Features lane: the LoRA adapter names the spark engine loaded (ready-line word `lora`); empty elsewhere.
+    pub lora: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,6 +393,9 @@ struct TopLp {
     logprob: f64,
 }
 
+/// The done-line keys of docs/design/features-lane.md section 3.3; anything else stays out of `timings`.
+pub const EXT_KEYS: [&str; 11] = ["shape", "dola", "psv", "draft_src", "gforced", "think_tokens", "think_forced", "preempted", "lora", "evicted", "kv_kept"];
+
 fn get_u64(v: &Value, key: &str) -> Option<u64> {
     v.get(key)?.as_u64()
 }
@@ -396,6 +458,7 @@ pub fn parse_line(line: &str) -> EngineMsg {
                 kv_reported: v.get("kv").and_then(Value::as_str).is_some(),
                 tier: v.get("tier").and_then(Value::as_str).map(str::to_string),
                 seqs: get_u32(&v, "seqs"),
+                lora: v.get("lora").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             }));
         }
         return EngineMsg::Log(raw.to_string());
@@ -458,6 +521,7 @@ pub fn parse_line(line: &str) -> EngineMsg {
                     grejected: get_u64(&v, "grejected"),
                     captured: get_u64(&v, "captured"),
                     load_tier: v.get("load_tier").and_then(Value::as_str).map(str::to_string),
+                    ext: EXT_KEYS.iter().filter_map(|k| Some((k.to_string(), v.get(*k)?.clone()))).collect(),
                 }),
             };
         }
@@ -792,6 +856,7 @@ mod tests {
                 kv_reported: false,
                 tier: None,
                 seqs: None,
+                lora: vec![],
             }))
         );
         let EngineMsg::Ready(r) = parse_line("{\"ready\":true,\"tmax\":128,\"mrows\":8,\"kmax\":8,\"spec_k\":0,\"kv\":\"int8\",\"pack\":\"p\"}") else {

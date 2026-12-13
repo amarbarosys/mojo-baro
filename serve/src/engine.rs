@@ -49,6 +49,8 @@ pub struct Limits {
     /// From the ready line when the engine sends them (wire seam).
     pub tier: Option<String>,
     pub seqs: Option<u32>,
+    /// Adapter names from the ready line (features lane, item 22); `lora` requests are checked against it.
+    pub lora: Vec<String>,
 }
 
 struct Job {
@@ -219,6 +221,7 @@ impl Engine {
                                 kv_reported: ready.kv_reported,
                                 tier: ready.tier,
                                 seqs: ready.seqs,
+                                lora: ready.lora,
                             })
                         }
                         EngineMsg::Log(s) => eprintln!("engine: {s}"),
@@ -383,7 +386,7 @@ impl EnginePool {
         EnginePool {
             engines: Vec::new(),
             next_id: AtomicU64::new(1),
-            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None },
+            limits: Limits { tmax: u32::MAX, mrows: 0, kmax: 0, spec_k: 0, pack: "none (--audio-only)".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new() },
         }
     }
 
@@ -768,7 +771,7 @@ mod tests {
     fn fake(alive: bool, queued: usize) -> (Engine, mpsc::Receiver<Job>) {
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_CAP);
         let (cancel_tx, _) = mpsc::unbounded_channel::<u64>();
-        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None };
+        let limits = Limits { tmax: 1, mrows: 1, kmax: 1, spec_k: 0, pack: "t".into(), kv: "f32".into(), kv_reported: false, tier: None, seqs: None, lora: Vec::new() };
         let st = if alive { EngineState::Idle } else { EngineState::Dead("test".into()) };
         let e = Engine {
             tx,
