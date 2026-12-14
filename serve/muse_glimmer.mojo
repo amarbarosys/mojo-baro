@@ -531,8 +531,8 @@ def step_batch(ctx: DeviceContext, e: Eng, pos0: Int, m: Int) raises:
             )
 
 
-def prefill_prompt(ctx: DeviceContext, e: Eng, mut df: Optional[DFlash], n_prompt: Int) raises:
-    var pos0 = 0
+def prefill_prompt(ctx: DeviceContext, e: Eng, mut df: Optional[DFlash], n_prompt: Int, start: Int = 0) raises:
+    var pos0 = start
     var last_m = 1
     while pos0 < n_prompt:
         var m = min(R_PF, n_prompt - pos0)
@@ -666,6 +666,7 @@ def serve(
     var spec_k = (DF_NB - 1) if e.dflash_on else 0
     print("{\"ready\":true,\"tmax\":" + String(TMAX) + ",\"mrows\":1,\"kmax\":0,\"spec_k\":" + String(spec_k) + ",\"pack\":\"muse-glimmer\"}")
     var a_toks = List[Int]()
+    var prev_seq = List[Int]()
     while True:
         var line = read_line(0)
         if not line:
@@ -710,7 +711,15 @@ def serve(
         var t0 = perf_counter_ns()
         if e.dflash_on and (not has_spec or spec):
             df.value().reset()
-        prefill_prompt(ctx, e, df, len(prompt))
+        var resume = 0
+        if not e.dflash_on and len(prev_seq) >= 1024:
+            var lim = min(len(prompt), len(prev_seq))
+            var kk = 0
+            while kk < lim and prompt[kk] == prev_seq[kk]:
+                kk += 1
+            if kk >= 1024:
+                resume = min(kk, len(prompt) - 1)
+        prefill_prompt(ctx, e, df, len(prompt), resume)
         ctx.synchronize()
         var t1 = perf_counter_ns()
         var gen = List[Int]()
@@ -812,6 +821,11 @@ def serve(
         var ng = len(gen)
         print("{\"id\":" + String(id) + ",\"done\":true,\"n\":" + String(ng) + ",\"prefill_s\":" + String(Float64(t1 - t0) / 1e9)
             + ",\"decode_s\":" + String(dec) + ",\"tok_s\":" + String(Float64(ng - 1) / dec if ng > 1 else 0.0) + ",\"finish\":\"" + finish + "\"}")
+        prev_seq.clear()
+        for i in range(len(prompt)):
+            prev_seq.append(prompt[i])
+        for i in range(len(gen)):
+            prev_seq.append(gen[i])
     _ = tok1.unsafe_ptr()
 
 
