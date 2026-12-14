@@ -16,6 +16,9 @@ from dattn import dkv_tab_off, NEG
 
 comptime f32 = DType.float32
 comptime ATTN_2PASS = is_defined["BARO_ATTN_2PASS_DEF"]()
+comptime KVQ8 = is_defined["BARO_KVQ8_DEF"]()
+comptime KVDT = DType.int8 if KVQ8 else DType.float32
+comptime KVP = Pointer[Scalar[KVDT], MutAnyOrigin]
 
 comptime F32P = Pointer[Float32, MutAnyOrigin]
 comptime I32P = Pointer[Int32, MutAnyOrigin]
@@ -59,15 +62,57 @@ def mg_rope_norm(x: F32P, dst: F32P, hd: Int32, pos: Int32, base: Float32):
     dst[unsafe_offset=i0 + 1] = x0 * s + x1 * c
 
 
-def mg_kv_write[HD: Int, NKVH: Int, NAT: Int](
-    kb: F32P, vb: F32P, Kc: F32P, Vc: F32P, tab: I32P, pos: Int32, slot: Int32
+def mg_kv_write[HD: Int, NKVH: Int, NAT: Int, NX: Int](
+    kb: F32P, vb: F32P, Kc: KVP, Vc: KVP, Ksc: F32P, Vsc: F32P, tab: I32P, pos: Int32, slot: Int32
 ):
-    """Write kb[NKVH, HD] and vb[NKVH, HD] into paged KV pool at (pos, slot, kvh). Grid=NKVH, Block=HD."""
     var kvh = Int(block_idx.x)
     var d = Int(thread_idx.x)
-    var dst = dkv_tab_off[HD, NKVH, NAT, f32](tab, Int(pos), Int(slot), kvh) + d
-    Kc[unsafe_offset=dst] = kb[unsafe_offset=kvh * HD + d]
-    Vc[unsafe_offset=dst] = vb[unsafe_offset=kvh * HD + d]
+    var dst = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, Int(pos), Int(slot), kvh) + d
+    comptime if KVQ8:
+        var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT // WARP_SIZE]())
+        var xv = kb[unsafe_offset=kvh * HD + d]
+        var yv = vb[unsafe_offset=kvh * HD + d]
+        var ax = warp.max(xv if xv >= Float32(0) else -xv)
+        var ay = warp.max(yv if yv >= Float32(0) else -yv)
+        var lane = d % WARP_SIZE
+        var wave = d // WARP_SIZE
+        if lane == 0:
+            red[wave] = ax
+        barrier()
+        var amax_x = Float32(0)
+        comptime for w in range(HD // WARP_SIZE):
+            amax_x = max(amax_x, rebind[Float32](red[w]))
+        if lane == 0:
+            red[wave] = ay
+        barrier()
+        var amax_y = Float32(0)
+        comptime for w in range(HD // WARP_SIZE):
+            amax_y = max(amax_y, rebind[Float32](red[w]))
+        var sx = amax_x / Float32(127)
+        var sy = amax_y / Float32(127)
+        var qx = Scalar[KVDT](0)
+        var qy = Scalar[KVDT](0)
+        if sx != Float32(0):
+            var qf = xv / sx
+            var qi = Int(qf + Float32(0.5)) if qf >= Float32(0) else Int(qf - Float32(0.5))
+            if qi > 127: qi = 127
+            if qi < -127: qi = -127
+            qx = rebind[Scalar[KVDT]](Scalar[DType.int8](qi))
+        if sy != Float32(0):
+            var qf = yv / sy
+            var qi = Int(qf + Float32(0.5)) if qf >= Float32(0) else Int(qf - Float32(0.5))
+            if qi > 127: qi = 127
+            if qi < -127: qi = -127
+            qy = rebind[Scalar[KVDT]](Scalar[DType.int8](qi))
+        Kc[unsafe_offset=dst] = qx
+        Vc[unsafe_offset=dst] = qy
+        if d == 0:
+            var si = ((Int(slot) * NX) + Int(pos)) * NKVH + kvh
+            Ksc[unsafe_offset=si] = sx
+            Vsc[unsafe_offset=si] = sy
+    else:
+        Kc[unsafe_offset=dst] = rebind[Scalar[KVDT]](kb[unsafe_offset=kvh * HD + d])
+        Vc[unsafe_offset=dst] = rebind[Scalar[KVDT]](vb[unsafe_offset=kvh * HD + d])
 
 
 def mg_gate_mul(attn_out: F32P, gate: F32P, n: Int32):
@@ -87,12 +132,14 @@ def mg_scale_softcap(x: F32P, n: Int32, sc: Float32, cap: Float32):
 
 
 def mg_attn_decode[
-    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int
+    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int, NX: Int
 ](
     Q: F32P,
-    Kc: F32P,
-    Vc: F32P,
+    Kc: KVP,
+    Vc: KVP,
     O: F32P,
+    Ksc: F32P,
+    Vsc: F32P,
     tab: I32P,
     t_len: Int32,
     slot: Int32,
@@ -120,11 +167,14 @@ def mg_attn_decode[
             var n = min(MG_NT, T - t0)
             var s = NEG
             if tid < n:
-                var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+                var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + tid, Int(slot), kvh)
+                var ksc = Float32(1)
+                comptime if KVQ8:
+                    ksc = Ksc[unsafe_offset=((Int(slot) * NX) + t0 + tid) * NKVH + kvh]
                 var acc = SIMD[f32, 8](0)
                 comptime for d in range(0, HD, 8):
                     var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]() * ksc
                     acc = fma(qv, kv, acc)
                 s = acc.reduce_add() * scale
             var wmax = warp.max(s)
@@ -142,11 +192,14 @@ def mg_attn_decode[
             var n = min(MG_NT, T - t0)
             var s = NEG
             if tid < n:
-                var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+                var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + tid, Int(slot), kvh)
+                var ksc = Float32(1)
+                comptime if KVQ8:
+                    ksc = Ksc[unsafe_offset=((Int(slot) * NX) + t0 + tid) * NKVH + kvh]
                 var acc = SIMD[f32, 8](0)
                 comptime for d in range(0, HD, 8):
                     var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]() * ksc
                     acc = fma(qv, kv, acc)
                 s = acc.reduce_add() * scale
             var e = Float32(0) if tid >= n else exp(s - m_run)
@@ -165,19 +218,25 @@ def mg_attn_decode[
             var n = min(MG_NT, T - t0)
             var s = NEG
             if tid < n:
-                var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+                var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + tid, Int(slot), kvh)
+                var ksc = Float32(1)
+                comptime if KVQ8:
+                    ksc = Ksc[unsafe_offset=((Int(slot) * NX) + t0 + tid) * NKVH + kvh]
                 var acc = SIMD[f32, 8](0)
                 comptime for d in range(0, HD, 8):
                     var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]() * ksc
                     acc = fma(qv, kv, acc)
                 s = acc.reduce_add() * scale
             scores[tid] = Float32(0) if tid >= n else exp(s - m_run)
             barrier()
             if tid < HD:
                 for j in range(n):
-                    var vb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + j, Int(slot), kvh)
-                    o = fma(scores[j], Vc[unsafe_offset=vb + tid], o)
+                    var vb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + j, Int(slot), kvh)
+                    var vsc = Float32(1)
+                    comptime if KVQ8:
+                        vsc = Vsc[unsafe_offset=((Int(slot) * NX) + t0 + j) * NKVH + kvh]
+                    o = fma(scores[j], Vc[unsafe_offset=vb + tid].cast[DType.float32]() * vsc, o)
             barrier()
             t0 += MG_NT
         if tid < HD:
@@ -212,17 +271,20 @@ def mg_attn_decode[
         var n = min(MG_NT, T - t0)
         var s = NEG
         if tid < n:
-            var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+            var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + tid, Int(slot), kvh)
+            var ksc = Float32(1)
+            comptime if KVQ8:
+                ksc = Ksc[unsafe_offset=((Int(slot) * NX) + t0 + tid) * NKVH + kvh]
             comptime if ATTN_SEQ:
                 var accs = Float32(0)
                 for d in range(HD):
-                    accs = fma(qs.ptr.unsafe_load[width=1](d), Kc.unsafe_load[width=1](kb + d), accs)
+                    accs = fma(qs.ptr.unsafe_load[width=1](d), Kc.unsafe_load[width=1](kb + d).cast[DType.float32]() * ksc, accs)
                 s = accs * scale
             else:
                 var acc = SIMD[f32, 8](0)
                 comptime for d in range(0, HD, 8):
                     var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]() * ksc
                     acc = fma(qv, kv, acc)
                 s = acc.reduce_add() * scale
         var wmax = warp.max(s)
@@ -248,8 +310,11 @@ def mg_attn_decode[
         o = o * alpha
         if tid < HD:
             for j in range(n):
-                var vb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + j, Int(slot), kvh)
-                o = fma(rebind[Float32](scores[j]), Vc[unsafe_offset=vb + tid], o)
+                var vb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + j, Int(slot), kvh)
+                var vsc = Float32(1)
+                comptime if KVQ8:
+                    vsc = Vsc[unsafe_offset=((Int(slot) * NX) + t0 + j) * NKVH + kvh]
+                o = fma(rebind[Float32](scores[j]), Vc[unsafe_offset=vb + tid].cast[DType.float32]() * vsc, o)
         barrier()
         t0 += MG_NT
 
@@ -295,17 +360,60 @@ def mg_rope_norm_batch(x: F32P, dst: F32P, n_heads: Int32, hd: Int32, pos0: Int3
     dst[unsafe_offset=i0 + 1] = x0 * s + x1 * c
 
 
-def mg_kv_write_batch[HD: Int, NKVH: Int, NAT: Int](
-    kb: F32P, vb: F32P, Kc: F32P, Vc: F32P, tab: I32P, pos0: Int32, slot: Int32
+def mg_kv_write_batch[HD: Int, NKVH: Int, NAT: Int, NX: Int](
+    kb: F32P, vb: F32P, Kc: KVP, Vc: KVP, Ksc: F32P, Vsc: F32P, tab: I32P, pos0: Int32, slot: Int32
 ):
-    """Write kb[m, NKVH, HD] and vb[m, NKVH, HD] into paged KV pool. Grid=(NKVH, m), Block=HD."""
     var kvh = Int(block_idx.x)
     var m_idx = Int(block_idx.y)
     var d = Int(thread_idx.x)
-    var dst = dkv_tab_off[HD, NKVH, NAT, f32](tab, Int(pos0) + m_idx, Int(slot), kvh) + d
+    var p = Int(pos0) + m_idx
+    var dst = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, p, Int(slot), kvh) + d
     var src = (m_idx * NKVH + kvh) * HD + d
-    Kc[unsafe_offset=dst] = kb[unsafe_offset=src]
-    Vc[unsafe_offset=dst] = vb[unsafe_offset=src]
+    comptime if KVQ8:
+        var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT // WARP_SIZE]())
+        var xv = kb[unsafe_offset=src]
+        var yv = vb[unsafe_offset=src]
+        var ax = warp.max(xv if xv >= Float32(0) else -xv)
+        var ay = warp.max(yv if yv >= Float32(0) else -yv)
+        var lane = d % WARP_SIZE
+        var wave = d // WARP_SIZE
+        if lane == 0:
+            red[wave] = ax
+        barrier()
+        var amax_x = Float32(0)
+        comptime for w in range(HD // WARP_SIZE):
+            amax_x = max(amax_x, rebind[Float32](red[w]))
+        if lane == 0:
+            red[wave] = ay
+        barrier()
+        var amax_y = Float32(0)
+        comptime for w in range(HD // WARP_SIZE):
+            amax_y = max(amax_y, rebind[Float32](red[w]))
+        var sx = amax_x / Float32(127)
+        var sy = amax_y / Float32(127)
+        var qx = Scalar[KVDT](0)
+        var qy = Scalar[KVDT](0)
+        if sx != Float32(0):
+            var qf = xv / sx
+            var qi = Int(qf + Float32(0.5)) if qf >= Float32(0) else Int(qf - Float32(0.5))
+            if qi > 127: qi = 127
+            if qi < -127: qi = -127
+            qx = rebind[Scalar[KVDT]](Scalar[DType.int8](qi))
+        if sy != Float32(0):
+            var qf = yv / sy
+            var qi = Int(qf + Float32(0.5)) if qf >= Float32(0) else Int(qf - Float32(0.5))
+            if qi > 127: qi = 127
+            if qi < -127: qi = -127
+            qy = rebind[Scalar[KVDT]](Scalar[DType.int8](qi))
+        Kc[unsafe_offset=dst] = qx
+        Vc[unsafe_offset=dst] = qy
+        if d == 0:
+            var si = ((Int(slot) * NX) + p) * NKVH + kvh
+            Ksc[unsafe_offset=si] = sx
+            Vsc[unsafe_offset=si] = sy
+    else:
+        Kc[unsafe_offset=dst] = rebind[Scalar[KVDT]](kb[unsafe_offset=src])
+        Vc[unsafe_offset=dst] = rebind[Scalar[KVDT]](vb[unsafe_offset=src])
 
 
 def mg_silu_mul(gate: F32P, up: F32P, n: Int32):
@@ -316,12 +424,14 @@ def mg_silu_mul(gate: F32P, up: F32P, n: Int32):
 
 
 def mg_attn_batch[
-    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int
+    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int, NX: Int
 ](
     Q: F32P,
-    Kc: F32P,
-    Vc: F32P,
+    Kc: KVP,
+    Vc: KVP,
     O: F32P,
+    Ksc: F32P,
+    Vsc: F32P,
     tab: I32P,
     pos0: Int32,
     slot: Int32,
@@ -355,17 +465,20 @@ def mg_attn_batch[
         var n = min(MG_NT, T - t0)
         var s = NEG
         if tid < n:
-            var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+            var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + tid, Int(slot), kvh)
+            var ksc = Float32(1)
+            comptime if KVQ8:
+                ksc = Ksc[unsafe_offset=((Int(slot) * NX) + t0 + tid) * NKVH + kvh]
             comptime if ATTN_SEQ:
                 var accs = Float32(0)
                 for d in range(HD):
-                    accs = fma(qs.ptr.unsafe_load[width=1](d), Kc.unsafe_load[width=1](kb + d), accs)
+                    accs = fma(qs.ptr.unsafe_load[width=1](d), Kc.unsafe_load[width=1](kb + d).cast[DType.float32]() * ksc, accs)
                 s = accs * scale
             else:
                 var acc = SIMD[f32, 8](0)
                 comptime for d in range(0, HD, 8):
                     var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]() * ksc
                     acc = fma(qv, kv, acc)
                 s = acc.reduce_add() * scale
         var wmax = warp.max(s)
@@ -391,8 +504,11 @@ def mg_attn_batch[
         o = o * alpha
         if tid < HD:
             for j in range(n):
-                var vb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + j, Int(slot), kvh)
-                o = fma(rebind[Float32](scores[j]), Vc[unsafe_offset=vb + tid], o)
+                var vb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, t0 + j, Int(slot), kvh)
+                var vsc = Float32(1)
+                comptime if KVQ8:
+                    vsc = Vsc[unsafe_offset=((Int(slot) * NX) + t0 + j) * NKVH + kvh]
+                o = fma(rebind[Float32](scores[j]), Vc[unsafe_offset=vb + tid].cast[DType.float32]() * vsc, o)
         barrier()
         t0 += MG_NT
 

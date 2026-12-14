@@ -22,7 +22,7 @@ from matmul_skinny import ROW_WAVES, ROW_THREADS
 from gemv_kq import amar_gemv_kq, amar_gemv_kq_splitk, amar_gemv_kq_gateup, amar_gemv_kq_rows, amar_gemv_kq_rows_fdot2, GT_Q4K, GT_Q5K, GT_Q6K
 from gemma4_ops import g4_rmsnorm, NT, RMS_W, RMS_RES, F32P, I32P
 from mg_ops import (mg_embed_kq, mg_rope_norm, mg_kv_write, mg_gate_mul, mg_scale_softcap, mg_attn_decode,
-    mg_embed_kq_batch, mg_rope_norm_batch, mg_kv_write_batch, mg_silu_mul, mg_attn_batch, mg_f32_to_bf16, mg_f32_to_f16, MG_NT)
+    mg_embed_kq_batch, mg_rope_norm_batch, mg_kv_write_batch, mg_silu_mul, mg_attn_batch, mg_f32_to_bf16, mg_f32_to_f16, MG_NT, KVP, KVQ8, KVDT)
 from matmul_prefill_kq import amar_matmul_prefill_kq, amar_matmul_prefill_kq_coal
 from matmul_prefill_lds import LDS_WAVES, LDS_THREADS
 from dflash import DFlash, NB as DF_NB
@@ -115,6 +115,10 @@ struct Eng(Movable):
     var vs: Int
     var kf: Int
     var vf: Int
+    var kss: Int
+    var vss: Int
+    var kfs: Int
+    var vfs: Int
     var tab: Int
     var tabp: Int
     var toks: Int
@@ -376,28 +380,40 @@ def step(ctx: DeviceContext, e: Eng, pos: Int) raises:
 
         var kc = e.ks if L.swa else e.kf
         var vc = e.vs if L.swa else e.vf
+        var kscb = e.kss if L.swa else e.kfs
+        var vscb = e.vss if L.swa else e.vfs
 
         if L.swa:
             ctx.enqueue_function[mg_rope_norm](F32P(unsafe_from_address=qb), F32P(unsafe_from_address=qb), Int32(HD), Int32(pos), BASE_S,
                 grid_dim=NQH, block_dim=HD // 2)
             ctx.enqueue_function[mg_rope_norm](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=kb), Int32(HD), Int32(pos), BASE_S,
                 grid_dim=NKVH, block_dim=HD // 2)
-            comptime k_wkv_s = mg_kv_write[HD, NKVH, NS_SLOTS]
+            comptime k_wkv_s = mg_kv_write[HD, NKVH, NS_SLOTS, TMAX]
             ctx.enqueue_function[k_wkv_s](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=vb),
-                F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc), I32P(unsafe_from_address=e.tab), Int32(pos), Int32(L.slot),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos), Int32(L.slot),
                 grid_dim=NKVH, block_dim=HD)
-            comptime k_att_s = mg_attn_decode[HD, NQH, NKVH, WIN, NS_SLOTS]
-            ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb), F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc),
-                F32P(unsafe_from_address=ob), I32P(unsafe_from_address=e.tab), Int32(pos + 1), Int32(L.slot),
+            comptime k_att_s = mg_attn_decode[HD, NQH, NKVH, WIN, NS_SLOTS, TMAX]
+            ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=ob),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos + 1), Int32(L.slot),
                 grid_dim=NQH, block_dim=MG_NT)
         else:
-            comptime k_wkv_f = mg_kv_write[HD, NKVH, NF_SLOTS]
+            comptime k_wkv_f = mg_kv_write[HD, NKVH, NF_SLOTS, TMAX]
             ctx.enqueue_function[k_wkv_f](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=vb),
-                F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc), I32P(unsafe_from_address=e.tab), Int32(pos), Int32(L.slot),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos), Int32(L.slot),
                 grid_dim=NKVH, block_dim=HD)
-            comptime k_att_f = mg_attn_decode[HD, NQH, NKVH, 0, NF_SLOTS]
-            ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb), F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc),
-                F32P(unsafe_from_address=ob), I32P(unsafe_from_address=e.tab), Int32(pos + 1), Int32(L.slot),
+            comptime k_att_f = mg_attn_decode[HD, NQH, NKVH, 0, NF_SLOTS, TMAX]
+            ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=ob),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos + 1), Int32(L.slot),
                 grid_dim=NQH, block_dim=MG_NT)
 
         # attn_gate = sigmoid(W_AG @ attn_inp) * attn_out
@@ -459,27 +475,39 @@ def step_batch(ctx: DeviceContext, e: Eng, pos0: Int, m: Int) raises:
 
         var kc = e.ks if L.swa else e.kf
         var vc = e.vs if L.swa else e.vf
+        var kscb = e.kss if L.swa else e.kfs
+        var vscb = e.vss if L.swa else e.vfs
         if L.swa:
             ctx.enqueue_function[mg_rope_norm_batch](F32P(unsafe_from_address=qb), F32P(unsafe_from_address=qb),
                 Int32(NQH), Int32(HD), Int32(pos0), BASE_S, grid_dim=(NQH, m), block_dim=HD // 2)
             ctx.enqueue_function[mg_rope_norm_batch](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=kb),
                 Int32(NKVH), Int32(HD), Int32(pos0), BASE_S, grid_dim=(NKVH, m), block_dim=HD // 2)
-            comptime k_wkv_s = mg_kv_write_batch[HD, NKVH, NS_SLOTS]
+            comptime k_wkv_s = mg_kv_write_batch[HD, NKVH, NS_SLOTS, TMAX]
             ctx.enqueue_function[k_wkv_s](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=vb),
-                F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc), I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
                 grid_dim=(NKVH, m), block_dim=HD)
-            comptime k_att_s = mg_attn_batch[HD, NQH, NKVH, WIN, NS_SLOTS]
-            ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb), F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc),
-                F32P(unsafe_from_address=ob), I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
+            comptime k_att_s = mg_attn_batch[HD, NQH, NKVH, WIN, NS_SLOTS, TMAX]
+            ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=ob),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
                 grid_dim=(NQH, m), block_dim=MG_NT)
         else:
-            comptime k_wkv_f = mg_kv_write_batch[HD, NKVH, NF_SLOTS]
+            comptime k_wkv_f = mg_kv_write_batch[HD, NKVH, NF_SLOTS, TMAX]
             ctx.enqueue_function[k_wkv_f](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=vb),
-                F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc), I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
                 grid_dim=(NKVH, m), block_dim=HD)
-            comptime k_att_f = mg_attn_batch[HD, NQH, NKVH, 0, NF_SLOTS]
-            ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb), F32P(unsafe_from_address=kc), F32P(unsafe_from_address=vc),
-                F32P(unsafe_from_address=ob), I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
+            comptime k_att_f = mg_attn_batch[HD, NQH, NKVH, 0, NF_SLOTS, TMAX]
+            ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb),
+                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                F32P(unsafe_from_address=ob),
+                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
                 grid_dim=(NQH, m), block_dim=MG_NT)
 
         gemv_kq_rows[H, QDIM](ctx, gt[W_AG], w[W_AG], hb, atb, m, bf)
@@ -822,10 +850,14 @@ def main() raises:
         raise Error("profile.txt has " + String(len(layers)) + " layers, profile.mojo " + String(NL))
 
     var act = ctx.enqueue_create_buffer[f32](ACT_N)
-    var ks = ctx.enqueue_create_buffer[f32](TPAGES * NS_SLOTS * NKVH * KVPAGE * HD)
-    var vs = ctx.enqueue_create_buffer[f32](TPAGES * NS_SLOTS * NKVH * KVPAGE * HD)
-    var kf = ctx.enqueue_create_buffer[f32](TPAGES * NF_SLOTS * NKVH * KVPAGE * HD)
-    var vf = ctx.enqueue_create_buffer[f32](TPAGES * NF_SLOTS * NKVH * KVPAGE * HD)
+    var ks = ctx.enqueue_create_buffer[KVDT](TPAGES * NS_SLOTS * NKVH * KVPAGE * HD)
+    var vs = ctx.enqueue_create_buffer[KVDT](TPAGES * NS_SLOTS * NKVH * KVPAGE * HD)
+    var kf = ctx.enqueue_create_buffer[KVDT](TPAGES * NF_SLOTS * NKVH * KVPAGE * HD)
+    var vf = ctx.enqueue_create_buffer[KVDT](TPAGES * NF_SLOTS * NKVH * KVPAGE * HD)
+    var kss = ctx.enqueue_create_buffer[f32](NS_SLOTS * TMAX * NKVH)
+    var vss = ctx.enqueue_create_buffer[f32](NS_SLOTS * TMAX * NKVH)
+    var kfs = ctx.enqueue_create_buffer[f32](NF_SLOTS * TMAX * NKVH)
+    var vfs = ctx.enqueue_create_buffer[f32](NF_SLOTS * TMAX * NKVH)
     var tab_h = ctx.enqueue_create_host_buffer[DType.int32](TPAGES)
     var tab_d = ctx.enqueue_create_buffer[DType.int32](TPAGES)
     var toks_h = ctx.enqueue_create_host_buffer[DType.int32](TMAX)
@@ -854,6 +886,7 @@ def main() raises:
     var e = Eng(layers^, base + off["token_embd.weight"], gts["token_embd.weight"],
         base + off["output_norm.weight"], base + off["output.weight"], gts["output.weight"],
         Int(act.unsafe_ptr()), Int(ks.unsafe_ptr()), Int(vs.unsafe_ptr()), Int(kf.unsafe_ptr()), Int(vf.unsafe_ptr()),
+        Int(kss.unsafe_ptr()), Int(vss.unsafe_ptr()), Int(kfs.unsafe_ptr()), Int(vfs.unsafe_ptr()),
         Int(tab_d.unsafe_ptr()), Int(tab_h.unsafe_ptr()), Int(toks_d.unsafe_ptr()), Int(pred_d.unsafe_ptr()), n_prompt,
         Int(samp_tok_d.unsafe_ptr()), Int(samp_prob_d.unsafe_ptr()), dflash_on, dflash_taps^)
     print("muse-glimmer engine: H", H, "layers", NL, "TMAX", TMAX, "prompt", n_prompt, "gen", n_gen, "force", len(force), "dflash", dflash_on)
@@ -861,6 +894,7 @@ def main() raises:
     if serving:
         serve(ctx, e, df, toks_h, toks_d, pred_h)
         _ = (wbuf.unsafe_ptr(), act.unsafe_ptr(), ks.unsafe_ptr(), vs.unsafe_ptr(), kf.unsafe_ptr(), vf.unsafe_ptr())
+        _ = (kss.unsafe_ptr(), vss.unsafe_ptr(), kfs.unsafe_ptr(), vfs.unsafe_ptr())
         _ = (tab_d.unsafe_ptr(), toks_d.unsafe_ptr(), pred_d.unsafe_ptr(), tab_h.unsafe_ptr(), samp_tok_d.unsafe_ptr(), samp_prob_d.unsafe_ptr())
         return
 
