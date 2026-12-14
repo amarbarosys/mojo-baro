@@ -52,7 +52,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-383 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+384 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
@@ -74,6 +74,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_CPU` | build | `false` | yes | stable | CPU engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | `bench/check-cpu-engine.sh` |
 | `BARO_SEQ_CAP` | build | `4` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
 | `BARO_KQ_D` | build | `2` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_R_PF_DEF` | build | `16` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_DOT_UNROLL` | build | `1` | yes | stable | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 | `BARO_SLOTS` | build | `9` | yes | stable | Many sessions on one engine: see section 1 | yes (control): web Engine tab, advanced; face Engine tab | burst of N concurrent requests: 200s and 429s, no 5xx; GET /health `limits.seqs`, `pool`, `capacity` |
 | `BARO_KVQ` | build | `f32` | yes | stable | int8 KV cache: see section 1 | yes (control): web Engine tab; face Engine tab | no endpoint shows the KV type (README.md:315 says /props does; serve/src/main.rs:506-519 returns only n_ctx and model): compare `pack-fit PACK --tmax N` and the memory used |
@@ -471,7 +472,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 355 | 28 | 383 |
+| settings | 356 | 28 | 384 |
 | capabilities | 25 | 15 | 40 |
 | flags | 7 | 11 | 18 |
 
