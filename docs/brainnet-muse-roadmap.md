@@ -16,7 +16,7 @@
 ## Milestones
 1. v0 brain-net shim + test PASS + gate enforcement (done).
 2. v0.2 handshake + signed neuron bundle export/import verified (done).
-3. Freeze bundle contract + doctor/JSON exit-code CLI + localhost push/pull parity.
+3. Freeze bundle contract + doctor/JSON exit-code CLI + localhost push/pull parity (doctor+contract+push/pull oracle DONE).
 4. Mojo HTTPS relay (`serve/push/pull`) via mojo-tls (default), same contract.
 5. Live muse serve + 6/6 benchmark baseline (blocked on gpu-wait).
 6. Deep SINDEX consolidation on muse; validate transferred qwen4 lessons.
