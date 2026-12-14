@@ -1171,7 +1171,9 @@ struct Q4X:
         self.ple_pf = getenv("Q4X_PLE_PREFETCH", "1" if IS_35B else "") not in ["", "0"]
         if self.paged:
             var xp = XPack(ppath, True)
-            if xp.nl != NL or xp.ne != NE:
+            # A pack may carry extra trailing layers (e.g. the MTP layer of a
+            # 41-block GGUF built by moe-xpack); the first NL layers must match.
+            if xp.nl < NL or xp.ne != NE:
                 raise Error("q4x: " + ppath + " is not a pack of this model (layers, experts or record size differ)")
             for il in range(NL):
                 var q = "blk." + String(il) + "."
