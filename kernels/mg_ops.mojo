@@ -15,6 +15,8 @@ from q4x_kernels import UP
 from dattn import dkv_tab_off, NEG
 
 comptime f32 = DType.float32
+comptime ATTN_2PASS = is_defined["BARO_ATTN_2PASS_DEF"]()
+
 comptime F32P = Pointer[Float32, MutAnyOrigin]
 comptime I32P = Pointer[Int32, MutAnyOrigin]
 comptime MG_NT = 256
@@ -95,6 +97,93 @@ def mg_attn_decode[
     t_len: Int32,
     slot: Int32,
 ):
+    comptime if ATTN_2PASS:
+        # Two-pass softmax probe (ggml order): global max, then sumexp, then weighted sum.
+        # Self-contained: declares its own locals, writes O, returns. Decode path only.
+        var h = Int(block_idx.x)
+        var kvh = h // (NQH // NKVH)
+        var tid = Int(thread_idx.x)
+        var wave = tid // WARP_SIZE
+        var lane = tid % WARP_SIZE
+        var T = Int(t_len)
+        var t_start = 0 if WINDOW == 0 else max(0, T - WINDOW)
+        var scale = Float32(1) / sqrt(Float32(HD))
+        var qs = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[HD]())
+        var scores = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT]())
+        var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT // WARP_SIZE]())
+        if tid < HD:
+            qs[tid] = Q[unsafe_offset=h * HD + tid]
+        barrier()
+        var m_run = NEG
+        var t0 = t_start
+        while t0 < T:
+            var n = min(MG_NT, T - t0)
+            var s = NEG
+            if tid < n:
+                var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+                var acc = SIMD[f32, 8](0)
+                comptime for d in range(0, HD, 8):
+                    var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    acc = fma(qv, kv, acc)
+                s = acc.reduce_add() * scale
+            var wmax = warp.max(s)
+            if lane == 0:
+                red[wave] = wmax
+            barrier()
+            var m_blk = NEG
+            comptime for w in range(MG_NT // WARP_SIZE):
+                m_blk = max(m_blk, rebind[Float32](red[w]))
+            m_run = max(m_run, m_blk)
+            t0 += MG_NT
+        var l_run = Float32(0)
+        t0 = t_start
+        while t0 < T:
+            var n = min(MG_NT, T - t0)
+            var s = NEG
+            if tid < n:
+                var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+                var acc = SIMD[f32, 8](0)
+                comptime for d in range(0, HD, 8):
+                    var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    acc = fma(qv, kv, acc)
+                s = acc.reduce_add() * scale
+            var e = Float32(0) if tid >= n else exp(s - m_run)
+            var wsum = warp.sum(e)
+            if lane == 0:
+                red[wave] = wsum
+            barrier()
+            var csum = Float32(0)
+            comptime for w in range(MG_NT // WARP_SIZE):
+                csum += rebind[Float32](red[w])
+            l_run += csum
+            t0 += MG_NT
+        var o = Float32(0)
+        t0 = t_start
+        while t0 < T:
+            var n = min(MG_NT, T - t0)
+            var s = NEG
+            if tid < n:
+                var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+                var acc = SIMD[f32, 8](0)
+                comptime for d in range(0, HD, 8):
+                    var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    acc = fma(qv, kv, acc)
+                s = acc.reduce_add() * scale
+            scores[tid] = Float32(0) if tid >= n else exp(s - m_run)
+            barrier()
+            if tid < HD:
+                for j in range(n):
+                    var vb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + j, Int(slot), kvh)
+                    o = fma(scores[j], Vc[unsafe_offset=vb + tid], o)
+            barrier()
+            t0 += MG_NT
+        if tid < HD:
+            O[unsafe_offset=h * HD + tid] = o / l_run
+        return
+
     """Exact online-softmax GQA decode: grid=(NQH, 1), block=(256, 1).
     Each block computes 1 query head h attending to kvh = h // (NQH // NKVH) over [t_start, t_len)."""
     var h = Int(block_idx.x)
