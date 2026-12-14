@@ -2461,3 +2461,11 @@ default = "0"
 doc = "K-quant batched rows via fdot2 with f16 activations (muse verify probe). Parity probe; default off."
 models = ["muse-glimmer"]
 group = "speculation"
+
+[settings.BARO_VERIFY_FORCEFEED]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse DFlash verify probe: feed reference tokens into step_batch (teacher-forced verify math). Parity probe; default off."
+models = ["muse-glimmer"]
+group = "speculation"

@@ -902,6 +902,12 @@ def main() raises:
             draft_ns += Int(td1 - td0)
             drafted += len(win) - 1
             var m = len(win)
+            if getenv("BARO_VERIFY_FORCEFEED", "0") == "1" and len(force) > 0:
+                # Teacher-forced verify probe: feed ref tokens so head_batch logits are
+                # conditioned on the correct prefix (isolates step_batch math vs plain step).
+                for j in range(1, m):
+                    if got - 1 + j < len(force):
+                        win[j] = force[got - 1 + j]
             for j in range(m):
                 toks_h[apos + j] = Int32(win[j])
             ctx.enqueue_copy(

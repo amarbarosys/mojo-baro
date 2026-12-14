@@ -5839,3 +5839,18 @@ models = ["muse-glimmer"]
 sources = ["serve/muse_glimmer.mojo"]
 summary = "K-quant batched rows via fdot2 with f16 activations (muse verify probe)."
 help = """Routes batched K-quant rows through the fdot2 kernel with f16-converted activations. Parity probe; default off."""
+
+[[setting]]
+key = "BARO_VERIFY_FORCEFEED"
+group = "engine"
+label = "BARO_VERIFY_FORCEFEED"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse DFlash verify probe: feed reference tokens into step_batch (teacher-forced verify math)."
+help = """With BARO_FORCE set, the verify batch is fed reference tokens instead of drafted tokens, isolating step_batch math from draft conditioning. Parity probe; default off."""
