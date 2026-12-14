@@ -27,6 +27,9 @@ MIN_TMAX = int(os.environ.get("MUSE_REQUIRED_TMAX", "16384"))
 
 BASE_SYSTEM = """You are Muse-Glimmer-30B-Esper4 running locally on this machine (mojo-baro / llama.cpp, AMD 7900 XTX).
 Rules: answer the question directly and concisely. Use exact values. If evidence is missing, say UNVERIFIED. No vague claims."""
+_sp = os.environ.get("MUSE_SYSTEM_PROMPT", "")
+if _sp and pathlib.Path(_sp).exists():  # SkillOpt: scored prompt variants override the base
+    BASE_SYSTEM = pathlib.Path(_sp).read_text().strip()
 
 
 def _get(url, timeout=5):

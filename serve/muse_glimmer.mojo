@@ -197,6 +197,9 @@ def ftt1[N: Int](ctx: DeviceContext, a: Int) -> TileTensor[f32, type_of(row_majo
 
 
 def gemv_kq[K: Int, N: Int, S: Int = 1](ctx: DeviceContext, gt: Int, w: Int, x: Int, y: Int) raises:
+    if S > 1 and getenv("BARO_GEMV_S1", "0") == "1":
+        gemv_kq[K, N, 1](ctx, gt, w, x, y)
+        return
     var xt = ftt2[K](ctx, x)
     var yt = ftt1[N](ctx, y)
     var wp = UP(unsafe_from_address=w)
@@ -429,6 +432,8 @@ def step_batch(ctx: DeviceContext, e: Eng, pos0: Int, m: Int) raises:
     var gb = e.f(O_GB)
     var ub = e.f(O_UB)
     var bf = e.f(O_BF)
+    if getenv("BARO_VERIFY_F32", "0") == "1":
+        bf = 0
 
     var emb_slices = (H // 256) * 16
     if e.emb_gt == GT_Q4K:
@@ -536,6 +541,8 @@ def head_batch(
     var x = e.f(O_X)
     var hb = e.f(O_HB)
     var bf = e.f(O_BF)
+    if getenv("BARO_VERIFY_F32", "0") == "1":
+        bf = 0
     var log = e.f(O_LOG)
     var am = e.f(O_AM)
     rms(ctx, x, e.out_norm, 0, hb, m, H, EPS, RMS_W)
@@ -562,6 +569,18 @@ def head_batch(
             var lt = TileTensor(DeviceBuffer[f32](ctx, F32P(unsafe_from_address=log + 4 * r * VOCAB), VOCAB, owning=False), v_l)
             ctx.enqueue_function[k_amax](lt, av, ai, Int32(VOCAB), grid_dim=AM_NB, block_dim=MG_NT)
             ctx.enqueue_function[k_afin](av, ai, tk, pr, Int32(pos0 + r + 1), Int32(-1), grid_dim=1, block_dim=32)
+            if getenv("BARO_LOGIT_DUMP_POS", "-1") == String(pos0 + r):
+                var lh = ctx.enqueue_create_host_buffer[f32](VOCAB)
+                ctx.enqueue_copy(dst_buf=lh, src_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=log + 4 * r * VOCAB), VOCAB, owning=False))
+                ctx.synchronize()
+                var b1 = 0; var v1 = lh[0]; var b2 = 0; var v2 = Float32(-1e30)
+                for i in range(VOCAB):
+                    var v = lh[i]
+                    if v > v1:
+                        v2 = v1; b2 = b1; v1 = v; b1 = i
+                    elif v > v2:
+                        v2 = v; b2 = i
+                print("logitdump pos", pos0 + r, "top1", b1, v1, "top2", b2, v2)
         ctx.enqueue_copy(dst_buf=pred_h.create_sub_buffer[DType.int32](pos0 + 1, m),
             src_buf=DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.pred + 4 * (pos0 + 1)), m, owning=False))
         ctx.synchronize()
@@ -597,6 +616,18 @@ def head(ctx: DeviceContext, e: Eng, pos: Int, force_tok: Int, sp: SampleParams)
     var tk = TileTensor(DeviceBuffer[DType.int32](ctx, I32P(unsafe_from_address=e.toks), TMAX, owning=False), tok_l)
     ctx.enqueue_function[k_amax](lt, av, ai, Int32(VOCAB), grid_dim=AM_NB, block_dim=MG_NT)
     ctx.enqueue_function[k_afin](av, ai, tk, pr, Int32(pos + 1), Int32(force_tok), grid_dim=1, block_dim=32)
+    if getenv("BARO_LOGIT_DUMP_POS", "-1") == String(pos):
+        var lh = ctx.enqueue_create_host_buffer[f32](VOCAB)
+        ctx.enqueue_copy(dst_buf=lh, src_buf=DeviceBuffer[f32](ctx, F32P(unsafe_from_address=log), VOCAB, owning=False))
+        ctx.synchronize()
+        var b1 = 0; var v1 = lh[0]; var b2 = 0; var v2 = Float32(-1e30)
+        for i in range(VOCAB):
+            var v = lh[i]
+            if v > v1:
+                v2 = v1; b2 = b1; v1 = v; b1 = i
+            elif v > v2:
+                v2 = v; b2 = i
+        print("logitdump pos", pos, "top1", b1, v1, "top2", b2, v2)
 
 
 def serve(

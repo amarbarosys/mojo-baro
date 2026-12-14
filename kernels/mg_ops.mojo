@@ -6,6 +6,8 @@ from max.gpu.primitives import warp
 from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier
 from std.math import cos, sin, fma, sqrt, tanh
+from std.sys import is_defined
+comptime ATTN_SEQ = is_defined["BARO_ATTN_SEQ_DEF"]()
 from bexp import exp
 from layout import row_major, stack_allocation
 from gemv_kq import kq_bytes, kq_lane16
@@ -122,12 +124,18 @@ def mg_attn_decode[
         var s = NEG
         if tid < n:
             var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
-            var acc = SIMD[f32, 8](0)
-            comptime for d in range(0, HD, 8):
-                var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
-                acc = fma(qv, kv, acc)
-            s = acc.reduce_add() * scale
+            comptime if ATTN_SEQ:
+                var accs = Float32(0)
+                for d in range(HD):
+                    accs = fma(qs.ptr.unsafe_load[width=1](d), Kc.unsafe_load[width=1](kb + d), accs)
+                s = accs * scale
+            else:
+                var acc = SIMD[f32, 8](0)
+                comptime for d in range(0, HD, 8):
+                    var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    acc = fma(qv, kv, acc)
+                s = acc.reduce_add() * scale
         var wmax = warp.max(s)
         if lane == 0:
             red[wave] = wmax
@@ -259,12 +267,18 @@ def mg_attn_batch[
         var s = NEG
         if tid < n:
             var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
-            var acc = SIMD[f32, 8](0)
-            comptime for d in range(0, HD, 8):
-                var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
-                var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
-                acc = fma(qv, kv, acc)
-            s = acc.reduce_add() * scale
+            comptime if ATTN_SEQ:
+                var accs = Float32(0)
+                for d in range(HD):
+                    accs = fma(qs.ptr.unsafe_load[width=1](d), Kc.unsafe_load[width=1](kb + d), accs)
+                s = accs * scale
+            else:
+                var acc = SIMD[f32, 8](0)
+                comptime for d in range(0, HD, 8):
+                    var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                    var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                    acc = fma(qv, kv, acc)
+                s = acc.reduce_add() * scale
         var wmax = warp.max(s)
         if lane == 0:
             red[wave] = wmax
