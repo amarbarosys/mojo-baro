@@ -187,6 +187,7 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_shexp_gu_q80` | `q4x_kernels.mojo` | `R: Int, XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_ssm_conv` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_swiglu` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
+| `amar_q4x_ple_gather` | `q4x_ple_gather.mojo` | `GT: Int` |  | kernels/test_q4x_ple_gather.mojo |
 | `amar_realign_gather` | `realign_kernels.mojo` | `TLayout: TensorLayout, PLayout: TensorLayout, PartLayout: TensorLayout` |  | kernels/test_realign.mojo |
 | `amar_realign_reduce` | `realign_kernels.mojo` | `PartLayout: TensorLayout, ELayout: TensorLayout` |  | kernels/test_realign.mojo |
 | `amar_probe_dot` | `reflex_kernels.mojo` | `` |  | serve/reflex.mojo |
@@ -298,6 +299,7 @@ Every `kernels/test_*.mojo`, the gate script that runs it, and its first docstri
 | `test_q4x_coalesced_parity.mojo` | run-tests.sh | Q4_K coalesced repack parity: q4k_dot_blocks over a repacked buffer must equal the non-coalesced reader over the original buffer, bit for bit. |
 | `test_q4x_hostops.mojo` | run-tests.sh | q4x device kernels vs the f32 host math they replaced (serve/q4x.mojo before c1d8604). |
 | `test_q4x_lanes.mojo` | manual | q4x GEMV lane (ggml type GT, -D GT=N) vs tools/iq-oracle.py on a real 2-D GGUF tensor in .work/p6/gt<GT>/. |
+| `test_q4x_ple_gather.mojo` | manual | amar_q4x_ple_gather vs the host ple_rows math (serve/q4x.mojo). |
 | `test_q8_gemm.mojo` | manual | Milestone-6 checks: int8 dequant-in-kernel GEMM + fused SwiGLU epilogue. |
 | `test_q8d.mojo` | manual | Dense q8 (q8d) row dot on a real pack tensor: q8d_row_dot vs the unbatched reference loop, cold-cache GB/s and roof. |
 | `test_quant.mojo` | manual | K-family / IQ4_XS row dots vs gguf-py on a real tensor (tools/iq-oracle.py dump). |
