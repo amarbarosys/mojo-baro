@@ -17,6 +17,7 @@ TOOLS = [
   {"name":"brainnet_review","description":"Review/approve/reject neuron proposal","inputSchema":{"type":"object","properties":{"agent":{"type":"string"},"id":{"type":"string"},"decision":{"type":"string"},"reason":{"type":"string"},"net":{"type":"string"},"secret":{"type":"string"},"quorum":{"type":"number"}},"required":["agent","id","decision","net","secret"]}},
   {"name":"brainnet_merge","description":"Merge approved neuron proposal into main network","inputSchema":{"type":"object","properties":{"agent":{"type":"string"},"id":{"type":"string"},"net":{"type":"string"},"secret":{"type":"string"},"quorum":{"type":"number"}},"required":["agent","id","net","secret"]}},
   {"name":"brainnet_status","description":"Show neuron proposal status/list","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"n":{"type":"number"}}}},
+  {"name":"brainnet_chain_verify","description":"Verify merge hash chain","inputSchema":{"type":"object","properties":{}}},
   {"name":"brainnet_sync","description":"Push then pull signed neuron bundles over HTTPS relay","inputSchema":{"type":"object","properties":{"agent":{"type":"string"},"url":{"type":"string"},"net":{"type":"string"},"secret":{"type":"string"},"since":{"type":"string"},"limit":{"type":"number"},"insecure":{"type":"boolean"}},"required":["agent","url","net","secret"]}},
 ]
 
@@ -49,6 +50,8 @@ def call(name, a):
         cmd=["neuron-status","-n",str(int(a.get("n",20)))]
         if a.get("id"): cmd+=["--id",a["id"]]
         return run_cmd(cmd)
+    if name=="brainnet_chain_verify":
+        return run_cmd(["chain-verify"])
     if name=="brainnet_sync":
         cmd=["sync","--agent",a["agent"],"--url",a["url"],"--net",a["net"],"--secret",a["secret"],"--since",a.get("since",""),"--limit",str(int(a.get("limit",200)))]
         if a.get("insecure"): cmd+=["--insecure"]

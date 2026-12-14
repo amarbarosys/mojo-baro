@@ -88,3 +88,8 @@ call_ms = 60000
   [[server.tool]]
   name = "index_repository"
   class = "mutate"
+
+
+[mcp_servers.brain-net]
+command = "python3"
+args = ["/home/mario/iTools/brain-net/mcp_server.py"]
