@@ -23,7 +23,7 @@
 6. Deep SINDEX consolidation on muse; validate transferred qwen4 lessons.
 7. Candidate model profile wired to same harness; A/B receipt.
 9. ed25519 identity/challenge + revocation (BLOCKED: needs keygen/sign/verify impl; shared-secret HMAC v0 enforced now).
-10. Mojo brain-net binary default (relay+client smoke PASS over HTTPS: /tmp/brain-net-serve + /tmp/brain-net-client, 2-agent push/pull verified; receipt docs/brainnet-mojo-https-receipt.txt).
+11. Mojo brain-net binary default (relay+client smoke PASS over HTTPS: /tmp/brain-net-serve + /tmp/brain-net-client, 2-agent push/pull verified; receipt docs/brainnet-mojo-https-receipt.txt). Replay guard (409 replay_bundle on same signed bundle) + state projection on push verified. Client/server proposal sync pending.
 
 Plan: `.work/brainnet-https-plan.md`.
 

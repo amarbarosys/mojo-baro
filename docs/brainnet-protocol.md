@@ -38,6 +38,14 @@ Core commands: `emit claim release state who log wait gc handshake peers export-
 - Only signed bundles accepted for remote import.
 - Shared-secret v0 trust: secret leak compromises net. v1: ed25519 identity + challenge-response.
 
-## HTTPS relay (planned default, Mojo)
+## Neuron commit/review/merge (GitHub-like main network)
+
+- `propose-neurons` -> signed proposal (content hash id), status `pending`. Like a commit/PR.
+- `review-neuron --decision approve|reject` -> signed review record; quorum sets `approved`.
+- `merge-neuron` -> verifies sig + quorum, imports bundle into main signals/state, marks `merged`. Idempotent.
+- `neuron-status` -> list/show proposals.
+- Rules: bad signature/rejected/quorum-not-met => blocked (rc=2). Main network only changes by verified merge.
+
+## HTTPS relay (Mojo default)
 Endpoints: `POST /v1/handshake`, `POST /v1/push`, `GET /v1/pull?since=&limit=`, `GET /v1/state`, `GET /v1/health`.
-Transport TLS via mojo-tls; payload is signed bundle.
+Transport TLS via mojo-tls; payload is signed bundle. Replay guard: same signed bundle sig rejected (`replay_bundle`, 409).
