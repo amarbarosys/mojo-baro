@@ -31,6 +31,7 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [Agent mode](agent.md) explains how to use agent tools on served models.
 - [brainnet-protocol.md](brainnet-protocol.md): brain-net coordination/sync protocol (v0.2, agent-first); local spine authoritative.
 - [brainnet-muse-roadmap.md](brainnet-muse-roadmap.md): brainnet + Muse fused roadmap and the champion-loop wiring standard.
+- [brainnet-10-craziest.md](brainnet-10-craziest.md): ranked feasible next moves mapping sleep-paper formulas to brainnet/mojo-baro.
 
 ## Design
 
