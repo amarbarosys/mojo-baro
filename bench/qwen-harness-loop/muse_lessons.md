@@ -30,3 +30,7 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 ## lesson muse-2pass-refuted 2026-12-14
 - wrong: two-pass softmax hypothesis (muse #2) — forced agreement identical to online softmax (229/231, 255/256, 254/256; tok/s ~31.4-32.4 both). Also muse bench command used wrong script (speed A/B) queued behind serve.
 - fix: coordinator ran correct forced benches (logs parity-suite-base2/{p}-engine{,-2pass}-forced.log). Refuted list now: split-K order, seq attn dot, two-pass softmax. Remaining: GEMV dequant FMA order vs ggml vec_dot. Muse: write report from receipts, no re-bench, no kernel edits.
+
+## lesson muse-serve-juggling 2026-12-14
+- wrong: muse stops its own serve (8095) in a separate turn, then cannot think (provider retries) and cannot issue the restart/bench commands. Repeated 3x.
+- fix: stop+bench+restart must be ONE bash script invocation (o2ctl stop; gpu-wait benches; setsid serve_muse.sh restart; health wait) so no LLM turn happens while serve is down. Coordinator restarts serve supervised if muse wedges.
