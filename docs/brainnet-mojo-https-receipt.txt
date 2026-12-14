@@ -1,0 +1,23 @@
+brain-net Mojo HTTPS relay/client smoke receipt (2026-12-14)
+
+Build:
+  cd ~/Projects/mojo/mojo-tls
+  pixi run mojo build -I src -I ~/Projects/mojo/mojo-libs/libs/aio/src ~/iTools/brain-net/mojo/serve.mojo -o /tmp/brain-net-serve  => PASS
+  pixi run mojo build -I src -I ~/Projects/mojo/mojo-libs/libs/aio/src ~/iTools/brain-net/mojo/client.mojo -o /tmp/brain-net-client => PASS
+
+2-agent smoke (Mojo server + Mojo client, HTTPS TLS, self-signed cert):
+  ==MUSE PUSH==
+  {"ok":true,"imported":1,"skipped":0,"from":"mojo","net":"devnet"}
+  ==QWEN PUSH==
+  {"ok":true,"imported":1,"skipped":0,"from":"mojo","net":"devnet"}
+  ==PULL (both visible)==
+  {"ok":true,"verified":true,"events":2,"net":"devnet"}
+
+Signals stored by Mojo relay:
+  {"from":"muse","id":"38c09d649c1b","kind":"sense","ref":"","text":"hello from muse","to":"broadcast","topic":"mojo-baro:test","ts":"2026-12-14T00:00:00Z","ttl":600,"weight":1}
+  {"from":"qwen","id":"587775fb0644","kind":"sense","ref":"","text":"hello from qwen","to":"broadcast","topic":"mojo-baro:test","ts":"2026-12-14T00:00:00Z","ttl":600,"weight":1}
+
+Notes:
+- Client verifies HMAC on pull; server verifies HMAC on push.
+- Client uses no-cert-verify mode for self-signed smoke (TLS still encrypted).
+- Dedup proven in earlier Mojo relay test: a_push2 imported=0 skipped=2.
