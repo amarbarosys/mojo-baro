@@ -28,7 +28,17 @@ case "$MUSE_ENGINE" in
     [ -r "$MUSE_DRAFT" ] || fail "missing DFlash2 draft: $MUSE_DRAFT (serve profile requires the draft arm)"
     # -np 1: single slot so the prompt cache survives across agent turns (37K-token omp schema prefix
     # otherwise re-prefills every turn when slots rotate: first-token 1-2 min -> seconds).
-    INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -np 1 -c '$MUSE_TMAX' --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+    # MUSE_AGENT_SERVE=1: agent-serve config (no draft, q8 KV) so ctx 131072 fits: omp sends ~37K
+    # schema tokens/request and single turns with big reads overflow 64K compaction.
+    if [ "${MUSE_AGENT_SERVE:-0}" = "1" ]; then
+      YARN_ARGS=""
+      if [ "$MUSE_TMAX" -gt 131072 ]; then
+        YARN_ARGS="--rope-scaling yarn --rope-scale $((MUSE_TMAX / 131072))"
+      fi
+      INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -ngl 99 -fa on -np 1 -ctk q8_0 -ctv q8_0 -c '$MUSE_TMAX' $YARN_ARGS --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+    else
+      INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -np 1 -c '$MUSE_TMAX' --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+    fi
     VRAM=21; ENGINE_SHA="$(sha256sum "$MUSE_LLAMA_SERVER" | awk '{print $1}')"
     ;;
   mojo)
