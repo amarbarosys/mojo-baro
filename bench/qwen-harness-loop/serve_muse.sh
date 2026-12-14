@@ -26,7 +26,9 @@ case "$MUSE_ENGINE" in
     [ -x "$MUSE_LLAMA_SERVER" ] || fail "missing llama-server: $MUSE_LLAMA_SERVER"
     [ -r "$MUSE_GGUF" ] || fail "missing GGUF: $MUSE_GGUF"
     [ -r "$MUSE_DRAFT" ] || fail "missing DFlash2 draft: $MUSE_DRAFT (serve profile requires the draft arm)"
-    INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -c '$MUSE_TMAX' --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+    # -np 1: single slot so the prompt cache survives across agent turns (37K-token omp schema prefix
+    # otherwise re-prefills every turn when slots rotate: first-token 1-2 min -> seconds).
+    INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -np 1 -c '$MUSE_TMAX' --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
     VRAM=21; ENGINE_SHA="$(sha256sum "$MUSE_LLAMA_SERVER" | awk '{print $1}')"
     ;;
   mojo)
