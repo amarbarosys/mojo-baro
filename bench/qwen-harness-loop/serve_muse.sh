@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Canonical Muse-Glimmer-30B-Esper4 launcher. ONLY entry point (protocol:
+# bench/qwen-harness-loop/MUSE-PROTOCOL.md). Sources muse_champion.env (single truth),
+# refuses broken/stale settings, prints a read-back champion line before serving.
+# Profiles (MUSE_PROFILE): serve (default, llama+DFlash2 67.0 tok/s) |
+#   mojo-bench (native plain 31.5) | mojo-dflash-bench (BROKEN arm, needs MUSE_ALLOW_BROKEN_DFLASH=1)
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source bench/qwen-harness-loop/muse_champion.env
+
+HOST="${HOST:-127.0.0.1}"
+PORT="${MUSE_PORT:-8095}"
+TIMEOUT="${TIMEOUT:-1800}"
+PRIORITY="${PRIORITY:-10}"
+LOG="${LOG:-.work/muse-serve.log}"
+mkdir -p .work
+
+fail() { echo "FAIL serve_muse: $*" >&2; exit 2; }
+[ "${MUSE_TMAX}" -ge 16384 ] 2>/dev/null || fail "MUSE_TMAX=$MUSE_TMAX < 16384 (repo floor: no run under 16K)"
+if [ "${MUSE_PROFILE:-serve}" = "mojo-dflash-bench" ] && [ "${MUSE_ALLOW_BROKEN_DFLASH:-0}" != "1" ]; then
+  fail "mojo-dflash-bench is a BROKEN arm (18.9 tok/s, 120/1951 accepted 2026-12-14); set MUSE_ALLOW_BROKEN_DFLASH=1 to bench it explicitly"
+fi
+
+case "$MUSE_ENGINE" in
+  llama)
+    [ -x "$MUSE_LLAMA_SERVER" ] || fail "missing llama-server: $MUSE_LLAMA_SERVER"
+    [ -r "$MUSE_GGUF" ] || fail "missing GGUF: $MUSE_GGUF"
+    [ -r "$MUSE_DRAFT" ] || fail "missing DFlash2 draft: $MUSE_DRAFT (serve profile requires the draft arm)"
+    INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -c '$MUSE_TMAX' --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+    VRAM=21; ENGINE_SHA="$(sha256sum "$MUSE_LLAMA_SERVER" | awk '{print $1}')"
+    ;;
+  mojo)
+    [ -x "$MUSE_ENGINE_BIN" ] || fail "missing mojo engine: $MUSE_ENGINE_BIN (build: ./.venv/bin/mojo build serve/muse_glimmer.mojo -D DFLASH_MUSE -I .work/muse-glimmer-pack -I . -I kernels -o .work/muse-glimmer/engine)"
+    for src in serve/muse_glimmer.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo serve/dflash.mojo; do
+      [ "$MUSE_ENGINE_BIN" -nt "$src" ] || fail "stale engine binary: $src is newer than $MUSE_ENGINE_BIN; rebuild before serving"
+    done
+    [ -r "$MUSE_TOKENIZER" ] && [ -r "$MUSE_TEMPLATE" ] || fail "missing tokenizer/template in $MUSE_PACK_DIR"
+    if [ "$MUSE_DFLASH" = "1" ]; then
+      [ -r "$MUSE_DFLASH_PACK/pack.bin" ] || fail "MUSE_DFLASH=1 but no draft pack at $MUSE_DFLASH_PACK/pack.bin"
+    fi
+    INNER_CMD="cd '$PWD' && export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT='$MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT' BARO_PACK='$BARO_PACK' MUSE_DFLASH='$MUSE_DFLASH' BARO_DFLASH_PACK='$MUSE_DFLASH_PACK' && exec ./serve/target/release/baro-serve --engine '$MUSE_ENGINE_BIN' --pack '$BARO_PACK' --tokenizer '$MUSE_TOKENIZER' --chat-template-file '$MUSE_TEMPLATE' --host '$HOST' --port '$PORT'"
+    VRAM=21; ENGINE_SHA="$(sha256sum "$MUSE_ENGINE_BIN" | awk '{print $1}')"
+    ;;
+  *) fail "unknown MUSE_ENGINE=$MUSE_ENGINE (want llama|mojo)" ;;
+esac
+
+echo "muse serve: profile=${MUSE_PROFILE:-serve} engine=$MUSE_ENGINE tmax=$MUSE_TMAX dflash=$MUSE_DFLASH draft_pack=$MUSE_DFLASH_PACK gguf=$MUSE_GGUF pack=$BARO_PACK port=$PORT engine_sha256=$ENGINE_SHA git_rev=$(git rev-parse --short HEAD 2>/dev/null || echo unknown) sampling=temp${MUSE_TEMP} top_p${MUSE_TOP_P} top_k${MUSE_TOP_K}" | tee "$LOG"
+
+if [ -n "${GPU_WAITING_ROOM_JOB:-}" ]; then
+  exec bash -c "$INNER_CMD"
+fi
+exec gpu-wait run --exclusive --vram "$VRAM" --priority "$PRIORITY" --timeout "$TIMEOUT" -- bash -c "$INNER_CMD"

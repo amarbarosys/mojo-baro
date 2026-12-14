@@ -1,0 +1,16 @@
+[profile]
+name = "muse-glimmer-esper4"
+model = "muse-glimmer"
+description = "ValiantLabs/Muse-Glimmer-30B-Esper4 Q4_K_M (17.29 GB 0-copy GGUF). Canonical launcher: bench/qwen-harness-loop/serve_muse.sh (protocol: bench/qwen-harness-loop/MUSE-PROTOCOL.md). Default profile=serve (llama.cpp+DFlash2, best verified). Native mojo: serve/muse_glimmer.mojo via profile mojo-bench; native DFlash2 arm is BROKEN (bench-only, MUSE_ALLOW_BROKEN_DFLASH=1)."
+source = "file"
+port = 8095
+speed = "measured 2026-12-14: llama+DFlash2 (DEFAULT): 67.0 decode / 347 prompt, acc 175/1183; llama-base: 40.5 / 383-389; mojo plain: 31.5 / 156 (63/64 parity known); mojo native DFlash2: 18.9 / 153 BROKEN (120/1951 accepted)"
+receipt = ".work/muse-glimmer/bench-256/receipt.txt + .work/muse-glimmer/bench-256b/mojo-*.log (engine sha 372cc000)"
+
+[env]
+BARO_PACK = ".work/muse-glimmer-pack"
+BARO_TMAX = "16384"
+MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT = "85"
+
+[build]
+BARO_MODEL = "muse-glimmer"
