@@ -22,3 +22,11 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 ## lesson muse-2pass-insert 2026-12-14
 - wrong: muse-coder inserted ATTN_2PASS block before var declarations (h/T/t_start/qs/red undefined there), duplicated `var t0`, left abortive placeholder loop with sum(e) and wrong V accumulation (own e instead of scores[j]).
 - fix: insert comptime branch AFTER declarations, just before online loop; exactly two loops (pass1 max+sumexp via existing warp reductions, pass2 recompute scores into shared scores[] then same V accumulation with fixed m_run/l_run, no rescale); single t0 reused.
+
+## lesson muse-2pass-block-coordinator-fix 2026-12-14
+- wrong: muse insert used undeclared vars, duplicate t0, placeholder loops; correction edits failed on whitespace for ~1h.
+- fix: coordinator replaced block with self-contained two-pass branch (own declarations after `comptime if`), builds verified (engine d3041288, engine-2pass c82b9a8e). Lesson for muse: anchor edits on short unique lines, re-read file after failed edit before retrying blindly.
+
+## lesson muse-2pass-refuted 2026-12-14
+- wrong: two-pass softmax hypothesis (muse #2) — forced agreement identical to online softmax (229/231, 255/256, 254/256; tok/s ~31.4-32.4 both). Also muse bench command used wrong script (speed A/B) queued behind serve.
+- fix: coordinator ran correct forced benches (logs parity-suite-base2/{p}-engine{,-2pass}-forced.log). Refuted list now: split-K order, seq attn dot, two-pass softmax. Remaining: GEMV dequant FMA order vs ggml vec_dot. Muse: write report from receipts, no re-bench, no kernel edits.
