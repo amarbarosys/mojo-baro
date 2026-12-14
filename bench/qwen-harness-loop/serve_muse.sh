@@ -10,7 +10,10 @@ source bench/qwen-harness-loop/muse_champion.env
 
 HOST="${HOST:-127.0.0.1}"
 PORT="${MUSE_PORT:-8095}"
-TIMEOUT="${TIMEOUT:-1800}"
+# TIMEOUT=0 (default): omit gpu-wait --timeout entirely. A serve is a long-lived resident;
+# the old 1800 default made every serve self-kill 30 min after start (daemon timeout kill),
+# wedging agent panes with ECONNREFUSED loops. Pass TIMEOUT=<seconds> for a bounded bench serve.
+TIMEOUT="${TIMEOUT:-0}"
 PRIORITY="${PRIORITY:-10}"
 LOG="${LOG:-.work/muse-serve.log}"
 mkdir -p .work
@@ -25,7 +28,7 @@ case "$MUSE_ENGINE" in
   llama)
     [ -x "$MUSE_LLAMA_SERVER" ] || fail "missing llama-server: $MUSE_LLAMA_SERVER"
     [ -r "$MUSE_GGUF" ] || fail "missing GGUF: $MUSE_GGUF"
-    [ -r "$MUSE_DRAFT" ] || fail "missing DFlash2 draft: $MUSE_DRAFT (serve profile requires the draft arm)"
+    [ "${MUSE_DFLASH:-0}" != "1" ] || [ -r "$MUSE_DRAFT" ] || fail "missing DFlash2 draft: $MUSE_DRAFT (MUSE_DFLASH=1 requires it)"
     # -np 1: single slot so the prompt cache survives across agent turns (37K-token omp schema prefix
     # otherwise re-prefills every turn when slots rotate: first-token 1-2 min -> seconds).
     # MUSE_AGENT_SERVE=1: agent-serve config (no draft, q8 KV) so ctx 131072 fits: omp sends ~37K
@@ -49,7 +52,7 @@ case "$MUSE_ENGINE" in
     ;;
   mojo)
     [ -x "$MUSE_ENGINE_BIN" ] || fail "missing mojo engine: $MUSE_ENGINE_BIN (build: ./.venv/bin/mojo build serve/muse_glimmer.mojo -D DFLASH_MUSE -I .work/muse-glimmer-pack -I . -I kernels -o .work/muse-glimmer/engine)"
-    for src in serve/muse_glimmer.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo serve/dflash.mojo; do
+    for src in serve/muse_glimmer.mojo serve/serve_proto.mojo serve/wire.mojo serve/dflash.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo kernels/sample.mojo kernels/matmul_skinny.mojo kernels/gemma4_ops.mojo kernels/matmul_prefill_kq.mojo kernels/matmul_prefill_lds.mojo kernels/dattn.mojo kernels/spark_kernels.mojo kernels/moe.mojo kernels/bexp.mojo kernels/q4x_kernels.mojo; do
       [ "$MUSE_ENGINE_BIN" -nt "$src" ] || fail "stale engine binary: $src is newer than $MUSE_ENGINE_BIN; rebuild before serving"
     done
     [ -r "$MUSE_TOKENIZER" ] && [ -r "$MUSE_TEMPLATE" ] || fail "missing tokenizer/template in $MUSE_PACK_DIR"
@@ -67,4 +70,6 @@ echo "muse serve: profile=${MUSE_PROFILE:-serve} engine=$MUSE_ENGINE tmax=$MUSE_
 if [ -n "${GPU_WAITING_ROOM_JOB:-}" ]; then
   exec bash -c "$INNER_CMD"
 fi
-exec gpu-wait run --exclusive --vram "$VRAM" --priority "$PRIORITY" --timeout "$TIMEOUT" -- bash -c "$INNER_CMD"
+TIMEOUT_ARG=()
+[ "$TIMEOUT" != "0" ] && TIMEOUT_ARG=(--timeout "$TIMEOUT")
+exec gpu-wait run --exclusive --vram "$VRAM" --priority "$PRIORITY" "${TIMEOUT_ARG[@]}" -- bash -c "$INNER_CMD"
