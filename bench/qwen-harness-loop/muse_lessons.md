@@ -48,3 +48,35 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 - wrong (user: top-5 critical): (1) serve_muse TIMEOUT default 1800 -> gpu-wait daemon kills the tree at 30 min (daemon.py timeout kill, confirmed in source); every serve was a timed bomb wedging panes. (2) stale-binary guards (launcher + gate) listed 4 of ~16 imported sources: edits to sample/wire/mg-adjacent kernels served stale binaries as champion. (3) enforce gate never checked a live serve: passed at 16K while agent panes overflowed. (4) draft GGUF required unconditionally: draft-off profiles (xl/max) broke if the draft file moved. (5) compaction idleThresholdTokens=200000 > muse window 131072: idle compaction dead by construction.
 - fix: TIMEOUT=0 omits --timeout (daemon: None disables; 0 invalid at API layer, so omit flag); both stale lists expanded to full import closure + existence check; gate requires live slots n_ctx==MUSE_TMAX for agent profiles; draft required only when MUSE_DFLASH=1; config compaction.idleThresholdTokens=100000.
 - verified: client cmdline has no --timeout; gate PASS agent / FAIL xl-mismatch; gate FAIL on touched sample.mojo, PASS after rebuild. Dead-provider registrations (baro-turbo etc.) investigated and KEPT: intentional manual-serve entries per models.yml header, no discovery, no startup harm.
+
+## lesson 82dd831cee2c8386 2026-12-14 12:40:50
+- wrong: case=cap-fr out='UNVERIFIED' err=None
+- fix: answer must contain 'Paris' (case cap-fr); answer directly, no preamble
+
+## lesson 003fb4320af26034 2026-12-14 12:40:50
+- wrong: case=add-2-3 out='UNVERIFIED' err=None
+- fix: answer must contain '5' (case add-2-3); answer directly, no preamble
+
+## lesson 27c33453ae69dcc5 2026-12-14 12:40:50
+- wrong: case=water-symbol out='UNVERIFIED' err=None
+- fix: answer must contain 'H2O' (case water-symbol); answer directly, no preamble
+
+## lesson a3d49678ba6e1cc3 2026-12-14 12:40:50
+- wrong: case=first-planet out='UNVERIFIED' err=None
+- fix: answer must contain 'Mercury' (case first-planet); answer directly, no preamble
+
+## lesson b9a9a337dfab10de 2026-12-14 12:40:50
+- wrong: case=add-17-25 out='UNVERIFIED' err=None
+- fix: answer must contain '42' (case add-17-25); answer directly, no preamble
+
+## lesson ff47c85529373e47 2026-12-14 12:40:50
+- wrong: case=hello-fr out='UNVERIFIED' err=None
+- fix: answer must contain 'bonjour' (case hello-fr); answer directly, no preamble
+
+## transfer qwen4-sleep 2026-12-14 (portable, source=qwen4 lessons+SINDEX; re-validate on muse)
+- wrong: claimed fix without reproducing symptom or reading diff/receipt. fix: reproduce -> change -> verify same way user meets it; name receipt/log; never "DONE" without check.
+- wrong: guessed interface/flags/field names from memory. fix: read live source/--help/DOM/schema this session; if not observed say UNVERIFIED and name missing file.
+- wrong: ran batch after first failure and hid root cause. fix: first fail = stop, fix root cause, add lesson, rerun failed case, then continue.
+- wrong: trusted launch line / stale settings. fix: read-back running system identity (health/props/slots/env) before any timed or quality run; mismatch = stop.
+- wrong: nested/wrong serve invocation or unbounded wait. fix: bounded timeout, one serve owner, check health once on 2x delay then stop+restart; never tight-poll.
+- wrong: copied noisy lessons as answers. fix: lessons store failure class + repair only, never expected answer/token leak.

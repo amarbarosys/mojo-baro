@@ -21,15 +21,19 @@ PROPS = BASE + "/props"
 MODEL = os.environ.get("MUSE_MODEL", "local")
 MAX_TOKENS = int(os.environ.get("MUSE_MAX_TOKENS", "16000"))  # repo floor for gates; EOS stops early
 TIMEOUT = int(os.environ.get("MUSE_TIMEOUT", "300"))
-ROUNDS = int(os.environ.get("MUSE_ROUNDS", "3"))
+ROUNDS = int(os.environ.get("MUSE_ROUNDS", "5"))  # fast deep consolidation standard
 MOCK = os.environ.get("MUSE_LOOP_MOCK", "0") == "1" or "--mock" in sys.argv
 MIN_TMAX = int(os.environ.get("MUSE_REQUIRED_TMAX", "16384"))
 
+_DEFAULT_PROMPT = pathlib.Path.home() / "Brain/mojo/mojo-baro/muse-system-prompt.md"
 BASE_SYSTEM = """You are Muse-Glimmer-30B-Esper4 running locally on this machine (mojo-baro / llama.cpp, AMD 7900 XTX).
 Rules: answer the question directly and concisely. Use exact values. If evidence is missing, say UNVERIFIED. No vague claims."""
-_sp = os.environ.get("MUSE_SYSTEM_PROMPT", "")
-if _sp and pathlib.Path(_sp).exists():  # SkillOpt: scored prompt variants override the base
+_sp = os.environ.get("MUSE_SYSTEM_PROMPT", str(_DEFAULT_PROMPT))
+if _sp and pathlib.Path(_sp).exists():  # SkillOpt: single source of truth prompt
     BASE_SYSTEM = pathlib.Path(_sp).read_text().strip()
+    print(f"system_prompt={_sp} chars={len(BASE_SYSTEM)}", flush=True)
+else:
+    print(f"system_prompt=BUILTIN chars={len(BASE_SYSTEM)} (missing {_sp})", flush=True)
 
 
 def _get(url, timeout=5):
@@ -90,7 +94,7 @@ def is_degenerate(text):
     return len(lines) >= 4 and len(set(lines)) <= 2
 
 
-def load_lessons(max_chars=1200):
+def load_lessons(max_chars=1600):  # deep consolidation: keep more portable lessons
     if not LESSONS.exists():
         return ""
     blocks = [b for b in LESSONS.read_text().split("\n## lesson ") if b.strip()]
@@ -159,11 +163,34 @@ def passes(text, check):
     return bool(text) and not is_degenerate(text) and norm(check) in norm(text)
 
 
+def brainnet_brief():
+    """Consult brainnet once per loop start (enforced). Returns short text or empty."""
+    if os.environ.get("MUSE_BRAINNET", "1") != "1":
+        return ""
+    try:
+        import subprocess
+        q = "muse glimmer mojo-baro champion loop consolidation sleep rules"
+        r = subprocess.run(["brain-ask", "--brief", q], capture_output=True, text=True, timeout=8)
+        out = (r.stdout or "").strip()
+        if out:
+            return "\nBrainnet brief (consulted):\n" + "\n".join(out.splitlines()[:8])
+    except Exception:
+        pass
+    return ""
+
+
 def main():
     cases = [json.loads(l) for l in CASES.read_text().splitlines() if l.strip()]
     if not cases:
         raise SystemExit("FAIL: no cases in " + str(CASES))
     kind = "mock" if MOCK else wait_server()
+    bn = brainnet_brief()
+    global BASE_SYSTEM
+    if bn:
+        BASE_SYSTEM = BASE_SYSTEM + bn
+        print(f"brainnet=consulted chars={len(bn)}", flush=True)
+    else:
+        print("brainnet=skipped_or_empty", flush=True)
     best = -1
     for rnd in range(1, ROUNDS + 1):
         ok = 0

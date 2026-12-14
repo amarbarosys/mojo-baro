@@ -6,6 +6,17 @@ This protocol mirrors the qwen4 champion system (`qwen4_champion.env` + `serve_c
 refuses broken settings, loops read arm identity back from the running server, and a new best
 setting restarts the whole stack (serve -> gate -> loop -> bench receipt) before it counts.
 
+## 0. Single source of truth
+
+- Settings: `bench/qwen-harness-loop/muse_champion.env`
+- Protocol (this file): `bench/qwen-harness-loop/MUSE-PROTOCOL.md`
+- System prompt (skillopted): `~/Brain/mojo/mojo-baro/muse-system-prompt.md`
+- Sleep memory: `bench/qwen-harness-loop/muse_lessons.md` (+ `.best.md`)
+- Cases/score: `cases_muse.jsonl`, `muse_score.tsv`
+- Qwen reference: `~/Brain/protocols/qwen-agent/README.md`, `bench/qwen-harness-loop/lessons.md`
+
+If facts conflict, fix the source of truth here/env/prompt first, then rerun gate.
+
 ## 1. Only entry points
 
 | step | command |
@@ -37,12 +48,22 @@ Floors: `MUSE_TMAX >= 16384` always; gate requests `max_tokens=16000` (EOS stops
 - Loops call `enforce_muse_gate.sh` first, then read `/health` (+ `/props` on llama.cpp) from the RUNNING server and refuse on identity mismatch (pack/model, tmax, tokenizer).
 - Speed numbers come from `bench/muse-glimmer-speed.sh` receipts only; same-stint interleaved arms, 20-prompt median for claims (bench-gates rules).
 
-## 4. Loops (qwen carry-over)
+## 4. Loops (qwen carry-over, best champion loop)
 
-- Fast consolidation sleep (`muse_sleep_loop.py`): case -> verify (check token) -> on wrong, append a lesson to `muse_lessons.md`, inject the bounded lesson tail into the system prompt, retry ONCE in the same round. Score per round to `muse_score.tsv`; best score snapshots `muse_lessons.best.md`. This is the muse twin of qwen `sleep_loop.py`+`runner.py` (Mojo-first port owed, same as qwen migration status).
-- Cases: `cases_muse.jsonl` (deterministic, temp=0, `reasoning_strength=low`).
-- MCP/iTools: same agent profile as qwen (`profiles/agent/dev.toml`: toolscript `run_js` + codebase-memory graph). The mojo-bench profile serves through the same `baro-serve` front as qwen (OpenAI + MCP tool surface); the llama `serve` profile has no baro MCP front — use mojo-bench when tool-loop work is the point.
-- Brainnet: `brain-ask` before theory/memory answers; every measured verdict lands in `muse_lessons.md` + a Brain note same turn.
+Single source of truth: this file + `muse_champion.env` + `~/Brain/mojo/mojo-baro/muse-system-prompt.md` + `muse_lessons.md`.
+
+- Fast deep consolidation sleep (`muse_sleep_loop.py`, default MUSE_ROUNDS=5): case -> verify (check token) -> on wrong, append a lesson to `muse_lessons.md`, inject bounded lesson tail into system prompt, retry ONCE same round. Score per round to `muse_score.tsv`; best score snapshots `muse_lessons.best.md`. Twin of qwen `sleep_loop.py`+`runner.py` (Mojo port: `muse_sleep_loop.mojo`).
+- Cases: `cases_muse.jsonl` (deterministic, temp=0, `reasoning_strength=low`). Deep set: `cases_muse_sleep.jsonl`.
+- Mandatory start: `enforce_muse_gate.sh` (settings read-back gate) then `muse_loop.sh` (exports skillopted MUSE_SYSTEM_PROMPT). Never run ad-hoc.
+- MCP/iTools standard (muse agent): codebase-memory, coios-hub, amarbaro-devtools, toolscript, code-atlas, agentmodder — same parity as qwen. mojo-bench profile serves through baro-serve (MCP tool surface); llama serve profile has no baro MCP front — use mojo-bench/omp agent pane for tool-loop work.
+- Brainnet mandatory: `brain-ask --brief` before theory/memory/decision; `coios-hub recall` when prior art matters; state prior verdict or "none". Loop injects brainnet brief at start (MUSE_BRAINNET=1 default).
+- Anti-stuck: bounded timeout (MUSE_TIMEOUT), bounded rounds, no unbounded waits; on 2x expected duration check /health once then stop+restart. Every run leaves a score line.
+
+### Consolidation sleep standard (fast, optimized, deep)
+- Wrong -> failure class lesson (no expected-answer leak) -> inject -> retry once same round.
+- Keep lessons short, evidence-backed, portable when possible. Best snapshot preserved.
+- Deep pass: run 5+ rounds or until all pass; refresh score; promote stable lessons to `muse_lessons.best.md` and record in SINDEX.
+- Transfer from qwen4 sleep: distill only portable rules (verify-first, read-back, anti-stuck, false-fix guard, scope discipline). Qwen kernel-specific facts stay qwen-only unless re-validated on muse. Mark transferred seeds `source=qwen4-sleep transferred-unverified` until muse run passes.
 
 ## 5. Wavewait (kernel work standard)
 
