@@ -256,6 +256,21 @@ summary = "Build tuning: blocks of compressed K-quant weights each GPU lane keep
 help = """Superblock depth in flight per lane in the megakernel K-quant row dot (kernels/gemv_kq.mojo kq_lane_part_ld). 2 is the register-budget optimum on gfx1100 (d1 84.0, d2 95.4, d3 90.2 tok/s)."""
 
 [[setting]]
+key = "BARO_R_PF_DEF"
+group = "engine"
+label = "BARO_R_PF_DEF"
+type = "int"
+kind = "build"
+default = 16
+restart = true
+level = "advanced"
+status = "stable"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Build tuning: muse prefill chunk rows per step_batch; 1024 measured best on the champion build (8K prefill 25.2s vs 51.3s at 16)."
+help = """Rows per prefill chunk in serve/muse_glimmer.mojo (comptime R_PF shapes the activation arena). Larger chunks saturate WMMA prefill matmul tiles: kv8+tiled-attn 64K build measured 8K-token prefill 51.3s at 16, 26.5s at 256, 25.2s at 1024, forced agreement identical 230/231 (row-independent chunking). When DFlash2 is on, the chunk is capped at DF_NB=16 (tap buffer)."""
+
+[[setting]]
 key = "BARO_DOT_UNROLL"
 group = "engine"
 label = "BARO_DOT_UNROLL"
