@@ -15,12 +15,15 @@
 
 ## Milestones
 1. v0 brain-net shim + test PASS + gate enforcement (done).
-2. Live muse serve + 6/6 benchmark baseline (blocked on gpu-wait).
-3. Deep SINDEX consolidation on muse; validate transferred qwen4 lessons.
-4. Build `sindex_transfer_queue.json` + delta/queue mode in sleep loop.
-5. Candidate model profile wired to same harness; A/B receipt.
-6. Mojo port of brain-net with parity test; make Mojo binary default.
-7. Solo-muse canary (1-file repair) with brain-net receipts only.
+2. v0.2 handshake + signed neuron bundle export/import verified (done).
+3. Freeze bundle contract + doctor/JSON exit-code CLI + localhost push/pull parity.
+4. Mojo HTTPS relay (`serve/push/pull`) via mojo-tls (default), same contract.
+5. Live muse serve + 6/6 benchmark baseline (blocked on gpu-wait).
+6. Deep SINDEX consolidation on muse; validate transferred qwen4 lessons.
+7. Candidate model profile wired to same harness; A/B receipt.
+8. ed25519 identity/challenge + revocation; Mojo brain-net binary default.
+
+Plan: `.work/brainnet-https-plan.md`.
 
 ## Proof
 - brain-net test: `python3 ~/iTools/brain-net/test_brain_net.py` PASS.
