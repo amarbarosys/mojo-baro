@@ -18,3 +18,7 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 ## lesson seed-subscript-normalize 2026-12-14 07:51
 - wrong: loop marked correct answer H₂O (unicode subscript) as FAIL vs check H2O; auto-lessons chased format the model already had right.
 - fix: passes() NFKC-normalizes both sides (subscript digits fold to ASCII). Judge content, not glyphs.
+
+## lesson muse-2pass-insert 2026-12-14
+- wrong: muse-coder inserted ATTN_2PASS block before var declarations (h/T/t_start/qs/red undefined there), duplicated `var t0`, left abortive placeholder loop with sum(e) and wrong V accumulation (own e instead of scores[j]).
+- fix: insert comptime branch AFTER declarations, just before online loop; exactly two loops (pass1 max+sumexp via existing warp reductions, pass2 recompute scores into shared scores[] then same V accumulation with fixed m_run/l_run, no rescale); single t0 reused.
