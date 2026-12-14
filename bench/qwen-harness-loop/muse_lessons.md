@@ -34,3 +34,7 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 ## lesson muse-serve-juggling 2026-12-14
 - wrong: muse stops its own serve (8095) in a separate turn, then cannot think (provider retries) and cannot issue the restart/bench commands. Repeated 3x.
 - fix: stop+bench+restart must be ONE bash script invocation (o2ctl stop; gpu-wait benches; setsid serve_muse.sh restart; health wait) so no LLM turn happens while serve is down. Coordinator restarts serve supervised if muse wedges.
+
+## lesson muse-ggml-gemv-refuted 2026-12-14
+- wrong: ggml-order GEMV hypothesis (Q8_1 activations + integer factored dots, coordinator implementation after muse-coder pane closed by user takeover) — forced agreement identical (229/231, 255/256, 254/256) at 19 tok/s probe speed.
+- fix: refuted list now split-K order, seq attn dot, two-pass softmax, ggml GEMV grouping. Remaining: warp/tree reduce pairing + rms/rope/softmax sum orders vs ggml (bit-match all kernels = multi-kernel lane). Muse-coder pane closed by user decision; coordinator finished experiment.

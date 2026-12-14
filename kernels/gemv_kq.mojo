@@ -10,7 +10,7 @@ from arch import fdot2
 from q4x_kernels import KS16, q4k_s16, q5k_s16, q6k_s16, UP
 from moe import Q4K_BYTES, Q5K_BYTES, Q6K_BYTES, q4k_sm_w, f16_at
 from std.memory import bitcast
-from std.sys import get_defined_int
+from std.sys import get_defined_int, is_defined
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
@@ -40,8 +40,71 @@ def kq_lane16[GT: Int](w: UP, base: Int, s: Int) -> KS16:
         return q6k_s16(w, base, s)
 
 
+comptime GEMV_GGML = is_defined["BARO_GEMV_GGML_DEF"]()
+
+
+@always_inline
+def ggml_round_i32(x: Float32) -> Int32:
+    # C roundf: half away from zero.
+    if x >= 0:
+        return Int32(x + 0.5)
+    return -Int32(-x + 0.5)
+
+
+@always_inline
+def kq_lane_part_ggml[GT: Int, ADT: DType, XL: TensorLayout](X: TileTensor[ADT, XL, MutAnyOrigin], w: UP, rb: Int, k: Int, lane: Int) -> SIMD[f32, 16]:
+    """GGML vmmq order for Q4_K: Q8_1 activations (32-block amax/127, roundf), exact integer dots,
+    per-superblock d*sumf_d - dmin*sumf_m with sumf over d8*(dot*sc) terms. Lane covers 16 of 32
+    elems of one subblock; lane pair (nib halves) shares the 32-block amax via shuffle_xor(1).
+    Result placed in element 0 (zeros elsewhere) so existing tree/wave reduces sum lane totals.
+    Non-Q4K falls through to the standard lane part."""
+    comptime assert X.flat_rank == 2
+    comptime if GT != GT_Q4K:
+        return kq_lane_part[GT, ADT, XL](X, w, rb, k, lane)
+    else:
+        var Xv = X.vectorize[1, 16]()
+        var s = lane % 16
+        var b = lane // 16
+        var total = Float32(0)
+        while b < k // 256:
+            var r = kq_lane16[GT](w, rb + b * kq_bytes[GT](), s)
+            var x = rebind[SIMD[ADT, 16]](Xv[0, (b * 256 + r[3]) // 16]).cast[f32]()
+            var amax16 = Float32(0)
+            comptime for i in range(16):
+                var av = x[i]
+                if av < 0:
+                    av = -av
+                amax16 = max(amax16, av)
+            var amax = max(amax16, warp.shuffle_xor(amax16, UInt32(1)))
+            var d8 = amax / Float32(127)
+            var dot1: Int32 = 0
+            var dot2: Int32 = 0
+            if amax != 0:
+                comptime for i in range(16):
+                    var xq = ggml_round_i32(x[i] / d8)
+                    dot1 += Int32(r[0][i]) * xq
+                    dot2 += xq
+            # Recover (d, dmin, sc, m) for this subblock from the header, ggml-style.
+            var hw = bitcast[DType.uint32, 4](w.unsafe_offset(rb + b * kq_bytes[GT]()).load[width=16]())
+            var pair = s // 4
+            var nib = s % 2
+            var sm = q4k_sm_w(hw, 2 * pair + nib)
+            var dd = bitcast[DType.float16, 2](hw[0])
+            var d = dd[0].cast[f32]()
+            var dmin = dd[1].cast[f32]()
+            var sumf_d = d8 * Float32(dot1 * Int32(sm[0]))
+            var sumf_m = d8 * Float32(dot2 * Int32(sm[1]))
+            total += d * sumf_d - dmin * sumf_m
+            b += 2
+        var out = SIMD[f32, 16](0)
+        out[0] = total
+        return out
+
+
 @always_inline
 def kq_lane_part[GT: Int, ADT: DType, XL: TensorLayout](X: TileTensor[ADT, XL, MutAnyOrigin], w: UP, rb: Int, k: Int, lane: Int) -> SIMD[f32, 16]:
+    comptime if GEMV_GGML and GT == GT_Q4K:
+        return kq_lane_part_ggml[GT, ADT, XL](X, w, rb, k, lane)
     comptime assert X.flat_rank == 2
     var Xv = X.vectorize[1, 16]()
     var s = lane % 16
