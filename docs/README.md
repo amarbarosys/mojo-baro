@@ -23,7 +23,6 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [operate-capabilities.toml](operate-capabilities.toml): hand-written capability, flag and best-standard rows behind the audit and the settings page.
 - [claims.json](claims.json): data, not prose: eleven numbered feature claims (Teleport KV, KV pruning, MLA decode, int8 KV, ...) with what each was then, its status now and notes.
 - [amd-family.md](amd-family.md): how to run the repo on another AMD card and what receipt to send back; nothing off the 7900 XTX is measured.
-- [compute-index.md](compute-index.md): free and paid compute for runs off this box (link into the Brain vault, merged 2026-11-16).
 - [phone-adreno.md](phone-adreno.md): the phone GPU designs and tooling (Adreno 840, `phone/ph.sh`), 2026-11-20.
 - [ENGINE-PACK.md](ENGINE-PACK.md): what `tools/engine-pack.mojo` writes (`pack.bin`, `index.txt`, `identity.json`) and the codec flags.
 
@@ -57,14 +56,12 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 
 - [TOKENIZER.md](TOKENIZER.md): how text becomes ids bit-equal to llama.cpp; the Mojo tokenizer is the default path since 2026-09-08.
 - [grammar.md](grammar.md): the guided-decoding library (JSON schema and regex to a pushdown automaton, token masks, rollback for speculation); the spec is `design/grammar-spec.md`.
+- [features.md](features.md): features-lane user guide: request fields, knobs and the Lab panel, one section each with a curl example
 - [vision.md](vision.md): image input in chat requests: the sidecar route, MoE engine only (2026-09-24).
 - [moe-xpack.md](moe-xpack.md): the BAROXP01 expert-major pack format and the tools that build and verify it.
 - [mtp-notes.md](mtp-notes.md): how llama.cpp implements the MTP draft head for qwen35, read before changing our MTP.
 - [qwen35-ssm-notes.md](qwen35-ssm-notes.md): the exact per-token math of the qwen35 gated-delta-net block, read before touching the SSM kernels.
 - [qwen4-resources.md](qwen4-resources.md): Qwen4 35B q4x BARO paths, loop adapter, serve/parity commands, agent harness resources.
-- [qwen-code-agent-workflow.md](qwen-code-agent-workflow.md): Qwen4 code-agent workflow and verification loop.
-- [qwen-enforcement-checklist.md](qwen-enforcement-checklist.md): Qwen4 enforcement checklist (gates, evidence, no-false-fix rules).
-- [training-wiki.md](training-wiki.md): training wiki / notes index.
 - [gguf-format-notes.md](gguf-format-notes.md): a minimal GGUF v3 reader reference, checked against the Qwythos file.
 - [ternary-quant-notes.md](ternary-quant-notes.md): the Q2_B3, TQ1_0 and TQ2_0 pack codecs, their kernels and the two gates; correctness only, no throughput.
 - [orca27b-vram.md](orca27b-vram.md): why OrcaSAQ-27B took 25.65 GB at TMAX 1088 and how `BARO_SEQ_CAP=1` brought it to 20.93 GB.
@@ -86,6 +83,13 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 - [lanes/2026-12-02-settings/gui.md](lanes/2026-12-02-settings/gui.md): report of task gui: the settings page and its checks in a browser.
 - [lanes/2026-12-02-settings/docs.md](lanes/2026-12-02-settings/docs.md): report of task docs: link, archive and index counts, the skill check.
 - [lanes/2026-12-02-settings-report.md](lanes/2026-12-02-settings-report.md): the lane report: status per goal, every check with its result, what the review changed, open items, merge notes.
+- [lanes/2026-12-02-features-gui-docs-report.md](lanes/2026-12-02-features-gui-docs-report.md): features lane GUI/docs report: Lab panel browser check receipts.
+- [lanes/2026-12-02-features-loop-report.md](lanes/2026-12-02-features-loop-report.md): features lane loop report: T2 features in the dense engine, done-check results.
+- [lanes/2026-12-02-features-sample-report.md](lanes/2026-12-02-features-sample-report.md): features lane sample report: logit shaping checks, cost table, open items.
+- [lanes/2026-12-02-xfuse-t1-report.md](lanes/2026-12-02-xfuse-t1-report.md): xfuse T1 report: coordinator and bridge trainer with real-engine receipts.
+- [lanes/2026-12-02-xfuse-t2-report.md](lanes/2026-12-02-xfuse-t2-report.md): xfuse T2 report.
+- [lanes/2026-12-02-xfuse-t4-report.md](lanes/2026-12-02-xfuse-t4-report.md): xfuse T4 report.
+- [lanes/2026-12-02-xfuse-t5-report.md](lanes/2026-12-02-xfuse-t5-report.md): xfuse T5 report and smoke receipt.
 
 - [2026-12-08-port-q4x-host-merge.md](2026-12-08-port-q4x-host-merge.md): port/q4x-host merge conflict resolution report.
 
@@ -101,14 +105,17 @@ protocols or settings text name it; its line here says `stale: see X`. Docs with
 
 - [design/CPU-BACKEND.md](design/CPU-BACKEND.md): CPU backend design (2026-10-07)
 - [design/agent-engine-2026-09.md](design/agent-engine-2026-09.md): baro agent engine: design (2026-09-08)
+- [design/features-lane.md](design/features-lane.md): the features lane wire contract and five-task split (2026-12-02)
 - [design/gpu-efficiency.md](design/gpu-efficiency.md): GPU and token efficiency plan (2026-09-16)
 - [design/grammar-spec.md](design/grammar-spec.md): Grammar-constrained speculative decoding (JSON lane item 3)
 - [design/moe-persistent-kernel.md](design/moe-persistent-kernel.md): R6 design: the qwen35moe persistent token kernel (2026-09-15, not built)
 - [design/multi-session-serve.md](design/multi-session-serve.md): Multi-session serve (street-sim AI lab), 2026-11-06
 - [design/settings-lane.md](design/settings-lane.md): Lane settings: every setting explained, every setting in the GUI
+- [design/xfuse.md](design/xfuse.md): cross-family fuse interface spec: coordinator, presets, members, channels (2026-12-02)
 
 ## plans/: dated plans and preregistrations (2026-11 to 2026-12)
 
+- [metis-bringup-2026-12-10.md](metis-bringup-2026-12-10.md): Metis bringup worktree proof (2026-12-10): spark GGUF-metadata shape fix, partial proof, not merged.
 - [plans/2026-11-16-decode-speed-levers.md](plans/2026-11-16-decode-speed-levers.md): Plan: decode speed per token, levers 1-6 (2026-11-16, boss-run, minimum LOC)
 - [plans/2026-11-16-latent-handoff-product.md](plans/2026-11-16-latent-handoff-product.md): Plan: shared state store and agent features (#8 #9 #4 #5 #7 #11), 2026-11-16
 - [plans/2026-11-16-overnight-jobs.md](plans/2026-11-16-overnight-jobs.md): Overnight jobs (Mario's orders, 2026-11-16), run in this order

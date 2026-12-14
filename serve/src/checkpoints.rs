@@ -641,6 +641,7 @@ async fn create_from_tokens_full(
         prompt: tokens.clone(),
         n: max_tokens.unwrap_or(1),
         spec,
+        prefill: false,
         stream: false,
         stop: compute_stop(app, stop),
         ckpt: vec![],
@@ -652,6 +653,7 @@ async fn create_from_tokens_full(
         schema: None,
         reasoning: None,
         embed: None,
+        hidden_layer: None, hidden_file: None, hidden_from: None,
     };
     let n_prompt = g.prompt.len();
     let (req_id, rx) = check_and_submit(app, &g)?;
@@ -750,6 +752,7 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
             prompt,
             n: b.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
             spec: spec_default(&app, b.spec),
+            prefill: false,
             stream: false,
             stop: compute_stop(&app, b.stop),
             ckpt: vec![],
@@ -761,6 +764,7 @@ pub async fn fork(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Json(
             schema: None,
             reasoning: None,
             embed: None,
+            hidden_layer: None, hidden_file: None, hidden_from: None,
         };
         let n_prompt = c.pos + g.prompt.len();
         let (req_id, rx) = check_and_submit(&app, &g)?;

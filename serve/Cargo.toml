@@ -24,6 +24,8 @@ libc = "0.2.189"
 mdns-sd = "0.21.3"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
 baro-agentkit = { path = "agentkit" }
+toml = "0.9"
+sha2 = "0.10"
 
 [profile.release]
 opt-level = 2

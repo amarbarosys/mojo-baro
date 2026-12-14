@@ -33,7 +33,7 @@ async fn collect_embed(mut rx: mpsc::UnboundedReceiver<Event>) -> Result<Vec<f32
         match ev {
             Event::Tok { .. } => {}
             Event::Embed(v) => vector = Some(v),
-            Event::Hidden(_) | Event::LogitsTopK(_) | Event::Latent { .. } | Event::Ipc(_) => {}
+            Event::Hidden(_) | Event::LogitsTopK(_) | Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => {}
             Event::Done(_) => {
                 return vector.ok_or_else(|| {
                     ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, "engine finished an embed:true request with no embed line".into())
@@ -132,6 +132,7 @@ pub async fn embeddings(State(app): State<Shared>, Json(r): Json<EmbeddingsReq>)
             prompt,
             n: 1,
             spec: false,
+            prefill: false,
             stream: false,
             stop: vec![],
             ckpt: vec![],
@@ -139,6 +140,7 @@ pub async fn embeddings(State(app): State<Shared>, Json(r): Json<EmbeddingsReq>)
             state_prefix: false,
             base_pos: 0,
             embeds: vec![],
+            hidden_layer: None, hidden_file: None, hidden_from: None,
             sample: protocol::SampleParams::default(),
             schema: None,
             reasoning: None,

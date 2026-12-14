@@ -1,0 +1,10 @@
+PASS attn score: 386 slots, 32 heads, layer 3 vs f64 reference (max relative error 2.1259503238731513e-05, bar 1e-4: f32 logit sums and exp), known-bad (one step) rejected on 385 slots
+PASS kv compact: 386 -> 257 slots, 32896 (layer, head, row) K and V rows byte equal to the host gather, known-bad (keep + 1) rejected on 32896
+PASS lora q f32 r16: 2048 rows vs f64 reference, known-bad (scale x 1.001) rejected on 1981 rows
+PASS lora down f32 r64: 2048 rows vs f64 reference, known-bad (scale x 1.001) rejected on 2036 rows
+PASS lora q f32 r5: 2048 rows vs f64 reference, known-bad (scale x 1.001) rejected on 1990 rows
+PASS lora o f32 r1: 2048 rows vs f64 reference, known-bad (scale x 1.001) rejected on 2008 rows
+PASS lora q bf16 r16: 2048 rows vs f64 reference, known-bad (scale x 1.001) rejected on 1981 rows
+PASS lora q f32 r16 scale0: 2048 rows vs f64 reference, known-bad (scale x 1.001) rejected on 0 rows
+PASS select: ascending, sinks, newest quarter, snap keeps 3 planted heavy hitters, recent drops them (known-bad rejected), random repeats per seed
+PASS

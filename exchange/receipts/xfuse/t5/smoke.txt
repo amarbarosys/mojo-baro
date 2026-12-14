@@ -1,0 +1,131 @@
+# smoke · 2026-12-02T02:11:01+01:00 · HEAD 61c9334 · xfuse bin sha fd773ddde7ec
+gpu-wait list before:
+CAPS: Training-Metis sclk<=2500 mclk<=1250 MHz 290 W
+VRAM 1.1/24.0 GiB · RAM 12.6/61.7 GiB (25.3 free for jobs) · swap 7.0/10.0 · PSI some/full 0/0%
+ POS ID           ROOM STATE                 PRIO FLG      AGE    RAM GB TITLE                            FROM  (FLG: S shared, P preemptible, X exclusive)
+   - mx5eynp51fwf gpu  running 19%          0->16 S     16m12s     0.3/8 settings-apply-real              mojo-baro · claude · Mojo-baro fusion model GUI
+   0 mx5f8bt2bczu gpu  waiting               0->8 -      8m40s      -/20 t2-agent-live                    mojo-baro · claude · Mojo-baro fusion model GUI
+   1 mx5f8hws2p9d gpu  waiting               0->8 S      8m33s      -/10 x2b-diag2                        mojo-baro · claude · Mojo-baro fusion model GUI
+   2 mx5fb0jkblwm gpu  waiting               0->6 S      6m35s      -/24 feat-spark-build-rest            mojo-baro · claude · Mojo-baro fusion model GUI
+   3 mx5fd00yptmb gpu  waiting               0->5 S       5m2s       -/8 mojo build test_anthropic.mojo   mojo-baro · claude · Mojo-baro fusion model GUI
+   4 mx5fd68yw491 gpu  waiting               0->4 -      4m54s       -/4 godot holo-casino casino-landsca AB-Android · claude · Crystal Voyager slots game art
+   5 mx5fdba5elza gpu  waiting               0->4 -      4m48s      -/24 x2-t3-check                      mojo-baro · claude · Mojo-baro fusion model GUI
+   6 mx5fe4ja91zt gpu  waiting               0->4 S      4m10s      -/12 serve.sh                         mojo-baro · claude · Mojo-baro fusion model GUI
+   7 mx5fh9a0w8ex gpu  waiting              0->16 -      1m44s      -/16 dt-android-b3                    AssetsHQ · claude · Dreamstime assets readiness
+STATE: model np 29364225 (hm 4096 hs 4096 r 1024), data rows 6818 (64 train + 16 val items), batch 512, 300 steps, 4 runs; VRAM used 1122 MB free 23437 MB; table 2 GB bf16 -> 4 GB f32 unit rows + 0.5 GB logits
+gate0 (real size, bf16 GEMMs):
+$ .work/xfuse/t5/bin/xfuse gate0 data=/home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data b=512 r=1024
+GATE0 rows 512 mismatch 0 of 2097152
+GATE0 PASS
+freq train rows 5697 top_token 220 count 559 share 0.09812181850096542
+freq val rows 1121 top_token 220 count 136 share 0.12132024977698483
+nu 0.881729483604
+$ .work/xfuse/t5/bin/xfuse train data=/home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data steps=300 b=512 r=1024 every=25 ckpt=100 seed=1 out=.work/xfuse/t5/smoke/matched
+params steps 300 b 512 seed 1 lr 0.0003 warmup 30 wd 0.01 clip 1.0 r 1024 lam 1.0 tau 0.05 ginit 1.0 shuffle 0 train_items 64 train_rows 5697 val_items 16 val_rows 1121 hm 4096 hs 4096 vocab 248320 src llamacpp f32 0
+nu 0.881729483604 np 29364225 vram_after_table_MB 6306
+step 0 lr 0 train_loss 13.44338 train_ce 12.44714 train_top1 0.0 val_loss 13.4493 val_ce 12.45301 val_top1 0.0 val_cos 0.00371 sep 0.00948 tanh_g 0.0 gnorm nan clip nan ms_step nan
+step 25 lr 0.25e-3 train_loss 4.91829 train_ce 4.37025 train_top1 0.37891 val_loss 5.4955 val_ce 4.9244 val_top1 0.31401 val_cos 0.4289 sep 2.91276 tanh_g 0.76193 gnorm 1.38016 clip 0.72455 ms_step 146.44495
+step 50 lr 0.29635e-3 train_loss 2.43962 train_ce 2.06066 train_top1 0.72656 val_loss 3.90615 val_ce 3.45302 val_top1 0.52096 val_cos 0.54687 sep 6.30988 tanh_g 0.75867 gnorm 0.79896 clip 1.0 ms_step 143.70148
+step 75 lr 0.28077e-3 train_loss 1.36142 train_ce 1.06401 train_top1 0.83789 val_loss 3.40582 val_ce 2.99166 val_top1 0.60303 val_cos 0.58584 sep 7.43583 tanh_g 0.75677 gnorm 0.59301 clip 1.0 ms_step 142.78526
+step 100 lr 0.2542e-3 train_loss 0.87773 train_ce 0.623 train_top1 0.86328 val_loss 3.18342 val_ce 2.79157 val_top1 0.63515 val_cos 0.60815 sep 8.05565 tanh_g 0.75611 gnorm 0.58855 clip 1.0 ms_step 142.4146
+checkpoint written to .work/xfuse/t5/smoke/matched/step-100.xbr
+step 125 lr 0.21887e-3 train_loss 0.60832 train_ce 0.38191 train_top1 0.89063 val_loss 3.08389 val_ce 2.70593 val_top1 0.64139 val_cos 0.62204 sep 8.38271 tanh_g 0.756 gnorm 0.38557 clip 1.0 ms_step 142.6088
+step 150 lr 0.17776e-3 train_loss 0.52467 train_ce 0.32055 train_top1 0.89648 val_loss 3.02325 val_ce 2.65461 val_top1 0.65299 val_cos 0.63135 sep 8.54946 tanh_g 0.7561 gnorm 0.57694 clip 1.0 ms_step 142.62975
+step 175 lr 0.13432e-3 train_loss 0.52215 train_ce 0.32434 train_top1 0.88672 val_loss 2.98841 val_ce 2.62744 val_top1 0.65834 val_cos 0.63903 sep 8.70516 tanh_g 0.75629 gnorm 0.33596 clip 1.0 ms_step 142.60136
+step 200 lr 0.09219e-3 train_loss 0.51007 train_ce 0.31675 train_top1 0.86523 val_loss 2.96315 val_ce 2.60691 val_top1 0.66102 val_cos 0.64376 sep 8.81166 tanh_g 0.75645 gnorm 0.46456 clip 1.0 ms_step 142.59238
+checkpoint written to .work/xfuse/t5/smoke/matched/step-200.xbr
+step 225 lr 0.05493e-3 train_loss 0.49347 train_ce 0.30951 train_top1 0.87109 val_loss 2.95743 val_ce 2.60283 val_top1 0.66012 val_cos 0.6454 sep 8.85967 tanh_g 0.75656 gnorm 0.50381 clip 1.0 ms_step 142.87563
+step 250 lr 0.02564e-3 train_loss 0.45299 train_ce 0.26909 train_top1 0.87695 val_loss 2.94462 val_ce 2.59176 val_top1 0.66369 val_cos 0.64713 sep 8.8953 tanh_g 0.75663 gnorm 0.31752 clip 1.0 ms_step 145.9437
+step 275 lr 0.00681e-3 train_loss 0.47277 train_ce 0.28561 train_top1 0.88281 val_loss 2.93738 val_ce 2.58534 val_top1 0.66369 val_cos 0.64796 sep 8.906 tanh_g 0.75666 gnorm 0.40356 clip 1.0 ms_step 145.55234
+step 300 lr 1e-05e-3 train_loss 0.43469 train_ce 0.25217 train_top1 0.88281 val_loss 2.93682 val_ce 2.58491 val_top1 0.66459 val_cos 0.6481 sep 8.90738 tanh_g 0.75666 gnorm 0.31485 clip 1.0 ms_step 145.20744
+checkpoint written to .work/xfuse/t5/smoke/matched/step-300.xbr
+RESULT steps 300 ran 300 train_sec 43.56223 ms_per_step 145.20744 rows_per_s 3525.99002 val_ce_first 12.45301 val_ce_last 2.58491 vram_own_peak_MB 5121 vram_card_peak_MB 6943 rss_peak_MB 1827 wall_sec 48.76964
+$ .work/xfuse/t5/bin/xfuse train data=/home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data steps=300 b=512 r=1024 every=25 ckpt=100 seed=1 shuffle=1 out=.work/xfuse/t5/smoke/shuffled
+params steps 300 b 512 seed 1 lr 0.0003 warmup 30 wd 0.01 clip 1.0 r 1024 lam 1.0 tau 0.05 ginit 1.0 shuffle 1 train_items 64 train_rows 5697 val_items 16 val_rows 1121 hm 4096 hs 4096 vocab 248320 src llamacpp f32 0
+nu 0.881729483604 np 29364225 vram_after_table_MB 6311
+step 0 lr 0 train_loss 13.44318 train_ce 12.44702 train_top1 0.0 val_loss 13.4493 val_ce 12.45301 val_top1 0.0 val_cos 0.00371 sep 0.00948 tanh_g 0.0 gnorm nan clip nan ms_step nan
+step 25 lr 0.25e-3 train_loss 6.86071 train_ce 6.21129 train_top1 0.10156 val_loss 7.1834 val_ce 6.52124 val_top1 0.09723 val_cos 0.33784 sep 0.14081 tanh_g 0.76262 gnorm 1.83503 clip 0.54495 ms_step 141.24484
+step 50 lr 0.29635e-3 train_loss 6.14421 train_ce 5.54884 train_top1 0.15039 val_loss 6.88418 val_ce 6.25249 val_top1 0.10348 val_cos 0.36831 sep 0.065 tanh_g 0.76066 gnorm 0.79408 clip 1.0 ms_step 141.25308
+step 75 lr 0.28077e-3 train_loss 5.45212 train_ce 4.87669 train_top1 0.22461 val_loss 7.07572 val_ce 6.42556 val_top1 0.11418 val_cos 0.34984 sep 0.10319 tanh_g 0.75685 gnorm 0.96168 clip 1.0 ms_step 141.10048
+step 100 lr 0.2542e-3 train_loss 4.67936 train_ce 4.13607 train_top1 0.34375 val_loss 7.37546 val_ce 6.704 val_top1 0.08296 val_cos 0.32854 sep 0.05358 tanh_g 0.75449 gnorm 1.19775 clip 0.8349 ms_step 141.19762
+checkpoint written to .work/xfuse/t5/smoke/shuffled/step-100.xbr
+step 125 lr 0.21887e-3 train_loss 4.14787 train_ce 3.62692 train_top1 0.41992 val_loss 7.5067 val_ce 6.82437 val_top1 0.07047 val_cos 0.31767 sep 0.088 tanh_g 0.75423 gnorm 1.23087 clip 0.81243 ms_step 141.64548
+step 150 lr 0.17776e-3 train_loss 3.70839 train_ce 3.21215 train_top1 0.48242 val_loss 7.58769 val_ce 6.89905 val_top1 0.07047 val_cos 0.31136 sep 0.11288 tanh_g 0.75507 gnorm 1.30225 clip 0.7679 ms_step 141.60985
+step 175 lr 0.13432e-3 train_loss 3.3873 train_ce 2.90582 train_top1 0.51953 val_loss 7.65472 val_ce 6.9603 val_top1 0.09367 val_cos 0.30558 sep 0.13613 tanh_g 0.7562 gnorm 1.23573 clip 0.80924 ms_step 141.53795
+step 200 lr 0.09219e-3 train_loss 3.11391 train_ce 2.64639 train_top1 0.59375 val_loss 7.74391 val_ce 7.04405 val_top1 0.08653 val_cos 0.30015 sep 0.13512 tanh_g 0.75721 gnorm 1.24909 clip 0.80059 ms_step 142.2634
+checkpoint written to .work/xfuse/t5/smoke/shuffled/step-200.xbr
+step 225 lr 0.05493e-3 train_loss 2.92335 train_ce 2.46777 train_top1 0.57617 val_loss 7.75832 val_ce 7.05823 val_top1 0.08653 val_cos 0.29991 sep 0.16183 tanh_g 0.75791 gnorm 1.29385 clip 0.77289 ms_step 142.36631
+step 250 lr 0.02564e-3 train_loss 2.98042 train_ce 2.52114 train_top1 0.58008 val_loss 7.82264 val_ce 7.11766 val_top1 0.07761 val_cos 0.29502 sep 0.14975 tanh_g 0.75832 gnorm 1.21884 clip 0.82045 ms_step 142.24018
+step 275 lr 0.00681e-3 train_loss 2.98894 train_ce 2.5279 train_top1 0.56641 val_loss 7.82026 val_ce 7.11452 val_top1 0.08207 val_cos 0.29426 sep 0.15052 tanh_g 0.75848 gnorm 1.18765 clip 0.842 ms_step 142.14304
+step 300 lr 1e-05e-3 train_loss 2.88447 train_ce 2.42936 train_top1 0.58984 val_loss 7.82551 val_ce 7.11984 val_top1 0.08118 val_cos 0.29433 sep 0.148 tanh_g 0.75851 gnorm 1.15504 clip 0.86577 ms_step 142.18173
+checkpoint written to .work/xfuse/t5/smoke/shuffled/step-300.xbr
+RESULT steps 300 ran 300 train_sec 42.65452 ms_per_step 142.18173 rows_per_s 3601.02524 val_ce_first 12.45301 val_ce_last 7.11984 vram_own_peak_MB 5121 vram_card_peak_MB 6331 rss_peak_MB 1827 wall_sec 48.27815
+$ .work/xfuse/t5/bin/xfuse train data=/home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data steps=300 b=512 r=1024 every=25 ckpt=100 seed=1 out=.work/xfuse/t5/smoke/rerun
+params steps 300 b 512 seed 1 lr 0.0003 warmup 30 wd 0.01 clip 1.0 r 1024 lam 1.0 tau 0.05 ginit 1.0 shuffle 0 train_items 64 train_rows 5697 val_items 16 val_rows 1121 hm 4096 hs 4096 vocab 248320 src llamacpp f32 0
+nu 0.881729483604 np 29364225 vram_after_table_MB 6308
+step 0 lr 0 train_loss 13.44338 train_ce 12.44714 train_top1 0.0 val_loss 13.4493 val_ce 12.45301 val_top1 0.0 val_cos 0.00371 sep 0.00948 tanh_g 0.0 gnorm nan clip nan ms_step nan
+step 25 lr 0.25e-3 train_loss 4.91829 train_ce 4.37025 train_top1 0.37891 val_loss 5.4955 val_ce 4.9244 val_top1 0.31401 val_cos 0.4289 sep 2.91276 tanh_g 0.76193 gnorm 1.38016 clip 0.72455 ms_step 142.36224
+step 50 lr 0.29635e-3 train_loss 2.43962 train_ce 2.06066 train_top1 0.72656 val_loss 3.90615 val_ce 3.45302 val_top1 0.52096 val_cos 0.54687 sep 6.30988 tanh_g 0.75867 gnorm 0.79896 clip 1.0 ms_step 146.21865
+step 75 lr 0.28077e-3 train_loss 1.36142 train_ce 1.06401 train_top1 0.83789 val_loss 3.40582 val_ce 2.99166 val_top1 0.60303 val_cos 0.58584 sep 7.43583 tanh_g 0.75677 gnorm 0.59301 clip 1.0 ms_step 148.81864
+step 100 lr 0.2542e-3 train_loss 0.87773 train_ce 0.623 train_top1 0.86328 val_loss 3.18342 val_ce 2.79157 val_top1 0.63515 val_cos 0.60815 sep 8.05565 tanh_g 0.75611 gnorm 0.58855 clip 1.0 ms_step 153.13395
+checkpoint written to .work/xfuse/t5/smoke/rerun/step-100.xbr
+step 125 lr 0.21887e-3 train_loss 0.60832 train_ce 0.38191 train_top1 0.89063 val_loss 3.08389 val_ce 2.70593 val_top1 0.64139 val_cos 0.62204 sep 8.38271 tanh_g 0.756 gnorm 0.38557 clip 1.0 ms_step 151.26489
+step 150 lr 0.17776e-3 train_loss 0.52467 train_ce 0.32055 train_top1 0.89648 val_loss 3.02325 val_ce 2.65461 val_top1 0.65299 val_cos 0.63135 sep 8.54946 tanh_g 0.7561 gnorm 0.57694 clip 1.0 ms_step 149.60601
+step 175 lr 0.13432e-3 train_loss 0.52215 train_ce 0.32434 train_top1 0.88672 val_loss 2.98841 val_ce 2.62744 val_top1 0.65834 val_cos 0.63903 sep 8.70516 tanh_g 0.75629 gnorm 0.33596 clip 1.0 ms_step 148.4332
+step 200 lr 0.09219e-3 train_loss 0.51007 train_ce 0.31675 train_top1 0.86523 val_loss 2.96315 val_ce 2.60691 val_top1 0.66102 val_cos 0.64376 sep 8.81166 tanh_g 0.75645 gnorm 0.46456 clip 1.0 ms_step 147.55843
+checkpoint written to .work/xfuse/t5/smoke/rerun/step-200.xbr
+step 225 lr 0.05493e-3 train_loss 0.49347 train_ce 0.30951 train_top1 0.87109 val_loss 2.95743 val_ce 2.60283 val_top1 0.66012 val_cos 0.6454 sep 8.85967 tanh_g 0.75656 gnorm 0.50381 clip 1.0 ms_step 147.05316
+step 250 lr 0.02564e-3 train_loss 0.45299 train_ce 0.26909 train_top1 0.87695 val_loss 2.94462 val_ce 2.59176 val_top1 0.66369 val_cos 0.64713 sep 8.8953 tanh_g 0.75663 gnorm 0.31752 clip 1.0 ms_step 146.43895
+step 275 lr 0.00681e-3 train_loss 0.47277 train_ce 0.28561 train_top1 0.88281 val_loss 2.93738 val_ce 2.58534 val_top1 0.66369 val_cos 0.64796 sep 8.906 tanh_g 0.75666 gnorm 0.40356 clip 1.0 ms_step 145.97512
+step 300 lr 1e-05e-3 train_loss 0.43469 train_ce 0.25217 train_top1 0.88281 val_loss 2.93682 val_ce 2.58491 val_top1 0.66459 val_cos 0.6481 sep 8.90738 tanh_g 0.75666 gnorm 0.31485 clip 1.0 ms_step 145.62123
+checkpoint written to .work/xfuse/t5/smoke/rerun/step-300.xbr
+RESULT steps 300 ran 300 train_sec 43.68637 ms_per_step 145.62123 rows_per_s 3515.97084 val_ce_first 12.45301 val_ce_last 2.58491 vram_own_peak_MB 5121 vram_card_peak_MB 6331 rss_peak_MB 1827 wall_sec 49.14035
+$ .work/xfuse/t5/bin/xfuse train data=/home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data steps=300 b=512 r=1024 every=25 ckpt=100 seed=1 out=.work/xfuse/t5/smoke/resumed resume=.work/xfuse/t5/smoke/matched/step-100.opt
+params steps 300 b 512 seed 1 lr 0.0003 warmup 30 wd 0.01 clip 1.0 r 1024 lam 1.0 tau 0.05 ginit 1.0 shuffle 0 train_items 64 train_rows 5697 val_items 16 val_rows 1121 hm 4096 hs 4096 vocab 248320 src llamacpp f32 0
+nu 0.881729483604 np 29364225 vram_after_table_MB 6316
+resumed from .work/xfuse/t5/smoke/matched/step-100.opt at step 100
+step 125 lr 0.21887e-3 train_loss 0.60832 train_ce 0.38191 train_top1 0.89063 val_loss 3.08389 val_ce 2.70593 val_top1 0.64139 val_cos 0.62204 sep 8.38271 tanh_g 0.756 gnorm 0.38557 clip 1.0 ms_step 142.89415
+step 150 lr 0.17776e-3 train_loss 0.52467 train_ce 0.32055 train_top1 0.89648 val_loss 3.02325 val_ce 2.65461 val_top1 0.65299 val_cos 0.63135 sep 8.54946 tanh_g 0.7561 gnorm 0.57694 clip 1.0 ms_step 142.32124
+step 175 lr 0.13432e-3 train_loss 0.52215 train_ce 0.32434 train_top1 0.88672 val_loss 2.98841 val_ce 2.62744 val_top1 0.65834 val_cos 0.63903 sep 8.70516 tanh_g 0.75629 gnorm 0.33596 clip 1.0 ms_step 142.5227
+step 200 lr 0.09219e-3 train_loss 0.51007 train_ce 0.31675 train_top1 0.86523 val_loss 2.96315 val_ce 2.60691 val_top1 0.66102 val_cos 0.64376 sep 8.81166 tanh_g 0.75645 gnorm 0.46456 clip 1.0 ms_step 142.14514
+checkpoint written to .work/xfuse/t5/smoke/resumed/step-200.xbr
+step 225 lr 0.05493e-3 train_loss 0.49347 train_ce 0.30951 train_top1 0.87109 val_loss 2.95743 val_ce 2.60283 val_top1 0.66012 val_cos 0.6454 sep 8.85967 tanh_g 0.75656 gnorm 0.50381 clip 1.0 ms_step 142.11312
+step 250 lr 0.02564e-3 train_loss 0.45299 train_ce 0.26909 train_top1 0.87695 val_loss 2.94462 val_ce 2.59176 val_top1 0.66369 val_cos 0.64713 sep 8.8953 tanh_g 0.75663 gnorm 0.31752 clip 1.0 ms_step 141.92684
+step 275 lr 0.00681e-3 train_loss 0.47277 train_ce 0.28561 train_top1 0.88281 val_loss 2.93738 val_ce 2.58534 val_top1 0.66369 val_cos 0.64796 sep 8.906 tanh_g 0.75666 gnorm 0.40356 clip 1.0 ms_step 141.86297
+step 300 lr 1e-05e-3 train_loss 0.43469 train_ce 0.25217 train_top1 0.88281 val_loss 2.93682 val_ce 2.58491 val_top1 0.66459 val_cos 0.6481 sep 8.90738 tanh_g 0.75666 gnorm 0.31485 clip 1.0 ms_step 141.85653
+checkpoint written to .work/xfuse/t5/smoke/resumed/step-300.xbr
+RESULT steps 300 ran 200 train_sec 28.37131 ms_per_step 141.85653 rows_per_s 3609.28038 val_ce_first 0.0 val_ce_last 2.58491 vram_own_peak_MB 5121 vram_card_peak_MB 6329 rss_peak_MB 2175 wall_sec 31.83988
+gpu-wait list after:
+CAPS: Training-Metis sclk<=2500 mclk<=1250 MHz 290 W
+VRAM 6.2/24.0 GiB · RAM 18.4/61.7 GiB (26.7 free for jobs) · swap 6.6/10.0 · PSI some/full 0/0%
+ POS ID           ROOM STATE                 PRIO FLG      AGE    RAM GB TITLE                            FROM  (FLG: S shared, P preemptible, X exclusive)
+   - mx5eynp51fwf gpu  running 31%          0->19 S     19m13s     0.1/8 settings-apply-real              mojo-baro · claude · Mojo-baro fusion model GUI
+   1 mx5f8bt2bczu gpu  waiting              0->11 -     11m42s      -/20 t2-agent-live                    mojo-baro · claude · Mojo-baro fusion model GUI
+   2 mx5f8hws2p9d gpu  waiting              0->11 S     11m34s      -/10 x2b-diag2                        mojo-baro · claude · Mojo-baro fusion model GUI
+   3 mx5fb0jkblwm gpu  waiting               0->9 S      9m37s      -/24 feat-spark-build-rest            mojo-baro · claude · Mojo-baro fusion model GUI
+   4 mx5fd00yptmb gpu  waiting               0->8 S       8m4s       -/8 mojo build test_anthropic.mojo   mojo-baro · claude · Mojo-baro fusion model GUI
+   5 mx5fd68yw491 gpu  waiting               0->7 -      7m56s       -/4 godot holo-casino casino-landsca AB-Android · claude · Crystal Voyager slots game art
+   6 mx5fdba5elza gpu  waiting               0->7 -      7m50s      -/24 x2-t3-check                      mojo-baro · claude · Mojo-baro fusion model GUI
+   7 mx5fe4ja91zt gpu  waiting               0->7 S      7m12s      -/12 serve.sh                         mojo-baro · claude · Mojo-baro fusion model GUI
+   8 mx5fh9a0w8ex gpu  waiting              0->19 -      4m46s      -/16 dt-android-b3                    AssetsHQ · claude · Dreamstime assets readiness
+step-300.xbr sha256: matched 36c2c1600e00c485a722f1c7a30e1846f16c629467f54bb9e3844cbe18361ee0
+                     rerun   36c2c1600e00c485a722f1c7a30e1846f16c629467f54bb9e3844cbe18361ee0
+                     resumed 36c2c1600e00c485a722f1c7a30e1846f16c629467f54bb9e3844cbe18361ee0
+numbers: val_ce step0 12.45301 step300 2.58491 top1 0.66459 (most frequent val target share 0.12132024977698483) | shuffled val_ce step300 7.11984 | train_ce 12.44714 -> 0.25217 | sep matched 8.90738 shuffled 0.148
+(e) MET step-0 val CE 12.45301 in [11.5, 14.0]
+(c-i) MET same-seed rerun step-300.xbr identical
+(c-ii) MET resume at step 100 gives the identical step-300.xbr
+(c-iii) MET gate0 byte equality (GATE0 PASS above)
+(d) MET oracle bar rel L2 <= 1e-4 (receipt tiny-oracle.txt)
+(a) MET val CE fell 9.8681 nat (>= 1.0) and val top-1 0.66459 > share 0.12132024977698483
+(b) MET shuffled val CE 7.11984 is 4.53493 nat above matched 2.58491
+(f) MET train CE fell 12.195 nat (12.44714 -> 0.25217)
+(g) MET sep matched 8.90738 (> 0.5), shuffled 0.148 (within 0.5 of 0)
+(h) MET peak VRAM of the matched training process 5121 MB < 8192
+the smoke proves the trainer, not the bridge: 300 steps on 64 items is far under the budget of a real run
+xbridge as a user (CPU, item 0 of the dataset):
+$ .work/xfuse/t5/bin/xbridge apply .work/xfuse/t5/smoke/matched/step-300.xbr .work/xfuse/t5/dump/p0.bhid .work/xfuse/t5/dump/p0.spans .work/xfuse/t5/smoke/ONE.bemb
+{"rows":36,"n_embd":4096,"ms":177.265153,"bridge_sha":"36c2c1600e00c485a722f1c7a30e1846f16c629467f54bb9e3844cbe18361ee0"}
+bemb version 1 n_tok 36 n_embd 4096 n_pos 36 size 590276 expected 590276 OK
+ONE.bemb: n_embd 4096, n_pos = n_tok = 36, size 590276 = 20 + 12n + 4n*4096 OK
+smoke PASS (every prediction met)

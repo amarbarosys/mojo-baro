@@ -67,6 +67,36 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../web/icons/icon.svg"),
         content_type: "image/svg+xml",
     },
+    Asset {
+        path: "feat/boot.js",
+        bytes: include_bytes!("../web/feat/boot.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Asset {
+        path: "feat/heatmap.js",
+        bytes: include_bytes!("../web/feat/heatmap.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Asset {
+        path: "feat/compare.js",
+        bytes: include_bytes!("../web/feat/compare.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Asset {
+        path: "feat/steer.js",
+        bytes: include_bytes!("../web/feat/steer.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Asset {
+        path: "feat/confidence.js",
+        bytes: include_bytes!("../web/feat/confidence.js"),
+        content_type: "text/javascript; charset=utf-8",
+    },
+    Asset {
+        path: "feat/feat.css",
+        bytes: include_bytes!("../web/feat/feat.css"),
+        content_type: "text/css; charset=utf-8",
+    },
 ];
 
 /// `BARO_WEB_DIR` (dev mode for the page): files are read from that directory at request time, so an edit shows on reload

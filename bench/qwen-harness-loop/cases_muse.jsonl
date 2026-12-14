@@ -1,0 +1,6 @@
+{"id": "cap-fr", "prompt": "What is the capital of France? Answer with just the city name.", "check": "Paris"}
+{"id": "add-2-3", "prompt": "What is 2 + 3? Answer with just the number.", "check": "5"}
+{"id": "water-symbol", "prompt": "What is the chemical formula of water? Answer concisely.", "check": "H2O"}
+{"id": "first-planet", "prompt": "Which planet is closest to the Sun? Answer with just its name.", "check": "Mercury"}
+{"id": "add-17-25", "prompt": "What is 17 + 25? Answer with just the number.", "check": "42"}
+{"id": "hello-fr", "prompt": "How do you say 'hello' in French? Answer concisely.", "check": "bonjour"}

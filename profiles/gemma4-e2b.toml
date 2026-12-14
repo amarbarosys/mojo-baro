@@ -1,0 +1,15 @@
+[profile]
+name = "gemma4-e2b"
+model = "gemma4"
+description = "Forge-1 E2B (Gemma-4 E2B, f16 GGUF read in place, 9.26 GB) on its own engine serve/gemma4.mojo, served by baro-serve with sampling: temperature 0 is the greedy argmax path, temperature > 0 softcaps the logits (30 tanh(l / 30)) and draws with amar_sample_row (seed, top_k, top_p, min_p); the shaping, fuse, DoLa, regex, think and lora keys are refused by name. No tools/baro route yet (lane easy owns tools/baro), so the launch is by hand: tools/gemma4-pack.mojo GGUF PACKDIR (pack.bin is a link), gguf-tokenizer-json GGUF PACKDIR, build serve/gemma4.mojo with -I PACKDIR (the pack's profile.mojo carries TMAX 16384), then baro-serve --engine ENGINE --pack PACKDIR --engine-env MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT=60."
+source = "file"
+port = 8097
+speed = "UNMEASURED here: bench/gemma4-speed.sh holds the decode number of the greedy path; the sampled path adds one softcap and one amar_sample_row launch per token"
+receipt = "exchange/receipts/features/sample/gemma4-serve.log"
+
+[env]
+BARO_TMAX = "16384"
+MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT = "60"
+
+[build]
+BARO_MODEL = "gemma4"

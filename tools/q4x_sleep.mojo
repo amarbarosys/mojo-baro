@@ -154,9 +154,26 @@ def run_native_sleep(
         var p = neurons_dir / targets[i]
         snaps.append(p.read_text() if p.exists() else String(""))
 
+    var req_lines = req_path.read_text().strip().split("\n")
+    var lcp = 0
+    if len(req_lines) >= 2:
+        var first = req_lines[0].strip().split(" ")
+        if len(first) > 2:
+            lcp = len(first) - 2
+            for li in range(1, len(req_lines)):
+                var cur = req_lines[li].strip().split(" ")
+                var lim = min(lcp, len(cur) - 2)
+                var k = 0
+                while k < lim and first[k + 2] == cur[k + 2]:
+                    k += 1
+                lcp = k
+    var ckpt_env = "Q4X_MEM_CKPT=" + String(lcp) + " " if lcp > 0 else ""
+
     var cmd = (
-        "env Q4X_STDIN=1 Q4X_SPEC=0 Q4X_WARM=.work/q4_40.warm Q4X_WARM_PCT=95 "
-        "Q4X_TMAX=65536 Q4X_PREFILL=1 Q4X_CHUNK=64 "
+        "env Q4X_STDIN=1 Q4X_SPEC=0 Q4X_WARM=/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm Q4X_WARM_PCT=95 "
+        "Q4X_TMAX=16384 Q4X_PREFILL=1 Q4X_CHUNK=1024 Q4X_MEM_CACHE=1 Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 "
+        "Q4X_SLEEP_CKPT=.work/q4x-opt-loop/sleep_ckpt.bin "
+        + ckpt_env
         + engine_path
         + " "
         + model_path

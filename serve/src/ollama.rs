@@ -123,6 +123,7 @@ fn build_gen(app: &App, t: &Text, msgs: &[ChatMessage], max_tokens: Option<i64>,
             .or_else(|| opts.num_predict.filter(|&n| n > 0).map(|n| n as u32))
             .unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(app, None),
+        prefill: false,
         stream: false,
         stop: compute_stop(app, opts.stop.clone().map(StopParam::Many)),
         ckpt,
@@ -130,6 +131,7 @@ fn build_gen(app: &App, t: &Text, msgs: &[ChatMessage], max_tokens: Option<i64>,
         state_prefix: false,
         base_pos: 0,
         embeds: vec![],
+        hidden_layer: None, hidden_file: None, hidden_from: None,
         sample: opts.to_sample_params(),
         schema: None,
         reasoning: None,
@@ -155,7 +157,7 @@ fn ndjson_stream(app: Shared, rx: mpsc::UnboundedReceiver<Event>, mut chunk: imp
             // No Ollama route sets embed; embeddings.rs collects it separately.
             Event::Embed(_) => return None,
             Event::Hidden(_) | Event::LogitsTopK(_) => return None,
-            Event::Latent { .. } | Event::Ipc(_) => return None,
+            Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => return None,
             Event::Done(s) => {
                 ended = true;
                 let reason = acc.finish_reason(s.finish.as_deref());

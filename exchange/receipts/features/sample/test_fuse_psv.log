@@ -1,0 +1,10 @@
+PASS bias: max normalised deviation 1.7812698859624259e-06 from the float64 oracle; scale-0 and unlisted rows bit-equal
+PASS bias determinism: same seed identical on a second launch, other seed differs at 248320 tokens
+PASS bias distribution: mean 0.002143983693885291 variance 1.0001005077242457
+PASS vote majority 2-1-1 : winner 1000
+PASS vote 2-2 split, token b ahead on log-prob : winner 2000
+PASS vote 2-2 split, token a ahead on log-prob : winner 1000
+PASS vote all different, decided by summed log-prob : winner 1000
+PASS vote single member : winner 2000
+PASS vote permuted members 3,1,0 : winner 1000
+PASS: amar_fuse_bias and amar_fuse_vote match the oracle at VOCAB 248320

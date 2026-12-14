@@ -1,0 +1,58 @@
+[agent]
+name = "dev-fast"
+description = "Fast coding probes: trimmed graph tool set + toolscript runner, small result caps for short latency."
+max_steps = 8
+max_seconds = 300
+max_result_chars = 6000
+max_total_result_chars = 32000
+system = "Route multi-read or chained work through ts_run_js in one call. Query the code graph (cbm_ tools) before grep or file reads. If unsure of the project name, call list_projects FIRST and search only listed projects. Report VERDICT first, evidence second."
+
+[[server]]
+name = "toolscript"
+transport = "stdio"
+command = ["node", "/home/mario/iTools/dev/toolscript-mcp/server.mjs"]
+grant = "open"
+prefix = "ts_"
+startup_ms = 8000
+call_ms = 120000
+
+  [[server.tool]]
+  name = "recall"
+  class = "read"
+
+  [[server.tool]]
+  name = "run_js"
+  class = "mutate"
+
+[[server]]
+name = "codebase-memory"
+transport = "stdio"
+command = ["/home/mario/.local/bin/codebase-memory-mcp"]
+grant = "open"
+prefix = "cbm_"
+startup_ms = 10000
+call_ms = 60000
+
+  [[server.tool]]
+  name = "search_graph"
+  class = "read"
+
+  [[server.tool]]
+  name = "trace_path"
+  class = "read"
+
+  [[server.tool]]
+  name = "get_code_snippet"
+  class = "read"
+
+  [[server.tool]]
+  name = "query_graph"
+  class = "read"
+
+  [[server.tool]]
+  name = "list_projects"
+  class = "read"
+
+  [[server.tool]]
+  name = "index_status"
+  class = "read"

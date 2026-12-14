@@ -1,0 +1,8 @@
+# gate0 · 2026-12-02T02:06:05+01:00 · HEAD f183513 · xfuse bin sha b05c0337ef94
+$ .work/xfuse/t5/bin/xfuse gate0 data=.work/xfuse/t5/tiny b=16 r=48 f32=1
+GATE0 rows 16 mismatch 0 of 1024
+GATE0 PASS
+vram_used_MB free_MB at start 1648 22911
+$ .work/xfuse/t5/bin/xfuse gate0 data=/home/mario/.cache/baro/xfuse/llama31-8b-to-ornith15-9b/smoke/data b=512 r=1024
+GATE0 rows 512 mismatch 0 of 2097152
+GATE0 PASS

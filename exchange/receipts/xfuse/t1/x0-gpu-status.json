@@ -1,0 +1,1 @@
+{"loaded":"qwen-llama1b","engines":[{"member":"ornith15-9b","role":"speaker","state":"idle","pid":3693411,"tmax":16384,"kv":"f32","vram_mb":14188,"gtt_mb":151},{"member":"llama32-1b","role":"member","state":"idle","pid":3696219,"tmax":16384,"kv":"unreported","vram_mb":3139,"gtt_mb":151}],"vram":{"total_mb":24560,"used_mb":18879,"gtt_used_mb":151}}

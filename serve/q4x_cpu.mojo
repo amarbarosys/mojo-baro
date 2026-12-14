@@ -10,6 +10,7 @@ path (serve/expert_cpu.mojo shape), not bit-exact.
 from std.memory import bitcast
 from std.math import exp, round
 from std.sys import llvm_intrinsic
+from std.sys.info import CompilationTarget
 from max.algorithm import parallelize
 from gpu_rt import RT_CUDA
 
@@ -22,6 +23,20 @@ comptime WORKERS = 8
 comptime FPtr = MutPointer[Scalar[f32], MutAnyOrigin]
 comptime BPtr = MutPointer[Scalar[u8], MutAnyOrigin]
 comptime QPtr = MutPointer[Scalar[i8], MutAnyOrigin]
+
+
+@always_inline
+def dpbusd64(a: SIMD[DType.uint8, 64], b: SIMD[DType.int8, 64]) -> SIMD[DType.int32, 16]:
+    """vpdpbusd.512 with a zero accumulator: lane i = sum_j u8(a[4i+j]) * i8(b[4i+j]).
+    AVX512-VNNI targets use the instruction; others use exact integer math with the same result."""
+    comptime if CompilationTarget._has_feature["avx512vnni"]():
+        return llvm_intrinsic["llvm.x86.avx512.vpdpbusd.512", SIMD[DType.int32, 16]](SIMD[DType.int32, 16](0), a, b)
+    else:
+        var p = a.cast[DType.int32]() * b.cast[DType.int32]()
+        var h = p.deinterleave()
+        var s2 = h[0] + h[1]
+        var q = s2.deinterleave()
+        return q[0] + q[1]
 
 
 @always_inline
@@ -65,7 +80,7 @@ def q2_row(w: BPtr, xq: QPtr, xd: FPtr, xs: FPtr, nb: Int) -> Float32:
         var d = bitcast[DType.float16, 1](SIMD[DType.uint16, 1](UInt16(bp[0]) | (UInt16(bp[1]) << 8))).cast[f32]()[0]
         var q = bp.unsafe_offset(2).load[width=16]()
         var a = (q & 3).join((q >> 2) & 3).join(((q >> 4) & 3).join(q >> 6))
-        var r = llvm_intrinsic["llvm.x86.avx512.vpdpbusd.512", SIMD[DType.int32, 16]](SIMD[DType.int32, 16](0), a, xq.unsafe_offset(b * 64).load[width=64]())
+        var r = dpbusd64(a, xq.unsafe_offset(b * 64).load[width=64]())
         var sc = d * xd[b]
         acc = r.cast[f32]().fma(SIMD[f32, 16](sc), acc)
         corr += sc * xs[b]

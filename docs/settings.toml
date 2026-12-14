@@ -836,10 +836,10 @@ default = false
 restart = true
 level = "advanced"
 status = "stable"
-models = ["qwen35moe"]
+models = ["qwen35", "qwen35moe"]
 sources = ["serve/engine.mojo"]
-summary = "On MoE, guess tokens by finding the recent text earlier in the prompt (n-gram lookup); greedy only."
-help = """Prompt-lookup (ngram) speculation on MoE, greedy only; measured 0.76x ungated, 1.00x with BARO_NGRAM_MIN=5."""
+summary = "Prompt-lookup (ngram) speculation, greedy only; on MoE, and on dense packs since the features lane."
+help = """Prompt-lookup (ngram) speculation on MoE, greedy only; measured 0.76x ungated, 1.00x with BARO_NGRAM_MIN=5. Dense packs use it through the same verify window as the draft head (features lane, serve/feat_loop.mojo; speed on dense: unmeasured here, see the loop lane report); the request field `draft` chooses the source per request."""
 
 [[setting]]
 key = "BARO_NGRAM_MIN"
@@ -1268,14 +1268,14 @@ label = "Fuse mode"
 type = "int"
 kind = "request"
 min = 0
-max = 3
+max = 4
 restart = false
 level = "advanced"
 status = "experimental"
 models = ["qwen35"]
 sources = ["serve/serve_proto.mojo", "serve/rows.mojo"]
-summary = "How a fuse group combines probabilities: 0 weighted, 1 entropy weighted, 2 most confident, 3 contrast."
-help = """0 weighted mean, 1 entropy weighted, 2 the most confident row, 3 contrast: row 0 minus alpha times the rest, with a plausibility cut. How member log-probs combine: 0 weighted, 1 entropy weighted, 2 most confident row, 3 contrast row0 - alpha * rest with a plausibility cut."""
+summary = "Fuse combine mode: 0 weighted, 1 entropy, 2 most-confident, 3 contrast, 4 vote (features)."
+help = """0 weighted mean, 1 entropy weighted, 2 the most confident row, 3 contrast: row 0 minus alpha times the rest, with a plausibility cut, 4 a vote: each member's argmax counts one vote, the winner is the most voted token, ties go to the larger summed log-prob (lane features; pairs with psv_scale; unmeasured)."""
 
 [[setting]]
 key = "sampling.fuse_alpha"
@@ -2269,6 +2269,21 @@ models = ["all"]
 sources = ["serve/reflex.mojo"]
 summary = "Spark flight recorder folder: the last 64 positions are written as loop records on a fault."
 help = """Spark flight recorder: on a fire, cap hit or grammar dead end, the last 64 positions (probe-layer residual, score, top-1 logprob, tokens) as loopcap records rec.f32 + rec.lab + rec.tsv. Needs a probe."""
+
+[[setting]]
+key = "BARO_HID"
+group = "engine"
+label = "BARO_HID"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "spark", "gemma4"]
+sources = ["serve/PROTOCOL.md", "serve/engine.mojo", "serve/gemma4.mojo", "serve/harness.mojo", "serve/spark.mojo"]
+summary = "Allow serve requests to save residual rows from a selected layer."
+help = """Set to 1 to enable hidden_layer requests that save residual rows to the .bhid path in hidden_file. hidden_from selects the first row. The dense Qwen3.5 engine cannot combine this with BARO_CAPTURE."""
 
 [[setting]]
 key = "BARO_CAPTURE"
@@ -4687,3 +4702,1155 @@ models = ["all"]
 sources = ["tools/agent/devtools-mcp.sh"]
 summary = "Python server script used by the agent DevTools wrapper."
 help = """Set this to the DevTools MCP server script available on the host."""
+
+[[setting]]
+key = "sampling.logit_bias"
+group = "sampling"
+label = "Logit bias"
+type = "string"
+kind = "request"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Add a fixed bias to chosen token ids before the draw; -100 bans a token."
+help = """JSON object {"token_id": bias} (OpenAI form) or list [[id,bias],...] (wire form, the front converts). At most 256 pairs, bias -100..100; a bias of -100 or less removes the token. Added to the raw logits after penalties and before every other shaping stage. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.typical_p"
+group = "sampling"
+label = "Typical-p"
+type = "float"
+kind = "request"
+default = 1.0
+min = 0.0
+max = 1.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Locally typical sampling: keep the tokens whose surprise is closest to the entropy, until mass p. 1 = off."
+help = """Keeps the smallest set of tokens, ordered by |-log p minus entropy|, whose probability mass reaches p. Range (0,1]; 1 = off. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.top_n_sigma"
+group = "sampling"
+label = "Top-n-sigma"
+type = "float"
+kind = "request"
+default = 0.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Drop tokens more than n standard deviations below the best logit. 0 = off."
+help = """Removes every token whose logit is below max minus n times the standard deviation of the valid logits. 0 = off. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dynatemp_range"
+group = "sampling"
+label = "Dynamic temperature range"
+type = "float"
+kind = "request"
+default = 0.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Temperature moves within temperature +- range by the entropy of the row. 0 = off."
+help = """Entropy-scaled temperature: the draw runs at Tmin + (Tmax - Tmin) * (H / log n)^dynatemp_exponent with Tmin = max(0, T - range), Tmax = T + range. Off at temperature 0. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dynatemp_exponent"
+group = "sampling"
+label = "Dynamic temperature exponent"
+type = "float"
+kind = "request"
+default = 1.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Curve of the entropy to temperature map for dynatemp_range; above 0, default 1."
+help = """Exponent applied to the normalised entropy in the dynamic temperature formula. Has no effect while dynatemp_range is 0. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dry_multiplier"
+group = "sampling"
+label = "DRY multiplier"
+type = "float"
+kind = "request"
+default = 0.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/samplers.mojo"]
+summary = "DRY repetition penalty strength; 0 = off."
+help = """DRY (Don't Repeat Yourself): a token that would extend a sequence already seen in the context gets a logit penalty multiplier * base^(length - allowed_length). Targets loops without punishing single repeated words. 0 = off. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dry_base"
+group = "sampling"
+label = "DRY base"
+type = "float"
+kind = "request"
+default = 1.75
+min = 1.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/samplers.mojo"]
+summary = "How fast the DRY penalty grows with the repeated length; at least 1, default 1.75."
+help = """Base of the exponential in the DRY penalty. Only used while dry_multiplier is above 0. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dry_allowed_length"
+group = "sampling"
+label = "DRY allowed length"
+type = "int"
+kind = "request"
+default = 2
+min = 1
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/samplers.mojo"]
+summary = "Repeats up to this many tokens are free of the DRY penalty; default 2."
+help = """Longest repeated sequence that DRY leaves alone. Only used while dry_multiplier is above 0. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dry_penalty_last_n"
+group = "sampling"
+label = "DRY window"
+type = "int"
+kind = "request"
+default = -1
+min = -1
+max = 4096
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "How many recent tokens DRY looks back over; -1 = the whole request, cap 4096."
+help = """Look-back window of the DRY match search. -1 scans the prompt and the reply so far; larger windows cost more host time per token (unmeasured). Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.dry_sequence_breakers"
+group = "sampling"
+label = "DRY sequence breakers"
+type = "string"
+kind = "request"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/src/protocol.rs"]
+summary = "Strings that restart the DRY match; default newline, colon, quote and asterisk."
+help = """JSON list of at most 16 strings, each at most 16 bytes. A token whose bytes contain one of them ends the repeated-sequence match, so chat markup does not trigger the penalty. Default ["\\n", ":", "\\"", "*"]. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.xtc_probability"
+group = "sampling"
+label = "XTC probability"
+type = "float"
+kind = "request"
+default = 0.0
+min = 0.0
+max = 1.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Chance per token that XTC removes the top choices to force variety; 0 = off."
+help = """Exclude Top Choices: with this probability, and when at least two tokens reach xtc_threshold, every such token except the least probable is removed. Raises variety, lowers accuracy on factual or code answers (unmeasured here). Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.xtc_threshold"
+group = "sampling"
+label = "XTC threshold"
+type = "float"
+kind = "request"
+default = 0.1
+min = 0.0
+max = 0.5
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe", "spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Probability above which a token counts as a top choice for XTC; 0 to 0.5, default 0.1."
+help = """Only used while xtc_probability is above 0. Order: penalties, logit_bias, DRY, top_n_sigma, typical_p, XTC, dynatemp, then the fused sampler (grammar mask, top_k, top_p, min_p, draw); llama.cpp puts typical_p and XTC between top_k and top_p, so equal numbers differ here. A shaped request leaves the folded head and runs without speculation. Engines: dense and MoE on the m = 1 path; the BARO_SEQS path and gemma4 refuse the key by name; spark only if its shaping step landed. Cost per token: unmeasured."""
+
+[[setting]]
+key = "sampling.psv_scale"
+group = "sampling"
+label = "PSV bias scale"
+type = "float"
+kind = "request"
+default = 0.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/gemma4.mojo"]
+summary = "Fusion: size of a fixed random bias added to this member's logits; 0 = off."
+help = """Logit PSV for fuse groups: each member adds scale * z(seed, token id) to its logits before the combine, so members disagree in a repeatable way and a vote (fuse_mode 4) can use that. The bias does not depend on the position. Works on the BARO_SEQS rows step only; spark and gemma4 refuse it. Quality effect: unmeasured, the lane prereg sets the bar."""
+
+[[setting]]
+key = "sampling.psv_seed"
+group = "sampling"
+label = "PSV seed"
+type = "int"
+kind = "request"
+default = 0
+min = 0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/gemma4.mojo"]
+summary = "Fusion: seed of this member's fixed random bias; give each member another."
+help = """Seed of the PSV bias (see psv_scale). Same seed and scale give the same bias on every run. Choosing seeds on validation items is a lane script, not automatic."""
+
+[[setting]]
+key = "sampling.dola_layer"
+group = "sampling"
+label = "DoLa layer"
+type = "int"
+kind = "request"
+default = -1
+min = -1
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Contrast the last layer with this earlier layer (DoLa); -1 = off."
+help = """Decoding by Contrasting Layers: the final norm and head run once more on the residual after this layer, and the draw uses log p(final) - alpha * log p(early) with a plausibility cut. Static layer only. Cost: one extra head GEMV per token (unmeasured) and no megakernel. Refused on the BARO_SEQS path, spark and gemma4."""
+
+[[setting]]
+key = "sampling.dola_alpha"
+group = "sampling"
+label = "DoLa alpha"
+type = "float"
+kind = "request"
+default = 1.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo", "serve/gemma4.mojo"]
+summary = "Weight of the early layer in DoLa; default 1."
+help = """Only used while dola_layer is 0 or above."""
+
+[[setting]]
+key = "sampling.dola_beta"
+group = "sampling"
+label = "DoLa plausibility"
+type = "float"
+kind = "request"
+default = 0.1
+min = 0.0
+max = 1.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/serve_proto.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo", "serve/gemma4.mojo"]
+summary = "DoLa keeps tokens with at least this fraction of the best final probability; default 0.1."
+help = """Plausibility cut of DoLa, range (0,1). Only used while dola_layer is 0 or above."""
+
+[[setting]]
+key = "sampling.regex"
+group = "sampling"
+label = "Regex constraint"
+type = "string"
+kind = "request"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/engine.mojo", "serve/feat_loop.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Force the whole reply to match this regular expression (alias guided_regex)."
+help = """uregex syntax, at most 4096 bytes. The engine compiles it to a token matcher that masks the draw like a JSON schema and stops when the match can end. 400 together with response_format. Compile time on a large vocabulary is unmeasured. Refused on the BARO_SEQS path, spark and gemma4."""
+
+[[setting]]
+key = "sampling.jump_forward"
+group = "sampling"
+label = "Jump-forward"
+type = "bool"
+kind = "request"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/src/feat.rs", "serve/src/protocol.rs"]
+summary = "Append tokens a grammar forces without a draw; default follows BARO_JUMP_FORWARD."
+help = """A hint, never refused. When a schema or regex leaves one legal token, the engine appends it (and the run after it) as known rows without sampling. The forced rows go through the replay kernels, so later tokens are not bit-guaranteed against the plain path (teacher-forced agreement is the gate). Speed gain: unmeasured."""
+
+[[setting]]
+key = "sampling.draft"
+group = "sampling"
+label = "Draft source"
+type = "enum"
+kind = "request"
+choices = ["auto", "mtp", "ngram", "suffix", "off"]
+default = "auto"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/engine.mojo", "serve/feat_loop.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/window.mojo"]
+summary = "Where speculative drafts come from: auto, mtp, ngram, suffix or off."
+help = """A hint, never refused. auto picks suffix, then n-gram, then the MTP head, among those enabled by BARO_SUFFIX, BARO_NGRAM and the pack. off disables speculation for this request. A source whose env switch is off is not used. Speed per source: unmeasured until the lane's loop prereg runs."""
+
+[[setting]]
+key = "sampling.think_budget"
+group = "sampling"
+label = "Think budget"
+type = "int"
+kind = "request"
+default = 0
+min = 0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/src/protocol.rs"]
+summary = "Close the thinking span after this many tokens; 0 = no cap."
+help = """When the think span reaches the budget the engine appends the close tag ("</think>" plus blank line) as known rows and the reply continues. Speculation may overshoot the budget by up to the draft width. Needs a model with a think span. Refused on the BARO_SEQS path, spark and gemma4."""
+
+[[setting]]
+key = "sampling.think_entropy"
+group = "sampling"
+label = "Think entropy stop"
+type = "float"
+kind = "request"
+default = 0.0
+min = 0.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/src/protocol.rs"]
+summary = "Close thinking after a run of tokens below this entropy (nats); 0 = off."
+help = """Entropy rule: think_entropy_run consecutive tokens under this entropy close the span. Needs the unfolded head and m = 1, so it costs speculation and the folded head for the request. Threshold 0 never fires."""
+
+[[setting]]
+key = "sampling.think_entropy_run"
+group = "sampling"
+label = "Think entropy run"
+type = "int"
+kind = "request"
+default = 24
+min = 1
+max = 1024
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/src/protocol.rs"]
+summary = "Length of the low-entropy run that closes thinking; default 24."
+help = """Only used while think_entropy is above 0."""
+
+[[setting]]
+key = "sampling.priority"
+group = "sampling"
+label = "Priority"
+type = "int"
+kind = "request"
+default = 5
+min = 0
+max = 9
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/src/main.rs", "serve/engine.mojo", "serve/feat_loop.mojo", "serve/src/feat.rs", "serve/q4x.mojo", "serve/src/batch.rs"]
+summary = "Queue order, 0 to 9, higher first; a higher request may park a lower one."
+help = """A hint, never refused. Pending requests are admitted by priority, first come first served inside one level. With BARO_PREEMPT=1 on a BARO_SEQS engine a higher request parks the lowest active one (never one with a grammar or fuse group) and it resumes later with identical tokens. Batch jobs run at 0."""
+
+[[setting]]
+key = "sampling.lora"
+group = "sampling"
+label = "LoRA adapters"
+type = "string"
+kind = "request"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/src/main.rs", "serve/feat_loop.mojo", "serve/spark.mojo", "serve/src/feat.rs", "serve/gemma4.mojo", "serve/lora.mojo"]
+summary = "Adapters to apply, by name loaded with BARO_LORA; up to 4, scale -4 to 4."
+help = """"name", ["name", ...] or [{"name":..,"scale":..}]. Adapter packs are loaded at engine start; a request only switches pointers. A LoRA request prefills token by token, which is slower than batched prefill (unmeasured). Spark only; dense, MoE and gemma4 refuse it."""
+
+[[setting]]
+key = "sampling.n"
+group = "sampling"
+label = "Choices (n)"
+type = "int"
+kind = "request"
+default = 1
+min = 1
+max = 8
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/multi.rs", "serve/src/feat.rs"]
+summary = "How many replies to return; each runs with its own seed."
+help = """baro-serve fans the request out and returns choices[0..n). On a --parallel engine they decode in one rows step and share prefix pages; on a single-sequence engine they queue, so time grows with n. Upper bound BARO_MAX_N. 400 with checkpoint, hidden or logits_topk."""
+
+[[setting]]
+key = "sampling.best_of"
+group = "sampling"
+label = "Best of"
+type = "int"
+kind = "request"
+min = 1
+max = 8
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/multi.rs"]
+summary = "Generate this many replies and return the n best by mean token logprob; default = n."
+help = """Must be at least n. Ranking needs logprobs, which the --parallel engine refuses, so best_of above n answers 400 best_of_needs_single_session there. Cost: best_of times the tokens."""
+
+[[setting]]
+key = "sampling.sc_n"
+group = "sampling"
+label = "Self-consistency rows"
+type = "int"
+kind = "request"
+default = 0
+min = 0
+max = 8
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/multi.rs"]
+summary = "Sample this many answers and return the majority one; 0 = off, else 2 to 8."
+help = """Runs sc_n rows at the request temperature, extracts an answer from each with sc_extract and returns the first row with the most common answer; baro.self_consistency lists the votes. Needs temperature above 0 (400 otherwise). Cost: sc_n times the tokens. Accuracy gain: unmeasured here."""
+
+[[setting]]
+key = "sampling.sc_extract"
+group = "sampling"
+label = "Self-consistency extractor"
+type = "string"
+kind = "request"
+default = "last_line"
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/multi.rs"]
+summary = "How the voted answer is read from a reply: last_line, last_number, boxed or regex:<group>."
+help = """Applied to the content after the think span is split off. regex: takes one capture group. Only used while sc_n is set."""
+
+[[setting]]
+key = "sampling.cascade"
+group = "sampling"
+label = "Token cascade"
+type = "bool"
+kind = "request"
+default = false
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/cascade.rs"]
+summary = "Small model drafts, a big model takes over where the small one is unsure."
+help = """Needs BARO_CASCADE_ENGINE and BARO_CASCADE_PACK with the same tokenizer as the main pack. Tokens are accepted from the small model while its probability stays at or above cascade_threshold; below it, the big model writes cascade_span tokens. 400 without a cascade engine. Quality and speed: unmeasured."""
+
+[[setting]]
+key = "sampling.cascade_threshold"
+group = "sampling"
+label = "Cascade threshold"
+type = "float"
+kind = "request"
+default = 0.5
+min = 0.0
+max = 1.0
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/cascade.rs"]
+summary = "Token probability below which the big model takes over; default 0.5."
+help = """Threshold 0 returns the small model's ids, threshold 1 the big model's. Only used with cascade."""
+
+[[setting]]
+key = "sampling.cascade_span"
+group = "sampling"
+label = "Cascade span"
+type = "int"
+kind = "request"
+default = 8
+min = 1
+max = 64
+restart = false
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/cascade.rs"]
+summary = "Tokens the big model writes per hand-over; default 8."
+help = """Only used with cascade. Each switch can cost a re-prefill on an engine without a prefix chain (spark); unmeasured."""
+
+[[setting]]
+key = "BARO_SUFFIX"
+group = "engine"
+label = "BARO_SUFFIX"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/engine.mojo"]
+summary = "Draft from a suffix index of earlier outputs."
+help = """SuffixDecoding: finished outputs feed an online suffix index; a context tail found in it drafts the tokens that followed. Wins on repetitive output (agents, templates), costs nothing when nothing matches. Speed: unmeasured until the lane's loop prereg runs."""
+
+[[setting]]
+key = "BARO_SUFFIX_MIN"
+group = "engine"
+label = "BARO_SUFFIX_MIN"
+type = "int"
+kind = "env"
+default = 4
+min = 1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/engine.mojo"]
+summary = "Shortest context match that may draft."
+help = """A suffix match shorter than this proposes nothing. Only used with BARO_SUFFIX=1. Best value: unmeasured."""
+
+[[setting]]
+key = "BARO_SUFFIX_TOKENS"
+group = "engine"
+label = "BARO_SUFFIX_TOKENS"
+type = "int"
+kind = "env"
+default = 1000000
+min = 1000
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/engine.mojo"]
+summary = "Corpus cap in tokens; the newest are kept."
+help = """Size cap of the suffix index (4 bytes per token plus the index). When full, it is rebuilt from the newest half. Only used with BARO_SUFFIX=1."""
+
+[[setting]]
+key = "BARO_SUFFIX_FILE"
+group = "engine"
+label = "BARO_SUFFIX_FILE"
+type = "path"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/engine.mojo"]
+summary = "Corpus file, loaded at start and appended per request."
+help = """BSUF01 file: magic, count, then little-endian i32 token ids. Lets the index survive an engine restart. Unset = in-memory only. Only used with BARO_SUFFIX=1."""
+
+[[setting]]
+key = "BARO_JUMP_FORWARD"
+group = "engine"
+label = "BARO_JUMP_FORWARD"
+type = "bool"
+kind = "env"
+default = true
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/feat_loop.mojo"]
+summary = "Append grammar-forced tokens without a draw."
+help = """Default for the jump_forward request field. Only affects requests with a schema or regex. Set 0 to compare against the plain masked decode."""
+
+[[setting]]
+key = "BARO_THINK_BUDGET"
+group = "engine"
+label = "BARO_THINK_BUDGET"
+type = "int"
+kind = "env"
+default = 0
+min = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/feat_loop.mojo"]
+summary = "Think-token cap for requests that send none; 0 = no cap."
+help = """Server-wide default of the think_budget request field."""
+
+[[setting]]
+key = "BARO_PREEMPT"
+group = "engine"
+label = "BARO_PREEMPT"
+type = "bool"
+kind = "env"
+default = true
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["qwen35", "qwen35moe"]
+sources = ["serve/engine.mojo"]
+summary = "A higher priority request may park a lower one (BARO_SEQS)."
+help = """Parking saves a chain checkpoint of the victim and re-queues it as a continuation; it needs free KV pages for the newcomer and otherwise waits. Only has an effect with BARO_SEQS above 1."""
+
+[[setting]]
+key = "BARO_YARN_FACTOR"
+group = "engine"
+label = "BARO_YARN_FACTOR"
+type = "float"
+kind = "env"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "YaRN context factor on spark models; unset = the pack value, else 1."
+help = """Rope scaling for contexts longer than the training window. 1.0 is today's code path, byte-identical. Above 1 the model sees rotated angles blended by the YaRN ramp and a magnitude factor 1 + 0.1 ln(s). Quality at long context: unmeasured here."""
+
+[[setting]]
+key = "BARO_YARN_ORIG_CTX"
+group = "engine"
+label = "BARO_YARN_ORIG_CTX"
+type = "int"
+kind = "env"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "Context the model was trained on; unset = the pack value."
+help = """Sets where the YaRN ramp starts. Only used with a factor above 1."""
+
+[[setting]]
+key = "BARO_KV_EVICT"
+group = "engine"
+label = "BARO_KV_EVICT"
+type = "enum"
+kind = "env"
+choices = ["off", "snap", "recent", "random"]
+default = "off"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo", "serve/kv_evict.mojo"]
+summary = "KV eviction when the window is full: off, snap, recent or random (bench only)."
+help = """Lets generation run past the KV window without a re-prefill: sink tokens stay, the newest rows stay, and snap also keeps the rows the latest queries attended to. random is the reverse arm for benchmarks. Quality after an eviction: unmeasured, the lane's forced-agreement gate sets it."""
+
+[[setting]]
+key = "BARO_KV_SINK"
+group = "engine"
+label = "BARO_KV_SINK"
+type = "int"
+kind = "env"
+default = 4
+min = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "First tokens that are never evicted (attention sinks)."
+help = """Only used with BARO_KV_EVICT other than off."""
+
+[[setting]]
+key = "BARO_KV_EVICT_KEEP"
+group = "engine"
+label = "BARO_KV_EVICT_KEEP"
+type = "float"
+kind = "env"
+default = 0.5
+min = 0.0
+max = 1.0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "Fraction of KV rows kept by one eviction."
+help = """Only used with BARO_KV_EVICT other than off. A smaller fraction evicts less often and loses more context per eviction."""
+
+[[setting]]
+key = "BARO_KV_EVICT_WINDOW"
+group = "engine"
+label = "BARO_KV_EVICT_WINDOW"
+type = "int"
+kind = "env"
+default = 32
+min = 1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo"]
+summary = "Steps before an eviction that score the rows."
+help = """Only used with BARO_KV_EVICT=snap. Scoring adds one attention-weight pass per step inside this window."""
+
+[[setting]]
+key = "BARO_LORA"
+group = "engine"
+label = "BARO_LORA"
+type = "string"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["spark"]
+sources = ["serve/spark.mojo", "serve/lora.mojo"]
+summary = "LoRA packs loaded at start as comma-separated name=path pairs (max 4)."
+help = """Each pack stays in VRAM (the byte count is printed at load and counts toward pack-fit). Requests choose adapters by name with the lora field."""
+
+[[setting]]
+key = "BARO_DISK_CACHE"
+group = "front"
+label = "BARO_DISK_CACHE"
+type = "bool"
+kind = "server-env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/diskcache.rs"]
+summary = "Save a prefix checkpoint to disk after long chat prompts."
+help = """After a chat request with a long prompt, a background task saves its prefix state so the next conversation turn, even after a server restart, restores it instead of re-prefilling. Writes under $HOME/.cache/baro/prefix/<pack identity>/ unless BARO_CKPT_DIR is set; default disk cap 20 GiB unless BARO_CKPT_DISK_BYTES is set. Costs disk and a state copy per save."""
+
+[[setting]]
+key = "BARO_DISK_CACHE_MIN"
+group = "front"
+label = "BARO_DISK_CACHE_MIN"
+type = "int"
+kind = "server-env"
+default = 1024
+min = 1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/diskcache.rs"]
+summary = "Shortest prefix (tokens) worth saving."
+help = """Only used with BARO_DISK_CACHE=1."""
+
+[[setting]]
+key = "BARO_DISK_CACHE_TTL_S"
+group = "front"
+label = "BARO_DISK_CACHE_TTL_S"
+type = "int"
+kind = "server-env"
+default = 604800
+min = 60
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/diskcache.rs"]
+summary = "Lifetime of an auto-saved checkpoint, in seconds (default 7 days)."
+help = """Only used with BARO_DISK_CACHE=1."""
+
+[[setting]]
+key = "BARO_DISK_CACHE_EVERY_S"
+group = "front"
+label = "BARO_DISK_CACHE_EVERY_S"
+type = "int"
+kind = "server-env"
+default = 60
+min = 0
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/diskcache.rs"]
+summary = "Minimum seconds between two auto-saves."
+help = """Only used with BARO_DISK_CACHE=1. Bounds the disk and copy cost of a busy chat server."""
+
+[[setting]]
+key = "BARO_ENERGY"
+group = "front"
+label = "BARO_ENERGY"
+type = "bool"
+kind = "server-env"
+default = true
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/energy.rs"]
+summary = "Sample board power and report joules per token in timings."
+help = """While a request runs, baro-serve reads the GPU board power and the CPU package energy counter and adds energy_j, j_per_token and watts_avg to timings. The board value includes any other job on the GPU; concurrent requests share it. If the sensor cannot be read the fields are absent, never zero."""
+
+[[setting]]
+key = "BARO_POWER_PATH"
+group = "front"
+label = "BARO_POWER_PATH"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/energy.rs"]
+summary = "hwmon power1_average file to read; unset = auto-detect the biggest AMD card."
+help = """Only used with BARO_ENERGY=1."""
+
+[[setting]]
+key = "BARO_POWER_MS"
+group = "front"
+label = "BARO_POWER_MS"
+type = "int"
+kind = "server-env"
+default = 100
+min = 10
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/energy.rs"]
+summary = "Power sample interval in milliseconds."
+help = """Only used with BARO_ENERGY=1."""
+
+[[setting]]
+key = "BARO_BATCH_DIR"
+group = "front"
+label = "BARO_BATCH_DIR"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/batch.rs"]
+summary = "Where batch jobs keep files and state; unset = the cache dir under HOME."
+help = """Input, output and error files and the job state. A restarted server resumes an unfinished batch from the output lines already written."""
+
+[[setting]]
+key = "BARO_BATCH_CONC"
+group = "front"
+label = "BARO_BATCH_CONC"
+type = "int"
+kind = "server-env"
+min = 1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/batch.rs"]
+summary = "Batch requests in flight; unset = the --parallel width."
+help = """Batch lines run at priority 0, so interactive requests outrank them."""
+
+[[setting]]
+key = "BARO_RERANK_MODEL"
+group = "front"
+label = "BARO_RERANK_MODEL"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/rerank.rs"]
+summary = "Cross-encoder directory for rerank (not built yet: answers 501); unset = embedding cosine."
+help = """Without it /v1/rerank scores by cosine similarity of the embedding sidecar (bge-small-en-v1.5). Setting it answers 501 for now: a cross-encoder scorer is not built (serve/PROTOCOL.md, features lane)."""
+
+[[setting]]
+key = "BARO_CORS_ORIGINS"
+group = "front"
+label = "BARO_CORS_ORIGINS"
+type = "string"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/cors.rs"]
+summary = "Exact origins allowed to call the API from a browser (comma list); unset = none."
+help = """Needed by the web Lab compare panel when server B is on another origin. Never a wildcard: a wildcard would let any web page in your browser drive the local model."""
+
+[[setting]]
+key = "BARO_CASCADE_ENGINE"
+group = "front"
+label = "BARO_CASCADE_ENGINE"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/cascade.rs"]
+summary = "Engine binary of the big model for the cascade field."
+help = """Needs BARO_CASCADE_PACK too. Boot refuses a pair whose tokenizers differ. A second engine keeps its own VRAM: check pack-fit first."""
+
+[[setting]]
+key = "BARO_CASCADE_PACK"
+group = "front"
+label = "BARO_CASCADE_PACK"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/main.rs", "serve/src/feat.rs", "serve/src/cascade.rs"]
+summary = "Pack of the big model for the cascade field."
+help = """See BARO_CASCADE_ENGINE."""
+
+[[setting]]
+key = "BARO_MAX_N"
+group = "front"
+label = "BARO_MAX_N"
+type = "int"
+kind = "server-env"
+default = 8
+min = 1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/feat.rs"]
+summary = "Upper bound of n, best_of and sc_n."
+help = """Bounds the fan-out of one request so a client cannot queue unlimited rows."""
+
+[[setting]]
+key = "BARO_TEST_KV"
+group = "engine"
+label = "BARO_TEST_KV"
+type = "path"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "bench-only"
+models = ["test"]
+sources = ["kernels/test_spark_feat.mojo"]
+summary = "test_spark_feat: KV dump file (a BARO_SP_BYTES dump of a real spark run) the eviction kernel test reads."
+help = """test_spark_feat (lane features, spark): path of a real KV dump; the KV-eviction kernel test compares its gather and attention-score kernels against host references on these bytes. Test binary only, the engine never reads it."""
+
+[[setting]]
+key = "BARO_TEST_PACK"
+group = "engine"
+label = "BARO_TEST_PACK"
+type = "path"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "bench-only"
+models = ["test"]
+sources = ["kernels/test_spark_feat.mojo"]
+summary = "test_spark_feat: spark pack directory that goes with BARO_TEST_KV."
+help = """test_spark_feat (lane features, spark): pack directory whose shapes match the KV dump named by BARO_TEST_KV. Test binary only, the engine never reads it."""
+
+[[setting]]
+key = "BARO_FUSE_USER_DIR"
+group = "front"
+label = "BARO_FUSE_USER_DIR"
+type = "path"
+kind = "server-env"
+default = "~/.config/baro/fuse"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/fuse.rs"]
+summary = "xfuse per-user fuse state directory (presets override base); tilde expands."
+help = """Where the fuse coordinator keeps per-user preset overrides. Default the baro/fuse dir under the config home; a tilde expands to the home directory."""
+
+[[setting]]
+key = "BARO_FUSE_RUN_DIR"
+group = "front"
+label = "BARO_FUSE_RUN_DIR"
+type = "path"
+kind = "server-env"
+default = ".work/xfuse/run"
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/fuse.rs"]
+summary = "xfuse runtime state directory for loaded fuse groups."
+help = """Where the fuse coordinator keeps run state for loaded groups. Default the xfuse run dir under the work directory."""
+
+[[setting]]
+key = "BARO_XBRIDGE"
+group = "front"
+label = "BARO_XBRIDGE"
+type = "path"
+kind = "server-env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["all"]
+sources = ["serve/src/fuse.rs"]
+summary = "xbridge binary for latent fuse channels; unset refuses latent members."
+help = """Path of the xbridge tool the latent fuse channels need. Unset, a preset with a latent channel answers fuse_xbridge_missing instead of loading."""
+
+[[setting]]
+key = "BARO_DF_TRACE"
+group = "engine"
+label = "BARO_DF_TRACE"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse DFlash2 trace: print per-round anchor, drafted window, predictions and accepted count."
+help = """Prints one dftrace line per DFlash2 round (apos, anchor, win1-3, pred0-2, acc). Parity/diagnosis probe; never in a timed run."""
+
+[[setting]]
+key = "BARO_NO_COAL"
+group = "engine"
+label = "BARO_NO_COAL"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: disable the coal prefill matmul in batched rows (rows kernel fallback)."
+help = """Parity probe: batched projections use the f32 rows kernel instead of the bf16 coal matmul. Measured slower; keep off."""
+
+[[setting]]
+key = "BARO_COAL_WV"
+group = "engine"
+label = "BARO_COAL_WV"
+type = "int"
+kind = "env"
+default = 4
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse coal matmul waves per block (2, 4 or 8; 4 measured best)."
+help = """Wave width of the coalesced K-quant prefill/verify matmul. Sweep receipt 2026-12-14: WV4 fastest of {2,4,8}."""
+
+[[setting]]
+key = "BARO_GEMV_S1"
+group = "engine"
+label = "BARO_GEMV_S1"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: force S=1 GEMV everywhere (ignore split-K) - parity probe."
+help = """Parity probe for split-K reduction order. Measured 2026-12-14: identical flips vs split-K; keep off."""
+
+[[setting]]
+key = "BARO_VERIFY_F32"
+group = "engine"
+label = "BARO_VERIFY_F32"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse DFlash verify: f32 rows path instead of bf16 coal activations."
+help = """Parity probe: step_batch/head_batch use f32 rows kernels. Closes part of the bf16 verify gap; much slower."""
+
+[[setting]]
+key = "BARO_LOGIT_DUMP_POS"
+group = "engine"
+label = "BARO_LOGIT_DUMP_POS"
+type = "int"
+kind = "env"
+default = -1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: dump top-2 logits at this absolute position (margin probe, -1 off)."
+help = """Prints top1/top2 token ids and values at the given absolute position for near-tie margin measurement."""
+
+[[setting]]
+key = "BARO_HEAD_S2"
+group = "engine"
+label = "BARO_HEAD_S2"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: split-K S=2 LM head (opt-in; measured slower, barrier-bound)."
+help = """Uses split-K GEMV for the LM head. Measured 2026-12-14: slower than S=1 (barrier 53% of head kernel); keep off."""
+
+[[setting]]
+key = "BARO_FDOT2"
+group = "engine"
+label = "BARO_FDOT2"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "K-quant batched rows via fdot2 with f16 activations (muse verify probe)."
+help = """Routes batched K-quant rows through the fdot2 kernel with f16-converted activations. Parity probe; default off."""
+
+[[setting]]
+key = "BARO_VERIFY_FORCEFEED"
+group = "engine"
+label = "BARO_VERIFY_FORCEFEED"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse DFlash verify probe: feed reference tokens into step_batch (teacher-forced verify math)."
+help = """With BARO_FORCE set, the verify batch is fed reference tokens instead of drafted tokens, isolating step_batch math from draft conditioning. Parity probe; default off."""

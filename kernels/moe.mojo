@@ -12,6 +12,9 @@ from layout import TileTensor, TensorLayout
 
 comptime Q4X_GEMM_SPLIT_LOADS = get_defined_int["Q4X_GEMM_SPLIT_LOADS", 0]() != 0
 comptime Q4X_GEMM_QB_PREFETCH = get_defined_int["Q4X_GEMM_QB_PREFETCH", 0]() != 0
+comptime Q4X_GEMM_PIPE2 = get_defined_int["Q4X_GEMM_PIPE2", 0]() != 0
+comptime Q4X_GEMM_PIPE3 = get_defined_int["Q4X_GEMM_PIPE3", 0]() != 0
+comptime Q4X_GEMM_COALESCED = get_defined_int["Q4X_GEMM_COALESCED", 0]() != 0
 
 comptime f32 = DType.float32
 comptime f16 = DType.float16
@@ -398,7 +401,30 @@ def q4k_dot_blocks[
     var s = lane % 8
     var pair = s // 2
     var half = (s % 2) * 16
-    comptime if Q4X_GEMM_QB_PREFETCH:
+    comptime assert not (Q4X_GEMM_COALESCED and (Q4X_GEMM_PIPE2 or Q4X_GEMM_PIPE3)), "q4x: coalesced repack is incompatible with pipe2/pipe3 gemm"
+    comptime if Q4X_GEMM_COALESCED and not Q4X_GEMM_PIPE2 and not Q4X_GEMM_PIPE3:
+        while b < nb:
+            var gbase = row_base + (b // 4) * 4 * Q4K_BYTES
+            var gi = b % 4
+            var hdr = W.unsafe_offset(gbase + gi * 16).load[width=16]()
+            var qb = W.unsafe_offset(gbase + 64 + gi * 128 + pair * 32 + half).load[width=16]()
+            var d = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[0]) | (Int(hdr[1]) << 8))))[0].cast[f32]()
+            var dm = bitcast[f16, 1](SIMD[u16, 1](UInt16(Int(hdr[2]) | (Int(hdr[3]) << 8))))[0].cast[f32]()
+            var hw = bitcast[DType.uint32, 4](hdr)
+            var g0 = 2 * pair
+            var g1 = g0 + 1
+            var p0 = q4k_sm_w(hw, g0)
+            var p1 = q4k_sm_w(hw, g1)
+            var lo = (qb & 0x0F).cast[f32]()
+            var hi = (qb >> 4).cast[f32]()
+            var v0 = (SIMD[f32, 16](d * Scalar[f32](p0[0])) * lo - SIMD[f32, 16](dm * Scalar[f32](p0[1]))).cast[bf16]().cast[f32]()
+            var v1 = (SIMD[f32, 16](d * Scalar[f32](p1[0])) * hi - SIMD[f32, 16](dm * Scalar[f32](p1[1]))).cast[bf16]().cast[f32]()
+            var k0 = b * Q4K + g0 * 32 + half
+            var a0 = rebind[SIMD[bf16, 16]](Xv[x_row, k0 // 16]).cast[f32]()
+            var a1 = rebind[SIMD[bf16, 16]](Xv[x_row, (k0 + 32) // 16]).cast[f32]()
+            acc = fma(v0, a0, fma(v1, a1, acc))
+            b += 4
+    elif Q4X_GEMM_QB_PREFETCH:
         while b < nb:
             var base = row_base + b * Q4K_BYTES
             var qb = W.unsafe_offset(base + 16 + pair * 32 + half).load[width=16]()

@@ -1,0 +1,5 @@
+prompt ids: 746
+FAIL llama: 0.00.892.827 E cmn  common_init_: failed to create context with model '/home/mario/Models/forge-1-gemma-4-e2b-f16/Forge-1-E2B-F16.gguf'
+0.00.892.830 E cmn  common_init_: failed to create context with model '/home/mario/Models/forge-1-gemma-4-e2b-f16/Forge-1-E2B-F16.gguf'
+0.00.892.836 E main : failed to init
+rc=1

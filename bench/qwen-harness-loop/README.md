@@ -22,7 +22,12 @@ QWEN_HEALTH=http://127.0.0.1:8092/health \
 python3 bench/qwen-harness-loop/sleep_loop.py
 ```
 
-Required settings (enforced): `Q4X_TMAX=16384`, `Q4X_WARM=q4_40_bench.warm`, `Q4X_WARM_PCT=95`, `Q4X_DEVARG=1`, `Q4X_PLE_PREFETCH=1`, no `Q4X_NOSYNC=1`, no `Q4X_PREFILL=1`+`Q4X_SPEC>0`, one gpu-wait engine, pack=`Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-BARO.gguf`.
+Required settings (enforced, verbatim from `qwen4_champion.env` profile `serve-shortctx`): `Q4X_TMAX=16384 Q4X_PREFILL=0 Q4X_CHUNK=0 Q4X_SPEC=2 Q4X_SPEC_P=0.7 Q4X_NOSYNC=0 Q4X_WARM=/home/mario/Models/Qwen4-35B-A3B-BARO/warm/q4_40_bench.warm Q4X_WARM_PCT=95 Q4X_DEVARG=1 Q4X_PLE_PREFETCH=1 Q4X_MEGA=1 Q4X_KV_QUANT=f32 Q4X_LOOP_DIR=/home/mario/Models/Qwen4-35B-A3B-BARO/loop-adapter Q4X_LOOP_MIX=1 Q4X_LOOP_DEPTH=1`, one gpu-wait engine, pack=`Qwen4-35B-A3B-BARO.gguf` under `/home/mario/Models/Qwen4-35B-A3B-BARO/`. The `bench` profile (`Q4X_SPEC=3 Q4X_NOSYNC=1`, same `Q4X_TMAX=16384`) is for the parity gate with the 0-miss bench warm only, never for quality/serve.
+
+## Quality path honesty
+- Raw `/v1/completions` results are **INVALID for quality**: no chat template, no `enable_thinking=false`, not comparable with chat-path scores.
+- lm-eval / GSM8K full quality runs are **BLOCKED greedy-only**: `serve/q4x.mojo` rejects sampling/penalties/logprobs ("q4x serves greedy tokens only"), so lm-eval `local-completions` sampling requests fail; only greedy-compatible chat-path checks run.
+- Chat completions (`/v1/chat/completions`, `chat_template_kwargs.enable_thinking=false`, `temperature=0`) is the **only quality path**. Cross-path comparisons (raw vs chat, sampled harness vs greedy engine) are void.
 
 ## Files
 - `cases.jsonl` - eval/work cases (prompt + expected claim/evidence)
@@ -53,3 +58,4 @@ Required settings (enforced): `Q4X_TMAX=16384`, `Q4X_WARM=q4_40_bench.warm`, `Q4
 - Stopped on request 2026-12-09; GPU freed. Evidence: `.work/qwen-sleep-loop.log`, `.work/loop-spsa/`.
 - **2026-12-09 (`313a501`):** Added `qwen_context.mojo`, mode-split (`longctx`/`shortctx`) in `qwen_settings.mojo` + `serve_champion.sh`, allowlisted MCP dispatch in `tools/q4x_mcp_loop.mojo`, `kv_prefix_reuse.mojo`, `chunk_autotune.mojo`, `qlora_pipeline.sh`. Verified `__mem__` 16k prefix reuse (`61.625s -> 1.402s -> 0.971s`); `Q4X_KV_QUANT=bf16` marked parity-fail (gated off, `f32` default).
 - **2026-12-09 (p3mem4 verify):** explicit `__mem__` prefix reuse 16k PASS `41.172s -> 0.408s` (reuse 16006/16019, metadata-only save/restore; buffer-copy snapshot OOMed). f32 256/256 parity PASS (`.work/p3mem4-f32/`, 172.80 tok/s). 128k chunk A/B 4096 vs 8192 ~same (`1473.252s` vs `1473.023s`). 256k SSE proof not run.
+- **2026-12-13 known limits:** longctx/256k UNVERIFIED — no quantized KV path (`q8_0` raises not-implemented in `serve/q4x.mojo`, `bf16` parity-fails idx5), f32-only at 262144 unproven on 24GB. Tokenizer sha256 pinned in `qwen4_champion.env` (`Q4X_TOKENIZER_SHA256`), verified by `serve_champion.sh` before launch. Bench tok/s without warm hit/miss lines is not comparable.

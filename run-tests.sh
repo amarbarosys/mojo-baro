@@ -32,6 +32,11 @@ t .work/test_attn_gqa_moe "kernels/test_attn_gqa.mojo -I kernels -I serve -D BAR
 t .work/test_attn_gqa "kernels/test_attn_gqa.mojo -I kernels -I serve" -- ./.work/test_attn_gqa
 # q4x device kernels vs the f32 host math they replaced (serve/q4x.mojo)
 t .work/test_q4x_hostops "kernels/test_q4x_hostops.mojo -I kernels" -- ./.work/test_q4x_hostops
+# Q4K coalesced repack reader byte-equal to the plain reader over the original layout (two flag builds, DIGEST bits compare)
+./.venv/bin/mojo build kernels/test_q4x_coalesced_parity.mojo -I kernels --target-accelerator gfx1100 -o .work/test_q4x_coalesced_off || { echo "FAIL build coalesced-off: see above"; exit 1; }
+./.venv/bin/mojo build kernels/test_q4x_coalesced_parity.mojo -I kernels -D Q4X_GEMM_COALESCED=1 --target-accelerator gfx1100 -o .work/test_q4x_coalesced_on || { echo "FAIL build coalesced-on: see above"; exit 1; }
+diff <(./.work/test_q4x_coalesced_off | grep -oE "bits= 0x[0-9a-f]+" | sort -u) <(./.work/test_q4x_coalesced_on | grep -oE "bits= 0x[0-9a-f]+" | sort -u) > /dev/null || { echo "FAIL coalesced parity: DIGEST bits differ off vs on"; exit 1; }
+echo "PASS coalesced parity (DIGEST bits identical off/on)"
 # native K-quant GEMV of the spark engine (Q4_K / Q6_K / split QKV): device bytes vs the same-order host run
 t .work/test_gemv_kq "kernels/test_gemv_kq.mojo -I kernels -I tools" -- ./.work/test_gemv_kq
 t .work/test_gemv_kq_rows "kernels/test_gemv_kq_rows.mojo -I kernels -I tools" -- ./.work/test_gemv_kq_rows
@@ -115,6 +120,22 @@ t .work/test_latent "kernels/test_latent.mojo -I . -I kernels -I serve" -- ./.wo
 t .work/test_serve_proto "serve/test_serve_proto.mojo -I . -I serve" -- ./.work/test_serve_proto
 # engine wire words on the CPU (serve/wire.mojo): err_line escaping, done-line fields, finish words, is_cancel_line, decide_path
 t .work/test_fsm_wire "serve/test_fsm_wire.mojo -I . -I serve -I kernels" -- ./.work/test_fsm_wire
+# features lane (docs/design/features-lane.md section 5): suffix index vs a brute-force matcher, request-key scan and draft
+# source order of feat_loop, jump-forward forced tokens vs a one-legal-token oracle (needs the q4 pack for its vocabulary).
+t .work/test_suffix "serve/test_suffix.mojo -I serve" -- ./.work/test_suffix
+t .work/test_feat_loop "serve/test_feat_loop.mojo -I serve" -- ./.work/test_feat_loop
+if [ -f .work/engine-pack-q4/tokenizer.json ]; then
+  t .work/test_forced "grammar/test_forced.mojo -I ." -- ./.work/test_forced
+else
+  echo "SKIP test_forced (needs .work/engine-pack-q4)"
+fi
+# logit shaping kernels vs the float64 oracles on real decode rows (bench/feat/sample/mkrows.sh writes them), logit PSV bias and vote
+if ls .work/feat/sample/rows/*.bin > /dev/null 2>&1; then
+  t .work/test_logit_shape "kernels/test_logit_shape.mojo -I kernels -I serve -I ." -- ./.work/test_logit_shape
+else
+  echo "SKIP test_logit_shape (no real rows in .work/feat/sample/rows, run bench/feat/sample/mkrows.sh)"
+fi
+t .work/test_fuse_psv "kernels/test_fuse_psv.mojo -I kernels -I serve" -- ./.work/test_fuse_psv
 
 t .work/test_semantic_latent "serve/test_semantic_latent.mojo -I . -I serve" latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 -- ./.work/test_semantic_latent latentos/tests/fixtures/binding.manifest latentos/tests/fixtures/expected.f32 3 2
 

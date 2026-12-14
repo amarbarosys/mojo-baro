@@ -12,20 +12,29 @@
 
 mod agent;
 mod audio;
+mod batch;
+mod cascade;
+mod energy;
+mod feat;
+mod multi;
 mod tool;
 mod brain;
 mod checkpoints;
+mod cors;
+mod diskcache;
 mod embed;
 mod embeddings;
 mod early;
 mod engine;
 mod fork_target;
+mod fuse;
 mod handoff;
 mod ipc_fork;
 mod turn;
 mod ollama;
 mod protocol;
 mod settings;
+mod rerank;
 mod state;
 mod text;
 mod vision;
@@ -74,6 +83,10 @@ struct App {
     /// multi-session engine queues the rest itself while it waits for KV pages, so this is the hard bound).
     max_inflight: usize,
     metrics: turn::Metrics,
+    /// `--fuse-dir`: the xfuse coordinator (`serve/src/fuse.rs`, docs/design/xfuse.md); None = every `/v1/fuse/*` route is 404.
+    fuse: Option<fuse::Fuse>,
+    /// Item 11: the big engine of the token cascade (`--cascade-engine`, `--cascade-pack`); None = no cascade.
+    cascade: Option<cascade::Cascade>,
 }
 
 type Shared = Arc<App>;
@@ -129,6 +142,13 @@ struct Opts {
     /// prefix every client request shares, and have the engine save that checkpoint to FILE. Later
     /// servers skip the warm prefill and load it: `--engine-env BARO_STATE_LOAD=FILE`.
     warm_save: Option<String>,
+    /// `--fuse-dir DIR`: turn fusion on; DIR holds `members/<id>.toml` and the shipped presets (`profiles/fuse`).
+    fuse_dir: Option<PathBuf>,
+    /// `--fuse-only`: like `--audio-only` (no own engine, no pack, no tokenizer); needs `--fuse-dir`.
+    fuse_only: bool,
+    /// `--cascade-engine PATH` + `--cascade-pack DIR` (or BARO_CASCADE_ENGINE and BARO_CASCADE_PACK): the big engine of the cascade.
+    cascade_engine: Option<PathBuf>,
+    cascade_pack: Option<PathBuf>,
 }
 
 fn parse_opts() -> Result<Opts, String> {
@@ -148,6 +168,10 @@ fn parse_opts() -> Result<Opts, String> {
         warm: false,
         warm_tools: None,
         warm_save: None,
+        fuse_dir: None,
+        fuse_only: false,
+        cascade_engine: std::env::var("BARO_CASCADE_ENGINE").ok().filter(|v| !v.is_empty()).map(PathBuf::from),
+        cascade_pack: std::env::var("BARO_CASCADE_PACK").ok().filter(|v| !v.is_empty()).map(PathBuf::from),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -159,8 +183,17 @@ fn parse_opts() -> Result<Opts, String> {
             "--chat-template-file" => o.chat_template_file = Some(PathBuf::from(val("--chat-template-file")?)),
             "--host" => o.host = val("--host")?,
             "--port" => o.port = val("--port")?.parse().map_err(|e| format!("--port: {e}"))?,
+            "--cors-origin" => {
+                let v = val("--cors-origin")?;
+                let all = std::env::var("BARO_CORS_ORIGINS").unwrap_or_default();
+                std::env::set_var("BARO_CORS_ORIGINS", if all.is_empty() { v } else { format!("{all},{v}") });
+            }
+            "--cascade-engine" => o.cascade_engine = Some(PathBuf::from(val("--cascade-engine")?)),
+            "--cascade-pack" => o.cascade_pack = Some(PathBuf::from(val("--cascade-pack")?)),
             "--audio-only" => o.audio_only = true,
             "--embed-only" => o.embed_only = true,
+            "--fuse-dir" => o.fuse_dir = Some(PathBuf::from(val("--fuse-dir")?)),
+            "--fuse-only" => o.fuse_only = true,
             "--parallel" => o.parallel = val("--parallel")?.parse().map_err(|e| format!("--parallel: {e}"))?,
             "--max-inflight" => o.max_inflight = val("--max-inflight")?.parse().map_err(|e| format!("--max-inflight: {e}"))?,
             "--kv-pool" => o.kv_pool = Some(val("--kv-pool")?.parse().map_err(|e| format!("--kv-pool: {e}"))?),
@@ -182,11 +215,14 @@ fn parse_opts() -> Result<Opts, String> {
                 o.engine_env.push((k.to_string(), v.to_string()));
             }
             "-h" | "--help" => {
-                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
+                println!("usage: baro-serve [--engine PATH] [--pack DIR] [--tokenizer tokenizer.json] [--chat-template-file PATH] [--host H] [--port N] [--audio-only] [--embed-only] [--fuse-dir DIR] [--fuse-only] [--cors-origin ORIGIN]... [--cascade-engine PATH --cascade-pack DIR] [--warm] [--warm-tools FILE] [--warm-save FILE] [--engine-env KEY=VALUE]... [--parallel N] [--kv-pool P] [--max-inflight Q]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    if o.fuse_only && o.fuse_dir.is_none() {
+        return Err("--fuse-only needs --fuse-dir".into());
     }
     Ok(o)
 }
@@ -227,10 +263,19 @@ async fn main() {
     let early = early::Early::start(std_listener.try_clone().expect("clone the listener"));
     let listener = tokio::net::TcpListener::from_std(std_listener).expect("listener back into tokio");
     eprintln!("baro-serve: port bound ({}:{}); /health answers \"starting\" until the engine is ready", opts.host, opts.port);
-    let no_engine = opts.audio_only || opts.embed_only;
+    let no_engine = opts.audio_only || opts.embed_only || opts.fuse_only;
+    let mode = if opts.fuse_only { "fuse-only" } else if opts.embed_only { "embed-only" } else { "audio-only" };
+    let fuse = match opts.fuse_dir.as_deref().map(fuse::Fuse::new) {
+        Some(Ok(f)) => Some(f),
+        Some(Err(e)) => {
+            eprintln!("FAIL fuse: {e}");
+            std::process::exit(2);
+        }
+        None => None,
+    };
     let tok_path = if no_engine { PathBuf::new() } else { opts.tokenizer.clone().unwrap_or_else(|| opts.pack.join("tokenizer.json")) };
     let text = if no_engine {
-        eprintln!("{}: tokenizer not loaded, text endpoints disabled", if opts.embed_only { "embed-only" } else { "audio-only" });
+        eprintln!("{mode}: tokenizer not loaded, text endpoints disabled");
         None
     } else if tok_path.exists() {
         match Text::load(&tok_path, opts.chat_template_file.as_deref()) {
@@ -261,7 +306,7 @@ async fn main() {
     settings::init(&opts);
     let pool_size = std::env::var("BARO_POOL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).max(1);
     let engine = if no_engine {
-        eprintln!("{}: no LLM engine spawned, no pack loaded", if opts.embed_only { "embed-only" } else { "audio-only" });
+        eprintln!("{mode}: no LLM engine spawned, no pack loaded");
         EnginePool::empty()
     } else {
         match EnginePool::spawn(&opts.engine, &opts.pack, pool_size, &opts.engine_env).await {
@@ -282,12 +327,12 @@ async fn main() {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "mojo-baro".into());
     let identity = if no_engine {
-        let w = if opts.embed_only { "embed-only" } else { "audio-only" };
-        checkpoints::Identity { pack: w.into(), runtime: w.into(), tokenizer_sha: None, weights_uuid: None, portable: false }
+        checkpoints::Identity { pack: mode.into(), runtime: mode.into(), tokenizer_sha: None, weights_uuid: None, portable: false }
     } else {
         checkpoints::Identity::compute(&opts.pack, &tok_path)
     };
-    let ckpts = checkpoints::Registry::from_env();
+    let mut ckpts = checkpoints::Registry::from_env();
+    diskcache::apply(&mut ckpts, &identity);
     eprintln!("checkpoints: dir {} cap {} identity {:?}", ckpts.dir.display(), ckpts.cap, identity);
     let dflt = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
     eprintln!("sampling defaults: top_k {} top_p {} min_p {}", dflt("BARO_DEFAULT_TOP_K"), dflt("BARO_DEFAULT_TOP_P"), dflt("BARO_DEFAULT_MIN_P"));
@@ -300,10 +345,25 @@ async fn main() {
         }
         eprintln!("embed-only: {} ready", embed::MODEL);
     }
-    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight });
+    let cascade = match (&opts.cascade_engine, &opts.cascade_pack) {
+        (Some(e), Some(p)) if !no_engine => match cascade::init(e, p, &opts.engine_env, &identity).await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                eprintln!("FAIL cascade: {e}");
+                std::process::exit(2);
+            }
+        },
+        (None, None) => None,
+        _ => {
+            eprintln!("FAIL cascade: --cascade-engine and --cascade-pack (BARO_CASCADE_ENGINE, BARO_CASCADE_PACK) come together, with an LLM engine");
+            std::process::exit(2);
+        }
+    };
+    let app = Arc::new(App { engine, text, model, ckpts, identity, audio, embed, last_prompt: Default::default(), metrics: turn::Metrics::default(), max_inflight: opts.max_inflight, fuse, cascade });
     let agent = Arc::new(agent::Agent::new(agent_cfg(), listener.local_addr().map(|a| a.port()).unwrap_or(opts.port), &listener.local_addr().map(|a| a.to_string()).unwrap_or_default()));
     agent::install(agent.clone());
     agent.spawn_reaper();
+    batch::resume(&app);
     if opts.warm {
         early.set("warming");
         let tools = match opts.warm_tools.as_ref().map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))) {
@@ -371,10 +431,26 @@ async fn main() {
         .route("/v1/state/export", post(state::export))
         .route("/v1/state/import", post(state::import))
         .merge(agent::http::routes(agent.clone()))
+        // xfuse (docs/design/xfuse.md 3.3): every answer is 404 fuse_disabled without --fuse-dir.
+        .route("/v1/fuse/members", get(fuse::members))
+        .route("/v1/fuse/presets", get(fuse::presets))
+        .route("/v1/fuse/presets/{name}", axum::routing::put(fuse::put_preset).delete(fuse::delete_preset))
+        .route("/v1/fuse/load", post(fuse::load))
+        .route("/v1/fuse/unload", post(fuse::unload))
+        .route("/v1/fuse/status", get(fuse::status))
+        .route("/v1/files", post(batch::upload))
+        .route("/v1/files/{id}/content", get(batch::content))
+        .route("/v1/batches", post(batch::create).get(batch::list))
+        .route("/v1/batches/{id}", get(batch::get_one))
+        .route("/v1/batches/{id}/cancel", post(batch::cancel))
+        .route("/v1/batch", post(batch::create_raw))
+        .route("/v1/rerank", post(rerank::rerank))
+        .route("/rerank", post(rerank::rerank))
         .with_state(app.clone())
         // axum's 2 MB default refuses a 110k-token prompt; a full 262,144-token
         // context as text or token ids fits well under 64 MiB.
         .layer(DefaultBodyLimit::max(4 << 30))
+        .layer(middleware::from_fn_with_state(Arc::new(cors::origins()), cors::layer))
         .layer(middleware::from_fn(access_log));
 
     let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
@@ -400,6 +476,12 @@ async fn main() {
     }
     agent.shutdown().await;
     app.engine.shutdown().await;
+    if let Some(f) = &app.fuse {
+        f.shutdown().await;
+    }
+    if let Some(c) = &app.cascade {
+        c.engine.shutdown().await;
+    }
     app.audio.shutdown().await;
 }
 
@@ -530,6 +612,8 @@ async fn health(State(app): State<Shared>) -> (StatusCode, Json<Value>) {
         "tokenizer": app.text.is_some(),
         "limits": {"tmax": app.engine.limits.tmax, "mrows": app.engine.limits.mrows,
                    "kmax": app.engine.limits.kmax, "spec_k": app.engine.limits.spec_k,
+                   "loop": app.engine.limits.loop_on, "loop_depth": app.engine.limits.loop_depth,
+                   "prefill": app.engine.limits.prefill, "kv_quant": app.engine.limits.kv_quant, "warm": app.engine.limits.warm,
                    "seqs": app.engine.limits.seqs, "tier": app.engine.limits.tier},
         // Requests that decode at once across the pool: engines x the sequences each reports (1 on an older engine).
         "capacity": app.engine.pool_size() as u32 * app.engine.limits.seqs.unwrap_or(1),
@@ -545,6 +629,7 @@ async fn props(State(app): State<Shared>) -> Json<Value> {
             "n_predict": -1,
             "model": app.model,
         },
+        "lora": app.engine.limits.lora,
         "chat_template_caps": {
             "supports_tools": true,
             "supports_tool_calls": true,
@@ -554,13 +639,17 @@ async fn props(State(app): State<Shared>) -> Json<Value> {
 }
 
 async fn models(State(app): State<Shared>) -> Json<Value> {
-    Json(json!({
+    let mut v = json!({
         "object": "list",
         "data": [
             {"id": app.model.clone(), "object": "model", "created": 0, "owned_by": "mojo-baro"},
             {"id": embed::MODEL, "object": "model", "created": 0, "owned_by": "mojo-baro"}
         ]
-    }))
+    });
+    if let (Some(f), Some(data)) = (&app.fuse, v["data"].as_array_mut()) {
+        data.extend(f.model_entries());
+    }
+    Json(v)
 }
 
 async fn responses_adapter(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
@@ -637,6 +726,10 @@ struct Gen {
     prompt: Vec<u32>,
     n: u32,
     spec: bool,
+    /// Per-request chunked prefill (q4x): batched prefill path, speculation
+    /// off for this request only. False at every construction site that does
+    /// not carry a caller request.
+    prefill: bool,
     stream: bool,
     /// Token-id sequences that end generation early (M2 control block): the
     /// tokenizer's own stop ids plus any caller-supplied `stop` strings,
@@ -654,6 +747,9 @@ struct Gen {
     base_pos: usize,
     /// Vision: `.bemb` files for the prompt's image runs (`vision.rs`).
     embeds: Vec<String>,
+    hidden_layer: Option<u32>,
+    hidden_file: Option<String>,
+    hidden_from: Option<u32>,
     /// C3 control block (parsed here, not yet acted on by the engine).
     sample: protocol::SampleParams,
     /// JSON-enforcement item 1: `response_format.json_schema.schema`,
@@ -716,13 +812,15 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     if g.base_pos > 0 && !g.state_prefix {
         return Err(bad("base_pos needs state_prefix"));
     }
-    if g.state.0.is_some() && g.state.1.is_some() {
+    // The in-process prefix cache is the one pair the engine takes together: both exactly "__mem__".
+    let mem_pair = g.state.0.as_deref() == Some("__mem__") && g.state.1.as_deref() == Some("__mem__");
+    if g.state.0.is_some() && g.state.1.is_some() && !mem_pair {
         return Err(bad("state_save and state_load in one request"));
     }
     if g.embed.is_some() && (g.n != 1 || g.spec) {
         return Err(bad("embed needs n = 1 and spec = false"));
     }
-    if g.reasoning.is_some() && g.schema.is_none() {
+    if g.reasoning.is_some() && g.schema.is_none() && !feat::think_active(&g.sample) {
         return Err(bad("reasoning is only read with a schema"));
     }
     // The engine exits on an oversized request: the whole length (restored positions + this prompt + n) is guarded here, once.
@@ -755,8 +853,8 @@ fn check_and_submit(app: &App, g: &Gen) -> Result<(u64, mpsc::UnboundedReceiver<
     }
     app.engine
         .submit(
-            g.prompt.clone(), n, g.spec, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
-            g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(),
+            g.prompt.clone(), n, g.spec, g.prefill, g.stop.clone(), ckpt, g.sample.clone(), g.schema.clone(), g.reasoning,
+            g.state.clone(), g.state_prefix, g.embed, g.embeds.clone(), g.hidden_layer, g.hidden_file.clone(), g.hidden_from,
         )
         .map_err(|e| ApiError::Plain(if e.starts_with("queue full") { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::SERVICE_UNAVAILABLE }, e))
 }
@@ -798,10 +896,12 @@ async fn warm(app: &Shared, tools: Option<&Value>, save: Option<String>) {
         prompt,
         n: 1,
         spec: false,
+        prefill: false,
         stream: false,
         stop: compute_stop(app, None),
         ckpt,
         state: (save.clone(), None),
+        hidden_layer: None, hidden_file: None, hidden_from: None,
         state_prefix: false,
         base_pos: 0,
         embeds: vec![],
@@ -926,6 +1026,10 @@ fn stats_json(s: &protocol::DoneStats) -> Value {
             v[k] = x;
         }
     }
+    // Features lane (design 3.3): the engine features' done words ride in `timings` unchanged.
+    for (k, x) in &s.ext {
+        v[k.as_str()] = x.clone();
+    }
     // The grammar let a token through that the matcher rejects: say so next to the numbers.
     if s.grejected.is_some_and(|n| n > 0) {
         v["warnings"] = json!(["grammar_rejected_tokens"]);
@@ -938,6 +1042,7 @@ fn stats_json(s: &protocol::DoneStats) -> Value {
 /// `baro.prefill_rows` = prompt rows actually replayed.
 fn usage_json(n_prompt: usize, n_completion: usize, stats: &Value) -> Value {
     json!({"prompt_tokens": n_prompt, "completion_tokens": n_completion, "total_tokens": n_prompt + n_completion,
+           "prompt_tokens_details": {"cached_tokens": stats.get("cached").and_then(Value::as_u64).unwrap_or(0)},
            "baro": {"cached_tokens": stats.get("cached").cloned().unwrap_or(Value::Null),
                     "prefill_rows": stats.get("prefill_rows").cloned().unwrap_or(Value::Null)}})
 }
@@ -948,6 +1053,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
     let mut text_out = String::new();
     let mut stats = Value::Null;
     let mut terminal = false;
+    let mut ticket = energy::begin();
     while let Some(ev) = rx.recv().await {
         match ev {
             Event::Tok { tok, logprob, top_logprobs } => {
@@ -972,6 +1078,9 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
                     return Err(ApiError::Typed(StatusCode::BAD_GATEWAY, "engine_invalid_tokens", invalid_tokens_msg(f)));
                 }
                 stats = stats_json(&s);
+                if let Some(t) = ticket.take() {
+                    stats.as_object_mut().map(|m| m.extend(energy::end(t, acc.tokens.len())));
+                }
                 terminal = true;
                 break;
             }
@@ -985,7 +1094,7 @@ async fn collect(app: &App, mut rx: mpsc::UnboundedReceiver<Event>) -> Result<(A
             Event::Error(e) if acc.tokens.is_empty() => return Err(ApiError::Plain(StatusCode::BAD_REQUEST, format!("engine: {e}"))),
             Event::Error(e) => return Err(ApiError::Plain(StatusCode::BAD_GATEWAY, format!("engine: {e}"))),
             // Latent fork/resume confirmation - ignore for regular completion
-            Event::Latent { .. } | Event::Ipc(_) => {},
+            Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => {},
         }
     }
     // A closed channel with no Done or Error (the worker task died) is not a finished answer.
@@ -1005,6 +1114,7 @@ fn sse_stream(
     mut chunk: impl FnMut(&App, ChunkKind) -> Value + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let mut acc = Acc::new();
+    let mut ticket = energy::begin();
     let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (ended_in, ended_tail) = (ended.clone(), ended);
     let body = tokio_stream::wrappers::UnboundedReceiverStream::new(rx)
@@ -1028,14 +1138,18 @@ fn sse_stream(
                 Event::Done(s) => {
                     ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     let reason = acc.finish_reason(s.finish.as_deref());
-                    chunk(&app, ChunkKind::Finish { reason, stats: stats_json(&s), tokens: std::mem::take(&mut acc.tokens) })
+                    let mut stats = stats_json(&s);
+                    if let Some(t) = ticket.take() {
+                        stats.as_object_mut().map(|m| m.extend(energy::end(t, acc.tokens.len())));
+                    }
+                    chunk(&app, ChunkKind::Finish { reason, stats, tokens: std::mem::take(&mut acc.tokens) })
                 }
                 Event::Error(e) => {
                     ended_in.store(true, std::sync::atomic::Ordering::SeqCst);
                     json!({"error": {"message": format!("engine: {e}"), "type": "engine_error"}})
                 }
                 // Latent fork/resume confirmation - ignore for streaming
-                Event::Latent { .. } | Event::Ipc(_) => return None,
+                Event::Latent { .. } | Event::Ipc(_) | Event::Hid { .. } => return None,
             };
             Some(Ok(SseEvent::default().data(v.to_string())))
         })
@@ -1142,6 +1256,71 @@ struct SamplerFields {
     fuse_mode: Option<u32>,
     #[serde(default)]
     fuse_alpha: Option<f64>,
+    // Features lane (docs/design/features-lane.md 3.1): one member per line, one `sampling.<name>` setting each.
+    #[serde(default)]
+    logit_bias: Option<Value>,
+    #[serde(default)]
+    typical_p: Option<f64>,
+    #[serde(default)]
+    top_n_sigma: Option<f64>,
+    #[serde(default)]
+    dynatemp_range: Option<f64>,
+    #[serde(default)]
+    dynatemp_exponent: Option<f64>,
+    #[serde(default)]
+    dry_multiplier: Option<f64>,
+    #[serde(default)]
+    dry_base: Option<f64>,
+    #[serde(default)]
+    dry_allowed_length: Option<i64>,
+    #[serde(default)]
+    dry_penalty_last_n: Option<i64>,
+    #[serde(default)]
+    dry_sequence_breakers: Option<Vec<String>>,
+    #[serde(default)]
+    xtc_probability: Option<f64>,
+    #[serde(default)]
+    xtc_threshold: Option<f64>,
+    #[serde(default)]
+    psv_scale: Option<f64>,
+    #[serde(default)]
+    psv_seed: Option<u64>,
+    #[serde(default)]
+    dola_layer: Option<i64>,
+    #[serde(default)]
+    dola_alpha: Option<f64>,
+    #[serde(default)]
+    dola_beta: Option<f64>,
+    #[serde(default, alias = "guided_regex")]
+    regex: Option<String>,
+    #[serde(default)]
+    jump_forward: Option<bool>,
+    #[serde(default)]
+    draft: Option<String>,
+    #[serde(default)]
+    think_budget: Option<i64>,
+    #[serde(default)]
+    think_entropy: Option<f64>,
+    #[serde(default)]
+    think_entropy_run: Option<i64>,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    lora: Option<Value>,
+    #[serde(default)]
+    n: Option<i64>,
+    #[serde(default)]
+    best_of: Option<i64>,
+    #[serde(default)]
+    sc_n: Option<i64>,
+    #[serde(default)]
+    sc_extract: Option<String>,
+    #[serde(default)]
+    cascade: Option<bool>,
+    #[serde(default)]
+    cascade_threshold: Option<f64>,
+    #[serde(default)]
+    cascade_span: Option<i64>,
 }
 
 impl SamplerFields {
@@ -1151,7 +1330,7 @@ impl SamplerFields {
     /// same JSON key, so each request struct parses its own and resolves it
     /// to the wire's single `top_logprobs: u32` (0 = off) before calling this.
     fn to_sample_params(&self, top_logprobs: Option<u32>) -> protocol::SampleParams {
-        protocol::SampleParams {
+        let mut p = protocol::SampleParams {
             temperature: self.temperature,
             // BARO_DEFAULT_*: a server-side default for a field the request leaves out, as
             // llama-server's --top-p/--top-k/--min-p (0.95 / 40 / 0.05); unset = untruncated.
@@ -1168,7 +1347,9 @@ impl SamplerFields {
             fuse_mode: self.fuse_mode,
             fuse_alpha: self.fuse_alpha,
             ..Default::default()
-        }
+        };
+        feat::forward(self, &mut p);
+        p
     }
 }
 
@@ -1194,6 +1375,13 @@ struct CompletionReq {
     /// Baro extension: emit one post-final-norm hidden row per generated token.
     #[serde(default)]
     hidden: bool,
+    /// xfuse: layer-L residual rows to a .bhid file (hidden_file needs hidden_layer).
+    #[serde(default)]
+    hidden_layer: Option<u32>,
+    #[serde(default)]
+    hidden_file: Option<String>,
+    #[serde(default)]
+    hidden_from: Option<u32>,
     /// Baro extension: emit raw pre-penalty logits for the top K ids.
     #[serde(default)]
     logits_topk: Option<u32>,
@@ -1292,11 +1480,18 @@ fn latent_sample(mut sample: protocol::SampleParams, hidden: bool, logits_topk: 
 }
 
 async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) -> Result<Response, ApiError> {
-    let (sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(r.logprobs), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    feat::validate(&app, &r.sampler, &feat::Ctx { response_format: false, checkpoint: false, hidden: r.hidden, logits_topk: r.logits_topk.unwrap_or(0) > 0 })?;
+    let (mut sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(r.logprobs), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    let reasoning = match app.text.as_ref() {
+        Some(t) => feat::think_setup(t, &r.sampler, &mut sample, None, true)?,
+        None => None,
+    };
     let g = Gen {
         prompt: prompt_ids(&app, &r.prompt)?,
+        hidden_layer: r.hidden_layer, hidden_file: r.hidden_file.clone(), hidden_from: r.hidden_from,
         n: r.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(&app, r.spec),
+        prefill: false,
         stream: r.stream,
         stop: compute_stop(&app, r.stop),
         ckpt: vec![],
@@ -1306,7 +1501,7 @@ async fn completions(State(app): State<Shared>, Json(r): Json<CompletionReq>) ->
         embeds: vec![],
         sample,
         schema: None,
-        reasoning: None,
+        reasoning,
         embed: None,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
@@ -1399,7 +1594,9 @@ async fn fork(State(app): State<Shared>, Json(body): Json<Value>) -> Result<Resp
         let g = Gen {
             prompt: prompt.clone(),
             n: b.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+            hidden_layer: None, hidden_file: None, hidden_from: None,
             spec: spec_default(&app, b.spec),
+            prefill: false,
             stream: false,
             stop: compute_stop(&app, b.stop),
             ckpt: vec![],
@@ -1452,6 +1649,10 @@ struct ChatReq {
     max_completion_tokens: Option<u32>,
     #[serde(default)]
     stream: bool,
+    /// Baro extension: chunked-prefill this request (q4x), speculation off
+    /// for it only. Absent or false keeps the engine default path.
+    #[serde(default)]
+    prefill: bool,
     #[serde(default)]
     spec: Option<bool>,
     #[serde(default)]
@@ -1483,6 +1684,11 @@ struct ChatReq {
     checkpoint: bool,
     #[serde(default)]
     checkpoint_id: Option<String>,
+    /// Baro extension (opt-in): reuse the engine's in-process prompt cache
+    /// (`state_save`/`state_load` = "__mem__", full prompt). Ignored with
+    /// `checkpoint` / `checkpoint_id`.
+    #[serde(default)]
+    cache_prompt: bool,
     #[serde(default)]
     logprobs: Option<bool>,
     /// OpenAI: how many top logprobs per token (0-20); meaningful only with
@@ -1493,6 +1699,13 @@ struct ChatReq {
     /// Baro extension: emit one post-final-norm hidden row per generated token.
     #[serde(default)]
     hidden: bool,
+    /// xfuse: layer-L residual rows to a .bhid file (hidden_file needs hidden_layer).
+    #[serde(default)]
+    hidden_layer: Option<u32>,
+    #[serde(default)]
+    hidden_file: Option<String>,
+    #[serde(default)]
+    hidden_from: Option<u32>,
     /// Baro extension: emit raw pre-penalty logits for the top K ids.
     #[serde(default)]
     logits_topk: Option<u32>,
@@ -1997,8 +2210,13 @@ fn tool_calls_response_json(calls: &[ToolCall]) -> Value {
 /// Top brain-ask text for a query (BARO_NEURONS_NET, default text), capped; empty on failure or after 3 s.
 async fn neuron_hits(query: &str) -> String {
     const CAP: usize = 1500;
-    let net = std::env::var("BARO_NEURONS_NET").unwrap_or_else(|_| "text".into());
-    let cmd = tokio::process::Command::new(std::env::var("BARO_BRAIN_ASK").unwrap_or_else(|_| format!("{}/iTools/bin/brain-ask", std::env::var("HOME").unwrap_or_default()))).args(["--net", &net, query]).kill_on_drop(true).output();
+    let mut cmd = tokio::process::Command::new(std::env::var("BARO_BRAIN_ASK").unwrap_or_else(|_| format!("{}/iTools/bin/brain-ask", std::env::var("HOME").unwrap_or_default())));
+    if let Ok(net) = std::env::var("BARO_NEURONS_NET") {
+        if !net.is_empty() {
+            cmd.arg("--net").arg(net);
+        }
+    }
+    let cmd = cmd.arg(query).kill_on_drop(true).output();
     let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(3), cmd).await else {
         return String::new();
     };
@@ -2016,12 +2234,18 @@ async fn neuron_hits(query: &str) -> String {
 const NEURON_ROUNDS: usize = 3;
 
 async fn chat_completions(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
+    if body.get("model").and_then(Value::as_str).is_some_and(|m| m.starts_with("fuse:")) {
+        return Ok(fuse::chat(app, body).await);
+    }
     if let Some(a) = agent::global() {
         if let Some(sel) = agent::select(&mut body, &a.cfg)? {
             return agent::chat(a.clone(), agent::RealBackend::new(app), sel, body).await;
         }
     }
     let parse = |b: Value| serde_json::from_value::<ChatReq>(b).map_err(|e| bad(e.to_string()));
+    if multi::wanted(&body) {
+        return multi::run(app, body).await;
+    }
     let on = std::env::var("BARO_NEURONS").as_deref() == Ok("1");
     let looped = on
         && body.get("neurons") != Some(&json!(false))
@@ -2131,8 +2355,23 @@ async fn render_chat(t: &Text, r: &ChatReq) -> Result<(String, Vec<ChatMessage>,
         }
     }
     let (tools, force) = resolve_tool_choice(r.tools.clone(), r.tool_choice.as_ref(), t.tool_wire_xml())?;
+    let kwargs_owned;
+    let kwargs_ref = if !embeds.is_empty()
+        && r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")).is_none()
+    {
+        let mut o = r
+            .chat_template_kwargs
+            .clone()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        o.insert("enable_thinking".to_string(), json!(false));
+        kwargs_owned = Some(Value::Object(o));
+        kwargs_owned.as_ref()
+    } else {
+        r.chat_template_kwargs.as_ref()
+    };
     let mut rendered = t
-        .apply_chat_template(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref())
+        .apply_chat_template(&msgs, tools.as_ref(), kwargs_ref)
         .map_err(|e| ApiError::Plain(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     rendered.push_str(&force);
     Ok((rendered, msgs, tools, force, embeds))
@@ -2182,7 +2421,23 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
     } else {
         eprintln!("chat_template render: {} chars", rendered.len());
     }
-    let ckpt = t.role_boundaries(&msgs, tools.as_ref(), r.chat_template_kwargs.as_ref());
+    let kwargs_owned2;
+    let kwargs_ref2 = if !embeds.is_empty()
+        && r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")).is_none()
+    {
+        let mut o = r
+            .chat_template_kwargs
+            .clone()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        o.insert("enable_thinking".to_string(), json!(false));
+        kwargs_owned2 = Some(Value::Object(o));
+        kwargs_owned2.as_ref()
+    } else {
+        r.chat_template_kwargs.as_ref()
+    };
+    let ckpt = t.role_boundaries(&msgs, tools.as_ref(), kwargs_ref2);
+    let boundaries = if diskcache::enabled() && !r.checkpoint && r.checkpoint_id.is_none() { ckpt.clone() } else { Vec::new() };
     let full_prompt = t.encode(&rendered, true).map_err(bad)?;
     // Item 8: continue from a checkpoint (prefix check, suffix on the line)
     // or create one of this rendered prompt first (a 1-token prefill through
@@ -2225,7 +2480,9 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         state = (None, Some(c.path.to_string_lossy().into_owned()));
         state_prefix = true;
         base_pos = c.pos;
-    } else if let Some((c, l)) = app.ckpts.find_longest_prefix(&full_prompt, now()).and_then(|c| app.ckpts.lease(&c.id, now())) {
+    } else if r.cache_prompt {
+        state = (Some("__mem__".into()), Some("__mem__".into()));
+    } else if let Some((c, l)) = (r.sampler.cascade != Some(true)).then(|| app.ckpts.find_longest_prefix(&full_prompt, now())).flatten().and_then(|c| app.ckpts.lease(&c.id, now())) {
         if c.identity.pack == app.identity.pack && c.tokens.len() > 16 && full_prompt.len() > c.pos {
             _lease = Some(l);
             state_source = checkpoints::StateSource::Auto;
@@ -2237,11 +2494,18 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         }
     }
     let n_full = full_prompt.len();
-    let (sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    feat::validate(&app, &r.sampler, &feat::Ctx { response_format: r.response_format.is_some(), checkpoint: r.checkpoint || r.checkpoint_id.is_some(), hidden: r.hidden, logits_topk: r.logits_topk.unwrap_or(0) > 0 })?;
+    let (mut sample, cap_path) = steer_capture(latent_sample(r.sampler.to_sample_params(if r.logprobs == Some(true) { Some(r.top_logprobs.unwrap_or(1)) } else { r.top_logprobs }), r.hidden, r.logits_topk)?, &r.steer, &r.capture)?;
+    let thinking_on = match r.chat_template_kwargs.as_ref().and_then(|k| k.get("enable_thinking")) {
+        Some(Value::Bool(v)) => *v,
+        _ => embeds.is_empty(),
+    };
+    let reasoning = feat::think_setup(t, &r.sampler, &mut sample, reasoning, thinking_on)?;
     let g = Gen {
         prompt,
         n: r.max_completion_tokens.or(r.max_tokens).unwrap_or(DEFAULT_MAX_TOKENS),
         spec: spec_default(&app, r.spec),
+        prefill: r.prefill,
         stream: r.stream,
         stop: compute_stop(&app, r.stop),
         ckpt: if from_ckpt.is_some() { vec![] } else { ckpt },
@@ -2253,9 +2517,17 @@ async fn chat_once(app: Shared, r: ChatReq) -> Result<Response, ApiError> {
         schema,
         reasoning,
         embed: None,
+        hidden_layer: r.hidden_layer,
+        hidden_file: r.hidden_file.clone(),
+        hidden_from: r.hidden_from,
     };
     let model = r.model.unwrap_or_else(|| app.model.clone());
-    let (req_id, rx) = check_and_submit(&app, &g)?;
+    let (req_id, rx) = if r.sampler.cascade == Some(true) {
+        cascade::start(&app, &g, r.sampler.cascade_threshold.unwrap_or(0.5), r.sampler.cascade_span.unwrap_or(8) as u32)?
+    } else {
+        check_and_submit(&app, &g)?
+    };
+    diskcache::after_submit(&app, &full_prompt, &boundaries);
     let id = format!("chatcmpl-{req_id}");
     let n_prompt = n_full;
     if g.stream {
@@ -2629,6 +2901,8 @@ mod sse_tests {
             last_prompt: Default::default(),
             metrics: turn::Metrics::default(),
             max_inflight: 1,
+            fuse: None,
+            cascade: None,
         })
     }
 
@@ -2675,8 +2949,8 @@ mod sse_tests {
     }
 
     fn gen_for(prompt: usize, n: u32) -> Gen {
-        Gen { prompt: vec![1; prompt], n, spec: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
-              base_pos: 0, embeds: vec![], sample: Default::default(), schema: None, reasoning: None, embed: None }
+        Gen { prompt: vec![1; prompt], n, spec: false, prefill: false, stream: false, stop: vec![], ckpt: vec![], state: (None, None), state_prefix: false,
+              base_pos: 0, embeds: vec![], hidden_layer: None, hidden_file: None, hidden_from: None, sample: Default::default(), schema: None, reasoning: None, embed: None }
     }
 
     async fn stub_app() -> Shared {
@@ -2708,6 +2982,15 @@ mod sse_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn the_mem_state_pair_is_allowed() {
+        let app = stub_app().await;
+        let mut g = gen_for(4, 4);
+        g.state = (Some("__mem__".into()), Some("__mem__".into()));
+        assert!(check_and_submit(&app, &g).is_ok());
+        app.engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_request_built_from_contradicting_fields_is_a_named_400() {
         let app = stub_app().await;
         let msg = |g: Gen| match check_and_submit(&app, &g) {
@@ -2719,6 +3002,12 @@ mod sse_tests {
         assert!(msg(g).contains("state_prefix needs a state_load"));
         let mut g = gen_for(4, 4);
         g.state = (Some("a".into()), Some("b".into()));
+        assert!(msg(g).contains("state_save and state_load"));
+        let mut g = gen_for(4, 4);
+        g.state = (Some("__mem__".into()), Some("b".into()));
+        assert!(msg(g).contains("state_save and state_load"));
+        let mut g = gen_for(4, 4);
+        g.state = (Some("a".into()), Some("__mem__".into()));
         assert!(msg(g).contains("state_save and state_load"));
         let mut g = gen_for(4, 4);
         g.embed = Some(true);
@@ -2856,5 +3145,43 @@ mod steer_tests {
         r.sample.capture = Some("c".into());
         let l = r.line();
         assert!(l.contains("\"gain\":\"16:7:0\"") && l.contains("\"capture\":\"c\"") && !plain.contains("gain"));
+    }
+}
+
+#[cfg(test)]
+mod feat_wire_tests {
+    use super::*;
+
+    /// Every forwarded key of design table 3.1 reaches the engine line in its wire form; front-only fields never do.
+    #[test]
+    fn request_line_carries_every_forwarded_key_and_absent_fields_change_nothing() {
+        let body = json!({
+            "logit_bias": {"15": -100, "7": 2.5}, "typical_p": 0.9, "top_n_sigma": 1.5, "dynatemp_range": 0.5, "dynatemp_exponent": 2.0,
+            "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": 512, "dry_sequence_breakers": ["\n", ":"],
+            "xtc_probability": 0.5, "xtc_threshold": 0.1, "psv_scale": 0.3, "psv_seed": 9, "fuse_mode": 4,
+            "dola_layer": 12, "dola_alpha": 1.0, "dola_beta": 0.1, "guided_regex": "[0-9]+", "jump_forward": true, "draft": "ngram",
+            "think_budget": 100, "think_entropy": 0.4, "think_entropy_run": 24, "priority": 3, "lora": ["a", ["b", 0.5]],
+            "n": 2, "best_of": 3, "sc_n": 4, "sc_extract": "boxed", "cascade": true, "cascade_threshold": 0.5, "cascade_span": 8
+        });
+        let f: SamplerFields = serde_json::from_value(body).unwrap();
+        let mut r = protocol::Request { id: 1, prompt: vec![1], n: 1, ..Default::default() };
+        let plain = r.line();
+        r.sample = f.to_sample_params(None);
+        let l = r.line();
+        for k in [
+            "\"logit_bias\":[[15,-100.0],[7,2.5]]", "\"typical_p\":0.9", "\"top_n_sigma\":1.5", "\"dynatemp_range\":0.5", "\"dynatemp_exponent\":2.0",
+            "\"dry_multiplier\":0.8", "\"dry_base\":1.75", "\"dry_allowed_length\":2", "\"dry_penalty_last_n\":512", "\"dry_sequence_breakers\":[\"\\n\",\":\"]",
+            "\"xtc_probability\":0.5", "\"xtc_threshold\":0.1", "\"psv_scale\":0.3", "\"psv_seed\":9", "\"fuse_mode\":4",
+            "\"dola_layer\":12", "\"dola_alpha\":1.0", "\"dola_beta\":0.1", "\"regex\":\"[0-9]+\"", "\"jump_forward\":true", "\"draft\":\"ngram\"",
+            "\"think_budget\":100", "\"think_entropy\":0.4", "\"think_entropy_run\":24", "\"priority\":3", "\"lora\":[[\"a\",1.0],[\"b\",0.5]]",
+        ] {
+            assert!(l.contains(k), "missing {k} in {l}");
+        }
+        for k in ["best_of", "sc_n", "sc_extract", "cascade", "\"n\":2"] {
+            assert!(!l.contains(k), "front-only field {k} was forwarded: {l}");
+        }
+        let none: SamplerFields = serde_json::from_value(json!({})).unwrap();
+        r.sample = none.to_sample_params(None);
+        assert_eq!(r.line(), plain);
     }
 }

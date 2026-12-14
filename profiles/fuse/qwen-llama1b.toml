@@ -1,0 +1,17 @@
+# The pair that runs on one 24 GiB card today, text channel: Llama-3.2-1B thinks first, Ornith-1.5-9B writes.
+# qwen-llama (Llama-3.1-8B) needs 25320 MiB of engines at 16K and is refused at load.
+[fuse]
+name = "qwen-llama1b"
+description = "Ornith-1.5-9B writes; Llama-3.2-1B thinks first (fits next to the speaker at 16K)."
+speaker = "ornith15-9b"
+channel = "text"
+share = "all"
+max_member_tokens = 16000
+max_soft_rows = 2048
+prefix_wrap = "bare"
+
+[[member]]
+id = "llama32-1b"
+weight = 1.0
+resident = true
+system = ""

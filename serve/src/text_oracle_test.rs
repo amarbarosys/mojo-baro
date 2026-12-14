@@ -170,6 +170,8 @@ fn raw_edges() -> Vec<String> {
 #[test]
 fn text_oracle() {
     let kq = std::env::var("BARO_WIRE_PACK").map(PathBuf::from).unwrap_or_else(|_| root().join(".work/ailab/pack-kq"));
+    // Check the pack before truncating the committed receipt: a missing pack must not empty it.
+    assert!(kq.join("tokenizer.json").is_file(), "BARO_WIRE_PACK {}: no tokenizer.json", kq.display());
     let out_path = root().join("exchange/receipts/front/text-oracle.jsonl");
     std::fs::create_dir_all(out_path.parent().unwrap()).unwrap();
     let mut out = std::io::BufWriter::new(std::fs::File::create(&out_path).unwrap());

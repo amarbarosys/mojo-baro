@@ -577,8 +577,8 @@ group = "speculation"
 kind = "env"
 type = "bool"
 default = "0"
-doc = "Prompt-lookup (ngram) speculation on MoE, greedy only; measured 0.76x ungated, 1.00x with BARO_NGRAM_MIN=5."
-models = ["qwen35moe"]
+doc = "Prompt-lookup (ngram) speculation, greedy only (MoE, and dense packs since the features lane); measured 0.76x ungated, 1.00x with BARO_NGRAM_MIN=5."
+models = ["qwen35", "qwen35moe"]
 group = "speculation"
 
 [settings.BARO_NGRAM_MIN]
@@ -1512,6 +1512,14 @@ doc = "Spark flight recorder: on a fire, cap hit or grammar dead end, the last 6
 models = ["all"]
 group = "research"
 
+[settings.BARO_HID]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Set to 1 to allow serve requests to save layer residual rows in a .bhid file. The dense Qwen3.5 engine cannot combine this with BARO_CAPTURE."
+models = ["qwen35", "spark", "gemma4"]
+group = "research"
+
 [settings.BARO_CAPTURE]
 kind = "env"
 type = "path"
@@ -2096,3 +2104,368 @@ default = ""
 doc = "Repository root for agent profile path expansion. If unset, the loader looks for an ancestor containing serve and profiles."
 models = ["all"]
 group = "serving"
+
+[settings.BARO_SUFFIX]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Draft from a suffix index of earlier outputs. SuffixDecoding: finished outputs feed an online suffix index; a context tail found in it drafts the tokens that followed."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_SUFFIX_MIN]
+kind = "env"
+type = "int"
+default = "4"
+doc = "Shortest context match that may draft. A suffix match shorter than this proposes nothing."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_SUFFIX_TOKENS]
+kind = "env"
+type = "int"
+default = "1000000"
+doc = "Corpus cap in tokens; the newest are kept. Size cap of the suffix index (4 bytes per token plus the index)."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_SUFFIX_FILE]
+kind = "env"
+type = "path"
+default = ""
+doc = "Corpus file, loaded at start and appended per request. BSUF01 file: magic, count, then little-endian i32 token ids."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_JUMP_FORWARD]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "Append grammar-forced tokens without a draw. Default for the jump_forward request field."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_THINK_BUDGET]
+kind = "env"
+type = "int"
+default = "0"
+doc = "Think-token cap for requests that send none; 0 = no cap. Server-wide default of the think_budget request field.."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_PREEMPT]
+kind = "env"
+type = "bool"
+default = "1"
+doc = "A higher priority request may park a lower one (BARO_SEQS). Parking saves a chain checkpoint of the victim and re-queues it as a continuation; it needs free KV pages for the newcomer and otherwise waits."
+models = ["qwen35", "qwen35moe"]
+group = "engine"
+
+
+[settings.BARO_YARN_FACTOR]
+kind = "env"
+type = "float"
+default = ""
+doc = "YaRN context factor on spark models; unset = the pack value, else 1. Rope scaling for contexts longer than the training window."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_YARN_ORIG_CTX]
+kind = "env"
+type = "int"
+default = ""
+doc = "Context the model was trained on; unset = the pack value. Sets where the YaRN ramp starts."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_KV_EVICT]
+kind = "env"
+type = "enum"
+default = "off"
+doc = "KV eviction when the window is full: off, snap, recent or random (bench only). Lets generation run past the KV window without a re-prefill: sink tokens stay, the newest rows stay, and snap also keeps the rows the latest queries attended to."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_KV_SINK]
+kind = "env"
+type = "int"
+default = "4"
+doc = "First tokens that are never evicted (attention sinks). Only used with BARO_KV_EVICT other than off.."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_KV_EVICT_KEEP]
+kind = "env"
+type = "float"
+default = "0.5"
+doc = "Fraction of KV rows kept by one eviction. Only used with BARO_KV_EVICT other than off."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_KV_EVICT_WINDOW]
+kind = "env"
+type = "int"
+default = "32"
+doc = "Steps before an eviction that score the rows. Only used with BARO_KV_EVICT=snap."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_LORA]
+kind = "env"
+type = "string"
+default = ""
+doc = "LoRA packs loaded at start as name=path,... (max 4). Each pack stays in VRAM (the byte count is printed at load and counts toward pack-fit)."
+models = ["spark"]
+group = "engine"
+
+
+[settings.BARO_DISK_CACHE]
+kind = "server-env"
+type = "bool"
+default = "0"
+doc = "Save a prefix checkpoint to disk after long chat prompts. After a chat request with a long prompt, a background task saves its prefix state so the next conversation turn, even after a server restart, restores it instead of re-prefilling."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_DISK_CACHE_MIN]
+kind = "server-env"
+type = "int"
+default = "1024"
+doc = "Shortest prefix (tokens) worth saving. Only used with BARO_DISK_CACHE=1.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_DISK_CACHE_TTL_S]
+kind = "server-env"
+type = "int"
+default = "604800"
+doc = "Lifetime of an auto-saved checkpoint, in seconds (default 7 days). Only used with BARO_DISK_CACHE=1.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_DISK_CACHE_EVERY_S]
+kind = "server-env"
+type = "int"
+default = "60"
+doc = "Minimum seconds between two auto-saves. Only used with BARO_DISK_CACHE=1."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_ENERGY]
+kind = "server-env"
+type = "bool"
+default = "1"
+doc = "Sample board power and report joules per token in timings. While a request runs, baro-serve reads the GPU board power and the CPU package energy counter and adds energy_j, j_per_token and watts_avg to timings."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_POWER_PATH]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "hwmon power1_average file to read; unset = auto-detect the biggest AMD card. Only used with BARO_ENERGY=1.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_POWER_MS]
+kind = "server-env"
+type = "int"
+default = "100"
+doc = "Power sample interval in milliseconds. Only used with BARO_ENERGY=1.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_BATCH_DIR]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Where /v1/batch jobs keep files and state; unset = $HOME/.cache/baro/batch. Input, output and error files and the job state."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_BATCH_CONC]
+kind = "server-env"
+type = "int"
+default = ""
+doc = "Batch requests in flight; unset = the --parallel width. Batch lines run at priority 0, so interactive requests outrank them.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_RERANK_MODEL]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Cross-encoder directory for /v1/rerank (not built yet: answers 501); unset = embedding cosine. Without it /v1/rerank scores by cosine similarity of the embedding sidecar (bge-small-en-v1.5)."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_CORS_ORIGINS]
+kind = "server-env"
+type = "string"
+default = ""
+doc = "Exact origins allowed to call the API from a browser (comma list); unset = none. Needed by the web Lab compare panel when server B is on another origin."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_CASCADE_ENGINE]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Engine binary of the big model for the cascade field. Needs BARO_CASCADE_PACK too."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_CASCADE_PACK]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "Pack of the big model for the cascade field. See BARO_CASCADE_ENGINE.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_MAX_N]
+kind = "server-env"
+type = "int"
+default = "8"
+doc = "Upper bound of n, best_of and sc_n. Bounds the fan-out of one request so a client cannot queue unlimited rows.."
+models = ["all"]
+group = "front"
+
+
+[settings.BARO_TEST_KV]
+kind = "env"
+type = "path"
+default = ""
+doc = "test_spark_feat: KV dump file (a BARO_SP_BYTES dump of a real spark run) the eviction kernel test reads."
+models = ["test"]
+group = "test"
+
+
+[settings.BARO_TEST_PACK]
+kind = "env"
+type = "path"
+default = ""
+doc = "test_spark_feat: spark pack directory that goes with BARO_TEST_KV."
+models = ["test"]
+group = "test"
+
+[settings.BARO_FUSE_USER_DIR]
+kind = "server-env"
+type = "path"
+default = "~/.config/baro/fuse"
+doc = "xfuse per-user fuse state directory (presets override base); tilde expands."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_FUSE_RUN_DIR]
+kind = "server-env"
+type = "path"
+default = ".work/xfuse/run"
+doc = "xfuse runtime state directory for loaded fuse groups."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_XBRIDGE]
+kind = "server-env"
+type = "path"
+default = ""
+doc = "xbridge binary for latent fuse channels; unset refuses latent members."
+models = ["all"]
+group = "serving"
+
+[settings.BARO_DF_TRACE]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse DFlash2 trace: print per-round anchor, drafted window, predictions and accepted count. Parity/diagnosis probe; never in a timed run."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_NO_COAL]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse: disable the coal prefill matmul in batched rows (rows kernel fallback). Parity probe; measured slower; keep off."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_COAL_WV]
+kind = "env"
+type = "int"
+default = "4"
+doc = "Muse coal matmul waves per block (2, 4 or 8; 4 measured best). Sweep receipt 2026-12-14: WV4 fastest of {2,4,8}."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_GEMV_S1]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse: force S=1 GEMV everywhere (ignore split-K) - parity probe. Measured 2026-12-14: identical flips vs split-K; keep off."
+models = ["muse-glimmer"]
+group = "engine"
+
+[settings.BARO_VERIFY_F32]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse DFlash verify: f32 rows path instead of bf16 coal activations. Parity probe: closes part of the bf16 verify gap; much slower."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_LOGIT_DUMP_POS]
+kind = "env"
+type = "int"
+default = "-1"
+doc = "Muse: dump top-2 logits at this absolute position (margin probe, -1 off). Prints top1/top2 ids and values for near-tie measurement."
+models = ["muse-glimmer"]
+group = "engine"
+
+[settings.BARO_HEAD_S2]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse: split-K S=2 LM head (opt-in; measured slower, barrier-bound). Measured 2026-12-14: slower than S=1 (barrier 53%); keep off."
+models = ["muse-glimmer"]
+group = "engine"
+
+[settings.BARO_FDOT2]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "K-quant batched rows via fdot2 with f16 activations (muse verify probe). Parity probe; default off."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_VERIFY_FORCEFEED]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse DFlash verify probe: feed reference tokens into step_batch (teacher-forced verify math). Parity probe; default off."
+models = ["muse-glimmer"]
+group = "speculation"

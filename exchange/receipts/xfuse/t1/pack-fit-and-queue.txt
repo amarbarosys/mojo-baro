@@ -1,0 +1,27 @@
+# 2026-12-02T01:53:17+01:00 card /sys/class/drm/card1 used 9.59 GB measured before the pair starts
+CAPS: Training-Metis sclk<=2500 mclk<=1250 MHz 290 W
+VRAM 8.9/24.0 GiB · RAM 16.1/61.7 GiB (43.0 free for jobs) · swap 5.7/10.0 · PSI some/full 0.1/0.08%
+ POS ID           ROOM STATE                 PRIO FLG      AGE    RAM GB TITLE                            FROM  (FLG: S shared, P preemptible, X exclusive)
+   0 mx5e80bam2xd gpu  waiting              0->19 S     19m11s       -/6 build-videos.sh slots roulette   AssetsHQ · claude · BRIEF.md promo-2026-12 task
+   - mx5e8gbbdxpf gpu  running 11%          0->18 -     18m50s    7.4/10 x2b-base3                        mojo-baro · claude · Mojo-baro fusion model GUI
+   1 mx5ecy24o4te gpu  waiting              0->30 -     15m20s      -/20 hand1.sh                         mojo-baro · claude · Mojo-baro fusion model GUI
+   2 mx5ehn0s9iza gpu  waiting              0->11 S     11m41s         - mojo build engine.mojo           mojo-baro · claude · Mojo-baro fusion model GUI
+   3 mx5emutmb7ga gpu  waiting               0->7 S      7m38s      -/10 x2b-hand1                        mojo-baro · claude · Mojo-baro fusion model GUI
+   4 mx5eok14k65z gpu  waiting               0->6 -      6m19s       -/4 godot stage-portrait slots-portr AB-Android · claude · Crystal Voyager slots game art
+   5 mx5er1wzy4ss gpu  waiting              0->19 -      4m22s       -/8 capture.sh Llama-3.2-1B-Instruct mojo-baro · claude · Mojo-baro fusion model GUI
+   6 mx5eu3ubxu0i gpu  waiting              0->17 S       2m0s       -/8 mojo build settings-check.mojo   mojo-baro · claude · Mojo-baro fusion model GUI
+   7 mx5euf6bkqly gpu  waiting              0->16 -      1m45s      -/12 feat-sample-rows                 mojo-baro · claude · Mojo-baro fusion model GUI
+## pack-fit /home/mario/.cache/baro/ornith-1.5-9b/packs/kq --tmax 16384 --used-gb 9.59
+pack.bin             7.231229952 GB
+KV cache             0.67108864 GB  (tmax 16384 x 40960 B x seq 1 )
+scratch (assumed)    1.0 GB
+pool capped at 2.0 %: engine buffers allocate from free VRAM, budget = free VRAM
+total                8.902318592 GB of a 16.16302656 GB pool  (card 25.75302656 GB, used now 9.59 GB, pool 2.0 %)
+FITS: headroom 7.260707968 GB
+## pack-fit /home/mario/.cache/baro/xfuse/llama31-8b/pack --tmax 16384 --used-gb 9.59
+pack.bin             6.718742784 GB
+KV cache             0.67108864 GB  (tmax 16384 x 40960 B x seq 1 )
+scratch (assumed)    1.0 GB
+pool capped at 2.0 %: engine buffers allocate from free VRAM, budget = free VRAM
+total                8.389831424 GB of a 16.16302656 GB pool  (card 25.75302656 GB, used now 9.59 GB, pool 2.0 %)
+FITS: headroom 7.773195136 GB

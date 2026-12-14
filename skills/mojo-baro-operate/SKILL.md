@@ -58,6 +58,9 @@ Open the server's address in a browser and press the gear button. The page lists
 - Read the result back from the engine: `GET /v1/settings` `engine` (`tmax`, `kv`, `spec_k`, `seqs`) and `GET /health` `limits`, not from the value you sent.
 
 Routes, error codes and file formats: `docs/settings-api.md`. Every doc in the repo is listed in `docs/README.md`.
+## Features lane (2026-12-02)
+
+New request fields (logit shaping, DRY, XTC, regex, `n`, `sc_n`, think budget, `priority`, cascade, LoRA), knobs (suffix drafts, disk prefix cache, energy per token, batch, rerank, CORS, KV eviction, YaRN) and the **Lab** panel of the web GUI (token heatmap, confidence badge, compare, steering presets) are in `docs/features.md`, one section each with a curl example. Every one is a `docs/settings.toml` entry, listed one line each in `references/settings.md`. Open the chat page and press **Lab**; heatmap and confidence need logprobs, which the `--parallel` engine refuses. `/v1/messages` on the Mojo front takes `cache_control` and reports `cache_read_input_tokens`.
 
 ## Presets per goal
 

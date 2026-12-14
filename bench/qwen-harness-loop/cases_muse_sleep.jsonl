@@ -1,0 +1,6 @@
+{"id": "cap-fr", "task": "What is the capital of France?", "must_contain": "Paris"}
+{"id": "add-2-3", "task": "What is 2 + 3?", "must_contain": "5"}
+{"id": "gold-symbol", "task": "What is the chemical symbol for gold?", "must_contain": "Au"}
+{"id": "first-planet", "task": "Which planet is closest to the Sun?", "must_contain": "Mercury"}
+{"id": "add-17-25", "task": "What is 17 + 25?", "must_contain": "42"}
+{"id": "hello-fr", "task": "How do you say 'hello' in French?", "must_contain": "bonjour"}

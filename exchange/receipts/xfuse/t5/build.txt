@@ -1,0 +1,91 @@
+# build · 2026-12-02T02:06:54+01:00 · HEAD f183513 · xfuse bin sha fd773ddde7ec
+$ ./.venv/bin/mojo build miniagi/xfuse/test_xalign.mojo -I miniagi/xfuse -o .work/xfuse/t5/bin/test_xalign
+$ .work/xfuse/t5/bin/test_xalign
+PASS equal splits
+PASS one speaker token over three member tokens (tie to later row)
+PASS two speaker tokens inside one member token
+PASS boundary inside a member token goes to the larger overlap
+PASS speaker token straddling a boundary, tie to later row
+PASS totals differ (10 against 6), both scaled by their last entry
+PASS member BOS row of zero length is never chosen
+PASS speaker lists of different totals, finer member rows
+PASS empty member list refused
+PASS test_xalign 9/9
+$ ./.venv/bin/mojo build miniagi/xfuse/xbridge.mojo -I miniagi/xfuse -I serve -o .work/xfuse/t5/bin/xbridge
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:1:4: warning: doc string summary should begin with a capital letter or non-alpha character, but this begins with 'x'
+"""xbridge: the CPU bridge tool of cross-family fusion (docs/design/xfuse.md 6.5). No GPU context.
+   ^
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:38:40: warning: 'load' is deprecated, use 'unsafe_load' instead
+                    rp.store(v * 16, rp.load[width=16](v * 16).fma(av, wp.load[width=16](v * 16)))
+                                     ~~^~~~~
+                                        unsafe_load
+<unknown>:0: note: 'load' declared here
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:38:74: warning: 'load' is deprecated, use 'unsafe_load' instead
+                    rp.store(v * 16, rp.load[width=16](v * 16).fma(av, wp.load[width=16](v * 16)))
+                                                                       ~~^~~~~
+                                                                          unsafe_load
+<unknown>:0: note: 'load' declared here
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:38:23: warning: 'store' is deprecated, use 'unsafe_store' instead
+                    rp.store(v * 16, rp.load[width=16](v * 16).fma(av, wp.load[width=16](v * 16)))
+                    ~~^~~~~~
+                       unsafe_store
+<unknown>:0: note: 'store' declared here
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:80:63: warning: positional `__getitem__` is deprecated, use `unsafe_offset=` instead
+        self.tg = tanh(self.w2.unsafe_offset(self.r * self.hs)[0])
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~
+<unknown>:0: note: '__getitem__' declared here
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:198:24: warning: assignment to 'idtext' was never used; assign to '_' instead?
+    var idtext = String()
+                       ^
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:209:16: warning: assignment to 'item' was never used; assign to '_' instead?
+    var item = 0
+               ^
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:243:19: warning: assignment to 'j' was never used; assign to '_' instead?
+    var j = String()
+                  ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xbridge.mojo:17:
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xio.mojo:258:22: warning: assignment to 'meta' was never used; assign to '_' instead?
+    var meta = String()
+                     ^
+$ ./.venv/bin/mojo build miniagi/xfuse/xdata.mojo -I miniagi/xfuse -I serve -I . -o .work/xfuse/t5/bin/xdata
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xdata.mojo:1:4: warning: doc string summary should begin with a capital letter or non-alpha character, but this begins with 'x'
+"""xdata: smoke-data helper of cross-family fusion (CPU).
+   ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xdata.mojo:15:
+serve/tokenizer.mojo:93:17: warning: assignment to 'n' was never used; assign to '_' instead?
+        var n = 0
+                ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xdata.mojo:15:
+serve/tokenizer.mojo:108:17: warning: assignment to 'n' was never used; assign to '_' instead?
+        var n = 0
+                ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xdata.mojo:15:
+Included from serve/tokenizer.mojo:10:
+Included from ./uregex/__init__.mojo:8:
+Included from ./uregex/pattern.mojo:8:
+./uregex/parser.mojo:189:22: warning: assignment to 'hi' was never used; assign to '_' instead?
+            var hi = 0
+                     ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xdata.mojo:15:
+Included from serve/tokenizer.mojo:10:
+Included from ./uregex/__init__.mojo:8:
+Included from ./uregex/pattern.mojo:8:
+./uregex/parser.mojo:188:22: warning: assignment to 'lo' was never used; assign to '_' instead?
+            var lo = 0
+                     ^
+$ ./.venv/bin/mojo build miniagi/xfuse/xfuse.mojo -I miniagi/xfuse -I miniagi/bridge -I miniagi/latent -I miniagi/train -I serve -o .work/xfuse/t5/bin/xfuse
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xfuse.mojo:1:4: warning: doc string summary should begin with a capital letter or non-alpha character, but this begins with 'x'
+"""xfuse: the bridge trainer of cross-family fusion (GPU). Spec: docs/design/xfuse.md 6.2, 6.3, 6.7, 6.8. README.md here.
+   ^
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xfuse.mojo:665:25: warning: assignment to 'base' was never used; assign to '_' instead?
+    var base = vram_used()
+                        ^
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xfuse.mojo:702:24: warning: assignment to 'tr_last' was never used; assign to '_' instead?
+    var tr_last = Stats()
+                       ^
+Included from /home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xfuse.mojo:26:
+/home/mario/Projects/mojo/mojo-baro-lanes/xfuse/miniagi/xfuse/xio.mojo:258:22: warning: assignment to 'meta' was never used; assign to '_' instead?
+    var meta = String()
+                     ^
+$ g++ -O2 -std=c++17 miniagi/xfuse/xdump.cpp -I /home/mario/Projects/imports/llama.cpp/include -I /home/mario/Projects/imports/llama.cpp/ggml/include -L /home/mario/Projects/imports/llama.cpp/build/bin -lllama -lggml -lggml-base -Wl,-rpath,/home/mario/Projects/imports/llama.cpp/build/bin -o .work/xfuse/t5/bin/xdump
+built .work/xfuse/t5/bin: xbridge b314c6067da7 xfuse fd773ddde7ec xdata d569c322d62e

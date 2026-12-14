@@ -1,0 +1,89 @@
+# Muse protocol (beat llama.cpp, measured)
+
+Muse-Glimmer-30B-Esper4 (`muse-glimmer`, dense 30B, 52 layers, H=6656) on mojo-baro.
+This protocol mirrors the qwen4 champion system (`qwen4_champion.env` + `serve_champion.sh` +
+`enforce_qwen_gate.sh` + sleep/runner loops): one env file is the single truth, the launcher
+refuses broken settings, loops read arm identity back from the running server, and a new best
+setting restarts the whole stack (serve -> gate -> loop -> bench receipt) before it counts.
+
+## 1. Only entry points
+
+| step | command |
+|---|---|
+| settings truth | `source bench/qwen-harness-loop/muse_champion.env` |
+| preflight gate | `bash bench/qwen-harness-loop/enforce_muse_gate.sh` |
+| serve (best verified) | `bash bench/qwen-harness-loop/serve_muse.sh` (port 8095) |
+| consolidation loop | `bash bench/qwen-harness-loop/muse_loop.sh` |
+| speed receipt | `bash bench/muse-glimmer-speed.sh` |
+| kernel stalls | `WW_PROMPT=$PWD/.work/muse-glimmer/chat-parity2/prompt.ids bash bench/ww.sh gemv .work/muse-glimmer/engine .work/muse-glimmer-pack .work/muse-glimmer/ww-decode MUSE_DFLASH=0` |
+
+Anything else (one-off serve scripts, hand flags) is a weak loop: deleted or refused by the gate.
+
+## 2. Profiles (measured 2026-12-14, 7900 XTX, 68-tok prompt, 256 greedy)
+
+| profile | engine | decode | prompt | status |
+|---|---|---:|---:|---|
+| `serve` (DEFAULT) | llama.cpp + DFlash2-Q8_0 (`n_max=15`) | 67.0 tok/s | 347 tok/s | best verified (`.work/muse-glimmer/bench-256/receipt.txt`, acc 175/1183) |
+| `mojo-bench` | native `serve/muse_glimmer.mojo`, plain | 31.5 tok/s | 156 tok/s | parity 63/64 known; NOT yet beats llama base (40.5 / 383) |
+| `mojo-dflash-bench` | native + DFlash2 NB=16 | 18.9 tok/s | 153 tok/s | BROKEN: 120/1951 accepted (6%), verify 12.2s/13.5s. Refused unless `MUSE_ALLOW_BROKEN_DFLASH=1` |
+
+Native mojo numbers: `.work/muse-glimmer/bench-256b/mojo-{plain,dflash}.log` (engine sha 372cc000, 2026-12-14 07:43).
+Sampling server defaults from `generation_config.json`: temp 1.0, top_p 0.95, top_k 64 (in `muse_champion.env`).
+Floors: `MUSE_TMAX >= 16384` always; gate requests `max_tokens=16000` (EOS stops early).
+
+## 3. Read-back (no receipt, no arm)
+
+- Launcher prints one `muse serve:` champion line (profile, engine, tmax, dflash, shas, git rev) to `.work/muse-serve.log` before exec.
+- Loops call `enforce_muse_gate.sh` first, then read `/health` (+ `/props` on llama.cpp) from the RUNNING server and refuse on identity mismatch (pack/model, tmax, tokenizer).
+- Speed numbers come from `bench/muse-glimmer-speed.sh` receipts only; same-stint interleaved arms, 20-prompt median for claims (bench-gates rules).
+
+## 4. Loops (qwen carry-over)
+
+- Fast consolidation sleep (`muse_sleep_loop.py`): case -> verify (check token) -> on wrong, append a lesson to `muse_lessons.md`, inject the bounded lesson tail into the system prompt, retry ONCE in the same round. Score per round to `muse_score.tsv`; best score snapshots `muse_lessons.best.md`. This is the muse twin of qwen `sleep_loop.py`+`runner.py` (Mojo-first port owed, same as qwen migration status).
+- Cases: `cases_muse.jsonl` (deterministic, temp=0, `reasoning_strength=low`).
+- MCP/iTools: same agent profile as qwen (`profiles/agent/dev.toml`: toolscript `run_js` + codebase-memory graph). The mojo-bench profile serves through the same `baro-serve` front as qwen (OpenAI + MCP tool surface); the llama `serve` profile has no baro MCP front — use mojo-bench when tool-loop work is the point.
+- Brainnet: `brain-ask` before theory/memory answers; every measured verdict lands in `muse_lessons.md` + a Brain note same turn.
+
+## 5. Wavewait (kernel work standard)
+
+Capture before/after every kernel edit (`bench/ww.sh`, SQTT, warm iteration); judge by `diff`, lock wins as goldens under `.work/muse-glimmer/`.
+Baseline capture 2026-12-14 (`.work/muse-glimmer/ww-decode/`, mism=0, spill=0): splitk GEMV dispatch 7329 = 57.7% `waitcnt vmcnt` (mem), 18.9% barrier, 14.3% valu. App ranking: LM-head `amar_gemv_kq_SIMD...` dispatch = 45.9M cycles / 1050 waves (largest), gateup 7.4M, splitk rows 5.5M/3.7M. Decode gap to roofline: 17 GB weights at 31.5 tok/s = ~545 GB/s effective vs 960 GB/s peak.
+
+## 6. New-best procedure (restart-on-win)
+
+1. Kernel/setting change in a lane or the primary tree; build receipt (VGPR/spill) before GPU.
+2. `bench/ww.sh` capture + diff names the stall change.
+3. Same-stint interleaved A/B (`bench/muse-glimmer-speed.sh` shape) on the real pack; parity/teacher-forced gate where identity applies.
+4. On a verified win: update `muse_champion.env` + this table + profile toml in the SAME commit, restart serve from the launcher, re-run `muse_loop.sh` green. A setting that was not restarted and re-read-back does not exist.
+
+## 7. Forbidden / deleted
+
+- Native DFlash2 as default (broken arm above) — gate + launcher refuse without the ALLOW flag.
+- `.work/muse-glimmer/ask_muse.sh` (temp 0.6, no read-back) — deleted 2026-12-14; gate fails if it reappears.
+- `MUSE_TMAX < 16384`, stale engine binary (older than `muse_glimmer.mojo`/`mg_ops.mojo`/`gemv_kq.mojo`/`dflash.mojo`), unstated sampling, hand-rolled llama flags bypassing `serve_muse.sh`.
+- mmproj vision alongside Q4_K_M + draft (23.4 GB > 22 GB budget): text/coding profile drops `--mmproj`.
+
+## 8. Open kernel fronts (takeover findings 2026-12-14, agy quota-closed)
+
+Receipts: `.work/muse-glimmer/takeover/` (logs) + `bench-256b/` + agy `ww-head-s{1,2}/`, `ww-verify/`, `dflash_hist_256.log`. Parity now 64/64 water + 32/32 chat forced.
+
+1. **Verify cost — coal is 80% of GPU kernel time at ~266 GB/s effective** (plain GEMV 536 GB/s). Refuted with receipts: rows kernel (`BARO_NO_COAL=1`: verify 22.9s vs coal 8.9s), coal WV∈{2,8} (`BARO_COAL_WV`: 22.5/24.1 vs WV4 25.5 tok/s — WV4 already optimal). Remaining lever: coal LDS-staging redesign for m=16 (wavewait ww-verify: lds queue 27%, lgkmcnt 18%), not launch tuning.
+2. **Acceptance 6.3% vs llama 14.8% tokens.** Refuted: anchor/tap offset (trace: win1==pred0 54%, off-by-one/echo 0/26), selector lattice/walk/softcap/conv-taps/gate-input (all match `dflash.cpp`+`dflash2.cpp`; GGUF constants verified: conv k=2/g=16, rank 256, topk 16, eps 1e-5, taps [2,14,26,38,50] 1-based). Teacher-forced per-row draft accuracy: row1 60%, row2 31%, row3 17% — smooth draft-quality/numeric decay. Remaining levers: inject/draft numeric fidelity (bf16 taps + q8dot skinny vs llama f32 graph), per-chunk `synchronize()` in `inject()`.
+3. **LM head:** splitk S2 rejected (barrier 53%, 30.1 vs 31.7 tok/s, agy ww-head-s2); S1 default in `head()` (`BARO_HEAD_S2=1` opt-in only).
+
+Env-gated instruments kept for the next lane: `BARO_DF_TRACE=1` (per-round win/pred), `BARO_DF_DEBUG=1` (draft stage NaNs/top0), `BARO_NO_COAL=1`, `BARO_COAL_WV=2|4|8`, `BARO_HEAD_S2=1`, `BARO_GEMV_S1=1` (force S=1 GEMV), `BARO_VERIFY_F32=1` (f32 verify path), `BARO_LOGIT_DUMP_POS=n` (top2 margin at absolute pos). All default-off; defaults = measured best.
+
+Parity campaign (2026-12-14): suite `bench/muse-parity-suite.py` (6 prompts × plain/dflash × forced/greedy vs llama ref, receipts `.work/muse-glimmer/parity-suite-base2/`). Baseline: plain forced 1198/1203 — all 5 flips near-tie (post-softcap gaps 0.006–0.032; llama.cpp self-flips one). Refuted by experiment: split-K order (`BARO_GEMV_S1=1` identical flips), sequential attn dot (`-D BARO_ATTN_SEQ_DEF=1` identical flips), two-pass softmax (`-D BARO_ATTN_2PASS_DEF=1` identical flips, muse-coder experiment). Verify-f32 closes part of the dflash gap (224→227/231).
+
+Forcefeed probe (`BARO_VERIFY_FORCEFEED=1`, teacher-forced verify): bf16-coal 225/252/253, f32-rows 226/254/252 vs plain 229/255/254 — internal gap is the same near-tie class (dump gaps 0.03–0.08 at extra flips; coal also flips run-to-run at identical conditioning, no atomics found — staging-race audit queued). Parity ceiling (muse verdict + evidence): all plain flips gap ≤0.032 and llama.cpp itself flips ≥1 position run-to-run, so bit-exact vs ggml threading is ill-defined at ties. Suite bar: plain forced ≥99.5% with per-flip margin proof. Remaining lane: ggml `vec_dot_q4_K` order replication + coal determinism audit.
+
+## 9. Agent mode: muse as coder (self-improving loop)
+
+Muse is not only the model under test; it is a working coder agent on this repo.
+
+- **Serve stays loaded** for agent work: `serve` profile (llama+DFlash2) on 8095. For omp agent use start with a large ctx: `MUSE_TMAX=65536 bash bench/qwen-harness-loop/serve_muse.sh` (measured: omp sends ~36.7K tokens of system+MCP schemas per request — 16K and 32K both overflow with `exceed_context_size_error`; 64K fits, KV f16 ~3.6 GB). Benches: agent stops the serve (`o2ctl services stop muse-serve`), benches via gpu-wait, restarts serve itself (it needs it alive to think).
+- **omp harness**: provider `llama-8095` in `~/.omp/agent/models.yml` (model `muse-glimmer-30b-esper4`, selector `llama-8095/muse-glimmer-30b-esper4`). herdr pane: `herdr agent start muse-coder --kind omp -- --model llama-8095/muse-glimmer-30b-esper4 --approval-mode yolo`. All 6 canonical MCPs connect (codebase-memory, cois-hub, amarbaro-devtools, toolscript, code-atlas, agentmodder) = 100% tools parity with qwen agent stack. Agent profile mirror: `profiles/agent/muse.toml`.
+- **System prompt**: `~/Brain/mojo/mojo-baro/muse-system-prompt.md` (locations, tools order, work loop, GPU/kernel rules). SkillOpt gate: `muse_sleep_loop.py` cases scored 6/6 with both the short base prompt and this full agent prompt (2026-12-14) — no handicap detected; override via `MUSE_SYSTEM_PROMPT=<file>`. Official sampling defaults untouched (gates set temp=0 per request).
+- **Mojo consolidation sleeps**: `bench/qwen-harness-loop/muse_sleep_loop.mojo` (clone of qwen `sleep_loop.mojo`, dual-shape health for baro/llama serves, shared `muse_lessons.md`, cases `cases_muse_sleep.jsonl`). Live-verified 6/6 on muse serve. Python twin `muse_sleep_loop.py` remains the fast scorer. Wrong -> lesson -> inject -> retry in-round, both implementations.
+- **Dispatch loop**: coordinator writes brief (file) -> `herd brief` to muse-coder pane -> muse reads system prompt + this protocol, implements experiments in-tree, benches via gpu-wait (champion serve stopped first, coordinator restarts after), writes report file + DONE push. Coordinator verifies receipts, commits, restarts serve (restart-on-win, section 6). Mistakes loop back as sleep lessons.
+- **Brainnet both sides**: coordinator `brain-ask` before theory/memory calls; muse instructed likewise in its system prompt.

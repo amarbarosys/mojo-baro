@@ -425,3 +425,243 @@ form#composer {
   margin-bottom: 0.5em;
   white-space: pre-wrap;
 }
+
+/* Fuse panel and fuse chat blocks. Tokens are the shell's own; --ctl-border and --btn-bg
+   exist because --border (1.25:1) and white on --accent (3.7:1) miss WCAG for UI parts and small text. */
+:root {
+  --ctl-border: #6b7388;
+  --btn-bg: #3a63c9;
+  --accent-text: #8fb0ff;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.fuse-btn {
+  flex: none;
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--ctl-border);
+  border-radius: 12px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+}
+.fuse-btn:hover { background: var(--border); }
+.fuse-btn.active { border-color: var(--success); color: var(--success); }
+.fuse-btn.active::after {
+  content: "";
+  display: inline-block;
+  width: 7px; height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.fuse-sheet {
+  max-width: 760px;
+  max-height: 92vh;
+}
+.fuse-sheet:focus { outline: none; }
+.fuse-sheet h3 {
+  margin: 22px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 15px;
+}
+.fuse-sheet h3:first-of-type { border-top: none; padding-top: 0; margin-top: 8px; }
+.fuse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fuse-head h2 { margin: 0; }
+.fuse-note { margin: 6px 0; font-size: 13px; color: var(--muted); }
+.fuse-ok { margin: 6px 0; font-size: 13px; color: var(--success); min-height: 1em; }
+.fuse-off {
+  background: var(--reasoning-bg);
+  border: 1px solid var(--ctl-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+.fuse-off p { margin: 0 0 8px; }
+.fuse-off code, .fuse-sheet code {
+  font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 13px;
+  background: rgba(255,255,255,0.08);
+  padding: 2px 6px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.fuse-sheet button, .fuse-sheet input, .fuse-sheet select, .fuse-sheet textarea { font: inherit; color: var(--fg); }
+.fuse-sheet button {
+  border: 1px solid var(--ctl-border);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 7px 12px;
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fuse-sheet button:hover:not(:disabled) { background: var(--border); }
+.fuse-sheet button:disabled { opacity: 0.55; cursor: default; }
+.fuse-sheet button.primary { background: var(--btn-bg); border-color: var(--btn-bg); color: #fff; }
+.fuse-sheet button.primary:hover:not(:disabled) { background: #4a73d9; }
+.fuse-sheet button.danger { border-color: var(--danger); color: var(--danger); }
+.fuse-sheet button.danger.confirm { background: var(--danger); color: #2a0b0b; }
+.fuse-sheet button[aria-pressed="true"] { border-color: var(--success); color: var(--success); }
+.fuse-sheet .icon-btn { border: none; background: transparent; width: 40px; height: 40px; padding: 0; font-size: 18px; }
+.fuse-sheet :focus-visible, .fuse-btn:focus-visible, details.fuse-member-block summary:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.fuse-sheet .field input[type="text"],
+.fuse-sheet .field input[type="number"],
+.fuse-sheet .field textarea,
+.fuse-sheet .field select,
+.fuse-add select {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ctl-border);
+  background: var(--bg);
+  min-height: 38px;
+}
+.fuse-sheet .field input:disabled, .fuse-sheet .field select:disabled, .fuse-sheet .field textarea:disabled { opacity: 0.6; }
+.fuse-sheet textarea { resize: vertical; }
+.fuse-sheet ::placeholder { color: var(--muted); opacity: 1; }
+.fuse-sheet .field label, .fuse-label, .fuse-sheet legend {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.fuse-sheet .field label.check, .fuse-radios label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+  min-height: 38px;
+  margin: 0;
+}
+.fuse-sheet input[type="checkbox"], .fuse-sheet input[type="radio"] { width: 18px; height: 18px; accent-color: var(--btn-bg); flex: none; }
+.fuse-sheet fieldset { border: none; padding: 0; margin: 0 0 14px; min-width: 0; }
+.fuse-sheet legend { padding: 0; }
+.fuse-radios { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.fuse-radios label.disabled { color: var(--muted); }
+.hint { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.ferr { margin: 6px 0 0; font-size: 13px; color: var(--danger); min-height: 0; overflow-wrap: anywhere; }
+.ferr:empty { display: none; }
+.fuse-sheet .field.bad input, .fuse-sheet .field.bad select { border-color: var(--danger); }
+
+.fuse-presets { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fuse-preset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+.fuse-preset.using { border-color: var(--success); }
+.fuse-preset-main { flex: 1 1 260px; min-width: 0; }
+.fuse-preset-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.fuse-preset-title strong { font-size: 15px; overflow-wrap: anywhere; }
+.fuse-preset p { margin: 6px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.fuse-preset p.counts { font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size: 12px; }
+.fuse-preset-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--ctl-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pill.measured { border-color: var(--success); color: var(--success); }
+.pill.unmeasured { border-color: var(--warning); color: var(--warning); }
+.pill.using { background: var(--success); border-color: var(--success); color: #0b1f10; }
+.pill.loaded { color: var(--accent-text); border-color: var(--accent-text); }
+
+.fuse-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.fuse-status { margin-top: 8px; font-size: 13px; }
+.fuse-status .tablewrap { overflow-x: auto; }
+.fuse-status table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.fuse-status th, .fuse-status td { text-align: left; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.fuse-status th { color: var(--muted); font-weight: 600; }
+.fuse-bar { height: 8px; border-radius: 4px; background: var(--border); margin: 6px 0 2px; overflow: hidden; }
+.fuse-bar > span { display: block; height: 100%; background: var(--btn-bg); }
+
+.fuse-members { display: grid; gap: 10px; }
+.fuse-member { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); }
+.fuse-member.warn { border-color: var(--warning); }
+.fuse-member-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.fuse-member-head strong { overflow-wrap: anywhere; }
+.fuse-member .field { margin-bottom: 10px; }
+.fuse-member .field-grid { margin-bottom: 10px; align-items: end; }
+.fuse-member label { font-size: 12.5px; }
+.fuse-empty { margin: 0; padding: 10px 12px; border: 1px dashed var(--ctl-border); border-radius: 10px; color: var(--muted); font-size: 13px; }
+.fuse-add { display: flex; gap: 8px; margin-top: 10px; }
+.fuse-add select { flex: 1; min-width: 0; }
+.fuse-warn { color: var(--warning); font-size: 12.5px; margin: 4px 0 0; }
+
+.fuse-members-live { display: grid; gap: 8px; margin-bottom: 10px; }
+details.fuse-member-block {
+  background: var(--reasoning-bg);
+  border: 1px solid var(--reasoning-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+details.fuse-member-block summary { cursor: pointer; user-select: none; color: var(--fg); font-weight: 600; }
+details.fuse-member-block summary .fm-phase { color: var(--accent-text); font-weight: 500; margin-left: 8px; }
+details.fuse-member-block .fm-body { margin-top: 8px; display: grid; gap: 8px; }
+details.fuse-member-block .fm-think { font-style: italic; border-left: 2px solid var(--muted); padding-left: 0.6em; white-space: pre-wrap; }
+details.fuse-member-block .fm-answer { color: var(--fg); white-space: pre-wrap; }
+details.fuse-member-block .fm-think:empty, details.fuse-member-block .fm-answer:empty { display: none; }
+.fuse-meta {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.fuse-meta .pill { font-size: 11.5px; }
+
+@media (max-width: 600px), (pointer: coarse) {
+  .fuse-sheet button, .fuse-sheet .icon-btn { min-height: 44px; }
+  .fuse-sheet .icon-btn { min-width: 44px; }
+  .fuse-sheet .field input[type="text"], .fuse-sheet .field input[type="number"], .fuse-sheet .field select, .fuse-add select { min-height: 44px; }
+  .fuse-sheet .field label.check, .fuse-radios label { min-height: 44px; }
+  .fuse-btn { min-height: 34px; }
+}
+@media (max-width: 520px) {
+  header { flex-wrap: wrap; row-gap: 8px; }
+  .header-center { order: 3; flex: 1 1 100%; max-width: none; }
+  .fuse-sheet { padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .fuse-add { flex-direction: column; }
+  .fuse-member .field-grid { grid-template-columns: 1fr; }
+}
