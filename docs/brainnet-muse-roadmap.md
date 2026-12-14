@@ -33,3 +33,38 @@ Plan: `.work/brainnet-https-plan.md`.
 - brain-net test: `python3 ~/iTools/brain-net/test_brain_net.py` PASS.
 - 2-agent simulation: second claim refused, both regions visible in one state read.
 - Gate: `enforce_muse_gate.sh` PASS with brain-net required.
+
+
+## Progress (2026-12-14 later)
+
+- [x] Mojo client: propose/review/merge modes added; builds (mojo-tls env, 799K). JSON canonical field order (manual sorted keys).
+- [x] ed25519 identity v1: keygen/sign/verify/status/revoke commands in oracle (openssl-backed), proven (`identity-sign-test` verified, revocation recorded). HMAC remains default for relay compat.
+- [x] Watch service template + `install-watch-service.sh` (refuses without explicit URL/net/secret/agent). Not installed (needs user secret/host decision).
+- [x] Dreaming wired into loop (`MUSE_DREAM=1` failure->dream variants, dedup) verified mock + fail-path.
+- [x] Latent artifact ref signal harness (`bench/latent_artifact_ref.py`) + real brain-net ref emitted.
+- [x] `muse_champion.env`: `BARO_DISK_CACHE=1` / `BARO_CKPT=8` default-on in serve profile (syntax verified).
+
+## Remaining / blocked on decision
+
+- ed25519 wire into Mojo relay/protocol (Mojo side no ed25519 verify API; oracle/openssl v1 ready). Needs crypto binding choice.
+- Always-on watch service install: needs user-chosen BRAIN_NET_URL/NET/SECRET/AGENT.
+- Real online host/port + TLS cert provisioning for relay.
+- Tiled prefill attention / draft acceptance / coal determinism: coordinator active on hot kernels/serve (att-capture running). Queue on gpu-wait when slot free; do not collide with dirty in-flight kernel work.
+- More latent GPU experiments (hidden-state handoff/KS A/B) when serve slot free.
+
+## Progress (2026-12-14 follow-up)
+
+- [x] Mojo client: propose/review/merge modes added; builds (mojo-tls env, 799K). JSON canonical field order (manual sorted keys).
+- [x] ed25519 identity v1: keygen/sign/verify/status/revoke commands in oracle (openssl-backed), proven (`identity-sign-test` verified, revocation recorded). HMAC remains default for relay compat.
+- [x] Watch service template + `install-watch-service.sh` (refuses without explicit URL/net/secret/agent). Not installed (needs user secret/host decision).
+- [x] Dreaming wired into loop (`MUSE_DREAM=1` failure->dream variants, dedup) verified mock + fail-path.
+- [x] Latent artifact ref signal harness (`bench/latent_artifact_ref.py`) + real brain-net ref emitted.
+- [x] `muse_champion.env`: `BARO_DISK_CACHE=1` / `BARO_CKPT=8` default-on in serve profile (syntax verified).
+
+## Blocked on decision / coordination
+
+- ed25519 wire into Mojo relay/protocol: Mojo side has no ed25519 verify API; oracle v1 ready. Needs crypto binding choice.
+- Always-on watch service install: needs user-chosen BRAIN_NET_URL/NET/SECRET/AGENT.
+- Real online host/port + TLS cert provisioning for relay.
+- Tiled prefill attention / draft acceptance / coal determinism: coordinator active on hot kernels/serve (att-capture running, serve on gpu-wait). Queue when slot free; do not collide.
+- More latent GPU experiments (hidden-state handoff/KS A/B) when serve slot free.
