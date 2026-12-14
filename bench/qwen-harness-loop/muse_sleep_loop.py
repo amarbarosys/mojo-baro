@@ -181,6 +181,35 @@ def brainnet_brief():
     return ""
 
 
+def dream_failed(failed_cases):
+    """Sleep-paper dreaming: generate diverse synthetic variants for failed cases (CPU only)."""
+    if not failed_cases or os.environ.get("MUSE_DREAM", "0") != "1":
+        return 0
+    out = ROOT / "cases_muse_dream.jsonl"
+    seen = set()
+    if out.exists():
+        for l in out.read_text().splitlines():
+            if l.strip():
+                try: seen.add(json.loads(l).get("dream_key",""))
+                except Exception: pass
+    n=0
+    with out.open("a") as f:
+        for c in failed_cases:
+            cid=c.get("id","case"); prompt=c.get("prompt",""); check=c.get("check","")
+            variants=[
+                {"id":cid+"-dream-strict","prompt":prompt.rstrip()+" Reply with only the answer, no punctuation.","check":check,"dream_of":cid},
+                {"id":cid+"-dream-ws","prompt":"  "+prompt+"  ","check":check,"dream_of":cid},
+                {"id":cid+"-dream-ctx","prompt":"Answer carefully. "+prompt,"check":check,"dream_of":cid},
+            ]
+            for v in variants:
+                key=hashlib.sha256(json.dumps(v,sort_keys=True).encode()).hexdigest()[:16]
+                if key in seen: continue
+                seen.add(key); v["dream_key"]=key
+                f.write(json.dumps(v,ensure_ascii=False)+"\n"); n+=1
+    if n: print(f"dream_cases={n} out={out}", flush=True)
+    return n
+
+
 def main():
     cases = [json.loads(l) for l in CASES.read_text().splitlines() if l.strip()]
     if not cases:
@@ -196,6 +225,7 @@ def main():
     best = -1
     for rnd in range(1, ROUNDS + 1):
         ok = 0
+        failed=[]
         for c in cases:
             text, dt, err = call_model(c["prompt"])
             if not passes(text, c["check"]):
@@ -205,7 +235,9 @@ def main():
                 text, dt, err = call_model(c["prompt"], lessons=load_lessons())
             good = passes(text, c["check"])
             ok += int(good)
+            if not good: failed.append(c)
             print(f"round{rnd} case={c['id']} {'PASS' if good else 'FAIL'} dt={dt:.1f}s out={text[:80]!r}", flush=True)
+        dream_failed(failed)
         with SCORE.open("a") as f:
             f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}\t{rnd}\t{ok}/{len(cases)}\t{kind}\n")
         print(f"round {rnd}: {ok}/{len(cases)} (lessons={LESSONS})", flush=True)
