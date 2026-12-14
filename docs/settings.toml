@@ -267,7 +267,7 @@ level = "advanced"
 status = "stable"
 models = ["muse-glimmer"]
 sources = ["serve/muse_glimmer.mojo"]
-summary = "Build tuning: muse prefill chunk rows per step_batch; 1024 measured best on the champion build (8K prefill 25.2s vs 51.3s at 16)."
+summary = "Build tuning: muse prefill chunk rows; 1024 best (8K prefill 25.2s vs 51.3s at 16)."
 help = """Rows per prefill chunk in serve/muse_glimmer.mojo (comptime R_PF shapes the activation arena). Larger chunks saturate WMMA prefill matmul tiles: kv8+tiled-attn 64K build measured 8K-token prefill 51.3s at 16, 26.5s at 256, 25.2s at 1024, forced agreement identical 230/231 (row-independent chunking). When DFlash2 is on, the chunk is capped at DF_NB=16 (tap buffer)."""
 
 [[setting]]

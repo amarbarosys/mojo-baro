@@ -54,6 +54,14 @@ doc = "Superblock depth in flight per lane in the megakernel K-quant row dot (ke
 models = ["qwen35"]
 group = "build"
 
+[settings.BARO_R_PF_DEF]
+kind = "build"
+type = "int"
+default = "16"
+doc = "Rows per prefill chunk in serve/muse_glimmer.mojo (comptime R_PF shapes the activation arena). Larger chunks saturate WMMA prefill matmul tiles: kv8+tiled-attn 64K build measured 8K-token prefill 51.3s at 16, 26.5s at 256, 25.2s at 1024, forced agreement identical 230/231 (row-independent chunking). When DFlash2 is on, the chunk is capped at DF_NB=16 (tap buffer)."
+models = ["muse-glimmer"]
+group = "build"
+
 [settings.BARO_DOT_UNROLL]
 kind = "build"
 type = "int"
