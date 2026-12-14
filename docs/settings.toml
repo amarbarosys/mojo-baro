@@ -5719,3 +5719,123 @@ models = ["all"]
 sources = ["serve/src/fuse.rs"]
 summary = "xbridge binary for latent fuse channels; unset refuses latent members."
 help = """Path of the xbridge tool the latent fuse channels need. Unset, a preset with a latent channel answers fuse_xbridge_missing instead of loading."""
+
+[[setting]]
+key = "BARO_DF_TRACE"
+group = "engine"
+label = "BARO_DF_TRACE"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse DFlash2 trace: print per-round anchor, drafted window, predictions and accepted count."
+help = """Prints one dftrace line per DFlash2 round (apos, anchor, win1-3, pred0-2, acc). Parity/diagnosis probe; never in a timed run."""
+
+[[setting]]
+key = "BARO_NO_COAL"
+group = "engine"
+label = "BARO_NO_COAL"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: disable the coal prefill matmul in batched rows (rows kernel fallback)."
+help = """Parity probe: batched projections use the f32 rows kernel instead of the bf16 coal matmul. Measured slower; keep off."""
+
+[[setting]]
+key = "BARO_COAL_WV"
+group = "engine"
+label = "BARO_COAL_WV"
+type = "int"
+kind = "env"
+default = 4
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse coal matmul waves per block (2, 4 or 8; 4 measured best)."
+help = """Wave width of the coalesced K-quant prefill/verify matmul. Sweep receipt 2026-12-14: WV4 fastest of {2,4,8}."""
+
+[[setting]]
+key = "BARO_GEMV_S1"
+group = "engine"
+label = "BARO_GEMV_S1"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: force S=1 GEMV everywhere (ignore split-K) - parity probe."
+help = """Parity probe for split-K reduction order. Measured 2026-12-14: identical flips vs split-K; keep off."""
+
+[[setting]]
+key = "BARO_VERIFY_F32"
+group = "engine"
+label = "BARO_VERIFY_F32"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse DFlash verify: f32 rows path instead of bf16 coal activations."
+help = """Parity probe: step_batch/head_batch use f32 rows kernels. Closes part of the bf16 verify gap; much slower."""
+
+[[setting]]
+key = "BARO_LOGIT_DUMP_POS"
+group = "engine"
+label = "BARO_LOGIT_DUMP_POS"
+type = "int"
+kind = "env"
+default = -1
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: dump top-2 logits at this absolute position (margin probe, -1 off)."
+help = """Prints top1/top2 token ids and values at the given absolute position for near-tie margin measurement."""
+
+[[setting]]
+key = "BARO_HEAD_S2"
+group = "engine"
+label = "BARO_HEAD_S2"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "Muse: split-K S=2 LM head (opt-in; measured slower, barrier-bound)."
+help = """Uses split-K GEMV for the LM head. Measured 2026-12-14: slower than S=1 (barrier 53% of head kernel); keep off."""
+
+[[setting]]
+key = "BARO_FDOT2"
+group = "engine"
+label = "BARO_FDOT2"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "K-quant batched rows via fdot2 with f16 activations (muse verify probe)."
+help = """Routes batched K-quant rows through the fdot2 kernel with f16-converted activations. Parity probe; default off."""

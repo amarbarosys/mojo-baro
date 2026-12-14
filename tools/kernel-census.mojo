@@ -212,6 +212,7 @@ def main() raises:
         "serve/window.mojo",
         "serve/dflash.mojo",
         "serve/reflex.mojo",
+        "serve/muse_glimmer.mojo",
         "kernels/amarbaro.mojo",
     ]
     users += glob("bench", "", False)

@@ -2397,3 +2397,67 @@ default = ""
 doc = "xbridge binary for latent fuse channels; unset refuses latent members."
 models = ["all"]
 group = "serving"
+
+[settings.BARO_DF_TRACE]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse DFlash2 trace: print per-round anchor, drafted window, predictions and accepted count. Parity/diagnosis probe; never in a timed run."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_NO_COAL]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse: disable the coal prefill matmul in batched rows (rows kernel fallback). Parity probe; measured slower; keep off."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_COAL_WV]
+kind = "env"
+type = "int"
+default = "4"
+doc = "Muse coal matmul waves per block (2, 4 or 8; 4 measured best). Sweep receipt 2026-12-14: WV4 fastest of {2,4,8}."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_GEMV_S1]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse: force S=1 GEMV everywhere (ignore split-K) - parity probe. Measured 2026-12-14: identical flips vs split-K; keep off."
+models = ["muse-glimmer"]
+group = "engine"
+
+[settings.BARO_VERIFY_F32]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse DFlash verify: f32 rows path instead of bf16 coal activations. Parity probe: closes part of the bf16 verify gap; much slower."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_LOGIT_DUMP_POS]
+kind = "env"
+type = "int"
+default = "-1"
+doc = "Muse: dump top-2 logits at this absolute position (margin probe, -1 off). Prints top1/top2 ids and values for near-tie measurement."
+models = ["muse-glimmer"]
+group = "engine"
+
+[settings.BARO_HEAD_S2]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "Muse: split-K S=2 LM head (opt-in; measured slower, barrier-bound). Measured 2026-12-14: slower than S=1 (barrier 53%); keep off."
+models = ["muse-glimmer"]
+group = "engine"
+
+[settings.BARO_FDOT2]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "K-quant batched rows via fdot2 with f16 activations (muse verify probe). Parity probe; default off."
+models = ["muse-glimmer"]
+group = "speculation"

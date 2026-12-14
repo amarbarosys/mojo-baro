@@ -52,7 +52,7 @@ measured the row says so.
 
 ## 2. Every setting
 
-374 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
+382 entries of `docs/settings.toml`. Kind: env (engine, read at run time), build (`-D` flag, rebuild), server-env (baro-serve),
 shell (`tools/baro`), request (a request field), external (read by MAX). Internal = status bench-only (benches, tests, probes).
 In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.mojo`): `yes (control)` the GUI sets it, `yes (shown, read-only: REASON)` the GUI shows and explains it. `web` names the tab of the web settings page, `face` the tab of the face (`tools/baro gui`, `face/settings.mojo`); `advanced` = behind the Show advanced toggle.
 
@@ -432,6 +432,14 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 | `BARO_FUSE_USER_DIR` | server-env | `~/.config/baro/fuse` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
 | `BARO_FUSE_RUN_DIR` | server-env | `.work/xfuse/run` | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
 | `BARO_XBRIDGE` | server-env | empty | yes | experimental | none recorded | yes (control): web Server tab, advanced; face Front tab | - |
+| `BARO_DF_TRACE` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_NO_COAL` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_COAL_WV` | env | `4` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_GEMV_S1` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_VERIFY_F32` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_LOGIT_DUMP_POS` | env | `-1` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_HEAD_S2` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
+| `BARO_FDOT2` | env | `false` | yes | experimental | none recorded | yes (control): web Engine tab, advanced; face Engine tab | - |
 
 ## 3. Command-line flags
 
@@ -462,7 +470,7 @@ In GUI?: read from `serve/web/settings-data.json` (made by `tools/settings-gui.m
 
 | table | yes (control) | yes (shown, read-only) | rows |
 | --- | --- | --- | --- |
-| settings | 346 | 28 | 374 |
+| settings | 354 | 28 | 382 |
 | capabilities | 25 | 15 | 40 |
 | flags | 7 | 11 | 18 |
 

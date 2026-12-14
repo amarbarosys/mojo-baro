@@ -67,6 +67,7 @@ feature statuses and failed features: [GUIDE.md](GUIDE.md#what-runs) and
 | model | quant | engine | decode |
 |---|---|---|---|
 | Qwen4-35B-A3B (BARO build, looped) | Q4_K_M | `q4x` | champion configuration (loop adapter, spec k=2/3 arms); GSQ-RCO IQ3_XXS arm: 104.2 greedy, 172.0 speculative tok/s, 256/256 parity |
+| Muse-Glimmer-30B-Esper4 | Q4_K_M | `muse-glimmer` | 31.5 decode / 156 prompt tok/s plain; forced agreement 1198/1203 vs llama.cpp (near-ties only); native DFlash2 verify in progress. Champion serve: llama.cpp + DFlash2 at 67.0 tok/s via `bench/qwen-harness-loop/serve_muse.sh` (see `MUSE-PROTOCOL.md` there) |
 | Qwythos-9B (reference model) | Q4_0, BF16 | `qwen35` | 148.89 plain, 168.88 MTP k=2 tok/s |
 | Ornith-1.5-9B | Q4_K_M native K pack | `qwen35` | 99.53 tok/s, prefill ahead of llama.cpp at 16k |
 | Qwen3.8-27B (nerkyor) | q4 | `qwen35` | 86.0 tok/s MTP k=2 |
