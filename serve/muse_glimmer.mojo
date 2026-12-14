@@ -927,7 +927,8 @@ def main() raises:
     ctx.synchronize()
 
     var dflash_pack = getenv("BARO_DFLASH_PACK", ".work/muse-dflash2-pack")
-    var dflash_on = getenv("BARO_SPEC", "dflash2") == "dflash2" and getenv("MUSE_DFLASH", "1") == "1" and dflash_pack != ""
+    var spec_env = getenv("BARO_SPEC", "dflash2")
+    var dflash_on = (spec_env == "dflash2" or spec_env == "1") and getenv("MUSE_DFLASH", "1") == "1" and dflash_pack != ""
     var dflash_taps = ctx.enqueue_create_buffer[f32](5 * DF_NB * H if dflash_on else 64)
     var df = Optional[DFlash]()
     if dflash_on:

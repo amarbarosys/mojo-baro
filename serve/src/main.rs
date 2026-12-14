@@ -1279,7 +1279,7 @@ fn chat_logprobs_json(entries: &[LogprobEntry]) -> Value {
 }
 
 fn spec_default(app: &App, req_spec: Option<bool>) -> bool {
-    req_spec.unwrap_or_else(|| std::env::var("BARO_SPEC").map(|v| v == "1").unwrap_or(false) && app.engine.limits.spec_k > 0)
+    req_spec.unwrap_or_else(|| std::env::var("BARO_SPEC").map(|v| v == "1" || v == "dflash2").unwrap_or(false) && app.engine.limits.spec_k > 0)
 }
 
 // ---- C3 sampler fields (shared by both completion endpoints) ------------------
