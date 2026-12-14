@@ -321,9 +321,9 @@ def amar_matmul_skinny_m1_row2[
 def amar_matmul_skinny_q8row[
     UNROLL: Int, MR: Int,
     ALayout: TensorLayout, QLayout: TensorLayout, SLayout: TensorLayout,
-    PLayout: TensorLayout
+    PLayout: TensorLayout, ADT: DType = DType.bfloat16
 ](
-    A: TileTensor[DType.bfloat16, ALayout, MutAnyOrigin],
+    A: TileTensor[ADT, ALayout, MutAnyOrigin],
     Q: TileTensor[DType.int8, QLayout, MutAnyOrigin],
     S: TileTensor[DType.float16, SLayout, MutAnyOrigin],
     Cp: TileTensor[dtype, PLayout, MutAnyOrigin],
@@ -342,6 +342,7 @@ def amar_matmul_skinny_q8row[
     if row >= N:
         return
 
+    var rbase = Int(block_idx.y) * MR
     comptime QV = 16 if MR <= 5 else 8
     comptime STEP = WARP_SIZE * QV
     var Qv = Q.vectorize[1, QV]()
@@ -362,8 +363,8 @@ def amar_matmul_skinny_q8row[
             var kb = kk + u * STEP
             var w = qs[u].cast[dtype]() * ds[u].cast[dtype]()
             comptime for r in range(MR):
-                if r < M:
-                    var a = rebind[SIMD[DType.bfloat16, QV]](Av[r, kb // QV + lane]).cast[dtype]()
+                if rbase + r < M:
+                    var a = rebind[SIMD[ADT, QV]](Av[rbase + r, kb // QV + lane]).cast[dtype]()
                     acc[r] += w * a
         kk += UNROLL * STEP
     while kk < K:
@@ -371,16 +372,16 @@ def amar_matmul_skinny_q8row[
         var d = rebind[Scalar[DType.float16]](S[row, (kk + lane * QV) // 32]).cast[dtype]()
         var w = q * d
         comptime for r in range(MR):
-            if r < M:
-                var a = rebind[SIMD[DType.bfloat16, QV]](Av[r, kk // QV + lane]).cast[dtype]()
+            if rbase + r < M:
+                var a = rebind[SIMD[ADT, QV]](Av[rbase + r, kk // QV + lane]).cast[dtype]()
                 acc[r] += w * a
         kk += STEP
 
     comptime for r in range(MR):
-        if r < M:
+        if rbase + r < M:
             var total = warp.sum(acc[r].reduce_add())
             if lane == 0:
-                Cp[0, r, row] = rebind[Cp.ElementType](total)
+                Cp[0, rbase + r, row] = rebind[Cp.ElementType](total)
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(ROW_THREADS)))
@@ -475,7 +476,7 @@ def q4_dot_blocks[
     A: TileTensor[DType.bfloat16, ALayout, MutAnyOrigin],
     Q: TileTensor[DType.uint8, QLayout, MutAnyOrigin],
     S: TileTensor[DType.float16, SLayout, MutAnyOrigin],
-    row: Int, lane: Int, kb0: Int, kb1: Int, M: Int,
+    row: Int, lane: Int, kb0: Int, kb1: Int, M: Int, rbase: Int = 0,
 ) -> Array[Float32, MR]:
     # One Q4_0 row-dot body over the 32-element blocks [kb0, kb1), shared by
     # amar_matmul_skinny_q4rowb and the megakernel so both paths contract
@@ -507,9 +508,9 @@ def q4_dot_blocks[
             var wlo = fma(lo, dv, m8d)
             var whi = fma(hi, dv, m8d)
             comptime for r in range(MR):
-                if r < M:
-                    var a_lo = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[r, blk * 2]))
-                    var a_hi = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[r, blk * 2 + 1]))
+                if rbase + r < M:
+                    var a_lo = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[rbase + r, blk * 2]))
+                    var a_hi = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[rbase + r, blk * 2 + 1]))
                     acc[r] = fma(wlo, a_lo, fma(whi, a_hi, acc[r]))
         kk += UNROLL * STEP
     while kk < kb1:
@@ -524,14 +525,14 @@ def q4_dot_blocks[
         var wlo = fma(lo, dv, m8d)
         var whi = fma(hi, dv, m8d)
         comptime for r in range(MR):
-            if r < M:
-                var a_lo = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[r, blk * 2]))
-                var a_hi = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[r, blk * 2 + 1]))
+            if rbase + r < M:
+                var a_lo = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[rbase + r, blk * 2]))
+                var a_hi = bf16x16_to_f32(rebind[SIMD[DType.bfloat16, QV]](Av[rbase + r, blk * 2 + 1]))
                 acc[r] = fma(wlo, a_lo, fma(whi, a_hi, acc[r]))
         kk += STEP
     var out = Array[Float32, MR](fill=0)
     comptime for r in range(MR):
-        if r < M:
+        if rbase + r < M:
             out[r] = warp.sum(acc[r].reduce_add())
     return out^
 
@@ -567,12 +568,13 @@ def amar_matmul_skinny_q4rowb[
         return
     var row = item // KSPLIT
     var part = item % KSPLIT
+    var rbase = Int(block_idx.y) * MR
     var nb = K // 32
-    var t = q4_dot_blocks[MR, UNROLL](A, Q, S, row, lane, part * (nb // KSPLIT), (part + 1) * (nb // KSPLIT), M)
+    var t = q4_dot_blocks[MR, UNROLL](A, Q, S, row, lane, part * (nb // KSPLIT), (part + 1) * (nb // KSPLIT), M, rbase)
     comptime for r in range(MR):
-        if r < M:
+        if rbase + r < M:
             if lane == 0:
-                Cp[part, r, row] = rebind[Cp.ElementType](t[r])
+                Cp[part, rbase + r, row] = rebind[Cp.ElementType](t[r])
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(ROW_THREADS)))
@@ -602,6 +604,7 @@ def amar_matmul_skinny_q8dot[
     if row >= N:
         return
 
+    var rbase = Int(block_idx.y) * MR
     comptime QV = 16
     comptime STEP = WARP_SIZE * QV
     comptime DOTN = QV // 4
@@ -624,9 +627,9 @@ def amar_matmul_skinny_q8dot[
             var ws = ds[u].cast[dtype]()
             var wv4 = bitcast[DType.int32, DOTN](qs[u])
             comptime for r in range(MR):
-                if r < M:
-                    var aq = rebind[SIMD[DType.int8, QV]](Aqv[r, kb // QV + lane])
-                    var as_r = rebind[Scalar[DType.float16]](As[r, (kb + lane * QV) // 32]).cast[dtype]()
+                if rbase + r < M:
+                    var aq = rebind[SIMD[DType.int8, QV]](Aqv[rbase + r, kb // QV + lane])
+                    var as_r = rebind[Scalar[DType.float16]](As[rbase + r, (kb + lane * QV) // 32]).cast[dtype]()
                     var av4 = bitcast[DType.int32, DOTN](aq)
                     var dot = Int32(0)
                     comptime for d in range(DOTN):
@@ -638,9 +641,9 @@ def amar_matmul_skinny_q8dot[
         var ws = rebind[Scalar[DType.float16]](S[row, (kk + lane * QV) // 32]).cast[dtype]()
         var wv4 = bitcast[DType.int32, DOTN](q)
         comptime for r in range(MR):
-            if r < M:
-                var aq = rebind[SIMD[DType.int8, QV]](Aqv[r, kk // QV + lane])
-                var as_r = rebind[Scalar[DType.float16]](As[r, (kk + lane * QV) // 32]).cast[dtype]()
+            if rbase + r < M:
+                var aq = rebind[SIMD[DType.int8, QV]](Aqv[rbase + r, kk // QV + lane])
+                var as_r = rebind[Scalar[DType.float16]](As[rbase + r, (kk + lane * QV) // 32]).cast[dtype]()
                 var av4 = bitcast[DType.int32, DOTN](aq)
                 var dot = Int32(0)
                 comptime for d in range(DOTN):
@@ -649,10 +652,10 @@ def amar_matmul_skinny_q8dot[
         kk += STEP
 
     comptime for r in range(MR):
-        if r < M:
+        if rbase + r < M:
             var total = warp.sum(acc[r])
             if lane == 0:
-                Cp[0, r, row] = rebind[Cp.ElementType](total)
+                Cp[0, rbase + r, row] = rebind[Cp.ElementType](total)
 
 
 comptime Q8_BLOCK = 32

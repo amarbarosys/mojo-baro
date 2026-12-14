@@ -439,27 +439,64 @@ def gemm_q8[
     if m == 1:
         ctx.enqueue_function[amar_matmul_skinny_q8row[4, 1, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 1)), block_dim=ROW_THREADS,
         )
     elif m == 2:
         ctx.enqueue_function[amar_matmul_skinny_q8row[4, 2, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 2)), block_dim=ROW_THREADS,
         )
     elif m == 3:
         ctx.enqueue_function[amar_matmul_skinny_q8row[4, 3, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 3)), block_dim=ROW_THREADS,
         )
     elif m <= 5:
         ctx.enqueue_function[amar_matmul_skinny_q8row[4, 5, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 5)), block_dim=ROW_THREADS,
         )
     else:
         ctx.enqueue_function[amar_matmul_skinny_q8row[4, SM, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, SM)), block_dim=ROW_THREADS,
+        )
+
+
+def gemm_q8f[
+    AL: TensorLayout, QL: TensorLayout, SL: TensorLayout, PL: TensorLayout
+](
+    ctx: DeviceContext,
+    A: TileTensor[f32, AL, MutAnyOrigin],
+    Wq: TileTensor[DType.int8, QL, MutAnyOrigin],
+    Ws: TileTensor[DType.float16, SL, MutAnyOrigin],
+    P: TileTensor[f32, PL, MutAnyOrigin],
+    m: Int, n: Int, k: Int,
+) raises:
+    if m == 1:
+        ctx.enqueue_function[amar_matmul_skinny_q8row[4, 1, AL, QL, SL, PL, f32]](
+            A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 1)), block_dim=ROW_THREADS,
+        )
+    elif m == 2:
+        ctx.enqueue_function[amar_matmul_skinny_q8row[4, 2, AL, QL, SL, PL, f32]](
+            A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 2)), block_dim=ROW_THREADS,
+        )
+    elif m == 3:
+        ctx.enqueue_function[amar_matmul_skinny_q8row[4, 3, AL, QL, SL, PL, f32]](
+            A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 3)), block_dim=ROW_THREADS,
+        )
+    elif m <= 5:
+        ctx.enqueue_function[amar_matmul_skinny_q8row[4, 5, AL, QL, SL, PL, f32]](
+            A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 5)), block_dim=ROW_THREADS,
+        )
+    else:
+        ctx.enqueue_function[amar_matmul_skinny_q8row[4, SM, AL, QL, SL, PL, f32]](
+            A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, SM)), block_dim=ROW_THREADS,
         )
 
 
@@ -492,17 +529,17 @@ def gemm_q8dot[
     if m == 3:
         ctx.enqueue_function[amar_matmul_skinny_q8dot[4, 3, AQL, ASL, QL, SL, PL]](
             Aq, As, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 3)), block_dim=ROW_THREADS,
         )
     elif m <= 5:
         ctx.enqueue_function[amar_matmul_skinny_q8dot[4, 5, AQL, ASL, QL, SL, PL]](
             Aq, As, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 5)), block_dim=ROW_THREADS,
         )
     else:
         ctx.enqueue_function[amar_matmul_skinny_q8dot[4, SM, AQL, ASL, QL, SL, PL]](
             Aq, As, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, SM)), block_dim=ROW_THREADS,
         )
 
 
@@ -519,31 +556,31 @@ def gemm_q4[
     if m == 1:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, 1, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 1)), block_dim=ROW_THREADS,
         )
     elif m == 2:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, 2, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 2)), block_dim=ROW_THREADS,
         )
     elif m == 3:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, 3, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 3)), block_dim=ROW_THREADS,
         )
     elif m == 4:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, 4, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 4)), block_dim=ROW_THREADS,
         )
     elif m <= 5:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, 5, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, 5)), block_dim=ROW_THREADS,
         )
     else:
         ctx.enqueue_function[amar_matmul_skinny_q4rowb[2, SM, AL, QL, SL, PL]](
             A, Wq, Ws, P, Int32(m), Int32(n), Int32(k),
-            grid_dim=ceildiv(n, ROW_WAVES), block_dim=ROW_THREADS,
+            grid_dim=(ceildiv(n, ROW_WAVES), ceildiv(m, SM)), block_dim=ROW_THREADS,
         )
 

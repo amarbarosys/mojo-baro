@@ -17,12 +17,12 @@ from layout import TileTensor, TensorLayout, row_major
 
 from model import VOCAB as _MODEL_VOCAB
 from window import gemm_w, tens_f32, tens_bf16, tens_q8q, tens_q8s
-from registry import quant_rows, gemm_q8dot
+from registry import quant_rows, gemm_q8dot, gemm_q8f
 from matmul_skinny import amar_skinny_reduce, amar_skinny_reduce_swiglu_bf16, SM
 from matmul_prefill_kq import amar_matmul_prefill_kq, amar_matmul_prefill_kq_coal
 from matmul_prefill_lds import LDS_WAVES, LDS_THREADS
 from gemv_kq import GT_Q4K, GT_Q6K
-from mg_ops import mg_embed_kq_batch, mg_scale_softcap, MG_NT
+from mg_ops import mg_embed_kq_batch, mg_scale_softcap, mg_f32_to_bf16, MG_NT
 from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, EW_THREADS
 from max.gpu import global_idx, block_idx
 from std.memory import bitcast
@@ -231,7 +231,7 @@ struct DFlash(Movable):
     var featb: DeviceBuffer[bf16]  # [SM, DFEAT]
     var h: DeviceBuffer[f32]  # [SM, DH] residual (draft) / fc output (inject)
     var x0: DeviceBuffer[f32]  # [SM, DH] normed input of a conv
-    var xb: DeviceBuffer[bf16]  # [SM, DH] bf16 GEMM input
+    var xb: DeviceBuffer[f32]  # [SM, DH] f32 GEMM input
     var dyn: DeviceBuffer[f32]  # [SM, DDYN]
     var q: DeviceBuffer[f32]  # [SM, DQ]
     var k: DeviceBuffer[f32]  # [SM, DKV]
@@ -343,7 +343,7 @@ struct DFlash(Movable):
         self.featb = ctx.enqueue_create_buffer[bf16](DSM * DFEAT)
         self.h = ctx.enqueue_create_buffer[f32](DSM * DH)
         self.x0 = ctx.enqueue_create_buffer[f32](DSM * DH)
-        self.xb = ctx.enqueue_create_buffer[bf16](DSM * DH)
+        self.xb = ctx.enqueue_create_buffer[f32](DSM * DH)
         self.dyn = ctx.enqueue_create_buffer[f32](DSM * DDYN)
         self.q = ctx.enqueue_create_buffer[f32](DSM * DQ)
         self.k = ctx.enqueue_create_buffer[f32](DSM * DKV)
@@ -413,6 +413,26 @@ struct DFlash(Movable):
         else:
             gemm_w[N, K](ctx, tt(ctx, a, 0, a_l), w, o, kind, tt(ctx, p, 0, p_l), m)
 
+    def gemmf[N: Int, K: Int](
+        self, ctx: DeviceContext, a: DeviceBuffer[f32], w: DeviceBuffer[DType.uint8], o: Int, kind: Int,
+        p: DeviceBuffer[f32], m: Int,
+    ) raises:
+        comptime a_l = row_major[DSM, K]()
+        comptime p_l = row_major[1, DSM, N]()
+        gemm_q8f(ctx, tt(ctx, a, 0, a_l), tens_q8q(ctx, w, o, N * K, row_major[N, K]()), tens_q8s(ctx, w, o, N * K, row_major[N, K // 32]()), tt(ctx, p, 0, p_l), m, N, K)
+
+    def projf[N: Int, K: Int](
+        self, ctx: DeviceContext, a: DeviceBuffer[f32], w: DeviceBuffer[DType.uint8], o: Int, kind: Int,
+        c: DeviceBuffer[f32], m: Int,
+    ) raises:
+        comptime p_l = row_major[1, DSM, N]()
+        comptime c_l = row_major[DSM, N]()
+        self.gemmf[N, K](ctx, a, w, o, kind, self.p, m)
+        ctx.enqueue_function[amar_skinny_reduce[type_of(p_l), type_of(c_l), 1]](
+            tt(ctx, self.p, 0, p_l), tt(ctx, c, 0, c_l), Int32(m), Int32(N),
+            grid_dim=ceildiv(m * N, 256), block_dim=256,
+        )
+
     def put_kpos(mut self, pos: Int):
         self.kpos[pos % RING] = Int32(pos)
 
@@ -445,14 +465,22 @@ struct DFlash(Movable):
                 self.cells_h[r] = Int32(pos[c0 + r] % RING)
                 self.put_kpos(pos[c0 + r])
             ctx.enqueue_copy(dst_buf=self.cells, src_buf=self.cells_h)
+            if getenv("BARO_DF_TRACE2", "0") == "1" and pos[c0] == 32:
+                ctx.synchronize()
+                var fb = ctx.enqueue_create_host_buffer[bf16](16 * 4)
+                for r in range(16):
+                    ctx.enqueue_copy(dst_buf=fb.create_sub_buffer[bf16](r * 4, 4), src_buf=self.featb.create_sub_buffer[bf16](r * DFEAT, 4))
+                ctx.synchronize()
+                for r in range(16):
+                    print("dffeatb r", r, Float64(fb[r * 4].cast[f32]()), Float64(fb[r * 4 + 1].cast[f32]()), Float64(fb[r * 4 + 2].cast[f32]()), Float64(fb[r * 4 + 3].cast[f32]()))
             self.proj[DH, DFEAT](ctx, self.featb, self.dw, self.fc, 0, self.h, m)
-            ctx.enqueue_function[rmsc_x](
+            ctx.enqueue_function[rms_x](
                 tt(ctx, self.h, 0, x_l), tens_f32(ctx, self.dw, self.enc_norm, DH, h_l), tt(ctx, self.xb, 0, x_l),
                 Int32(DH), EPS, grid_dim=m, block_dim=EW_THREADS,
             )
             for l in range(DNL):
-                self.proj[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_K), 0, self.k, m)
-                self.proj[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_V), 0, self.v, m)
+                self.projf[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_K), 0, self.k, m)
+                self.projf[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_V), 0, self.v, m)
                 ctx.enqueue_function[rms_k](
                     tt(ctx, self.k, 0, kh_l), tens_f32(ctx, self.dw, self.wl(l, L_KN), DHD, hd_l), tt(ctx, self.k, 0, kh_l),
                     Int32(DHD), EPS, grid_dim=m * DNKVH, block_dim=EW_THREADS,
@@ -477,7 +505,7 @@ struct DFlash(Movable):
         ctx.enqueue_function[rms_x](
             tt(ctx, src, 0, x_l), G, tt(ctx, self.x0, 0, x_l), Int32(DH), EPS, grid_dim=m, block_dim=EW_THREADS
         )
-        ctx.enqueue_function[rmsc_x](
+        ctx.enqueue_function[rms_x](
             tt(ctx, src, 0, x_l), G, tt(ctx, self.xb, 0, x_l), Int32(DH), EPS, grid_dim=m, block_dim=EW_THREADS
         )
 
@@ -548,6 +576,23 @@ struct DFlash(Movable):
                 tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH), grid_dim=(ceildiv(DH, 256), NB), block_dim=256,
             )
         var scale = Float32(1.0) / sqrt(Float32(DHD))
+        if getenv("BARO_DF_TRACE2", "0") == "1":
+            var kh0 = ctx.enqueue_create_host_buffer[f32](8)
+            ctx.enqueue_copy(dst_buf=kh0, src_buf=self.kr.create_sub_buffer[f32](0, 8))
+            ctx.enqueue_copy(dst_buf=kh0.create_sub_buffer[f32](4, 4), src_buf=self.kr.create_sub_buffer[f32](5 * DKV, 4))
+            ctx.synchronize()
+            print("dfinjK L0 pos0h0", Float64(kh0[0]), Float64(kh0[1]), Float64(kh0[2]), Float64(kh0[3]), "pos5h0", Float64(kh0[4]), Float64(kh0[5]), Float64(kh0[6]), Float64(kh0[7]))
+            var vh0 = ctx.enqueue_create_host_buffer[f32](8)
+            ctx.enqueue_copy(dst_buf=vh0, src_buf=self.vr.create_sub_buffer[f32](0, 8))
+            ctx.enqueue_copy(dst_buf=vh0.create_sub_buffer[f32](4, 4), src_buf=self.vr.create_sub_buffer[f32](5 * DKV, 4))
+            ctx.synchronize()
+            print("dfinjV L0 pos0h0", Float64(vh0[0]), Float64(vh0[1]), Float64(vh0[2]), Float64(vh0[3]), "pos5h0", Float64(vh0[4]), Float64(vh0[5]), Float64(vh0[6]), Float64(vh0[7]))
+            var kh2 = ctx.enqueue_create_host_buffer[f32](16 * 4)
+            for r in range(16):
+                ctx.enqueue_copy(dst_buf=kh2.create_sub_buffer[f32](r * 4, 4), src_buf=self.kr.create_sub_buffer[f32]((32 + r) * DKV, 4))
+            ctx.synchronize()
+            for r in range(16):
+                print("dfinjK32 r", r, Float64(kh2[r * 4]), Float64(kh2[r * 4 + 1]), Float64(kh2[r * 4 + 2]), Float64(kh2[r * 4 + 3]))
         self.tick(ctx, 0)
         for l in range(DNL):
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
@@ -576,7 +621,7 @@ struct DFlash(Movable):
                     elif xv>mxx0 or -xv>mxx0: mxx0 = xv if xv>0 else -xv
                     if xbh[i].cast[DType.float32]()!=xbh[i].cast[DType.float32](): badb+=1
                 print("df norm0", nh[0], nh[1], nh[DH-1], "x0_max", mxx0, "x0_nan", bad0, "xb_nan", badb)
-            self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_ACP), 0, self.dyn, NB)
+            self.projf[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_ACP), 0, self.dyn, NB)
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var dynh = ctx.enqueue_create_host_buffer[f32](DDYN)
                 ctx.enqueue_copy(dst_buf=dynh, src_buf=self.dyn.create_sub_buffer[f32](0, DDYN))
@@ -586,7 +631,12 @@ struct DFlash(Movable):
                     var dv = dynh[i]
                     if dv==dv and (dv>mxdyn or -dv>mxdyn): mxdyn = dv if dv>0 else -dv
                 print("df L0 dyn_max", mxdyn)
-            self.conv[bf16, False](ctx, self.x0, self.wl(l, L_ACB), self.xb, 0)
+            self.conv[f32, False](ctx, self.x0, self.wl(l, L_ACB), self.xb, 0)
+            if getenv("BARO_DF_TRACE2", "0") == "1" and l == 0:
+                var xh1 = ctx.enqueue_create_host_buffer[f32](4)
+                ctx.enqueue_copy(dst_buf=xh1, src_buf=self.xb.create_sub_buffer[f32](DH, 4))
+                ctx.synchronize()
+                print("dfL0 xb row1[:4]", Float64(xh1[0]), Float64(xh1[1]), Float64(xh1[2]), Float64(xh1[3]))
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var xh = ctx.enqueue_create_host_buffer[bf16](DH)
                 ctx.enqueue_copy(dst_buf=xh, src_buf=self.xb.create_sub_buffer[bf16](0, DH))
@@ -596,9 +646,9 @@ struct DFlash(Movable):
                     var v = xh[i].cast[DType.float32]()
                     if v!=v: bad+=1
                 print("df L0 xb_after_conv_nan", bad, "of", DH, "v0", xh[0].cast[DType.float32]())
-            self.proj[DQ, DH](ctx, self.xb, self.dw, self.wl(l, L_Q), 0, self.q, NB)
-            self.proj[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_K), 0, self.k, NB)
-            self.proj[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_V), 0, self.v, NB)
+            self.projf[DQ, DH](ctx, self.xb, self.dw, self.wl(l, L_Q), 0, self.q, NB)
+            self.projf[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_K), 0, self.k, NB)
+            self.projf[DKV, DH](ctx, self.xb, self.dw, self.wl(l, L_V), 0, self.v, NB)
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var qh = ctx.enqueue_create_host_buffer[f32](DH)
                 ctx.enqueue_copy(dst_buf=qh, src_buf=self.q.create_sub_buffer[f32](0, DH))
@@ -650,6 +700,16 @@ struct DFlash(Movable):
                 tt(ctx, self.k, 0, kh_l), Int32(pos0), Int32(DNKVH), FREQ, ptr(self.q),
                 grid_dim=(DNKVH, NB), block_dim=DHD // 2,
             )
+            if getenv("BARO_DF_TRACE2", "0") == "1" and l == 0:
+                var qh1 = ctx.enqueue_create_host_buffer[f32](8)
+                ctx.enqueue_copy(dst_buf=qh1.create_sub_buffer[f32](0, 4), src_buf=self.q.create_sub_buffer[f32](DQ, 4))
+                ctx.enqueue_copy(dst_buf=qh1.create_sub_buffer[f32](4, 4), src_buf=self.k.create_sub_buffer[f32](DKV, 4))
+                ctx.synchronize()
+                print("dfL0 Q row1h0[:4]", Float64(qh1[0]), Float64(qh1[1]), Float64(qh1[2]), Float64(qh1[3]), "K", Float64(qh1[4]), Float64(qh1[5]), Float64(qh1[6]), Float64(qh1[7]))
+                var vh1 = ctx.enqueue_create_host_buffer[f32](4)
+                ctx.enqueue_copy(dst_buf=vh1, src_buf=self.v.create_sub_buffer[f32](DKV, 4))
+                ctx.synchronize()
+                print("dfL0 V row1h0[:4]", Float64(vh1[0]), Float64(vh1[1]), Float64(vh1[2]), Float64(vh1[3]))
             ctx.enqueue_function[put_d](
                 ptr(self.k), ptr(self.v), ptr(self.kr, l * RING * DKV), ptr(self.vr, l * RING * DKV),
                 ptr(self.cells), grid_dim=NB, block_dim=256,
@@ -658,7 +718,22 @@ struct DFlash(Movable):
                 ptr(self.q), ptr(self.kr, l * RING * DKV), ptr(self.vr, l * RING * DKV), ptr(self.kpos_d),
                 ptr(self.ao), Int32(pos0), Int32(NB), scale, grid_dim=(DNQH, NB), block_dim=DHD,
             )
+            if getenv("BARO_DF_TRACE2", "0") == "1" and l == 0:
+                var ah1 = ctx.enqueue_create_host_buffer[bf16](4)
+                ctx.enqueue_copy(dst_buf=ah1, src_buf=self.ao.create_sub_buffer[bf16](DQ, 4))
+                ctx.synchronize()
+                print("dfL0 ao row1h0[:4]", Float64(ah1[0].cast[f32]()), Float64(ah1[1].cast[f32]()), Float64(ah1[2].cast[f32]()), Float64(ah1[3].cast[f32]()))
+                var rh1 = ctx.enqueue_create_host_buffer[f32](8)
+                ctx.enqueue_copy(dst_buf=rh1.create_sub_buffer[f32](0, 4), src_buf=self.kr.create_sub_buffer[f32](69 * DKV, 4))
+                ctx.enqueue_copy(dst_buf=rh1.create_sub_buffer[f32](4, 4), src_buf=self.vr.create_sub_buffer[f32](69 * DKV, 4))
+                ctx.synchronize()
+                print("dfL0 ring69 K", Float64(rh1[0]), Float64(rh1[1]), Float64(rh1[2]), Float64(rh1[3]), "V", Float64(rh1[4]), Float64(rh1[5]), Float64(rh1[6]), Float64(rh1[7]))
             self.proj[DH, DQ](ctx, self.ao, self.dw, self.wl(l, L_O), 0, self.o, NB)
+            if getenv("BARO_DF_TRACE2", "0") == "1" and l == 0:
+                var oh1 = ctx.enqueue_create_host_buffer[f32](4)
+                ctx.enqueue_copy(dst_buf=oh1, src_buf=self.o.create_sub_buffer[f32](DH, 4))
+                ctx.synchronize()
+                print("dfL0 o row1[:4]", Float64(oh1[0]), Float64(oh1[1]), Float64(oh1[2]), Float64(oh1[3]))
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var aoh = ctx.enqueue_create_host_buffer[bf16](DQ)
                 ctx.enqueue_copy(dst_buf=aoh, src_buf=self.ao.create_sub_buffer[bf16](0, DQ))
@@ -696,16 +771,21 @@ struct DFlash(Movable):
                     if qh[i]!=qh[i]: badq+=1
                 print("df L0 after_attn h_nan", badh, "o_nan", bado2, "q_nan", badq, "h0", hh[0])
             self.norm2(ctx, self.h, self.wl(l, L_FNORM), NB)
-            self.proj[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_FCP), 0, self.dyn, NB)
-            self.conv[bf16, False](ctx, self.x0, self.wl(l, L_FCB), self.xb, 0)
-            self.gemm[DFFN, DH](ctx, self.xb, self.dw, self.wl(l, L_G), 0, self.p, NB)
-            self.gemm[DFFN, DH](ctx, self.xb, self.dw, self.wl(l, L_U), 0, self.p2, NB)
+            self.projf[DDYN, DH](ctx, self.xb, self.dw, self.wl(l, L_FCP), 0, self.dyn, NB)
+            self.conv[f32, False](ctx, self.x0, self.wl(l, L_FCB), self.xb, 0)
+            self.gemmf[DFFN, DH](ctx, self.xb, self.dw, self.wl(l, L_G), 0, self.p, NB)
+            self.gemmf[DFFN, DH](ctx, self.xb, self.dw, self.wl(l, L_U), 0, self.p2, NB)
             ctx.enqueue_function[swiglu_b](
                 tt(ctx, self.p, 0, pffn_l), tt(ctx, self.p2, 0, pffn_l), tt(ctx, self.fb, 0, ffn_l), Int32(NB),
                 Int32(DFFN), grid_dim=ceildiv(NB * DFFN, 256), block_dim=256,
             )
             self.proj[DH, DFFN](ctx, self.fb, self.dw, self.wl(l, L_D), 0, self.o, NB)
             self.conv[f32, True](ctx, self.o, self.wl(l, L_FCB), self.h, 1)
+            if getenv("BARO_DF_TRACE2", "0") == "1":
+                var lh1 = ctx.enqueue_create_host_buffer[f32](4)
+                ctx.enqueue_copy(dst_buf=lh1, src_buf=self.h.create_sub_buffer[f32](DH, 4))
+                ctx.synchronize()
+                print("dfL", l, "h1[:4]", Float64(lh1[0]), Float64(lh1[1]), Float64(lh1[2]), Float64(lh1[3]))
             self.tick(ctx, 2)
             if getenv("BARO_DF_DEBUG", "") == "1" and l == 0:
                 var hh = ctx.enqueue_create_host_buffer[f32](DH)
@@ -723,7 +803,7 @@ struct DFlash(Movable):
             for i in range(DH):
                 if hh[i] != hh[i]: bad += 1
             print("df h_pre_final_norm_nan", bad, "of", DH, "v0", hh[0])
-        ctx.enqueue_function[rmsc_x](
+        ctx.enqueue_function[rms_x](
             tt(ctx, self.h, 0, x_l), tens_f32(ctx, self.dw, self.out_norm, DH, h_l), tt(ctx, self.xb, 0, x_l),
             Int32(DH), EPS, grid_dim=NB, block_dim=EW_THREADS,
         )
@@ -735,21 +815,23 @@ struct DFlash(Movable):
             for i in range(DH):
                 if xh[i] != xh[i]: bad += 1
             print("df xb_post_final_norm_nan", bad, "of", DH, "v0", xh[0])
-        if self.head_kind == GT_Q4K or self.head_kind == GT_Q6K:
+        ctx.enqueue_function[mg_f32_to_bf16](ptr(self.xb), ptr(self.featb), Int32(NB * DH), grid_dim=ceildiv(NB * DH, MG_NT * 8), block_dim=MG_NT)
+        if (self.head_kind == GT_Q4K or self.head_kind == GT_Q6K) and getenv("BARO_DF_HEAD_PROJ", "0") != "1":
             comptime k_head_q4 = amar_matmul_prefill_kq_coal[GT_Q4K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
             comptime k_head_q6 = amar_matmul_prefill_kq_coal[GT_Q6K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
             if self.head_kind == GT_Q4K:
                 ctx.enqueue_function[k_head_q4](
-                    tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
+                    tt(ctx, self.featb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
                     Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
                 )
             else:
                 ctx.enqueue_function[k_head_q6](
-                    tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
+                    tt(ctx, self.featb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
                     Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
                 )
         else:
-            self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
+            ctx.enqueue_function[mg_f32_to_bf16](ptr(self.xb), ptr(self.featb), Int32(NB * DH), grid_dim=ceildiv(NB * DH, MG_NT * 8), block_dim=MG_NT)
+            self.proj[VOCAB, DH](ctx, self.featb, self.tw, self.head_off, self.head_kind, self.logits, NB)
         comptime if SOFTCAP > 0:
             ctx.enqueue_function[mg_scale_softcap](
                 ptr(self.logits), Int32(NB * VOCAB), LOGIT_SCALE, SOFTCAP,
@@ -771,7 +853,7 @@ struct DFlash(Movable):
                     bv = lh[i]
                     bi = i
             print("df logits_nan", nbad, "of", VOCAB, "top0", bi, "val", bv)
-        self.proj[RANK, DH](ctx, self.xb, self.dw, self.sel_h, 0, self.gate, NB)
+        self.projf[RANK, DH](ctx, self.xb, self.dw, self.sel_h, 0, self.gate, NB)
         ctx.enqueue_function[topk_d](
             ptr(self.logits), ptr(self.cand), ptr(self.unary), Int32(VOCAB), grid_dim=NB - 1, block_dim=256
         )
@@ -784,6 +866,31 @@ struct DFlash(Movable):
         )
         ctx.enqueue_copy(dst_buf=self.lat_h, src_buf=self.lat)
         ctx.synchronize()
+        if getenv("BARO_DF_TRACE2", "0") == "1":
+            var uh = ctx.enqueue_create_host_buffer[f32](TOPK)
+            ctx.enqueue_copy(dst_buf=uh, src_buf=self.unary.create_sub_buffer[f32](TOPK, TOPK))
+            ctx.synchronize()
+            var s4 = String("dfrow1 trueunary:")
+            for j in range(TOPK):
+                s4 += " " + String(Float64(uh[j]))
+            print(s4)
+            var gh = ctx.enqueue_create_host_buffer[f32](RANK)
+            ctx.enqueue_copy(dst_buf=gh, src_buf=self.gate.create_sub_buffer[f32](RANK, RANK))
+            ctx.synchronize()
+            var gmax = Float32(0)
+            var gsum = Float32(0)
+            for j in range(RANK):
+                var av = gh[j]
+                if av < 0:
+                    av = -av
+                if av > gmax:
+                    gmax = av
+                gsum += av
+            print("dfrow1 gate max", Float64(gmax), "meanabs", Float64(gsum / RANK), "g0..3", Float64(gh[0]), Float64(gh[1]), Float64(gh[2]), Float64(gh[3]))
+            var sa = String("dfrow1 gateall:")
+            for j in range(RANK):
+                sa += " " + String(Float64(gh[j]))
+            print(sa)
         self.tick(ctx, 4)
 
     def start(self, ctx: DeviceContext) raises -> Int:
@@ -810,6 +917,15 @@ struct DFlash(Movable):
 
     def walk(self) -> List[Int]:
         """Greedy walk of lat_h (speculative.cpp:1419-1466, p_min 0): the NB - 1 draft ids."""
+        if getenv("BARO_DF_TRACE2", "0") == "1":
+            var s = String("dfrow1 cand:")
+            for j in range(TOPK):
+                s += " " + String(Int(self.lat_h[COLS + j]))
+            print(s)
+            var s3 = String("dfrow1 score0:")
+            for j in range(TOPK):
+                s3 += " " + String(Float64(self.lat_h[COLS + TOPK + j]))
+            print(s3)
         var ids = List[Int]()
         var pred = 0
         for i in range(1, NB):

@@ -12,6 +12,7 @@ from std.collections import Dict
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
 from std.sys import get_defined_int
+from std.memory import bitcast
 from std.os import getenv, setenv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
@@ -563,6 +564,22 @@ def prefill_prompt(ctx: DeviceContext, e: Eng, mut df: Optional[DFlash], n_promp
             step_batch(ctx, e, pos0, m)
         if e.dflash_on:
             dflash_inject_window(ctx, e, df.value(), pos0, m)
+            var tapdump = getenv("BARO_DF_TAPDUMP", "")
+            if tapdump != "":
+                var hh = ctx.enqueue_create_host_buffer[f32](5 * m * H)
+                for t_i in range(5):
+                    ctx.enqueue_copy(dst_buf=hh.create_sub_buffer[f32](t_i * m * H, m * H),
+                        src_buf=e.dflash_taps.create_sub_buffer[f32](t_i * DF_NB * H, m * H))
+                ctx.synchronize()
+                with open(tapdump, "a") as f:
+                    for r in range(m):
+                        for t_i in range(5):
+                            for c in range(H):
+                                var bits = bitcast[DType.uint32, 1](SIMD[f32, 1](hh[t_i * m * H + r * H + c]))[0]
+                                var bb = List[UInt8]()
+                                for bi in range(4):
+                                    bb.append(UInt8((bits >> UInt32(bi * 8)) & UInt32(0xFF)))
+                                f.write_bytes(bb^)
         last_m = m
         pos0 += m
     if last_m > 1:

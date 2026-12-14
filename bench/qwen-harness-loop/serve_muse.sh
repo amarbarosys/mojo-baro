@@ -21,7 +21,7 @@ mkdir -p .work
 fail() { echo "FAIL serve_muse: $*" >&2; exit 2; }
 [ "${MUSE_TMAX}" -ge 16384 ] 2>/dev/null || fail "MUSE_TMAX=$MUSE_TMAX < 16384 (repo floor: no run under 16K)"
 if [ "${MUSE_PROFILE:-serve}" = "mojo-dflash-bench" ] && [ "${MUSE_ALLOW_BROKEN_DFLASH:-0}" != "1" ]; then
-  fail "mojo-dflash-bench is a BROKEN arm (18.9 tok/s, 120/1951 accepted 2026-12-14); set MUSE_ALLOW_BROKEN_DFLASH=1 to bench it explicitly"
+  fail "mojo-dflash-bench is the bench-only arm (serve profile runs dflash by default since 2026-12-14 row-tile fix); set MUSE_ALLOW_BROKEN_DFLASH=1 to bench it explicitly"
 fi
 
 case "$MUSE_ENGINE" in

@@ -24,7 +24,7 @@ done
 
 [[ "${MUSE_TMAX}" -ge 16384 ]] || fail "MUSE_TMAX=$MUSE_TMAX < 16384 (no run under 16K)"
 if [[ "${MUSE_PROFILE:-serve}" == "mojo-dflash-bench" && "${MUSE_ALLOW_BROKEN_DFLASH:-0}" != "1" ]]; then
-  fail "native DFlash2 arm is BROKEN (18.9 tok/s, 6% acceptance, 2026-12-14); MUSE_ALLOW_BROKEN_DFLASH=1 required to bench it"
+  fail "mojo-dflash-bench is the bench-only arm (serve profile now runs dflash by default, 39.5 tok/s measured 2026-12-14); MUSE_ALLOW_BROKEN_DFLASH=1 required to bench it"
 fi
 if [[ "${MUSE_ENGINE:-llama}" == "mojo" ]]; then
   [[ -x "$MUSE_ENGINE_BIN" ]] || fail "missing mojo engine $MUSE_ENGINE_BIN"

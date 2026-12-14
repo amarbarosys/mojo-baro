@@ -1695,6 +1695,30 @@ doc = "DFlash2 draft debug: print tensor stats (NaN counts/max/selected ids) dur
 models = ["qwen35", "qwen4"]
 group = "speculation"
 
+[settings.BARO_DF_TRACE2]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "DFlash2 draft trace2: dump lattice row, gate and per-layer hidden values."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_DF_HEAD_PROJ]
+kind = "env"
+type = "bool"
+default = "0"
+doc = "DFlash2 draft head via GEMV proj instead of coal matmul (bench ablations)."
+models = ["muse-glimmer"]
+group = "speculation"
+
+[settings.BARO_DF_TAPDUMP]
+kind = "env"
+type = "string"
+default = ""
+doc = "DFlash2: append prefill target taps to a binary dump file (bench)."
+models = ["muse-glimmer"]
+group = "speculation"
+
 [settings.BARO_DF_PROF]
 kind = "env"
 type = "bool"

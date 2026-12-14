@@ -4329,6 +4329,51 @@ summary = "DFlash2 draft debug: print tensor stats (NaN counts/max/selected ids)
 help = """Prints per-stage NaN counts/max values and selected ids from the DFlash2 draft. Syncs and logs; never in a timed run."""
 
 [[setting]]
+key = "BARO_DF_TRACE2"
+group = "engine"
+label = "BARO_DF_TRACE2"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/dflash.mojo"]
+summary = "DFlash2 draft trace2: dump lattice row, gate and per-layer hidden values."
+help = """Env-gated diagnostics in serve/dflash.mojo draft()/walk(): row-1 candidates, unary, scores, gate vector and per-layer hidden row values. Syncs; never in a timed run."""
+
+[[setting]]
+key = "BARO_DF_HEAD_PROJ"
+group = "engine"
+label = "BARO_DF_HEAD_PROJ"
+type = "bool"
+kind = "env"
+default = false
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/dflash.mojo"]
+summary = "DFlash2 draft head via GEMV proj instead of coal matmul (bench ablations)."
+help = """Forces the draft lm_head through the GEMV proj path instead of amar_matmul_prefill_kq_coal. Measured identical acceptance, slower; kept for numerics ablations."""
+
+[[setting]]
+key = "BARO_DF_TAPDUMP"
+group = "engine"
+label = "BARO_DF_TAPDUMP"
+type = "string"
+kind = "env"
+default = ""
+restart = true
+level = "advanced"
+status = "experimental"
+models = ["muse-glimmer"]
+sources = ["serve/muse_glimmer.mojo"]
+summary = "DFlash2: append prefill target taps to a binary dump file (bench)."
+help = """When set to a path, serve/muse_glimmer.mojo prefill appends target tap rows [pos][5][H] f32 to the file for offline draft-reference comparisons. Empty = off."""
+
+[[setting]]
 key = "BARO_DF_PROF"
 group = "engine"
 label = "BARO_DF_PROF"
