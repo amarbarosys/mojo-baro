@@ -14,6 +14,7 @@ setting restarts the whole stack (serve -> gate -> loop -> bench receipt) before
 - Sleep memory: `bench/qwen-harness-loop/muse_lessons.md` (+ `.best.md`)
 - Cases/score: `cases_muse.jsonl`, `muse_score.tsv`
 - Qwen reference: `~/Brain/protocols/qwen-agent/README.md`, `bench/qwen-harness-loop/lessons.md`
+- Brainnet nervous system (coordination standard): `~/iTools/brain-net/brain-net` (signals+state+claims). No herdr payload for muse coordination; agents read state/claim before work and emit sense/pain/reward/release.
 
 If facts conflict, fix the source of truth here/env/prompt first, then rerun gate.
 
@@ -114,3 +115,32 @@ Muse is not only the model under test; it is a working coder agent on this repo.
 - **Mojo consolidation sleeps**: `bench/qwen-harness-loop/muse_sleep_loop.mojo` (clone of qwen `sleep_loop.mojo`, dual-shape health for baro/llama serves, shared `muse_lessons.md`, cases `cases_muse_sleep.jsonl`). Live-verified 6/6 on muse serve. Python twin `muse_sleep_loop.py` remains the fast scorer. Wrong -> lesson -> inject -> retry in-round, both implementations.
 - **Dispatch loop**: coordinator writes brief (file) -> `herd brief` to muse-coder pane -> muse reads system prompt + this protocol, implements experiments in-tree, benches via gpu-wait (champion serve stopped first, coordinator restarts after), writes report file + DONE push. Coordinator verifies receipts, commits, restarts serve (restart-on-win, section 6). Mistakes loop back as sleep lessons.
 - **Brainnet both sides**: coordinator `brain-ask` before theory/memory calls; muse instructed likewise in its system prompt.
+
+## 10. Champion loop standard (2026-12-14, user-directed: recreate the qwen4 loop for muse)
+
+Everything qwen4's loop has, muse has as standard. No ad-hoc launches.
+
+**Single sources of truth** (one owner per concern; edit there, nowhere else):
+
+| concern | source of truth |
+|---|---|
+| serve profiles/env | `bench/qwen-harness-loop/muse_champion.env` (+ `serve_muse.sh` mechanics) |
+| protocol/rules | this file |
+| consolidated lessons | `bench/qwen-harness-loop/muse_lessons.md` |
+| muse system prompt | `~/Brain/mojo/mojo-baro/muse-system-prompt.md` (SkillOpt-scored) |
+| champion numbers | `docs/BASELINE.md` / README muse row; bench receipts `.work/muse-glimmer/parity-suite-base2/` |
+| agent tool profile | `profiles/agent/muse.toml` (mirrors qwen dev: toolscript + codebase-memory) |
+
+**Fast sleep (always):** before muse work, `muse_sleep_loop.py` (fast scorer) + mojo twin must pass settings gate (`enforce_muse_gate.sh`, incl. live-serve `n_ctx` check for agent profiles). Wrong answer → lesson (failure class + executable fix) → inject → retry in-round. Never hand-fix a repeated mistake without a lesson entry same turn.
+
+**Deep sleep (every session that changes kernels/prompts, and on demand):** `MUSE_CASES=cases_muse_deep.jsonl` — cases mined from `~/Brain/SINDEX/mojo-baro.md` + qwen4 `lessons.md` (deduped). This is the cross-model transfer mechanism: weights do not transfer, lessons + prompt do. Run: `MUSE_CASES=bench/qwen-harness-loop/cases_muse_deep.jsonl MUSE_ROUNDS=3 python3 bench/qwen-harness-loop/muse_sleep_loop.py --run` against the 8095 serve; new lessons land in `muse_lessons.md`, prompt changes only via scored SkillOpt rounds (apply winner only, handicap check vs base prompt).
+
+**Codebase-memory standard:** graph-first (`search_graph`/`trace_path`/`get_code_snippet`/`query_graph`) before grep/read for structure, both coordinator and muse. Grep only for literals/edit lines. Unindexed/stale → `cbm-index -m fast` same turn.
+
+**Brainnet enforced:** `brain-ask` before any theory/memory/rule answer, both sides, every deciding turn. Muse system prompt mandates it; coordinator does it (this sweep: coal/gemv/prefill/kv/megakernel keyword queries).
+
+**Serve standard:** `MUSE_PROFILE=agent` resident (131072 native, DFlash2, np1, q8 KV, **no gpu-wait timeout** — bounded timeouts are for benches only). `smol` role off-slot (`google/gemini-2.5-flash-lite`). Cache bar: steady-state prefix reuse ~100% (measured 2026-12-14 on agent serve: 32K stable prefix, `cache_n=32009/32011` = 99.99%, 0.1s warm vs 30.6s cold; read via `/completion` timings `cache_n` — `/slots` reports 0 after completion). Restart-on-win: any verified better setting restarts the serve same turn.
+
+**Work queue (one lane at a time, coordinator verifies receipts):** item 2 coal staging → opencode lane (brief `.work/muse-glimmer/opencode-coal-brief.md`); item 5 pair fusions → muse-coder loop; item 4 int8 KV (sites: `mg_kv_write`, `mg_kv_write_batch`, `mg_attn_decode`, `mg_attn_batch` in `kernels/mg_ops.mojo` + KV buffer allocation in `serve/muse_glimmer.mojo`; design: per-(pos,kvh) amax scales, gated `BARO_KVQ8_DEF`, teacher-forced gate); item 1 verify-f32 = **refuted as default** (10–13 vs 25–34 tok/s, acceptance unchanged, chat fidelity 225 vs 231 — receipts `parity-suite-base2/*item1*`); item 3 prefill R_PF sweep = see §8 addendum.
+
+**Dispatch discipline:** briefs are files; panes get one-line pointers. Muse/opencode implement + bench in-tree, coordinator verifies, commits, restarts-on-win. Not everything at once: one item per lane, GPU serialized via gpu-wait.

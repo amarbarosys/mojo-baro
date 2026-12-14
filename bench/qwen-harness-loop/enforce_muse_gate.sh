@@ -49,6 +49,9 @@ fi
 python3 -m py_compile bench/qwen-harness-loop/muse_sleep_loop.py || fail "muse_sleep_loop.py does not compile"
 bash -n bench/qwen-harness-loop/serve_muse.sh bench/qwen-harness-loop/muse_loop.sh || fail "shell syntax"
 
+# Brainnet nervous system (standard): awareness/claims, no herdr.
+[[ -x "$HOME/iTools/brain-net/brain-net" ]] || fail "missing brain-net ($HOME/iTools/brain-net/brain-net)"
+
 # Agent profiles must be backed by a live serve at the matching ctx: the gate previously
 # passed while a 16K serve profile was running, and muse panes overflowed at 37K schema tokens.
 case "${MUSE_PROFILE:-serve}" in
