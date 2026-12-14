@@ -94,7 +94,9 @@ def is_degenerate(text):
     return len(lines) >= 4 and len(set(lines)) <= 2
 
 
-def load_lessons(max_chars=1600):  # deep consolidation: keep more portable lessons
+def load_lessons(max_chars=None):  # deep consolidation: keep more portable lessons (MUSE_LESSON_CHARS raises the cap for deep rounds)
+    if max_chars is None:
+        max_chars = int(os.environ.get("MUSE_LESSON_CHARS", "1600"))
     if not LESSONS.exists():
         return ""
     blocks = [b for b in LESSONS.read_text().split("\n## lesson ") if b.strip()]
