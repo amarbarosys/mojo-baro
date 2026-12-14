@@ -17,7 +17,7 @@
 1. v0 brain-net shim + test PASS + gate enforcement (done).
 2. v0.2 handshake + signed neuron bundle export/import verified (done).
 3. Freeze bundle contract + doctor/JSON exit-code CLI + localhost push/pull parity (doctor+contract+push/pull oracle DONE).
-4. Mojo HTTPS relay (`serve/push/pull`) via mojo-tls (default), same contract (VERIFIED: Mojo binary serves /v1/health+/v1/state over TLS; /v1/push verifies HMAC-SHA256 and appends events; /v1/pull returns signed bundle; python client push/pull smoke PASS through Mojo binary).
+4. Mojo HTTPS relay (`serve/push/pull`) via mojo-tls (default), same contract (VERIFIED: /v1/health+/v1/state+/v1/push+/v1/pull over TLS; HMAC-SHA256 verify+sign; dedup/limit; buffered POST handling; 2-agent sync through Mojo binary PASS with dup skipped and both regions visible).
 5. Live muse serve + 6/6 benchmark baseline (blocked on gpu-wait).
 6. Deep SINDEX consolidation on muse; validate transferred qwen4 lessons.
 7. Candidate model profile wired to same harness; A/B receipt.
