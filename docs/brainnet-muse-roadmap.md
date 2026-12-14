@@ -18,10 +18,12 @@
 2. v0.2 handshake + signed neuron bundle export/import verified (done).
 3. Freeze bundle contract + doctor/JSON exit-code CLI + localhost push/pull parity (doctor+contract+push/pull oracle DONE).
 4. Mojo HTTPS relay (`serve/push/pull`) via mojo-tls (default), same contract (VERIFIED: /v1/health+/v1/state+/v1/push+/v1/pull over TLS; HMAC-SHA256 verify+sign; dedup/limit; buffered POST handling; 2-agent sync through Mojo binary PASS with dup skipped and both regions visible).
-5. Live muse serve + 6/6 benchmark baseline (blocked on gpu-wait).
+5. Awareness loop: `brain-net sync --watch` verified (HTTPS, periodic push/pull). Muse runtime integration next.
+6. Live muse serve + 6/6 benchmark baseline (blocked on gpu-wait).
 6. Deep SINDEX consolidation on muse; validate transferred qwen4 lessons.
 7. Candidate model profile wired to same harness; A/B receipt.
-8. ed25519 identity/challenge + revocation; Mojo brain-net binary default.
+9. ed25519 identity/challenge + revocation (BLOCKED: needs keygen/sign/verify impl; shared-secret HMAC v0 enforced now).
+10. Mojo brain-net binary default (relay partial; client pending).
 
 Plan: `.work/brainnet-https-plan.md`.
 
