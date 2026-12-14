@@ -11,6 +11,7 @@ Build: ./.venv/bin/mojo build serve/muse_glimmer.mojo -I PACKDIR -I . -I kernels
 from std.collections import Dict
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
+from std.sys import get_defined_int
 from std.os import getenv, setenv
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
@@ -55,7 +56,7 @@ comptime REFUSED = ["logit_bias", "typical_p", "top_n_sigma", "dynatemp_range", 
     "fuse_mode", "dola_layer", "dola_alpha", "dola_beta", "regex", "think_budget", "think_entropy", "think_entropy_run", "lora"]
 
 # activation arena, f32 offsets (R_PF = 16: WMMA prefill + DFlash2 NB=16 verify; Q5_K fallback chunks by R_KQ=8)
-comptime R_PF = 16
+comptime R_PF = get_defined_int["BARO_R_PF_DEF", 16]()
 comptime R_KQ = 8
 comptime O_X = 0
 comptime O_HB = O_X + R_PF * H
@@ -554,6 +555,8 @@ def prefill_prompt(ctx: DeviceContext, e: Eng, mut df: Optional[DFlash], n_promp
     var last_m = 1
     while pos0 < n_prompt:
         var m = min(R_PF, n_prompt - pos0)
+        if e.dflash_on:
+            m = min(m, DF_NB)
         if m == 1:
             step(ctx, e, pos0)
         else:
