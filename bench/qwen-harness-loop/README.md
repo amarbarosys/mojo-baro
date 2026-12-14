@@ -51,6 +51,12 @@ Required settings (enforced, verbatim from `qwen4_champion.env` profile `serve-s
 - Qwen prompt includes KV/latent awareness via `.work/qwen-context` (`qwen_context.mojo`, required).
 - **After every task: update relevant skills** (method + domain skill) with rule/receipt/lesson.
 
+## Muse champion loop (fused, brainnet standard)
+- Single source of truth: `MUSE-PROTOCOL.md` + `muse_champion.env` + `~/Brain/mojo/mojo-baro/muse-system-prompt.md` + `muse_lessons.md`.
+- Run: `bash bench/qwen-harness-loop/muse_loop.sh` (gate -> wait health -> deep sleep rounds). Default `MUSE_ROUNDS=5`, brainnet brief injected, prompt skillopted.
+- Coordination: `~/iTools/brain-net/brain-net` (emit/state/claim/release) is required by `enforce_muse_gate.sh`; no herdr payload for muse runtime coordination.
+- Fused method: same harness for muse/qwen/candidate (same gate/cases/sleep/score), different model profile/env/prompt; A/B when GPU free.
+
 ## Status (2026-12-09)
 - Continuous mined-holdout sleep loop running via `sleep_loop.py` (4667 holdout, 20579 train mined). Score = `0.3*format + 0.7*recall`.
 - Recall-collapse fix: explicit `CHECK token/value (copy into CHECK line)` in prompt + recall-weighted score. Post-fix rounds: `0.675 (r0.75) -> 0.76 (r1.0 best) -> 0.56 (r0.8, 2x502 degenerate)`.
