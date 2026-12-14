@@ -22,7 +22,7 @@ from matmul_skinny import ROW_WAVES, ROW_THREADS
 from gemv_kq import amar_gemv_kq, amar_gemv_kq_splitk, amar_gemv_kq_gateup, amar_gemv_kq_rows, amar_gemv_kq_rows_fdot2, GT_Q4K, GT_Q5K, GT_Q6K
 from gemma4_ops import g4_rmsnorm, NT, RMS_W, RMS_RES, F32P, I32P
 from mg_ops import (mg_embed_kq, mg_rope_norm, mg_kv_write, mg_gate_mul, mg_scale_softcap, mg_attn_decode,
-    mg_embed_kq_batch, mg_rope_norm_batch, mg_kv_write_batch, mg_silu_mul, mg_attn_batch, mg_f32_to_bf16, mg_f32_to_f16, MG_NT, KVP, KVQ8, KVDT)
+    mg_embed_kq_batch, mg_rope_norm_batch, mg_kv_write_batch, mg_silu_mul, mg_attn_batch, mg_attn_batch_tiled, ATTN_TILE, mg_f32_to_bf16, mg_f32_to_f16, MG_NT, KVP, KVQ8, KVDT)
 from matmul_prefill_kq import amar_matmul_prefill_kq, amar_matmul_prefill_kq_coal
 from matmul_prefill_lds import LDS_WAVES, LDS_THREADS
 from dflash import DFlash, NB as DF_NB
@@ -488,13 +488,22 @@ def step_batch(ctx: DeviceContext, e: Eng, pos0: Int, m: Int) raises:
                 F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
                 I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
                 grid_dim=(NKVH, m), block_dim=HD)
-            comptime k_att_s = mg_attn_batch[HD, NQH, NKVH, WIN, NS_SLOTS, TMAX]
-            ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb),
-                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
-                F32P(unsafe_from_address=ob),
-                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
-                I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
-                grid_dim=(NQH, m), block_dim=MG_NT)
+            comptime if ATTN_TILE:
+                comptime k_att_s = mg_attn_batch_tiled[HD, NQH, NKVH, WIN, NS_SLOTS, TMAX]
+                ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb),
+                    KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                    F32P(unsafe_from_address=ob),
+                    F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                    I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot), Int32(m),
+                    grid_dim=(NQH, (m + 7) // 8), block_dim=MG_NT)
+            else:
+                comptime k_att_s = mg_attn_batch[HD, NQH, NKVH, WIN, NS_SLOTS, TMAX]
+                ctx.enqueue_function[k_att_s](F32P(unsafe_from_address=qb),
+                    KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                    F32P(unsafe_from_address=ob),
+                    F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                    I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
+                    grid_dim=(NQH, m), block_dim=MG_NT)
         else:
             comptime k_wkv_f = mg_kv_write_batch[HD, NKVH, NF_SLOTS, TMAX]
             ctx.enqueue_function[k_wkv_f](F32P(unsafe_from_address=kb), F32P(unsafe_from_address=vb),
@@ -502,13 +511,22 @@ def step_batch(ctx: DeviceContext, e: Eng, pos0: Int, m: Int) raises:
                 F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
                 I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
                 grid_dim=(NKVH, m), block_dim=HD)
-            comptime k_att_f = mg_attn_batch[HD, NQH, NKVH, 0, NF_SLOTS, TMAX]
-            ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb),
-                KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
-                F32P(unsafe_from_address=ob),
-                F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
-                I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
-                grid_dim=(NQH, m), block_dim=MG_NT)
+            comptime if ATTN_TILE:
+                comptime k_att_f = mg_attn_batch_tiled[HD, NQH, NKVH, 0, NF_SLOTS, TMAX]
+                ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb),
+                    KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                    F32P(unsafe_from_address=ob),
+                    F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                    I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot), Int32(m),
+                    grid_dim=(NQH, (m + 7) // 8), block_dim=MG_NT)
+            else:
+                comptime k_att_f = mg_attn_batch[HD, NQH, NKVH, 0, NF_SLOTS, TMAX]
+                ctx.enqueue_function[k_att_f](F32P(unsafe_from_address=qb),
+                    KVP(unsafe_from_address=kc), KVP(unsafe_from_address=vc),
+                    F32P(unsafe_from_address=ob),
+                    F32P(unsafe_from_address=kscb), F32P(unsafe_from_address=vscb),
+                    I32P(unsafe_from_address=e.tab), Int32(pos0), Int32(L.slot),
+                    grid_dim=(NQH, m), block_dim=MG_NT)
 
         gemv_kq_rows[H, QDIM](ctx, gt[W_AG], w[W_AG], hb, atb, m, bf)
         ctx.enqueue_function[mg_gate_mul](F32P(unsafe_from_address=ob), F32P(unsafe_from_address=atb), Int32(m * QDIM),

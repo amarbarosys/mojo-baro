@@ -117,6 +117,7 @@ Muse is not only the model under test; it is a working coder agent on this repo.
 - **Brainnet both sides**: coordinator `brain-ask` before theory/memory calls; muse instructed likewise in its system prompt.
 
 ## 10. Champion loop standard (2026-12-14, user-directed: recreate the qwen4 loop for muse)
+**Finetuned kernel from start (enforced 2026-12-14):** generic kernels are baseline only. Muse bring-up included wavewait-guided finetuning of its hot kernels (tiled prefill attention landed padded-v2: kv8 forced 230/231, 8K prefill 60.2s -> 51.7s); every new model repeats this pass before "done" (protocol `~/Brain/protocols/model-bring-up`, gpu-kernels rule 26, gate stage in `bench/model-bringup-gate.sh`). Mistakes become numbered rules + SINDEX entries same turn.
 
 Everything qwen4's loop has, muse has as standard. No ad-hoc launches.
 

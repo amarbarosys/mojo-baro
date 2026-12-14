@@ -8,6 +8,7 @@ from max.gpu.sync import barrier
 from std.math import cos, sin, fma, sqrt, tanh
 from std.sys import is_defined
 comptime ATTN_SEQ = is_defined["BARO_ATTN_SEQ_DEF"]()
+comptime ATTN_TILE = is_defined["BARO_ATTN_TILE_DEF"]()
 from bexp import exp
 from layout import row_major, stack_allocation
 from gemv_kq import kq_bytes, kq_lane16
@@ -514,6 +515,129 @@ def mg_attn_batch[
 
     if tid < HD:
         O[unsafe_offset=qoff + tid] = o / l_run
+
+
+def mg_attn_batch_tiled[
+    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int, NX: Int, BQ: Int = 8, BK: Int = 32
+](
+    Q: F32P,
+    Kc: KVP,
+    Vc: KVP,
+    O: F32P,
+    Ksc: F32P,
+    Vsc: F32P,
+    tab: I32P,
+    pos0: Int32,
+    slot: Int32,
+    m_rows: Int32,
+):
+    var h = Int(block_idx.x)
+    var r0 = Int(block_idx.y) * BQ
+    var kvh = h // (NQH // NKVH)
+    var tid = Int(thread_idx.x)
+    var wave = tid // WARP_SIZE
+    var lane = tid % WARP_SIZE
+    var m = Int(m_rows)
+    var last = min(r0 + BQ, m)
+    var scale = Float32(1) / sqrt(Float32(HD))
+    var qs = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[BQ * HD]())
+    var kt = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[BK * (HD + 4)]())
+    var vt = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[BK * (HD + 4)]())
+    var scores = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[BQ * BK]())
+    var alds = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[BQ]())
+    var llds = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[BQ]())
+    var idx = tid
+    while idx < BQ * HD:
+        var rr = idx // HD
+        var dd = idx % HD
+        var r = r0 + rr
+        qs[idx] = Q[unsafe_offset=(r * NQH + h) * HD + dd] if r < m else Float32(0)
+        idx += MG_NT
+    barrier()
+    var t_first = Int(pos0) + r0 + 1
+    var t_start0 = 0 if WINDOW == 0 else max(0, t_first - WINDOW)
+    var t_end = Int(pos0) + last
+    var m_run = SIMD[f32, BQ](NEG)
+    var l_run = SIMD[f32, BQ](0)
+    var os = SIMD[f32, BQ](0)
+    if tid < BQ:
+        llds[tid] = Float32(0)
+    var t0 = t_start0
+    while t0 < t_end:
+        comptime if KVQ8:
+            var nv = BK * HD // 16
+            var vi = tid
+            while vi < nv:
+                var j = (vi * 16) // HD
+                var d = (vi * 16) % HD
+                var jg = t0 + j
+                if jg < t_end:
+                    var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, jg, Int(slot), kvh)
+                    var ksc = Ksc[unsafe_offset=((Int(slot) * NX) + jg) * NKVH + kvh]
+                    var vsc = Vsc[unsafe_offset=((Int(slot) * NX) + jg) * NKVH + kvh]
+                    kt.ptr.unsafe_store[width=16](j * (HD + 4) + d, Kc.unsafe_offset(kb + d).unsafe_load[width=16]().cast[DType.float32]() * ksc)
+                    vt.ptr.unsafe_store[width=16](j * (HD + 4) + d, Vc.unsafe_offset(kb + d).unsafe_load[width=16]().cast[DType.float32]() * vsc)
+                else:
+                    kt.ptr.unsafe_store[width=16](j * (HD + 4) + d, SIMD[f32, 16](0))
+                    vt.ptr.unsafe_store[width=16](j * (HD + 4) + d, SIMD[f32, 16](0))
+                vi += MG_NT
+        else:
+            var nv = BK * HD // 8
+            var vi = tid
+            while vi < nv:
+                var j = (vi * 8) // HD
+                var d = (vi * 8) % HD
+                var jg = t0 + j
+                if jg < t_end:
+                    var kb = dkv_tab_off[HD, NKVH, NAT, KVDT](tab, jg, Int(slot), kvh)
+                    kt.ptr.unsafe_store[width=8](j * (HD + 4) + d, Kc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]())
+                    vt.ptr.unsafe_store[width=8](j * (HD + 4) + d, Vc.unsafe_offset(kb + d).unsafe_load[width=8]().cast[DType.float32]())
+                else:
+                    kt.ptr.unsafe_store[width=8](j * (HD + 4) + d, SIMD[f32, 8](0))
+                    vt.ptr.unsafe_store[width=8](j * (HD + 4) + d, SIMD[f32, 8](0))
+                vi += MG_NT
+        barrier()
+        comptime for phase in range(BQ // (MG_NT // WARP_SIZE)):
+            var rr = phase * (MG_NT // WARP_SIZE) + wave
+            var r = r0 + rr
+            var valid = r < m
+            var T_r = Int(pos0) + r + 1
+            var t_start_r = 0 if WINDOW == 0 else max(0, T_r - WINDOW)
+            var s = NEG
+            if valid:
+                var jg = t0 + lane
+                if jg >= t_start_r and jg < T_r:
+                    var acc = SIMD[f32, 8](0)
+                    comptime for d in range(0, HD, 8):
+                        var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](rr * HD + d))
+                        var kv = rebind[SIMD[f32, 8]](kt.ptr.unsafe_load[width=8](lane * (HD + 4) + d))
+                        acc = fma(qv, kv, acc)
+                    s = acc.reduce_add() * scale
+            var m_blk = warp.max(s)
+            var m_new = max(m_run[rr], m_blk)
+            var alpha = Float32(1) if m_blk == NEG else exp(m_run[rr] - m_new)
+            var e = Float32(0) if m_blk == NEG else exp(s - m_new)
+            scores[rr * BK + lane] = e
+            var wsum = warp.sum(e)
+            if lane == 0:
+                alds[rr] = alpha
+                llds[rr] = l_run[rr] * alpha + wsum
+            m_run[rr] = m_new
+            l_run[rr] = l_run[rr] * alpha + wsum
+        barrier()
+        if tid < HD:
+            comptime for rr in range(BQ):
+                var oo = os[rr] * rebind[Float32](alds[rr])
+                for j in range(BK):
+                    oo = fma(rebind[Float32](scores[rr * BK + j]), vt.ptr.unsafe_load[width=1](j * (HD + 4) + tid), oo)
+                os[rr] = oo
+        barrier()
+        t0 += BK
+    if tid < HD:
+        comptime for rr in range(BQ):
+            var r = r0 + rr
+            if r < m:
+                O[unsafe_offset=(r * NQH + h) * HD + tid] = os[rr] / rebind[Float32](llds[rr])
 
 
 def mg_f32_to_bf16(src: F32P, dst: Pointer[BFloat16, MutAnyOrigin], n: Int32):
