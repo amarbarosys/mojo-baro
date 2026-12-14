@@ -12,6 +12,7 @@ from std.collections import Dict
 from std.ffi import c_ssize_t, external_call
 from std.math import ceildiv
 from std.os import getenv, setenv
+from std.sys.info import is_nvidia_gpu
 from std.time import perf_counter_ns
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, row_major
@@ -270,7 +271,7 @@ def gemv_kq_rows[K: Int, N: Int](ctx: DeviceContext, gt: Int, w: Int, x: Int, y:
         else:
             raise Error("gemv_kq_rows: unsupported gtype " + String(gt))
         return
-    if m >= 2 and bf != 0 and getenv("BARO_NO_COAL", "0") != "1" and (gt == GT_Q4K or gt == GT_Q5K or gt == GT_Q6K):
+    if m >= 2 and bf != 0 and getenv("BARO_NO_COAL", "0") != "1" and not is_nvidia_gpu() and (gt == GT_Q4K or gt == GT_Q5K or gt == GT_Q6K):
         comptime BFP = Pointer[BFloat16, MutAnyOrigin]
         comptime a_l = row_major[R_PF, K]()
         comptime c_l = row_major[R_PF, N]()

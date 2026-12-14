@@ -5,7 +5,7 @@ from max.gpu import block_idx, thread_idx, WARP_SIZE
 from std.math import ceildiv, fma
 from std.utils import StaticTuple
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
-from arch import mma, acc_row
+from arch import mma, acc_row, is_nvidia_gpu
 
 from gemv_kq import kq_bytes, GT_Q4K, GT_Q5K
 from moe import q4k_sm_w, f16_at
@@ -230,6 +230,12 @@ def amar_matmul_prefill_kq_coal[
     k_dim: Int32,
 ):
     """Coalesced superblock-level K-quant WMMA GEMM: 8 threads per row read 128 contiguous bytes of qs."""
+    comptime if is_nvidia_gpu():
+        # arch.mma has no NVIDIA port (kernels/arch.mojo). Callers must not
+        # launch this kernel on CUDA: dflash routes to proj, muse_glimmer
+        # falls through to its gemv-rows path. This guard only keeps the
+        # sm_86 build instantiable.
+        return
     comptime assert A.flat_rank == 2 and C.flat_rank == 2
     comptime assert WM * WN == WAVES and TM == 1 and TN == 1
     comptime NT = WAVES * WARP_SIZE

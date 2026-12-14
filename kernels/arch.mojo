@@ -66,7 +66,11 @@ def mma[T: DType, //](mut d: SIMD[T, 8], a: SIMD, b: SIMD, c: SIMD[T, 8]):
         else:
             _amd_mma(d, a, b, c)
     elif is_nvidia_gpu():
-        comptime assert False, "arch.mma: RDNA 16x16x16 lane layout has no NVIDIA port yet"
+        # No NVIDIA port of the RDNA 16x16x16 layout yet. Zero (like the
+        # non-GPU branch) instead of asserting: kernels using mma (e.g.
+        # amar_matmul_prefill_kq_coal) must stay instantiable for sm_86
+        # builds; launch sites guard CUDA (dflash proj, muse gemv rows).
+        d = type_of(d)(0)
     else:
         d = type_of(d)(0)
 

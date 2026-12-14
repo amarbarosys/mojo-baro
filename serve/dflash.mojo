@@ -11,6 +11,7 @@ from std.math import ceildiv, sqrt
 from std.collections import Dict
 from std.time import perf_counter_ns
 from std.os import getenv
+from std.sys.info import is_nvidia_gpu
 
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
@@ -735,21 +736,27 @@ struct DFlash(Movable):
             for i in range(DH):
                 if xh[i] != xh[i]: bad += 1
             print("df xb_post_final_norm_nan", bad, "of", DH, "v0", xh[0])
-        if self.head_kind == GT_Q4K or self.head_kind == GT_Q6K:
-            comptime k_head_q4 = amar_matmul_prefill_kq_coal[GT_Q4K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
-            comptime k_head_q6 = amar_matmul_prefill_kq_coal[GT_Q6K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
-            if self.head_kind == GT_Q4K:
-                ctx.enqueue_function[k_head_q4](
-                    tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
-                    Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
-                )
-            else:
-                ctx.enqueue_function[k_head_q6](
-                    tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
-                    Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
-                )
-        else:
+        comptime if is_nvidia_gpu():
+            # amar_matmul_prefill_kq_coal is RDNA-only (arch.mma has no NVIDIA
+            # port, kernels/arch.mojo); instantiating it under a runtime
+            # condition still breaks the sm_86 build. Generic proj on CUDA.
             self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
+        else:
+            if self.head_kind == GT_Q4K or self.head_kind == GT_Q6K:
+                comptime k_head_q4 = amar_matmul_prefill_kq_coal[GT_Q4K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
+                comptime k_head_q6 = amar_matmul_prefill_kq_coal[GT_Q6K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
+                if self.head_kind == GT_Q4K:
+                    ctx.enqueue_function[k_head_q4](
+                        tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
+                        Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
+                    )
+                else:
+                    ctx.enqueue_function[k_head_q6](
+                        tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
+                        Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
+                    )
+            else:
+                self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
         comptime if SOFTCAP > 0:
             ctx.enqueue_function[mg_scale_softcap](
                 ptr(self.logits), Int32(NB * VOCAB), LOGIT_SCALE, SOFTCAP,
