@@ -38,3 +38,8 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 ## lesson muse-ggml-gemv-refuted 2026-12-14
 - wrong: ggml-order GEMV hypothesis (Q8_1 activations + integer factored dots, coordinator implementation after muse-coder pane closed by user takeover) — forced agreement identical (229/231, 255/256, 254/256) at 19 tok/s probe speed.
 - fix: refuted list now split-K order, seq attn dot, two-pass softmax, ggml GEMV grouping. Remaining: warp/tree reduce pairing + rms/rope/softmax sum orders vs ggml (bit-match all kernels = multi-kernel lane). Muse-coder pane closed by user decision; coordinator finished experiment.
+
+## lesson muse-handicaps-sweep 2026-12-14
+- wrong: three self-inflicted handicaps (user: "investigate what we do wrong"). (1) smol role = muse itself: title-gen + speculative compaction fired concurrent requests onto the single np1 slot -> 76 stream-closed events + failed compactions in muse pane log 2026-12-14. (2) agent-xl 262144 YaRN as DEFAULT: quality unproven beyond a 408/Tokyo probe, and omp compaction only fires near 240K so sessions grow unbounded and turns slow. (3) dead llama-8090/8091 providers: ECONNREFUSED noise every startup.
+- fix: smol -> google/gemini-2.5-flash-lite; default agent preset back to native 131072 (no YaRN; xl/max opt-in ablations); dead providers removed; DFlash2 draft ENABLED on agent preset (loads at 131K q8, 23.0GB used, decode probe 103 tok/s short-prompt; xl/max stay draft-off, VRAM).
+- rule: auxiliary roles (smol/title/compaction) never share the single-slot main model; context defaults stay at trained ctx unless a quality probe at working length passes.

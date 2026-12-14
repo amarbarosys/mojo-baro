@@ -35,11 +35,17 @@ case "$MUSE_ENGINE" in
       if [ "$MUSE_TMAX" -gt 131072 ]; then
         YARN_ARGS="--rope-scaling yarn --rope-scale $((MUSE_TMAX / 131072))"
       fi
-      INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -ngl 99 -fa on -np 1 -ctk q8_0 -ctv q8_0 -c '$MUSE_TMAX' $YARN_ARGS --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+      if [ "${MUSE_DFLASH:-0}" = "1" ]; then
+        [ "$MUSE_TMAX" -le 131072 ] || fail "agent draft serve only fits at ctx<=131072 (got $MUSE_TMAX); use MUSE_DFLASH=0 for xl/max presets"
+        AGENT_VRAM=23
+        INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -np 1 -ctk q8_0 -ctv q8_0 -c '$MUSE_TMAX' $YARN_ARGS --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+      else
+        INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -ngl 99 -fa on -np 1 -ctk q8_0 -ctv q8_0 -c '$MUSE_TMAX' $YARN_ARGS --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
+      fi
     else
       INNER_CMD="exec '$MUSE_LLAMA_SERVER' -m '$MUSE_GGUF' -md '$MUSE_DRAFT' --spec-type draft-dflash --spec-draft-n-max 15 -ngl 99 -ngld 99 -fa on -np 1 -c '$MUSE_TMAX' --jinja --temp '$MUSE_TEMP' --top-p '$MUSE_TOP_P' --top-k '$MUSE_TOP_K' --host '$HOST' --port '$PORT'"
     fi
-    VRAM=21; ENGINE_SHA="$(sha256sum "$MUSE_LLAMA_SERVER" | awk '{print $1}')"
+    VRAM="${AGENT_VRAM:-21}"; ENGINE_SHA="$(sha256sum "$MUSE_LLAMA_SERVER" | awk '{print $1}')"
     ;;
   mojo)
     [ -x "$MUSE_ENGINE_BIN" ] || fail "missing mojo engine: $MUSE_ENGINE_BIN (build: ./.venv/bin/mojo build serve/muse_glimmer.mojo -D DFLASH_MUSE -I .work/muse-glimmer-pack -I . -I kernels -o .work/muse-glimmer/engine)"

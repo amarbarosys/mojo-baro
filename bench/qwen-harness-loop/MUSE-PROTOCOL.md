@@ -79,6 +79,8 @@ Forcefeed probe (`BARO_VERIFY_FORCEFEED=1`, teacher-forced verify): bf16-coal 22
 
 GGML-order GEMV probe (`-D BARO_GEMV_GGML_DEF=1`, Q8_1 activations + integer factored dots in `kq_lane_part_ggml`): forced agreement **identical** (229/231, 255/256, 254/256) at 19 tok/s probe speed — refuted (fourth component). Remaining lane: warp/tree reduce pairing + rms/rope/softmax sum orders vs ggml (bit-match every kernel = multi-kernel lane), plus coal determinism audit. Muse-coder pane closed 2026-12-14 by user takeover; coordinator finished the experiment (receipts `parity-suite-base2/*-ggmlforced.log`).
 
+Handicap sweep (2026-12-14, user-directed root-cause pass): (1) omp `smol` role was muse itself → title-gen + speculative compaction hit the single np1 slot concurrently (76 stream-closed events, failed compactions in pane log). Fixed: `smol: google/gemini-2.5-flash-lite`. (2) agent-xl 262144 YaRN default reverted: default agent preset is native 131072 (xl/max opt-in ablations; YaRN quality unproven at working length, compaction fires too late at 262K). (3) Dead `llama-8090`/`llama-8091` providers removed from models.yml. (4) DFlash2 draft enabled on the agent preset: loads at 131072 q8 KV (23.0GB used), slot `speculative:true`, decode probe 103 tok/s (short prompt; bench-prompt figure 67.0 at 16K f16 vs 40.5 plain). xl/max presets stay draft-off (VRAM). Serve left UP: `MUSE_PROFILE=agent` (131072 native, draft, np1, q8).
+
 ## 9. Agent mode: muse as coder (self-improving loop)
 
 Muse is not only the model under test; it is a working coder agent on this repo.
