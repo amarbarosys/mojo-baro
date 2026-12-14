@@ -148,3 +148,11 @@ def readlane(p: Float32, lane: Int32) -> Float32:
         return llvm_intrinsic["llvm.amdgcn.readlane", Float32](p, lane)
     else:
         return warp.shuffle_idx(p, UInt32(lane))
+
+
+@always_inline
+def fdot2(a: SIMD[DType.float16, 2], b: SIMD[DType.float16, 2], c: Float32) -> Float32:
+    comptime if is_amd_gpu():
+        return llvm_intrinsic["llvm.amdgcn.fdot2", Float32](a, b, c, False)
+    else:
+        return c + a[0].cast[DType.float32]() * b[0].cast[DType.float32]() + a[1].cast[DType.float32]() * b[1].cast[DType.float32]()

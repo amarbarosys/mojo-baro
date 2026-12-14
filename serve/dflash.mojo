@@ -15,10 +15,14 @@ from std.os import getenv
 from max.gpu.host import DeviceContext, DeviceBuffer, HostBuffer
 from layout import TileTensor, TensorLayout, row_major
 
-from model import VOCAB
+from model import VOCAB as _MODEL_VOCAB
 from window import gemm_w, tens_f32, tens_bf16, tens_q8q, tens_q8s
 from registry import quant_rows, gemm_q8dot
 from matmul_skinny import amar_skinny_reduce, amar_skinny_reduce_swiglu_bf16, SM
+from matmul_prefill_kq import amar_matmul_prefill_kq, amar_matmul_prefill_kq_coal
+from matmul_prefill_lds import LDS_WAVES, LDS_THREADS
+from gemv_kq import GT_Q4K, GT_Q6K
+from mg_ops import mg_embed_kq_batch, mg_scale_softcap, MG_NT
 from elementwise import amar_rmsnorm, amar_rmsnorm_cast, amar_embed_lookup_pos, EW_THREADS
 from max.gpu import global_idx, block_idx
 from std.memory import bitcast
@@ -27,28 +31,33 @@ from dflash_kernels import amar_df_attn, amar_df_conv, amar_df_put, amar_df_latt
 
 from std.sys import is_defined as _is_defined
 comptime DFLASH_35B = _is_defined["Q4X_35B"]()
+comptime DFLASH_MUSE = _is_defined["DFLASH_MUSE"]()
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
-comptime DH = 2048 if DFLASH_35B else 5120  # draft hidden = target hidden
+comptime VOCAB = 202048 if DFLASH_MUSE else _MODEL_VOCAB
+comptime DH = 6656 if DFLASH_MUSE else (2048 if DFLASH_35B else 5120)  # draft hidden = target hidden
 comptime DNL = 5
-comptime DNQH = 16 if DFLASH_35B else 32
-comptime DNKVH = 2 if DFLASH_35B else 8
+comptime DNQH = 32 if (DFLASH_MUSE or not DFLASH_35B) else 16
+comptime DNKVH = 8 if (DFLASH_MUSE or not DFLASH_35B) else 2
 comptime DHD = 128
 comptime DQ = DNQH * DHD
 comptime DKV = DNKVH * DHD
-comptime DFFN = 6144 if DFLASH_35B else 17408
+comptime DFFN = 19968 if DFLASH_MUSE else (6144 if DFLASH_35B else 17408)
 comptime DFEAT = 5 * DH  # target taps concatenated
 comptime DGS = 16
 comptime DDYN = 4 * DH // DGS  # [2 side, 2 tap, groups]
 comptime RING = 4096
 comptime SWA = 2048
-comptime NB = 8  # block_size: anchor + 7 masks
+comptime NB = 16 if DFLASH_MUSE else 8  # block_size: anchor + (NB-1) masks
+comptime DSM = 16 if DFLASH_MUSE else SM
 comptime TOPK = 16
 comptime RANK = 256
 comptime COLS = TOPK + TOPK * TOPK
-comptime MASK = 248077
-comptime FREQ = Float32(1e7)
-comptime EPS = Float32(1e-6)
+comptime MASK = 201818 if DFLASH_MUSE else 248077
+comptime FREQ = Float32(500000.0) if DFLASH_MUSE else Float32(1e7)
+comptime EPS = Float32(1e-5) if DFLASH_MUSE else Float32(1e-6)
+comptime LOGIT_SCALE = Float32(0.1961161345243454) if DFLASH_MUSE else Float32(1.0)
+comptime SOFTCAP = Float32(20.0) if DFLASH_MUSE else Float32(0.0)
 # per-layer tensor order in DFlash.lo
 comptime LNAMES: Array[StaticString, 15] = [
     "attn_norm.weight", "attn_conv_proj.weight", "attn_conv_base", "attn_q.weight", "attn_k.weight",
@@ -106,7 +115,12 @@ def read_index(dir: String) raises -> Dict[String, Tuple[String, Int, Int]]:
 
 
 def nbytes(dt: String, n: Int) raises -> Int:
-    # n is byte size from index (pack stores raw tensor bytes).
+    if dt == "f32":
+        return n * 4
+    if dt == "f16" or dt == "bf16":
+        return n * 2
+    if dt == "q8":
+        return (n // 32) * 34
     return n
 
 
@@ -144,16 +158,16 @@ def dev_load(ctx: DeviceContext, path: String, offs: List[Int], sizes: List[Int]
     return d^
 
 
-comptime x_l = row_major[SM, DH]()
+comptime x_l = row_major[DSM, DH]()
 comptime h_l = row_major[DH]()
 comptime hd_l = row_major[DHD]()
-comptime qh_l = row_major[SM * DNQH, DHD]()
-comptime kh_l = row_major[SM * DNKVH, DHD]()
+comptime qh_l = row_major[DSM * DNQH, DHD]()
+comptime kh_l = row_major[DSM * DNKVH, DHD]()
 comptime k1_l = row_major[DNKVH, DHD]()
-comptime ffn_l = row_major[SM, DFFN]()
-comptime pffn_l = row_major[1, SM, DFFN]()
-comptime v_l = row_major[SM, VOCAB]()
-comptime tok_l = row_major[SM]()
+comptime ffn_l = row_major[DSM, DFFN]()
+comptime pffn_l = row_major[1, DSM, DFFN]()
+comptime v_l = row_major[DSM, VOCAB]()
+comptime tok_l = row_major[DSM]()
 comptime emb_l = row_major[VOCAB, DH]()
 comptime rms_x = amar_rmsnorm[type_of(x_l), type_of(h_l), type_of(x_l)]
 comptime rmsc_x = amar_rmsnorm_cast[type_of(x_l), type_of(h_l), type_of(x_l)]
@@ -191,7 +205,7 @@ def amar_embed_lookup_pos_q8[
     O[block_idx.y, idx] = O.ElementType(sc * Float32(Int(q)))
 comptime attn_d = amar_df_attn[DHD, DNQH, DNKVH, RING, SWA]
 comptime put_d = amar_df_put[DKV]
-comptime gather_d = amar_df_gather[DH, DFEAT // DH, SM]
+comptime gather_d = amar_df_gather[DH, DFEAT // DH, DSM]
 comptime lat_d = amar_df_lattice[TOPK, RANK]
 comptime topk_d = amar_df_topk[TOPK, 256]
 
@@ -326,35 +340,35 @@ struct DFlash(Movable):
         _ = self.kr.enqueue_fill(Float32(0))
         _ = self.vr.enqueue_fill(Float32(0))
         _ = self.kpos_d.enqueue_fill(Int32(-1))
-        self.featb = ctx.enqueue_create_buffer[bf16](SM * DFEAT)
-        self.h = ctx.enqueue_create_buffer[f32](SM * DH)
-        self.x0 = ctx.enqueue_create_buffer[f32](SM * DH)
-        self.xb = ctx.enqueue_create_buffer[bf16](SM * DH)
-        self.dyn = ctx.enqueue_create_buffer[f32](SM * DDYN)
-        self.q = ctx.enqueue_create_buffer[f32](SM * DQ)
-        self.k = ctx.enqueue_create_buffer[f32](SM * DKV)
-        self.v = ctx.enqueue_create_buffer[f32](SM * DKV)
-        self.ao = ctx.enqueue_create_buffer[bf16](SM * DQ)
-        self.o = ctx.enqueue_create_buffer[f32](SM * DH)
-        self.p = ctx.enqueue_create_buffer[f32](SM * VOCAB)
-        self.p2 = ctx.enqueue_create_buffer[f32](SM * DFFN)
-        self.fb = ctx.enqueue_create_buffer[bf16](SM * DFFN)
-        self.logits = ctx.enqueue_create_buffer[f32](SM * VOCAB)
-        self.gate = ctx.enqueue_create_buffer[f32](SM * RANK)
+        self.featb = ctx.enqueue_create_buffer[bf16](DSM * DFEAT)
+        self.h = ctx.enqueue_create_buffer[f32](DSM * DH)
+        self.x0 = ctx.enqueue_create_buffer[f32](DSM * DH)
+        self.xb = ctx.enqueue_create_buffer[bf16](DSM * DH)
+        self.dyn = ctx.enqueue_create_buffer[f32](DSM * DDYN)
+        self.q = ctx.enqueue_create_buffer[f32](DSM * DQ)
+        self.k = ctx.enqueue_create_buffer[f32](DSM * DKV)
+        self.v = ctx.enqueue_create_buffer[f32](DSM * DKV)
+        self.ao = ctx.enqueue_create_buffer[bf16](DSM * DQ)
+        self.o = ctx.enqueue_create_buffer[f32](DSM * DH)
+        self.p = ctx.enqueue_create_buffer[f32](DSM * VOCAB)
+        self.p2 = ctx.enqueue_create_buffer[f32](DSM * DFFN)
+        self.fb = ctx.enqueue_create_buffer[bf16](DSM * DFFN)
+        self.logits = ctx.enqueue_create_buffer[f32](DSM * VOCAB)
+        self.gate = ctx.enqueue_create_buffer[f32](DSM * RANK)
         self.cand = ctx.enqueue_create_buffer[DType.int32](NB * TOPK)
         self.unary = ctx.enqueue_create_buffer[f32](NB * TOPK)
         self.lat = ctx.enqueue_create_buffer[f32](NB * COLS)
-        self.toks = ctx.enqueue_create_buffer[DType.int32](SM)
-        self.cells = ctx.enqueue_create_buffer[DType.int32](SM)
-        self.featb_h = ctx.enqueue_create_host_buffer[bf16](SM * DFEAT)
+        self.toks = ctx.enqueue_create_buffer[DType.int32](DSM)
+        self.cells = ctx.enqueue_create_buffer[DType.int32](DSM)
+        self.featb_h = ctx.enqueue_create_host_buffer[bf16](DSM * DFEAT)
         self.lat_h = ctx.enqueue_create_host_buffer[f32](NB * COLS)
-        self.toks_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
-        self.cells_h = ctx.enqueue_create_host_buffer[DType.int32](SM)
+        self.toks_h = ctx.enqueue_create_host_buffer[DType.int32](DSM)
+        self.cells_h = ctx.enqueue_create_host_buffer[DType.int32](DSM)
         self.kpos_h = ctx.enqueue_create_host_buffer[DType.int32](RING)
         self.prof = getenv("BARO_DF_PROF", "0") == "1"
         self.dot = getenv("BARO_DF_DOT", "1") == "1"
-        self.aq = ctx.enqueue_create_buffer[DType.int8](SM * DFEAT)
-        self.asc = ctx.enqueue_create_buffer[DType.float16](SM * DFEAT // 32)
+        self.aq = ctx.enqueue_create_buffer[DType.int8](DSM * DFEAT)
+        self.asc = ctx.enqueue_create_buffer[DType.float16](DSM * DFEAT // 32)
         self.pt = List[Int](length=7, fill=0)
         self.t0 = 0
         ctx.synchronize()
@@ -371,8 +385,8 @@ struct DFlash(Movable):
         c: DeviceBuffer[f32], m: Int,
     ) raises:
         """c[m, N] (f32, row stride N) = a[m, K] (bf16) @ W[N, K]^T."""
-        comptime p_l = row_major[1, SM, N]()
-        comptime c_l = row_major[SM, N]()
+        comptime p_l = row_major[1, DSM, N]()
+        comptime c_l = row_major[DSM, N]()
         self.gemm[N, K](ctx, a, w, o, kind, self.p, m)
         ctx.enqueue_function[amar_skinny_reduce[type_of(p_l), type_of(c_l), 1]](
             tt(ctx, self.p, 0, p_l), tt(ctx, c, 0, c_l), Int32(m), Int32(N),
@@ -384,11 +398,11 @@ struct DFlash(Movable):
         p: DeviceBuffer[f32], m: Int,
     ) raises:
         """Partials p[0, m, N] of a[m, K] @ W[N, K]^T: q8 weights on the int8-dot kernel when dot is on, else gemm_w."""
-        comptime a_l = row_major[SM, K]()
-        comptime p_l = row_major[1, SM, N]()
+        comptime a_l = row_major[DSM, K]()
+        comptime p_l = row_major[1, DSM, N]()
         if kind == 0 and self.dot:
-            comptime aq_l = row_major[SM, K]()
-            comptime as_l = row_major[SM, K // 32]()
+            comptime aq_l = row_major[DSM, K]()
+            comptime as_l = row_major[DSM, K // 32]()
             var Aq = tt(ctx, self.aq, 0, aq_l)
             var As = tt(ctx, self.asc, 0, as_l)
             quant_rows(ctx, tt(ctx, a, 0, a_l), Aq, As, m, K)
@@ -415,8 +429,8 @@ struct DFlash(Movable):
         rows 0 .. n - 1 of the target taps, f32 [5, SM, DH] as window.mojo's tap_d holds them."""
         var ti = self.start(ctx)
         var n = len(pos)
-        for c0 in range(0, n, SM):
-            var m = min(SM, n - c0)
+        for c0 in range(0, n, DSM):
+            var m = min(DSM, n - c0)
             ctx.synchronize()  # featb_h / cells_h free again
             if tap:
                 ctx.enqueue_function[gather_d](
@@ -511,6 +525,18 @@ struct DFlash(Movable):
             ctx.synchronize()
             if getenv("BARO_DF_DEBUG", "") == "1":
                 print("df emb_cpu", hh[0], hh[1], hh[2], hh[DH-1])
+        elif self.emb_kind == GT_Q4K or self.emb_kind == GT_Q6K:
+            var emb_slices = (DH // 256) * 16
+            if self.emb_kind == GT_Q4K:
+                ctx.enqueue_function[mg_embed_kq_batch[GT_Q4K]](
+                    self.tw.unsafe_ptr().unsafe_offset(self.emb_off), ptr(self.toks), Int32(0), ptr(self.h), Int32(DH),
+                    grid_dim=(ceildiv(emb_slices, MG_NT), NB), block_dim=MG_NT,
+                )
+            else:
+                ctx.enqueue_function[mg_embed_kq_batch[GT_Q6K]](
+                    self.tw.unsafe_ptr().unsafe_offset(self.emb_off), ptr(self.toks), Int32(0), ptr(self.h), Int32(DH),
+                    grid_dim=(ceildiv(emb_slices, MG_NT), NB), block_dim=MG_NT,
+                )
         elif self.emb_kind == 0:
             ctx.enqueue_function[amar_embed_lookup_pos_q8[type_of(x_l), type_of(tok_l)]](
                 self.tw.unsafe_ptr(), Int64(self.emb_off), tt(ctx, self.h, 0, x_l), tt(ctx, self.toks, 0, tok_l), Int32(0), Int32(DH),
@@ -709,7 +735,26 @@ struct DFlash(Movable):
             for i in range(DH):
                 if xh[i] != xh[i]: bad += 1
             print("df xb_post_final_norm_nan", bad, "of", DH, "v0", xh[0])
-        self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
+        if self.head_kind == GT_Q4K or self.head_kind == GT_Q6K:
+            comptime k_head_q4 = amar_matmul_prefill_kq_coal[GT_Q4K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
+            comptime k_head_q6 = amar_matmul_prefill_kq_coal[GT_Q6K, 1, 4, 1, 1, False, type_of(x_l), type_of(v_l), WAVES=4]
+            if self.head_kind == GT_Q4K:
+                ctx.enqueue_function[k_head_q4](
+                    tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
+                    Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
+                )
+            else:
+                ctx.enqueue_function[k_head_q6](
+                    tt(ctx, self.xb, 0, x_l), self.tw.unsafe_ptr().unsafe_offset(self.head_off), tt(ctx, self.logits, 0, v_l),
+                    Int32(NB), Int32(VOCAB), Int32(DH), grid_dim=(ceildiv(VOCAB, 64), ceildiv(NB, 16)), block_dim=128,
+                )
+        else:
+            self.proj[VOCAB, DH](ctx, self.xb, self.tw, self.head_off, self.head_kind, self.logits, NB)
+        comptime if SOFTCAP > 0:
+            ctx.enqueue_function[mg_scale_softcap](
+                ptr(self.logits), Int32(NB * VOCAB), LOGIT_SCALE, SOFTCAP,
+                grid_dim=ceildiv(NB * VOCAB, MG_NT), block_dim=MG_NT,
+            )
         self.tick(ctx, 3)
         if getenv("BARO_DF_DEBUG", "") == "1":
             var lh = ctx.enqueue_create_host_buffer[f32](VOCAB)

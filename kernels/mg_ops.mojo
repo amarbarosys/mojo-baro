@@ -1,0 +1,317 @@
+"""Decode kernels for muse-glimmer (serve/muse_glimmer.mojo): K-quant embedding lookup, NORM RoPE,
+sigmoid gate multiply, logit scaling, KV copy, and GQA sliding/full decode attention.
+"""
+from max.gpu import block_idx, block_dim, thread_idx, lane_id, WARP_SIZE
+from max.gpu.primitives import warp
+from max.gpu.memory import AddressSpace
+from max.gpu.sync import barrier
+from std.math import cos, sin, fma, sqrt, tanh
+from bexp import exp
+from layout import row_major, stack_allocation
+from gemv_kq import kq_bytes, kq_lane16
+from q4x_kernels import UP
+from dattn import dkv_tab_off, NEG
+
+comptime f32 = DType.float32
+comptime F32P = Pointer[Float32, MutAnyOrigin]
+comptime I32P = Pointer[Int32, MutAnyOrigin]
+comptime MG_NT = 256
+
+
+def mg_embed_kq[GT: Int](tab: UP, toks: I32P, pos: Int32, dst: F32P, h_dim: Int32):
+    """Dequantize row toks[pos] of K-quant token_embd [vocab, H] into dst[0..H].
+    Launch with grid=1, block=256 (or grid=ceildiv(H//16, 256), block=256): each thread processes 16-elem slices."""
+    var H = Int(h_dim)
+    var tok = Int(toks[unsafe_offset=Int(pos)])
+    var row_bytes = (H // 256) * kq_bytes[GT]()
+    var base_row = tok * row_bytes
+    var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    var nb = H // 256
+    var total_slices = nb * 16
+    if idx >= total_slices:
+        return
+    var b = idx // 16
+    var s = idx % 16
+    var r = kq_lane16[GT](tab, base_row + b * kq_bytes[GT](), s)
+    var v = fma(r[0].cast[f32](), SIMD[f32, 16](r[1]), SIMD[f32, 16](-r[2]))
+    dst.unsafe_offset(b * 256 + r[3]).unsafe_store[width=16](v)
+
+
+def mg_rope_norm(x: F32P, dst: F32P, hd: Int32, pos: Int32, base: Float32):
+    """Interleaved (NORM) RoPE over whole heads: block r = head r, thread j rotates (2j, 2j+1)."""
+    var H = Int(hd)
+    var half = H // 2
+    var r = Int(block_idx.x)
+    var j = Int(thread_idx.x)
+    if j >= half:
+        return
+    var theta = Float32(Int(pos)) * (base ** (Float32(-2 * j) / Float32(H)))
+    var c = cos(theta)
+    var s = sin(theta)
+    var i0 = r * H + 2 * j
+    var x0 = x[unsafe_offset=i0]
+    var x1 = x[unsafe_offset=i0 + 1]
+    dst[unsafe_offset=i0] = x0 * c - x1 * s
+    dst[unsafe_offset=i0 + 1] = x0 * s + x1 * c
+
+
+def mg_kv_write[HD: Int, NKVH: Int, NAT: Int](
+    kb: F32P, vb: F32P, Kc: F32P, Vc: F32P, tab: I32P, pos: Int32, slot: Int32
+):
+    """Write kb[NKVH, HD] and vb[NKVH, HD] into paged KV pool at (pos, slot, kvh). Grid=NKVH, Block=HD."""
+    var kvh = Int(block_idx.x)
+    var d = Int(thread_idx.x)
+    var dst = dkv_tab_off[HD, NKVH, NAT, f32](tab, Int(pos), Int(slot), kvh) + d
+    Kc[unsafe_offset=dst] = kb[unsafe_offset=kvh * HD + d]
+    Vc[unsafe_offset=dst] = vb[unsafe_offset=kvh * HD + d]
+
+
+def mg_gate_mul(attn_out: F32P, gate: F32P, n: Int32):
+    """attn_out[i] *= sigmoid(gate[i])."""
+    var i = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if i < Int(n):
+        var g = gate[unsafe_offset=i]
+        attn_out[unsafe_offset=i] = attn_out[unsafe_offset=i] * (Float32(1) / (Float32(1) + exp(-g)))
+
+
+def mg_scale_softcap(x: F32P, n: Int32, sc: Float32, cap: Float32):
+    """Fused x[i] = cap * tanh((x[i] * sc) / cap)."""
+    var i = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if i < Int(n):
+        var v = x[unsafe_offset=i] * sc
+        x[unsafe_offset=i] = cap * tanh(v / cap)
+
+
+def mg_attn_decode[
+    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int
+](
+    Q: F32P,
+    Kc: F32P,
+    Vc: F32P,
+    O: F32P,
+    tab: I32P,
+    t_len: Int32,
+    slot: Int32,
+):
+    """Exact online-softmax GQA decode: grid=(NQH, 1), block=(256, 1).
+    Each block computes 1 query head h attending to kvh = h // (NQH // NKVH) over [t_start, t_len)."""
+    var h = Int(block_idx.x)
+    var kvh = h // (NQH // NKVH)
+    var tid = Int(thread_idx.x)
+    var wave = tid // WARP_SIZE
+    var lane = tid % WARP_SIZE
+    var T = Int(t_len)
+    var t_start = 0 if WINDOW == 0 else max(0, T - WINDOW)
+    var scale = Float32(1) / sqrt(Float32(HD))
+
+    var qs = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[HD]())
+    var scores = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT]())
+    var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT // WARP_SIZE]())
+
+    if tid < HD:
+        qs[tid] = Q[unsafe_offset=h * HD + tid]
+    barrier()
+
+    var m_run = NEG
+    var l_run = Float32(0)
+    var o = Float32(0)
+
+    var t0 = t_start
+    while t0 < T:
+        var n = min(MG_NT, T - t0)
+        var s = NEG
+        if tid < n:
+            var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+            var acc = SIMD[f32, 8](0)
+            comptime for d in range(0, HD, 8):
+                var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                acc = fma(qv, kv, acc)
+            s = acc.reduce_add() * scale
+        var wmax = warp.max(s)
+        if lane == 0:
+            red[wave] = wmax
+        barrier()
+        var m_blk = NEG
+        comptime for w in range(MG_NT // WARP_SIZE):
+            m_blk = max(m_blk, rebind[Float32](red[w]))
+        var m_new = max(m_run, m_blk)
+        var alpha = exp(m_run - m_new)
+        var e = Float32(0) if tid >= n else exp(s - m_new)
+        scores[tid] = e
+        var wsum = warp.sum(e)
+        if lane == 0:
+            red[wave] = wsum
+        barrier()
+        var csum = Float32(0)
+        comptime for w in range(MG_NT // WARP_SIZE):
+            csum += rebind[Float32](red[w])
+        l_run = l_run * alpha + csum
+        m_run = m_new
+        o = o * alpha
+        if tid < HD:
+            for j in range(n):
+                var vb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + j, Int(slot), kvh)
+                o = fma(rebind[Float32](scores[j]), Vc[unsafe_offset=vb + tid], o)
+        barrier()
+        t0 += MG_NT
+
+    if tid < HD:
+        O[unsafe_offset=h * HD + tid] = o / l_run
+
+
+def mg_embed_kq_batch[GT: Int](tab: UP, toks: I32P, pos0: Int32, dst: F32P, h_dim: Int32):
+    """Dequantize m tokens starting at pos0 into dst[r * H ..]. Grid=(ceildiv(nb*16, MG_NT), m), Block=MG_NT."""
+    var H = Int(h_dim)
+    var r_idx = Int(block_idx.y)
+    var tok = Int(toks[unsafe_offset=Int(pos0) + r_idx])
+    var row_bytes = (H // 256) * kq_bytes[GT]()
+    var base_row = tok * row_bytes
+    var idx = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    var nb = H // 256
+    if idx >= nb * 16:
+        return
+    var b = idx // 16
+    var s = idx % 16
+    var r = kq_lane16[GT](tab, base_row + b * kq_bytes[GT](), s)
+    var v = fma(r[0].cast[f32](), SIMD[f32, 16](r[1]), SIMD[f32, 16](-r[2]))
+    dst.unsafe_offset(r_idx * H + b * 256 + r[3]).unsafe_store[width=16](v)
+
+
+def mg_rope_norm_batch(x: F32P, dst: F32P, n_heads: Int32, hd: Int32, pos0: Int32, base: Float32):
+    """Batched NORM RoPE: Grid=(n_heads, m), Block=hd//2."""
+    var H = Int(hd)
+    var half = H // 2
+    var h = Int(block_idx.x)
+    var m_idx = Int(block_idx.y)
+    var j = Int(thread_idx.x)
+    if j >= half:
+        return
+    var pos = Float32(Int(pos0) + m_idx)
+    var theta = pos * (base ** (Float32(-2 * j) / Float32(H)))
+    var c = cos(theta)
+    var s = sin(theta)
+    var i0 = (m_idx * Int(n_heads) + h) * H + 2 * j
+    var x0 = x[unsafe_offset=i0]
+    var x1 = x[unsafe_offset=i0 + 1]
+    dst[unsafe_offset=i0] = x0 * c - x1 * s
+    dst[unsafe_offset=i0 + 1] = x0 * s + x1 * c
+
+
+def mg_kv_write_batch[HD: Int, NKVH: Int, NAT: Int](
+    kb: F32P, vb: F32P, Kc: F32P, Vc: F32P, tab: I32P, pos0: Int32, slot: Int32
+):
+    """Write kb[m, NKVH, HD] and vb[m, NKVH, HD] into paged KV pool. Grid=(NKVH, m), Block=HD."""
+    var kvh = Int(block_idx.x)
+    var m_idx = Int(block_idx.y)
+    var d = Int(thread_idx.x)
+    var dst = dkv_tab_off[HD, NKVH, NAT, f32](tab, Int(pos0) + m_idx, Int(slot), kvh) + d
+    var src = (m_idx * NKVH + kvh) * HD + d
+    Kc[unsafe_offset=dst] = kb[unsafe_offset=src]
+    Vc[unsafe_offset=dst] = vb[unsafe_offset=src]
+
+
+def mg_silu_mul(gate: F32P, up: F32P, n: Int32):
+    var i = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
+    if i < Int(n):
+        var g = gate[unsafe_offset=i]
+        gate[unsafe_offset=i] = (g / (Float32(1) + exp(-g))) * up[unsafe_offset=i]
+
+
+def mg_attn_batch[
+    HD: Int, NQH: Int, NKVH: Int, WINDOW: Int, NAT: Int
+](
+    Q: F32P,
+    Kc: F32P,
+    Vc: F32P,
+    O: F32P,
+    tab: I32P,
+    pos0: Int32,
+    slot: Int32,
+):
+    """Causal batched GQA decode/prefill: Grid=(NQH, m), Block=MG_NT."""
+    var h = Int(block_idx.x)
+    var r = Int(block_idx.y)
+    var kvh = h // (NQH // NKVH)
+    var tid = Int(thread_idx.x)
+    var wave = tid // WARP_SIZE
+    var lane = tid % WARP_SIZE
+    var T = Int(pos0) + r + 1
+    var t_start = 0 if WINDOW == 0 else max(0, T - WINDOW)
+    var scale = Float32(1) / sqrt(Float32(HD))
+
+    var qs = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[HD]())
+    var scores = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT]())
+    var red = stack_allocation[f32, address_space = AddressSpace.SHARED](row_major[MG_NT // WARP_SIZE]())
+
+    var qoff = (r * NQH + h) * HD
+    if tid < HD:
+        qs[tid] = Q[unsafe_offset=qoff + tid]
+    barrier()
+
+    var m_run = NEG
+    var l_run = Float32(0)
+    var o = Float32(0)
+
+    var t0 = t_start
+    while t0 < T:
+        var n = min(MG_NT, T - t0)
+        var s = NEG
+        if tid < n:
+            var kb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + tid, Int(slot), kvh)
+            var acc = SIMD[f32, 8](0)
+            comptime for d in range(0, HD, 8):
+                var qv = rebind[SIMD[f32, 8]](qs.ptr.unsafe_load[width=8](d))
+                var kv = Kc.unsafe_offset(kb + d).unsafe_load[width=8]()
+                acc = fma(qv, kv, acc)
+            s = acc.reduce_add() * scale
+        var wmax = warp.max(s)
+        if lane == 0:
+            red[wave] = wmax
+        barrier()
+        var m_blk = NEG
+        comptime for w in range(MG_NT // WARP_SIZE):
+            m_blk = max(m_blk, rebind[Float32](red[w]))
+        var m_new = max(m_run, m_blk)
+        var alpha = exp(m_run - m_new)
+        var e = Float32(0) if tid >= n else exp(s - m_new)
+        scores[tid] = e
+        var wsum = warp.sum(e)
+        if lane == 0:
+            red[wave] = wsum
+        barrier()
+        var csum = Float32(0)
+        comptime for w in range(MG_NT // WARP_SIZE):
+            csum += rebind[Float32](red[w])
+        l_run = l_run * alpha + csum
+        m_run = m_new
+        o = o * alpha
+        if tid < HD:
+            for j in range(n):
+                var vb = dkv_tab_off[HD, NKVH, NAT, f32](tab, t0 + j, Int(slot), kvh)
+                o = fma(rebind[Float32](scores[j]), Vc[unsafe_offset=vb + tid], o)
+        barrier()
+        t0 += MG_NT
+
+    if tid < HD:
+        O[unsafe_offset=qoff + tid] = o / l_run
+
+
+def mg_f32_to_bf16(src: F32P, dst: Pointer[BFloat16, MutAnyOrigin], n: Int32):
+    """Convert n f32 elements to bf16 (vectorized width 8). Grid=ceildiv(n, MG_NT * 8), Block=MG_NT."""
+    var i = (Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)) * 8
+    if i + 8 <= Int(n):
+        dst.unsafe_offset(i).unsafe_store[width=8](src.unsafe_offset(i).unsafe_load[width=8]().cast[DType.bfloat16]())
+    elif i < Int(n):
+        for j in range(i, Int(n)):
+            dst[j] = src[j].cast[DType.bfloat16]()
+
+
+def mg_f32_to_f16(src: F32P, dst: Pointer[Float16, MutAnyOrigin], n: Int32):
+    """Convert n f32 elements to f16 (vectorized width 8). Grid=ceildiv(n, MG_NT * 8), Block=MG_NT."""
+    var i = (Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)) * 8
+    if i + 8 <= Int(n):
+        dst.unsafe_offset(i).unsafe_store[width=8](src.unsafe_offset(i).unsafe_load[width=8]().cast[DType.float16]())
+    elif i < Int(n):
+        for j in range(i, Int(n)):
+            dst[j] = src[j].cast[DType.float16]()

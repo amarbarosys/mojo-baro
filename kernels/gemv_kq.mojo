@@ -6,27 +6,36 @@ from max.gpu.memory import AddressSpace
 from max.gpu.sync import barrier
 from layout import TileTensor, TensorLayout, row_major, stack_allocation
 from matmul_skinny import ROW_WAVES
-from q4x_kernels import KS16, q4k_s16, q6k_s16, UP
-from moe import Q4K_BYTES, Q6K_BYTES, q4k_sm_w, f16_at
+from arch import fdot2
+from q4x_kernels import KS16, q4k_s16, q5k_s16, q6k_s16, UP
+from moe import Q4K_BYTES, Q5K_BYTES, Q6K_BYTES, q4k_sm_w, f16_at
 from std.memory import bitcast
 from std.sys import get_defined_int
 
 comptime f32 = DType.float32
 comptime bf16 = DType.bfloat16
 comptime GT_Q4K = 12
+comptime GT_Q5K = 13
 comptime GT_Q6K = 14
 
 
 @always_inline
 def kq_bytes[GT: Int]() -> Int:
-    comptime assert GT == GT_Q4K or GT == GT_Q6K
-    return Q4K_BYTES if GT == GT_Q4K else Q6K_BYTES
+    comptime assert GT == GT_Q4K or GT == GT_Q5K or GT == GT_Q6K
+    comptime if GT == GT_Q4K:
+        return Q4K_BYTES
+    elif GT == GT_Q5K:
+        return Q5K_BYTES
+    else:
+        return Q6K_BYTES
 
 
 @always_inline
 def kq_lane16[GT: Int](w: UP, base: Int, s: Int) -> KS16:
     comptime if GT == GT_Q4K:
         return q4k_s16(w, base, s)
+    elif GT == GT_Q5K:
+        return q5k_s16(w, base, s)
     else:
         return q6k_s16(w, base, s)
 
@@ -323,5 +332,85 @@ def amar_gemv_kq_rows[
     comptime for j in range(R):
         if j < Int(m):
             var total = kq_wave_sum(kq_tree16(acc[j]))
+            if lane == 0:
+                C[j * Int(n) + row] = rebind[C.ElementType](total)
+
+
+def amar_gemv_kq_rows_lowreg[
+    GT: Int, R: Int, ALayout: TensorLayout, CLayout: TensorLayout, ADT: DType = bf16
+](
+    A: TileTensor[ADT, ALayout, MutAnyOrigin],
+    W: UP,
+    C: TileTensor[f32, CLayout, MutAnyOrigin],
+    n: Int32,
+    k_dim: Int32,
+    m: Int32,
+):
+    """Low-VGPR coalesced multi-row K-quant GEMV/GEMM: reduces 16-lane product per superblock into scalar Float32 acc[R]."""
+    comptime assert A.flat_rank == 2
+    var K = Int(k_dim)
+    var lane = Int(lane_id())
+    var row = Int(block_idx.x) * ROW_WAVES + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var rb = row * (K // 256) * kq_bytes[GT]()
+    var Xv = A.vectorize[1, 16]()
+    var s = lane % 16
+    var b = lane // 16
+    var acc = Array[Float32, R](fill=0)
+    while b < K // 256:
+        var r = kq_lane16[GT](W, rb + b * kq_bytes[GT](), s)
+        var v = fma(r[0].cast[f32](), SIMD[f32, 16](r[1]), SIMD[f32, 16](-r[2]))
+        var xoff = (b * 256 + r[3]) // 16
+        comptime for j in range(R):
+            if j < Int(m):
+                var x = rebind[SIMD[ADT, 16]](Xv[j, xoff]).cast[f32]()
+                var p = v * x
+                acc[j] += p.reduce_add()
+        b += 2
+    comptime for j in range(R):
+        if j < Int(m):
+            var total = kq_wave_sum(acc[j])
+            if lane == 0:
+                C[j * Int(n) + row] = rebind[C.ElementType](total)
+
+
+def amar_gemv_kq_rows_fdot2[
+    GT: Int, R: Int, ALayout: TensorLayout, CLayout: TensorLayout
+](
+    A: TileTensor[DType.float16, ALayout, MutAnyOrigin],
+    W: UP,
+    C: TileTensor[f32, CLayout, MutAnyOrigin],
+    n: Int32,
+    k_dim: Int32,
+    m: Int32,
+):
+    """Coalesced multi-row K-quant GEMV using RDNA3 v_dot2_f32_f16 (zero LDS, 1 scalar acc per row)."""
+    comptime assert A.flat_rank == 2
+    var K = Int(k_dim)
+    var lane = Int(lane_id())
+    var row = Int(block_idx.x) * ROW_WAVES + Int(thread_idx.x) // WARP_SIZE
+    if row >= Int(n):
+        return
+    var rb = row * (K // 256) * kq_bytes[GT]()
+    var Xv = A.vectorize[1, 16]()
+    var s = lane % 16
+    var b = lane // 16
+    var acc = Array[Float32, R](fill=0)
+    while b < K // 256:
+        var r = kq_lane16[GT](W, rb + b * kq_bytes[GT](), s)
+        var v = fma(r[0].cast[f32](), SIMD[f32, 16](r[1]), SIMD[f32, 16](-r[2])).cast[DType.float16]()
+        var xoff = (b * 256 + r[3]) // 16
+        comptime for j in range(R):
+            if j < Int(m):
+                var x = rebind[SIMD[DType.float16, 16]](Xv[j, xoff])
+                var a = acc[j]
+                comptime for k2 in range(8):
+                    a = fdot2(v.slice[2, offset=k2 * 2](), x.slice[2, offset=k2 * 2](), a)
+                acc[j] = a
+        b += 2
+    comptime for j in range(R):
+        if j < Int(m):
+            var total = kq_wave_sum(acc[j])
             if lane == 0:
                 C[j * Int(n) + row] = rebind[C.ElementType](total)
