@@ -155,12 +155,10 @@ must be reachable from `serve/registry.mojo`, a bench, or a test.
 | `amar_q4x_gnorm` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_gnorm_ffn` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcdown` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
-| `amar_q4x_hcdown_kq` | `q4x_kernels.mojo` | `GT: Int, XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_hcdown_q80` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_hcdown_split` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
 | `amar_q4x_hcmix` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
 | `amar_q4x_hcup` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo, kernels/test_q4x_hostops.mojo |
-| `amar_q4x_hcup_q4k` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_hcup_q80` | `q4x_kernels.mojo` | `XL: TensorLayout` |  | serve/q4x.mojo |
 | `amar_q4x_iq_row` | `q4x_kernels.mojo` | `GT: Int` |  | serve/q4x.mojo, kernels/test_iq_lanes.mojo |
 | `amar_q4x_loop_blend_entry` | `q4x_kernels.mojo` | `` |  | serve/q4x.mojo |
