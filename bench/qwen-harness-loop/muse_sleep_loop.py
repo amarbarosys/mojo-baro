@@ -102,7 +102,7 @@ def load_lessons(max_chars=None):  # deep consolidation: keep more portable less
     blocks = [b for b in LESSONS.read_text().split("\n## lesson ") if b.strip()]
     tail, total = [], 0
     for b in reversed(blocks):
-        s = "- " + b.strip().replace("\n", " ")[:180]
+        s = "- " + b.strip().replace("\n", " ")[: max(180, max_chars // 32)]
         if total + len(s) > max_chars:
             break
         tail.append(s); total += len(s)

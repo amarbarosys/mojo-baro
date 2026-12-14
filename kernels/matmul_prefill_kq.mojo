@@ -12,6 +12,7 @@ from moe import q4k_sm_w, f16_at
 from std.memory import bitcast
 from matmul_prefill_lds import lds_chunk, LDS_WAVES, LDS_THREADS
 from q4x_kernels import UP
+from std.sys import is_defined
 
 comptime f32 = DType.float32
 comptime f16 = DType.float16
@@ -20,6 +21,7 @@ comptime bf16 = DType.bfloat16
 
 comptime u8 = DType.uint8
 comptime B16 = SIMD[u8, 16]
+comptime COAL_STAGE2 = is_defined["BARO_COAL_STAGE2_DEF"]()
 
 
 @always_inline
@@ -279,9 +281,20 @@ def amar_matmul_prefill_kq_coal[
                 var v = tid + s * NT
                 if A_CHUNKS % NT == 0 or v < A_CHUNKS:
                     var r = v // 16
-                    var c16 = v % 16
-                    var aj = sb_half * 4 + (c16 // 4)
-                    var c4 = c16 % 4
+                    var aj: Int
+                    var c4: Int
+                    comptime if COAL_STAGE2:
+                        var kci = v % 16
+                        comptime if Q45:
+                            aj = sb_half * 4 + ((kci // 8) % 2) * 2 + ((kci // 2) % 2)
+                            c4 = ((kci // 4) % 2) * 2 + (kci % 2)
+                        else:
+                            aj = sb_half * 4 + ((kci // 2) % 2) * 2 + ((kci // 4) % 2)
+                            c4 = ((kci // 8) % 2) * 2 + (kci % 2)
+                    else:
+                        var c16 = v % 16
+                        aj = sb_half * 4 + (c16 // 4)
+                        c4 = c16 % 4
                     var gr = block_row + r
                     var av = SIMD[bf16, 8](0)
                     if gr < M:
