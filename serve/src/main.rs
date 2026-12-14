@@ -652,6 +652,67 @@ async fn models(State(app): State<Shared>) -> Json<Value> {
     Json(v)
 }
 
+/// Responses-API `input` items -> chat `messages` (omp shape: role-less
+/// reasoning/function_call/function_call_output items must not be copied
+/// verbatim into ChatReq, whose messages require `role`).
+fn responses_input_to_messages(input: &[Value]) -> Vec<Value> {
+    fn part_text(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Array(parts) => parts
+                .iter()
+                .filter_map(|p| {
+                    let t = p.get("type").and_then(Value::as_str).unwrap_or("");
+                    if matches!(t, "input_text" | "output_text" | "text") {
+                        p.get("text").and_then(Value::as_str).map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+            _ => String::new(),
+        }
+    }
+    let mut out: Vec<Value> = Vec::new();
+    for item in input {
+        match item.get("type").and_then(Value::as_str) {
+            Some("reasoning") => {}
+            Some("function_call") => {
+                let call = json!({
+                    "id": item.get("call_id").cloned().unwrap_or(Value::Null),
+                    "type": "function",
+                    "function": {
+                        "name": item.get("name").cloned().unwrap_or(Value::Null),
+                        "arguments": item.get("arguments").cloned().unwrap_or(Value::Null),
+                    },
+                });
+                let merged = out
+                    .last_mut()
+                    .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant") && m.get("tool_calls").is_some());
+                match merged {
+                    Some(m) => {
+                        if let Some(calls) = m.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                            calls.push(call);
+                        }
+                    }
+                    None => out.push(json!({"role": "assistant", "content": "", "tool_calls": [call]})),
+                }
+            }
+            Some("function_call_output") => out.push(json!({
+                "role": "tool",
+                "tool_call_id": item.get("call_id").cloned().unwrap_or(Value::Null),
+                "content": part_text(item.get("output").unwrap_or(&Value::Null)),
+            })),
+            _ => {
+                let Some(role) = item.get("role").and_then(Value::as_str) else { continue };
+                let role = if role == "developer" { "system" } else { role };
+                out.push(json!({"role": role, "content": part_text(item.get("content").unwrap_or(&Value::Null))}));
+            }
+        }
+    }
+    out
+}
+
 async fn responses_adapter(State(app): State<Shared>, Json(mut body): Json<Value>) -> Result<Response, ApiError> {
     if let Some(instructions) = body.get("instructions").and_then(Value::as_str) {
         if !instructions.is_empty() {
@@ -674,8 +735,8 @@ async fn responses_adapter(State(app): State<Shared>, Json(mut body): Json<Value
     }
     if let Some(input) = body.get("input").cloned() {
         if body.get("messages").is_none() {
-            if input.is_array() {
-                body["messages"] = input.clone();
+            if let Some(arr) = input.as_array() {
+                body["messages"] = Value::Array(responses_input_to_messages(arr));
             } else if let Some(s) = input.as_str() {
                 body["messages"] = json!([{"role": "user", "content": s}]);
             }

@@ -52,15 +52,20 @@ case "$MUSE_ENGINE" in
     ;;
   mojo)
     [ -x "$MUSE_ENGINE_BIN" ] || fail "missing mojo engine: $MUSE_ENGINE_BIN (build: ./.venv/bin/mojo build serve/muse_glimmer.mojo -D DFLASH_MUSE -I .work/muse-glimmer-pack -I . -I kernels -o .work/muse-glimmer/engine)"
-    for src in serve/muse_glimmer.mojo serve/serve_proto.mojo serve/wire.mojo serve/dflash.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo kernels/sample.mojo kernels/matmul_skinny.mojo kernels/gemma4_ops.mojo kernels/matmul_prefill_kq.mojo kernels/matmul_prefill_lds.mojo kernels/dattn.mojo kernels/spark_kernels.mojo kernels/moe.mojo kernels/bexp.mojo kernels/q4x_kernels.mojo; do
-      [ "$MUSE_ENGINE_BIN" -nt "$src" ] || fail "stale engine binary: $src is newer than $MUSE_ENGINE_BIN; rebuild before serving"
-    done
+    # Stale guard applies to the canonical main-tree engine build. Lane-built binaries
+    # (e.g. engine-kv8-64k from lane/kv8) carry their own provenance (lane report + sha);
+    # comparing them against main-tree sources Muse is editing would false-fail.
+    if [ "$(basename "$MUSE_ENGINE_BIN")" = "engine" ]; then
+      for src in serve/muse_glimmer.mojo serve/serve_proto.mojo serve/wire.mojo serve/dflash.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo kernels/sample.mojo kernels/matmul_skinny.mojo kernels/gemma4_ops.mojo kernels/matmul_prefill_kq.mojo kernels/matmul_prefill_lds.mojo kernels/dattn.mojo kernels/spark_kernels.mojo kernels/moe.mojo kernels/bexp.mojo kernels/q4x_kernels.mojo; do
+        [ "$MUSE_ENGINE_BIN" -nt "$src" ] || fail "stale engine binary: $src is newer than $MUSE_ENGINE_BIN; rebuild before serving"
+      done
+    fi
     [ -r "$MUSE_TOKENIZER" ] && [ -r "$MUSE_TEMPLATE" ] || fail "missing tokenizer/template in $MUSE_PACK_DIR"
     if [ "$MUSE_DFLASH" = "1" ]; then
       [ -r "$MUSE_DFLASH_PACK/pack.bin" ] || fail "MUSE_DFLASH=1 but no draft pack at $MUSE_DFLASH_PACK/pack.bin"
     fi
     INNER_CMD="cd '$PWD' && export MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT='$MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE_PERCENT' BARO_PACK='$BARO_PACK' MUSE_DFLASH='$MUSE_DFLASH' BARO_DFLASH_PACK='$MUSE_DFLASH_PACK' && exec ./serve/target/release/baro-serve --engine '$MUSE_ENGINE_BIN' --pack '$BARO_PACK' --tokenizer '$MUSE_TOKENIZER' --chat-template-file '$MUSE_TEMPLATE' --host '$HOST' --port '$PORT'"
-    VRAM=21; ENGINE_SHA="$(sha256sum "$MUSE_ENGINE_BIN" | awk '{print $1}')"
+    VRAM=23; ENGINE_SHA="$(sha256sum "$MUSE_ENGINE_BIN" | awk '{print $1}')"
     ;;
   *) fail "unknown MUSE_ENGINE=$MUSE_ENGINE (want llama|mojo)" ;;
 esac

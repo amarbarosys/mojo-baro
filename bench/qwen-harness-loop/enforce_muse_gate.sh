@@ -28,10 +28,14 @@ if [[ "${MUSE_PROFILE:-serve}" == "mojo-dflash-bench" && "${MUSE_ALLOW_BROKEN_DF
 fi
 if [[ "${MUSE_ENGINE:-llama}" == "mojo" ]]; then
   [[ -x "$MUSE_ENGINE_BIN" ]] || fail "missing mojo engine $MUSE_ENGINE_BIN"
-  for src in serve/muse_glimmer.mojo serve/serve_proto.mojo serve/wire.mojo serve/dflash.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo kernels/sample.mojo kernels/matmul_skinny.mojo kernels/gemma4_ops.mojo kernels/matmul_prefill_kq.mojo kernels/matmul_prefill_lds.mojo kernels/dattn.mojo kernels/spark_kernels.mojo kernels/moe.mojo kernels/bexp.mojo kernels/q4x_kernels.mojo; do
-    [[ -f "$src" ]] || fail "stale-guard source missing: $src"
-    [[ "$MUSE_ENGINE_BIN" -nt "$src" ]] || fail "stale engine binary vs $src; rebuild first"
-  done
+  # Stale guard applies to the canonical main-tree engine build only; lane-built
+  # binaries (engine-kv8-64k etc.) carry lane provenance (see serve_muse.sh).
+  if [[ "$(basename "$MUSE_ENGINE_BIN")" == "engine" ]]; then
+    for src in serve/muse_glimmer.mojo serve/serve_proto.mojo serve/wire.mojo serve/dflash.mojo kernels/mg_ops.mojo kernels/gemv_kq.mojo kernels/sample.mojo kernels/matmul_skinny.mojo kernels/gemma4_ops.mojo kernels/matmul_prefill_kq.mojo kernels/matmul_prefill_lds.mojo kernels/dattn.mojo kernels/spark_kernels.mojo kernels/moe.mojo kernels/bexp.mojo kernels/q4x_kernels.mojo; do
+      [[ -f "$src" ]] || fail "stale-guard source missing: $src"
+      [[ "$MUSE_ENGINE_BIN" -nt "$src" ]] || fail "stale engine binary vs $src; rebuild first"
+    done
+  fi
   [[ -r "$MUSE_TOKENIZER" && -r "$MUSE_TEMPLATE" ]] || fail "missing tokenizer/template in $MUSE_PACK_DIR"
   if [[ "$MUSE_DFLASH" == "1" ]]; then
     [[ -r "$MUSE_DFLASH_PACK/pack.bin" ]] || fail "MUSE_DFLASH=1 but no draft pack"
@@ -55,17 +59,24 @@ bash -n bench/qwen-harness-loop/serve_muse.sh bench/qwen-harness-loop/muse_loop.
 # Agent profiles must be backed by a live serve at the matching ctx: the gate previously
 # passed while a 16K serve profile was running, and muse panes overflowed at 37K schema tokens.
 case "${MUSE_PROFILE:-serve}" in
-  agent|agent-xl|agent-max|agent-1m)
-    MUSE_TMAX="$MUSE_TMAX" MUSE_PORT="${MUSE_PORT:-8095}" python3 - <<'PY' || fail "agent profile requires live muse serve with n_ctx == MUSE_TMAX=${MUSE_TMAX} on port ${MUSE_PORT:-8095} (start: MUSE_PROFILE=${MUSE_PROFILE} bash bench/qwen-harness-loop/serve_muse.sh)"
+  serve|agent|agent-xl|agent-max|agent-1m)
+    MUSE_TMAX="$MUSE_TMAX" MUSE_PORT="${MUSE_PORT:-8095}" python3 - <<'PY' || fail "profile requires live muse serve with ctx == MUSE_TMAX=${MUSE_TMAX} on port ${MUSE_PORT:-8095} (start: MUSE_PROFILE=${MUSE_PROFILE} bash bench/qwen-harness-loop/serve_muse.sh)"
 import json, os, sys, urllib.request
 port = os.environ.get("MUSE_PORT", "8095"); want = int(os.environ["MUSE_TMAX"])
-try:
+got = None
+try:  # llama.cpp shape: /slots n_ctx
     slots = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/slots", timeout=5).read())
-except Exception as e:
-    print(f"gate: serve unreachable on {port}: {e}", file=sys.stderr); sys.exit(1)
-got = slots[0].get("n_ctx") if slots else None
+    got = slots[0].get("n_ctx") if slots else None
+except Exception:
+    pass
+if not got:
+    try:  # baro-serve shape: /health limits.tmax
+        h = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5).read())
+        got = (h.get("limits") or {}).get("tmax")
+    except Exception as e:
+        print(f"gate: serve unreachable on {port}: {e}", file=sys.stderr); sys.exit(1)
 if got != want:
-    print(f"gate: live n_ctx={got} != MUSE_TMAX={want}", file=sys.stderr); sys.exit(1)
+    print(f"gate: live ctx={got} != MUSE_TMAX={want}", file=sys.stderr); sys.exit(1)
 PY
     ;;
 esac
