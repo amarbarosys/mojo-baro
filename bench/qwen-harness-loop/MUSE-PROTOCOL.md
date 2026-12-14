@@ -63,8 +63,12 @@ Baseline capture 2026-12-14 (`.work/muse-glimmer/ww-decode/`, mism=0, spill=0): 
 - `MUSE_TMAX < 16384`, stale engine binary (older than `muse_glimmer.mojo`/`mg_ops.mojo`/`gemv_kq.mojo`/`dflash.mojo`), unstated sampling, hand-rolled llama flags bypassing `serve_muse.sh`.
 - mmproj vision alongside Q4_K_M + draft (23.4 GB > 22 GB budget): text/coding profile drops `--mmproj`.
 
-## 8. Open kernel fronts (dispatch brief owns detail)
+## 8. Open kernel fronts (takeover findings 2026-12-14, agy quota-closed)
 
-1. Native DFlash2 acceptance 6% vs llama 14.8% tokens (175/1183): draft tap injection / rope (theta 500000) / softcap 20 / logit_scale 0.196116 against `llama.cpp/src/models/dflash.cpp`.
-2. Verify batch cost ~90 ms/16 tok (should approach one plain decode step): lowreg rows (`amar_gemv_kq_rows_lowreg`, R=16) wiring in `muse_glimmer.mojo` verify path.
-3. LM-head GEMV dominance (45.9M traced cycles): splitk for `output` projection (N=202048).
+Receipts: `.work/muse-glimmer/takeover/` (logs) + `bench-256b/` + agy `ww-head-s{1,2}/`, `ww-verify/`, `dflash_hist_256.log`. Parity now 64/64 water + 32/32 chat forced.
+
+1. **Verify cost — coal is 80% of GPU kernel time at ~266 GB/s effective** (plain GEMV 536 GB/s). Refuted with receipts: rows kernel (`BARO_NO_COAL=1`: verify 22.9s vs coal 8.9s), coal WV∈{2,8} (`BARO_COAL_WV`: 22.5/24.1 vs WV4 25.5 tok/s — WV4 already optimal). Remaining lever: coal LDS-staging redesign for m=16 (wavewait ww-verify: lds queue 27%, lgkmcnt 18%), not launch tuning.
+2. **Acceptance 6.3% vs llama 14.8% tokens.** Refuted: anchor/tap offset (trace: win1==pred0 54%, off-by-one/echo 0/26), selector lattice/walk/softcap/conv-taps/gate-input (all match `dflash.cpp`+`dflash2.cpp`; GGUF constants verified: conv k=2/g=16, rank 256, topk 16, eps 1e-5, taps [2,14,26,38,50] 1-based). Teacher-forced per-row draft accuracy: row1 60%, row2 31%, row3 17% — smooth draft-quality/numeric decay. Remaining levers: inject/draft numeric fidelity (bf16 taps + q8dot skinny vs llama f32 graph), per-chunk `synchronize()` in `inject()`.
+3. **LM head:** splitk S2 rejected (barrier 53%, 30.1 vs 31.7 tok/s, agy ww-head-s2); S1 default in `head()` (`BARO_HEAD_S2=1` opt-in only).
+
+Env-gated instruments kept for the next lane: `BARO_DF_TRACE=1` (per-round win/pred), `BARO_DF_DEBUG=1` (draft stage NaNs/top0), `BARO_NO_COAL=1`, `BARO_COAL_WV=2|4|8`, `BARO_HEAD_S2=1`. All default-off; defaults = measured best.
