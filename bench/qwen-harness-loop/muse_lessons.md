@@ -416,6 +416,30 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 - wrong: case=hello-fr out='UNVERIFIED' err=None
 - fix: answer must contain 'bonjour' (case hello-fr); answer directly, no preamble
 
+## lesson b3aaed0278992895 2026-12-14 13:43:58
+- wrong: case=cap-fr out='UNVERIFIED' err=None
+- fix: answer must contain 'Paris' (case cap-fr); answer directly, no preamble
+
+## lesson fee14a8702632c49 2026-12-14 13:43:58
+- wrong: case=add-2-3 out='UNVERIFIED' err=None
+- fix: answer must contain '5' (case add-2-3); answer directly, no preamble
+
+## lesson 4d990b81c8f60d6a 2026-12-14 13:43:58
+- wrong: case=water-symbol out='UNVERIFIED' err=None
+- fix: answer must contain 'H2O' (case water-symbol); answer directly, no preamble
+
+## lesson 8540bb86d7399176 2026-12-14 13:43:58
+- wrong: case=first-planet out='UNVERIFIED' err=None
+- fix: answer must contain 'Mercury' (case first-planet); answer directly, no preamble
+
+## lesson 4fedbc6370a35d69 2026-12-14 13:43:58
+- wrong: case=add-17-25 out='UNVERIFIED' err=None
+- fix: answer must contain '42' (case add-17-25); answer directly, no preamble
+
+## lesson 30b197492f2c0ad8 2026-12-14 13:43:58
+- wrong: case=hello-fr out='UNVERIFIED' err=None
+- fix: answer must contain 'bonjour' (case hello-fr); answer directly, no preamble
+
 ## lesson muse-deep-transfer-proven 2026-12-14
 - wrong: deep sleep v1 scored 3/24 unaided and 3/24 with mined lessons appended as ONE block — load_lessons truncates each block to 180 chars and splits on "## lesson ", so a single mined mega-block injected only its first ~180 chars; arbitrary SINDEX check tokens are not guessable cold.
 - fix: mined repairs repackaged as individual ## lesson blocks + per-block truncation scaled with MUSE_LESSON_CHARS (deep standard: MUSE_LESSON_CHARS=16000). Rerun: 15/24 (retry passes with repairs in context). Transfer mechanism = lessons file, packaged right. Remaining 9 fails are token-paraphrase misses, not knowledge gaps.
@@ -423,3 +447,98 @@ is the best-score snapshot. Injection is bounded (tail, ~1200 chars) by muse_sle
 ## lesson muse-item2-stage2-true-verdict 2026-12-14
 - wrong: first coal2 verdicts measured a plain-engine binary (opencode stage2 edit was reverted in-tree before coordinator rebuild; sha identical to engine proved it; his first binary also hung from R_PF=8 mid-sweep contamination).
 - fix: TRUE stage2 (clean worktree build, distinct sha): forced 227/231 (within coal band 223-228), draft 26.7 tok/s verify_s 8.42s vs current 27.2 / 8.26s. REFUTED on speed for real: A-staging coalescing is not the verify bottleneck. Kept gated default-OFF. Rule: verify a binary contains the gated code (sha differs + behavior) before benching it as the variant.
+
+## lesson muse-mojo-default-pivot 2026-12-14
+- wrong: (1) baro Responses adapter copied omp input verbatim into chat messages -> 400 missing field `role` on 155/162 items (reasoning/function_call/function_call_output are role-less). (2) Champion default was llama; bench-stop windows repeatedly killed the pane serve (10-retry deaths). (3) Mojo serve at 32K context: prefill >300s client timeout (completes ~8min) vs llama ~30s warm — prefill at context is the mojo-default cost center.
+- fix: responses_input_to_messages conversion in serve/src/main.rs (merge consecutive function_calls, tool role+tool_call_id, developer->system, reasoning dropped); champion default flipped to mojo (serve profile = baro-serve + engine-kv8-64k, pack-64k TMAX65536; llama preserved as llama-serve target/fallback); gate accepts baro health shape; brainnet-only coordination (herdr retired), muse prompt brainnet-native. Push queue: prefill wavewait, prefix-cache default, draft acceptance, coal determinism.
+
+## lesson muse-prefill-scaling 2026-12-14
+- wrong: mojo prefill at context scale — measured engine-kv8-64k: 68 tok 0.32s, 2048 tok 10.96s, 8192 tok 60.2s. Fit t = 4.68ms*n + 3.26e-7*n^2: linear part 214 tok/s (llama 347-389, 1.7x gap in prefill matmul), quadratic attention term 36% at 8K, ~70% at 32K (predicts 503s at 32K; serve observed >300s timeout, ~480s completion ✓). SQTT capture of amar_matmul_prefill_kq failed (needs 192+ workgroups on traced CU; R_PF=16 chunk grids too small per dispatch on WGP3).
+- fix queue: (1) tiled prefill attention (block queries x block KV, KV loaded once per block — mg_attn_batch re-reads prefix per query row); (2) prefix-cache default-on in muse engine serve loop (skip re-prefill on matching toks prefix; q4x __mem__ pattern, metadata-only restore); (3) wavewait prefill matmul via larger-grid capture config.
+
+## lesson muse-item5-broken 2026-12-14
+- wrong: muse item5 in-tree edits did not compile (mg_gate_out_proj used undefined unsafe_offset/BarrierType/row_off; garbage dot math, racy ab accumulation) and turbo_rows carried math bugs (wl->wh swap in tl, fma+warp.sum moved inside k/i loops writing partial sums). Main tree muse engine unbuildable; serve unaffected (lane binary provenance bypass).
+- fix: reverted all three files to HEAD (70b2489d). Repair rule: kernel fusions land only with a build receipt + forced-agreement vs off build same session; a diff that breaks the build is reverted same turn. Item5 fusion idea (gate_mul+out_proj) needs a design pass: reuse amar_gemv_kq_gateup pattern, correct grid = output rows, no cross-thread accumulation into ab.
+
+## lesson muse-kv8-merged + item5-repair 2026-12-14
+- wrong: item5 tree unbuildable (see muse-item5-broken); reverted to HEAD, verified engine-head forced 226/231 chat, plain 25.78 tok/s (= kv8-off band).
+- fix landed: kv8 cherry-picked lane/kv8 648e6ec7 -> main fc410302 (push 72b8e522, CI 49345302827 green). Merged build receipts: chat forced 230/231, water 254/256, plain 27.12 tok/s. serve default engine-kv8-64k rebuilt from merged tree (sha 44b2a8f0116656ca). Queue stands: tiled prefill attention, prefix-cache default-on, draft acceptance, item5 fusion redesign (gateup pattern).
+
+## lesson muse-wavewait-gemv 2026-12-14
+- wrong: all wavewait captures failed this session ("no workgroups on CU 3"). Root cause was toolchain, not grids: att-capture.sh picks the first decoder dir and ~/Projects/AMD/docs/sqtt/decoder-bin/librocprof-trace-decoder.so is older than 0.2 (cannot emit ATT records), shadowing ROCm 0.2.2 at /opt/rocm/lib.
+- fix: ATT_DECODER_DIR=/opt/rocm/lib bash bench/ww.sh ... -> PASS .work/muse-glimmer/ww-gemv-kv8 (engine-kv8merged, MUSE_DFLASH=0, chat-lsport). amar_gemv_kq_splitk S=6: waitcnt vmcnt 60.2%, barrier 16.8% (s_barrier avg 3068 cyc/wave), valu 14.1%, spill 0. Biggest dispatch in app.txt: amar_gemv_kq_gateup 7.64M cyc / 104 waves — next capture target (regex gateup). No source lines in SQTT (file/line 0): map pc via disassembly or debug build.
+- queue: splitk prefetch-next-chunk before barrier; gateup capture; then one-variable kernel edits with forced-agreement + tok/s receipts.
+
+## lesson muse-gateup-wavewait + wait-budget 2026-12-14
+- gateup capture PASS (.work/muse-glimmer/ww-gateup, ATT_DECODER_DIR=/opt/rocm/lib): waitcnt vmcnt 80.0%, valu 14.7%, barrier 0, spill 0. Two s_waitcnt vmcnt(5) sites avg 2170/1944 cyc over 1326 issues. Gateup GEMV is pure load-latency bound; fix = deeper outstanding loads (unroll/prefetch), not barrier work.
+- prefill matmul capture still blocked genuinely: R_PF=16 chunk dispatches put <192 workgroups on CU3 per dispatch (att.log, engine prefill 61.8s/8192 under profiler). Use scaling-curve evidence until a larger-grid prefill variant exists.
+- wait discipline: stop_muse_serve.sh (full job id, 20s verify) + protocol wait-budget rule. Cause of the 4-min wait: my grep truncated the job id (mx[a-z0-9]{8}) so cancel failed "unknown job_id" and the capture queued behind our own exclusive serve.
+
+## lesson muse-gateup-interleave-refuted 2026-12-14
+- wrong: interleaved gate+up in amar_gemv_kq_gateup (shared activation load, both weight rows in flight) expected bandwidth gain per ld2 precedent. Measured (chat-lsport plain 256, medians): interleaved 25.28 tok/s vs serial head 25.78; forced 229/231 + water 255/256 (gate-pass but NOT bit-identical: shared x uses rg[3] for both rows). Reverted.
+- reading: compiler already interleaves the two inlined serial kq_lane_part calls; weight bytes streamed are identical either way, so no gain. Next gateup lever is D-superblock load batching (kq_lane_part_ld2 shape, D=2-4: loads of D blocks issued before decode) — needs xp pointer form for global A. Wavewait gateup was 80% vmcnt: outstanding-load depth is the knob, not loop structure.
+
+## lesson muse-gateupD-refuted 2026-12-14
+- wrong: D-batched ld2 gateup (D=2 and D=4) expected gain from wavewait vmcnt 80%. Measured chat plain medians: D2 ~26.0 (24.89/27.14), D4 ~25.7 (24.91/26.48), head serial 25.78. Forced: D2/D4 chat 227/231, D2 water 252/256 (head 255/256). Neutral speed, agreement not bit-identical. Reverted both.
+- reading: at decode occupancy many waves are resident, so per-wave vmcnt stalls overlap across waves (ww.json exposed cycles were ~3% of charged). Outstanding-load depth per wave is not the limiter here; weight bytes/BW is. Stop tuning GEMV load scheduling for muse decode; structural items remain: tiled prefill attention, prefix-cache, draft verify/acceptance.
+
+## lesson muse-prefix-cache 2026-12-14
+- landed: engine serve-loop prefix resume (serve/muse_glimmer.mojo, c02f606b pushed, CI 49352604738 green). prev_seq = prompt+generated; >=1024-token common prefix resumes prefill at match (min(k, len-1)); DFlash path untouched.
+- receipts: stdio harness 2176-tok prompt req2 prefill 0.86s vs req1 10.67s, tokens bit-match fresh full-prefill oracle 16/16. HTTP (baro-serve): identical 1598-tok request 9.3s -> 1.3s, outputs identical. 64k kv8 build forced 229/231, plain 26.7 tok/s.
+- known gap: usage cached_tokens still reports 0/None (engine resume count not wired to front-end stats). Agent turns now reuse prefix; first turn at 32K still pays full prefill (tiled attention remains the fix).
+
+## prereg muse-attn-tile 2026-12-14 (frozen before bench)
+- Prediction: mg_attn_batch_tiled (BQ=4 rows/block, BK=32 shared K/V LDS tiles, gated BARO_ATTN_TILE_DEF) cuts 8K-token prefill_s from 60.2s by >=25% (<=45s) at forced agreement chat >=220/231 and water >=250/256 (bars set before run; current f32 bands 226-230/231, 253-255/256). Plain decode tok/s unchanged within noise (decode path untouched). Miss on speed OR agreement -> delete kernel. Hit -> build kv8-64k variant, swap serve binary, commit+push+CI.
+
+## lesson muse-attn-tile-refuted 2026-12-14
+- prereg miss both axes, kernel deleted: prefill 8k 87.34s vs head 58.97s; forced 1/231 chat, 1/256 water (garbage). Root bug: qs staging `if tid < BQ*HD` with block=256 < BQ*HD=512 left rows 2-3 uninitialized, poisoning KV downstream. Slowness: scalar width-1 tile loads + score phase on 1 warp x 4 sequential rows.
+- if revisited: stride-loop qs load, width-8 tile loads, score phase parallel over (row,j) pairs. Bars were prefill -25% and forced >=220/231,250/256 — keep bars, fix design first on paper + wavewait the prefill matmul (214 vs 350 tok/s linear gap is the other half of prefill cost).
+
+## prereg muse-rpf256 2026-12-14 (frozen before bench)
+- Prediction: BARO_R_PF_DEF=256 (vs 16) cuts 8K prefill_s from 51.7s (tile64k, R_PF=16) to <=45s; forced chat agreement identical to R_PF=16 build (chunking is row-independent, expect bit-exact counts 230/231). Rationale: rocprof prefill trace shows amar_matmul_prefill_kq = 69.9% of dispatch time at 2048 tokens; larger M per dispatch improves WMMA tile utilization. Miss -> keep 16.
+- Note: rocprof 2048-tok run (10.29s) had BARO_R_PF_CHUNK env set but R_PF is comptime — env was a no-op; retracted.
+
+## lesson muse-rpf-chunk-landed 2026-12-14 (prereg HIT x2)
+- rocprof prefill trace (2048 tok, R_PF=16 binary): amar_matmul_prefill_kq 69.9% of dispatch time, tiled attn 22.5%, rmsnorm 4.7% (.work/muse-glimmer/rocprof-pf). SQTT capture of prefill matmul still blocked (no waves on CU3 even at chunk 2048) — durations via rocprofv3 --kernel-trace (full path /opt/rocm/bin/rocprofv3; PATH inside gpu-wait lacks it).
+- R_PF=16 starved WMMA tiles (M=16 rows/dispatch). BARO_R_PF_DEF sweep (kv8+tile 64k, paired): 16 -> 51.3s, 256 -> 26.5s, 1024 -> 25.2s at 8K tokens; forced identical 230/231 (bit-exact, row-independent). DFlash tap copy caps chunk at DF_NB when dflash_on (crash found+fixed). Landed e36ed9a0; serve binary c8a748a9 (R_PF=1024). Plain decode 31.4 tok/s with MUSE_DFLASH=0.
+- Next matmul lever: kernel-internal tile/WAVES tuning (SQTT via ablation or bigger-grid capture), then draft verify.
+
+## lesson muse-dflash-diagnosis 2026-12-14
+- Forcefeed probe isolates causality: BARO_VERIFY_FORCEFEED=1 forced agreement 230/231 -> step_batch verify math matches decode/llama (NOT the acceptance problem). Normal bench: accepted 133/1798 (7.4%), hist acc_n 50/39/20/7/3/3/1/0... pos1 acceptance 59%, decaying with depth. Draft forward (dflash.mojo draft()) is the bottleneck vs llama draft-dflash2 (175/1183=14.8% with deeper runs).
+- Next: semantics diff of draft() vs llama.cpp dflash2 (embed/norm/conv/attn-mask/pos mapping/inject taps), one-variable fixes with acceptance+hist receipts.
+
+## prereg muse-df-head-proj 2026-12-14 (frozen before bench)
+- Prediction: draft head via GEMV proj (BARO_DF_HEAD_PROJ=1) vs coal matmul raises acceptance from 133/1798 (7.4%) to >=10% and hist[0] (zero-accept rounds) from 50 to <=35 on chat-lsport 256. Rationale: llama draft head is ggml mul_mat (GEMV-order sums); our coal WMMA reorders -> topk candidate flips at margins -> selector scores shift. Miss -> head numerics exonerated, next suspect attn_d bf16 output + inject bf16 taps.
+
+## lesson muse-df-head-refuted + draft-diff-status 2026-12-14
+- E1 head proj vs coal: IDENTICAL acceptance (133/1798, hist 50/39/20/7/3/3/1) — head numerics exonerated; proj head 3.5x slower draft_s. Prereg miss -> keep coal.
+- Static diff vs llama dflash2 complete for structure: conv taps (within-block, x[<0]=0 matches), lattice formula, walk, constants (MASK 201818, FREQ 500k, NB 16, TOPK 16, RANK 256), softcap (draft=target=20, no softcap_post key), embed/head shared-target offsets (correct by design), tok_norm absent, no post-norms/sinks, separate KV. Remaining suspects are numeric: attn_d bf16 output, inject bf16 taps, gemm q8-dot quantization of activations (kind=0 path quantizes bf16 A to q8 per row — llama mul_mat Q8_0 dequantizes weights only, activations f32 exact).
+- Next experiment (one variable): disable q8-dot activation quantization in draft gemm (kind!=0 path) and measure acceptance. Llama ggml mul_mat with Q8_0 weights keeps activations f32; ours quantizes A to int8 per row (scale per row) — likely acceptance drag.
+
+## lesson muse-df-experiments-refuted 2026-12-14
+- E1 head proj==coal acceptance identical (133/1798); E2 BARO_DF_DOT=0 (no q8 activation quantization) identical too. Both exonerated.
+- Llama same-prompt control (chat-lsport ids, temp0, draft-dflash2): 175/1183 = 14.8%, mean len 3.19, 66.3 tok/s — gap vs ours (7.4%, len 2.07) is real draft-forward fidelity, not prompt/regime.
+- Static diff exhausted: conv, lattice, walk, constants, softcap, inject structure, embed/head sharing all match llama dflash2.cpp/speculative.cpp. Next: numeric dump comparison (our draft layer hiddens/logits vs llama draft graph via callbacks) to localize the diverging stage. Candidates not yet isolated: attn_d bf16 out, inject bf16 taps, gemm_w f32 path tile order, pack-builder tensor layout for conv_proj/selector (q8 storage sizes look like 1B/elem with scales elsewhere — verify tens_q8s offset math vs builder layout).
+
+## lesson muse-df-numeric-status 2026-12-14 (parked, bench-only)
+- Verified exact vs GGUF/llama semantics: selector codebook dequant (maxdiff 0.0 pack-vs-GGUF), fc inject matrix orientation (maxdiff 0.0), lat_d arithmetic (python recompute max diff 3.5e-6), unary topk ordering, gate magnitudes sane (max 4.0). Round1: target token absent from draft top16 (draft logits degraded), selector term legitimately large (pred norm 17.6).
+- Exonerated: verify math, head coal-vs-proj (identical), q8 activation quantization (identical), conv taps, constants, softcap, embed/head sharing.
+- Remaining hypothesis: bf16 roundings in draft path (xb post-norm, conv0 out, attn ao, inject featb) vs llama f32 throughout. Fix requires f32-A draft GEMM (gemm_w is bf16-only) — new kernel work, parked until scheduled. Draft stays bench-gated (MUSE_DFLASH=0 default serve); acceptance 7.4% vs llama 14.8% same prompt.
+- Debug envs kept: BARO_DF_TRACE (win/pred per round), BARO_DF_TRACE2 (row1 cand/unary/scores/gate), BARO_DF_HEAD_PROJ, BARO_DF_DOT, BARO_VERIFY_FORCEFEED.
+
+## prereg muse-df-xbf32 2026-12-14 (frozen before bench)
+- Prediction: xb f32 (norm2 second write f32, conv side0 f32, proj/gemm via new f32-A gemm_q8f) raises draft acceptance from 133/1798 (7.4%) to >=10% (>=180 accepted) and hist[0] from 50 to <=35, chat-lsport 256 greedy. ao/featb stay bf16 (one variable). Miss -> bf16-xb exonerated; next suspects ao/featb or upstream inject taps.
+
+## lesson muse-df-xbf32-refuted 2026-12-14
+- E3 xb f32 (norm2/conv f32 + new gemm_q8f f32-A kernel + ADT-templated amar_matmul_skinny_q8row): acceptance IDENTICAL 133/1798 (hist 51/37/21/7/3/3/1 vs 50/39/20/7/3/3/1). bf16 xb exonerated. Prereg miss (>=180, hist0<=35) -> experiment not landed to serve binary; edits remain in main tree (bench path only, serve binary untouched).
+- Also verified this round: draft rope NEOX correct (llama-model.cpp LLM_ARCH_DFLASH legacy -> NEOX; no lora_kv/dsv4 keys in draft GGUF), EPS=1e-5 correct, loader LNAMES mapping correct, taps = post-layer hidden both sides.
+- Frontier: draft hidden/logits diverge from llama somewhere upstream of topk (target token outside draft top16 in early rounds). Decisive next step is a cb_eval tensor-dump harness vs llama draft graph (named cb tensors: Qcur/Kcur/l_out/result_output) — substantial, unscheduled. Draft stays bench-gated.
+
+## lesson muse-splitk-sweep-closed 2026-12-14
+- Decode split-K sweep (chat-lsport plain 256, interleaved): S=1 (BARO_GEMV_S1=1) 30.89/30.90 vs current (Q2/K4/V4/AG2/O2/D2) 31.06/31.26; 2x-S build 30.75/30.82 vs current 31.27 same stint. Current S values near-optimal; sweep closed, edits reverted.
+- Decode gap to llama-base (31.3 vs 40.5) is GEMV kernel-internal efficiency (wavewait: vmcnt 60-80% + barrier, but stalls overlap across waves; D-batch and gate/up interleave refuted). Remaining lever: GEMV redesign (ld2-style D-superblock for decode GEMV proper, or occupancy/launch structure) — kernel project, not tuning.
+
+## lesson muse-rowtile-bug 2026-12-14 (ROOT CAUSE of draft gap)
+- amar_matmul_skinny_q8row/q8dot/q4rowb: MR-templated kernels wrote only rows [0,MR) with MR<=8 (SM=8); dispatchers never tiled rows >=MR -> skinny GEMMs with m>8 silently returned STALE partials for rows >=8. Every DFlash2 draft projection at NB=16 (and inject at m=16) corrupted half its rows. Acceptance 7.4% -> 15.8% after fix (llama 14.8% same prompt); draft decode 39.5 tok/s CLI / ~35 HTTP vs plain 31.4.
+- Fix: grid.y row tiles (rbase=block_idx.y*MR) in all three kernels + q4_dot_blocks rbase (+default 0 for mega caller); registry dispatchers pass ceildiv(m,MR). Bit-identical for m<=MR. Landed 30ba443e + 9514dff3 (BARO_SPEC=1|dflash2 enable fix; serve dflash default ON, engine prints dflash True spec_k=15).
+- Rule: any MR-templated kernel must either tile rows in-kernel/grid or hard-fail m>MR at dispatch. Verify with a rows>=MR numeric probe (inject K rows 8-15 vs numpy reference found this).

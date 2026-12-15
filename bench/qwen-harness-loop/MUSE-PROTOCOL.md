@@ -35,9 +35,10 @@ Anything else (one-off serve scripts, hand flags) is a weak loop: deleted or ref
 
 | profile | engine | decode | prompt | status |
 |---|---|---:|---:|---|
-| `serve` (DEFAULT) | llama.cpp + DFlash2-Q8_0 (`n_max=15`) | 67.0 tok/s | 347 tok/s | best verified (`.work/muse-glimmer/bench-256/receipt.txt`, acc 175/1183) |
+| `serve` (DEFAULT) | native `engine-kv8-64k` + DFlash2 (`muse-glimmer-pack-64k`) | 39.5 tok/s | 8K 25.2s | native champion (acc 179/1136=15.8% after 2026-12-14 row-tile fix; plain 31.4 tok/s) |
+| `llama-serve` | llama.cpp + DFlash2-Q8_0 (`n_max=15`) | 67.0 tok/s | 347 tok/s | target to beat (`.work/muse-glimmer/bench-256/receipt.txt`, acc 175/1183) |
 | `mojo-bench` | native `serve/muse_glimmer.mojo`, plain | 31.5 tok/s | 156 tok/s | parity 63/64 known; NOT yet beats llama base (40.5 / 383) |
-| `mojo-dflash-bench` | native + DFlash2 NB=16 | 18.9 tok/s | 153 tok/s | BROKEN: 120/1951 accepted (6%), verify 12.2s/13.5s. Refused unless `MUSE_ALLOW_BROKEN_DFLASH=1` |
+| `mojo-dflash-bench` | native + DFlash2 NB=16 | 39.5 tok/s | 153 tok/s | bench-only arm (requires `MUSE_ALLOW_BROKEN_DFLASH=1`; `serve` runs DFlash2 by default) |
 
 Native mojo numbers: `.work/muse-glimmer/bench-256b/mojo-{plain,dflash}.log` (engine sha 372cc000, 2026-12-14 07:43).
 Sampling server defaults from `generation_config.json`: temp 1.0, top_p 0.95, top_k 64 (in `muse_champion.env`).
