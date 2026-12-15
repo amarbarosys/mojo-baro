@@ -23,7 +23,7 @@ from max.gpu import block_idx, thread_idx
 from max.gpu.host import DeviceContext, DeviceAttribute
 
 from arch import sdot4, sudot4
-from gpu_rt import RT_CUDA, rt_lib, rt_name, rt_flags
+from gpu_rt import RT_CUDA, rt_lib, rt_name
 
 comptime i32 = DType.int32
 comptime f32 = DType.float32

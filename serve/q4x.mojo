@@ -18,7 +18,8 @@ usage: q4x FIRST_SHARD N_GEN TOK...      env Q4X_DUMP=1 prints block sums
        Q4X_PROF=1 synchronizes at block boundaries so the prof line is per block
        Q4X_TMAX=N KV cache length (default 8192)
        Q4X_ECACHE_GB=N expert slot cache size (default: VRAM free after the dense/KV buffers minus Q4X_ECACHE_MARGIN_MB, default 2048)
-       Q4X_ZC=0 do not hipHostRegister the expert region (misses then memcpy through a staging buffer)
+       Q4X_ZC=0 do not hipHostRegister the expert region (CUDA defaults to this; set Q4X_ZC=1 to opt in)
+       Q4X_PREFAULT=0 skip synchronous MADV_POPULATE_READ for the unpaged expert map (default: enabled)
        Q4X_EXPERTS=path writes the routed expert ids, one line per layer per token: "il id0 .. id9"
        Q4X_MTP_TRACE=path writes draft routes and verify miss bytes (diagnostic)
        Q4X_KEEP=path routes only to the listed experts, lines "il id" (router logit of every other expert -inf before
@@ -78,7 +79,7 @@ from latent_mlp import LatentMLPAdapter
 from std.os.path import exists
 from std.math import sqrt, exp, log, cos, sin
 from std.ffi import external_call
-from gpu_rt import rt_lib, rt_name, rt_flags
+from gpu_rt import RT_CUDA, rt_host_alloc_flags, rt_host_register_flags, rt_lib, rt_name
 from std.memory import bitcast, alloc
 from max.algorithm import parallelize
 from std.time import perf_counter_ns
@@ -530,7 +531,9 @@ struct Q4X:
         var mpath = getenv("Q4X_MTP", shard if (IS_35B and self.spec > 0) else "")
         self.mtp = mpath != ""
         self.dflash_pack = getenv("Q4X_DFLASH_PACK", "")
-        self.dflash_on = self.dflash_pack != "" and getenv("Q4X_DFLASH", "0") == "1"
+        self.dflash_on = not RT_CUDA and self.dflash_pack != "" and getenv("Q4X_DFLASH", "0") == "1"
+        if RT_CUDA and self.dflash_pack != "" and getenv("Q4X_DFLASH", "0") == "1":
+            raise Error("q4x: DFlash2 is not supported on CUDA")
         var max_drafts = NE // TOPK - 1
         if self.spec < 0 or self.spec > max_drafts:
             raise Error("q4x: Q4X_SPEC must be in [0, " + String(max_drafts) + "]")
@@ -581,7 +584,7 @@ struct Q4X:
         if IS_35B and g.get("qwen4exp.nextn_predict_layers", 0) != 1:
             raise Error("q4x: expected one embedded prediction block")
         if g.get("qwen4exp.embedding_length", 0) != H or g.get("qwen4exp.block_count", 0) != stored_blocks or g.get("qwen4exp.expert_count", 0) != NE or g.get("qwen4exp.expert_used_count", 0) != TOPK or g.get("qwen4exp.hyper_connection.count", 0) != HC or g.get("qwen4exp.ssm.time_step_rank", 0) != SV or g.get("qwen4exp.ssm.group_count", 0) != SK:
-            raise Error("q4x: GGUF shapes differ from the compiled qwen4exp shapes")
+            raise Error("q4x: GGUF shapes differ from the compiled qwen4exp shapes; check that this binary's Q4X_35B build flag matches the model")
         comptime assert HC > 1, "q4x: hyper_connection.count must be > 1"
         if g.get("qwen4exp.hyper_connection.low_rank", 0) <= 0:
             raise Error("q4x: invalid hyper_connection metadata")
@@ -870,11 +873,11 @@ struct Q4X:
         self.paged = ppath != ""
         self.force_slow = env_on("Q4X_SLOW")
         self.nosync = env_on("Q4X_NOSYNC")
-        if not self.paged:
+        if not self.paged and getenv("Q4X_PREFAULT", "1") != "0":
             _ = external_call["madvise", Int32](elo, ehi - elo, Int32(22))
-        if not self.paged and getenv("Q4X_ZC", "1") != "0":
+        if not self.paged and getenv("Q4X_ZC", "0" if RT_CUDA else "1") != "0":
             var lib = rt_lib()
-            var rc = lib.get_function[Int32](rt_name("hipHostRegister"))(elo, ehi - elo, UInt32(0x0A))
+            var rc = lib.get_function[Int32](rt_name("hipHostRegister"))(elo, ehi - elo, rt_host_register_flags(UInt32(0x0A)))
             self.zc = rc == 0
             if rc != 0:
                 print("q4x: hipHostRegister of the expert region rc", rc, ": misses go through the staging memcpy")
@@ -1185,7 +1188,7 @@ struct Q4X:
             var excl = getenv("Q4X_RAM_EXCL", "0") == "1"
             self.rpa = xr_pages(nr * rslot)
             var tp = perf_counter_ns()
-            var rrc = rt_lib().get_function[Int32](rt_name("hipHostRegister"))(self.rpa, nr * rslot, UInt32(0x02))
+            var rrc = rt_lib().get_function[Int32](rt_name("hipHostRegister"))(self.rpa, nr * rslot, rt_host_register_flags(UInt32(0x02)))
             if rrc != 0:
                 raise Error("q4x: hipHostRegister of the " + String(nr * rslot >> 20) + " MB RAM tier rc " + String(rrc))
             self.rp = HostBuffer[u8](self.ctx, MutPointer[Scalar[u8], MutUntrackedOrigin](unsafe_from_address=self.rpa), nr * rslot, owning=False)
@@ -1343,7 +1346,7 @@ struct Q4X:
     def hip_coherent(nbytes: Int) raises -> Int:
         var lib = rt_lib()
         var addr = Int(0)
-        var rc = lib.get_function[Int32](rt_name("hipHostMalloc"))(MutPointer(to=addr), nbytes, rt_flags(UInt32(0x40000002)))
+        var rc = lib.get_function[Int32](rt_name("hipHostMalloc"))(MutPointer(to=addr), nbytes, rt_host_alloc_flags(UInt32(0x40000002)))
         if rc != 0 or addr == 0:
             raise Error("q4x: hipHostMalloc(coherent) rc " + String(rc))
         var z = BPtr(unsafe_from_address=addr)
@@ -2253,7 +2256,8 @@ struct Q4X:
         self.seq += 1
         var bell = IPtr(unsafe_from_address=self.bell)
         var cpu = self.cpumax > 0
-        var use_bell = T <= 64 and not cpu
+        # CUDA host-mapped atomics are slower than the explicit device path.
+        var use_bell = T <= 64 and not cpu and not RT_CUDA
         var sel = bell if use_bell else Self.ia(self.selb)
         self.cnt("router")
         if not self.nosync:
@@ -2668,13 +2672,14 @@ struct Q4X:
                 f.write(String(self.hidn) + "\n")
 
     def dflash_inject_window(mut self, pos0: Int, n: Int) raises:
-        if not self.dflash_on or n <= 0:
-            return
-        var posv = List[Int]()
-        for i in range(n):
-            posv.append(pos0 + i)
-        var feat = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(self.dflash_taps.unsafe_ptr()))
-        self.df[0].inject(self.ctx, feat, posv, Optional[DeviceBuffer[f32]](self.dflash_taps))
+        comptime if not RT_CUDA:
+            if not self.dflash_on or n <= 0:
+                return
+            var posv = List[Int]()
+            for i in range(n):
+                posv.append(pos0 + i)
+            var feat = Pointer[Float32, MutAnyOrigin](unsafe_from_address=Int(self.dflash_taps.unsafe_ptr()))
+            self.df[0].inject(self.ctx, feat, posv, Optional[DeviceBuffer[f32]](self.dflash_taps))
 
     def capture_taps(mut self, tok: Int, pos: Int) raises:
         self.kv0 = pos
@@ -3949,16 +3954,23 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
             var td0 = perf_counter_ns()
             var apos = len(eng.toks) - 1
             if k > 0:
-                if eng.dflash_on:
-                    # taps were captured by the last forward() (prefill/verify/step)
-                    var inj_n = 8 if apos + 1 >= 8 else apos + 1
-                    var inj_pos0 = apos - inj_n + 1
-                    eng.dflash_inject_window(inj_pos0, inj_n)
-                    eng.df[0].draft(eng.ctx, g, apos)
-                    var ids = eng.df[0].walk()
-                    var nd = min(len(ids), k)
-                    for j in range(nd):
-                        win.append(ids[j])
+                comptime if not RT_CUDA:
+                    if eng.dflash_on:
+                        # taps were captured by the last forward() (prefill/verify/step)
+                        var inj_n = 8 if apos + 1 >= 8 else apos + 1
+                        var inj_pos0 = apos - inj_n + 1
+                        eng.dflash_inject_window(inj_pos0, inj_n)
+                        eng.df[0].draft(eng.ctx, g, apos)
+                        var ids = eng.df[0].walk()
+                        var nd = min(len(ids), k)
+                        for j in range(nd):
+                            win.append(ids[j])
+                    else:
+                        var nd = eng.draft(hist, pos - len(hist) + 1, k, pmin)
+                        for j in range(nd):
+                            if eng.vprh.unsafe_ptr()[j] < pmin:
+                                break
+                            win.append(Int(eng.vidh.unsafe_ptr()[j]))
                 else:
                     var nd = eng.draft(hist, pos - len(hist) + 1, k, pmin)
                     for j in range(nd):
@@ -3979,8 +3991,9 @@ def run(mut eng: Q4X, prompt: List[Int], ngen: Int, force: List[Int], tag: Strin
                 if win[n] != want:
                     break
                 n += 1
-            if eng.dflash_on and n > 1:
-                eng.dflash_inject_window(apos, n)
+            comptime if not RT_CUDA:
+                if eng.dflash_on and n > 1:
+                    eng.dflash_inject_window(apos, n)
             eng.accept(n)
             accepted += n - 1
             hist = List[Int]()

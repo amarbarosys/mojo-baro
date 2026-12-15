@@ -1,6 +1,6 @@
 ---
 name: mojo-baro-operate
-description: Operate mojo-baro, a local LLM server for AMD RDNA3 GPUs, as a user would. Use it to serve a GGUF model, talk to the OpenAI or Ollama API, tune speed or context length, run many sessions, serve embeddings, fit a model into low VRAM, open the GUI, or drive the MCP server. Use it when someone asks "why is it slow", "which setting does X", "how do I turn on Y", or hits an HTTP 429, 502, 501, 404 or 503. It covers the basic settings, the eight presets, what not to enable, and how to verify each change.
+description: Operate mojo-baro, a local LLM server for AMD RDNA3 GPUs and experimental NVIDIA sm_86 Q4X builds, as a user would. Use it to serve a GGUF model, talk to the OpenAI or Ollama API, tune speed or context length, run many sessions, serve embeddings, fit a model into low VRAM, open the GUI, or drive the MCP server. Use it when someone asks "why is it slow", "which setting does X", "how do I turn on Y", or hits an HTTP 429, 502, 501, 404 or 503. It covers the basic settings, the eight presets, what not to enable, and how to verify each change.
 metadata:
   owner: amarbaro.org labs
   license: Apache-2.0
@@ -37,6 +37,10 @@ Source: README.md, section "Quick start".
    ```
 4. Talk to it. Use `max_tokens` of 16000 or more (`docs/operate-capabilities.toml` chat row; README.md, "Talk to it"). Streaming uses SSE and Ollama clients use the same port (README.md, "Talk to it").
 5. The GUI: `tools/baro gui [--model M.gguf] [--port N] [--fps N]` (README.md, "Clients: terminal, window, browser"). Needs `libSDL3.so.0` and `libfreetype.so.6` (same section).
+
+## Experimental NVIDIA Q4X
+
+The repository has an experimental CUDA `sm_86` Q4X build path. A successful build or kernel smoke does not establish a supported serving path; verify full model load, generated output, parity, and performance separately before relying on it. DFlash2 is unsupported on CUDA. The unpaged expert map synchronously uses `MADV_POPULATE_READ` by default. Set `Q4X_PREFAULT=0` to skip that prefault on slow storage; `MADV_WILLNEED` remains enabled. CUDA defaults `Q4X_ZC` off; set `Q4X_ZC=1` only when testing host registration explicitly.
 
 ## Capabilities and settings
 
